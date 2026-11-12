@@ -39,6 +39,7 @@ class Renderer;
 class FontManager;
 class ShaderHotReload;
 class AudioSystem;
+namespace vk { class ValidationDiagnostics; }
 
 /**
  * @brief Główna klasa silnika (Orkiestrator).
@@ -80,6 +81,10 @@ public:
      * @brief Zwalnia zasoby GPU i niszczy podsystemy w odpowiedniej kolejności.
      */
     void cleanup();
+
+    // Raport zachowuje ważność po cleanup(), aby test mógł sprawdzić również błędy niszczenia zasobów.
+    std::shared_ptr<const vk::ValidationDiagnostics> validationDiagnostics() const;
+    bool synchronizationValidationEnabled() const;
 
     Renderer* getRenderer() { return renderer.get(); }
     Platform* getPlatform() { return platform.get(); }

@@ -1,6 +1,7 @@
 #include "render/backend/vulkan_context.h"
 #include "core/logger.h"
 #include "render/vulkan_util.h"
+#include "render/backend/validation_config.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <vector>
@@ -89,8 +90,9 @@ namespace {
         VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
         VkDebugUtilsMessageTypeFlagsEXT messageType,
         const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
-        void*
+        void* userData
     ) {
+        if (userData) static_cast<vk::ValidationDiagnostics*>(userData)->record(messageSeverity, callbackData->pMessageIdName);
         std::string type = "GENERAL";
         if (messageType & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) type = "VALIDATION";
         else if (messageType & VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) type = "PERFORMANCE";
@@ -108,14 +110,34 @@ namespace {
         return VK_FALSE; // Zwrócenie VK_FALSE oznacza, że wywołanie API, które wywołało ostrzeżenie, nie powinno zostać przerwane.
     }
 
+    VkDebugUtilsMessengerCreateInfoEXT debugMessengerInfo(vk::ValidationDiagnostics* diagnostics) {
+        VkDebugUtilsMessengerCreateInfoEXT info{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+        info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+        info.pfnUserCallback = debugCallback;
+        info.pUserData = diagnostics;
+        return info;
+    }
+
+    bool supportsLayerSettings() {
+        uint32_t count = 0;
+        if (vkEnumerateInstanceExtensionProperties(kValidationLayers[0], &count, nullptr) != VK_SUCCESS) return false;
+        std::vector<VkExtensionProperties> extensions(count);
+        if (vkEnumerateInstanceExtensionProperties(kValidationLayers[0], &count, extensions.data()) != VK_SUCCESS) return false;
+        return std::any_of(extensions.begin(), extensions.end(), [](const auto& extension) {
+            return std::strcmp(extension.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0;
+        });
+    }
+
     /**
      * @brief Sprawdza, czy system operacyjny i sterownik karty graficznej wspierają wymagane warstwy walidacyjne.
      */
     bool checkValidationLayerSupport() {
-        uint32_t layerCount;
-        vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
+        uint32_t layerCount = 0;
+        if (vkEnumerateInstanceLayerProperties(&layerCount, nullptr) != VK_SUCCESS) return false;
         std::vector<VkLayerProperties> availableLayers(layerCount);
-        vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data());
+        if (vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data()) != VK_SUCCESS) return false;
         for (const char* layerName : kValidationLayers) {
             bool layerFound = false;
             for (const auto& layerProperties : availableLayers) {
@@ -152,12 +174,15 @@ VulkanContext::~VulkanContext() {
     if (instance_) vkDestroyInstance(instance_, nullptr);
 }
 
-bool VulkanContext::initialize(const std::string& appName, bool enableValidationLayers) {
+bool VulkanContext::initialize(const std::string& appName, bool enableValidationLayers, bool enableSynchronizationValidation) {
     try {
         validationLayersEnabled_ = enableValidationLayers;
+        synchronizationValidationEnabled_ = enableValidationLayers && enableSynchronizationValidation;
         
         // Krok 1: Tworzenie instancji Vulkan (punkt startowy biblioteki).
         createInstance(appName);
+        if (!validationLayersEnabled_)
+            LOG_INFO("Walidacja Vulkan wyłączona (ENGINE_SYNC_VALIDATION=1 włącza tryb deweloperski)");
         
         // Krok 2: Uruchomienie narzędzia przechwytującego błędy walidacyjne sterownika.
         if (validationLayersEnabled_) {
@@ -165,6 +190,7 @@ bool VulkanContext::initialize(const std::string& appName, bool enableValidation
         }
         return true;
     } catch (const std::exception& e) {
+        synchronizationValidationEnabled_ = false;
         LOG_CRITICAL("[VulkanContext] Initialization failed: {}", e.what());
         return false;
     }
@@ -217,10 +243,21 @@ void VulkanContext::createInstance(const std::string& appName) {
     const char* const* sdlExts = SDL_Vulkan_GetInstanceExtensions(&sdlExtCount);
     std::vector<const char*> extensions(sdlExts, sdlExts + sdlExtCount);
     
-    // Dodajemy rozszerzenie debugujące, jeśli warstwy walidacji są włączone.
-    if (validationLayersEnabled_) {
-        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (validationLayersEnabled_ && !checkValidationLayerSupport()) {
+        if (synchronizationValidationEnabled_)
+            throw std::runtime_error("Synchronization Validation wymaga VK_LAYER_KHRONOS_validation (zainstaluj Vulkan Validation Layers)");
+        LOG_WARN("Brak VK_LAYER_KHRONOS_validation — walidacja Vulkan wyłączona");
+        validationLayersEnabled_ = false;
     }
+    const bool layerSettingsAvailable = validationLayersEnabled_ && supportsLayerSettings();
+    if (synchronizationValidationEnabled_ && !layerSettingsAvailable)
+        throw std::runtime_error("Synchronization Validation wymaga VK_EXT_layer_settings (zaktualizuj Vulkan Validation Layers)");
+    if (validationLayersEnabled_) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (layerSettingsAvailable) extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+
+    vk::ValidationLayerSettings settings(synchronizationValidationEnabled_);
+    auto debugInfo = debugMessengerInfo(validationDiagnostics_.get());
+    if (layerSettingsAvailable) debugInfo.pNext = settings.info();
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -228,12 +265,10 @@ void VulkanContext::createInstance(const std::string& appName) {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
-    // Rejestrujemy warstwy walidacyjne Khronosa.
-    if (validationLayersEnabled_ && checkValidationLayerSupport()) {
+    if (validationLayersEnabled_) {
         createInfo.enabledLayerCount = static_cast<uint32_t>(kValidationLayers.size());
         createInfo.ppEnabledLayerNames = kValidationLayers.data();
-    } else {
-        createInfo.enabledLayerCount = 0;
+        createInfo.pNext = &debugInfo; // Przechwytuje także błędy tworzenia/niszczenia instancji.
     }
 
     if (vkCreateInstance(&createInfo, nullptr, &instance_) != VK_SUCCESS) {
@@ -242,27 +277,12 @@ void VulkanContext::createInstance(const std::string& appName) {
 }
 
 void VulkanContext::setupDebugMessenger() {
-    uint32_t layerCount;
-    vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
-    std::vector<VkLayerProperties> layers(layerCount);
-    vkEnumerateInstanceLayerProperties(&layerCount, layers.data());
-    bool hasValidation = false;
-    for (const auto& layer : layers) {
-        if (strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
-            hasValidation = true; break;
-        }
-    }
-    if (!hasValidation) return;
-
-    VkDebugUtilsMessengerCreateInfoEXT createInfo{};
-    createInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
-    createInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-    createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-    createInfo.pfnUserCallback = debugCallback;
-
-    // Funkcja do rejestracji debuggera musi być pobrana dynamicznie, ponieważ jest to funkcja rozszerzenia (extension function).
-    auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance_, "vkCreateDebugUtilsMessengerEXT");
-    if (func) func(instance_, &createInfo, nullptr, &debugMessenger_);
+    auto info = debugMessengerInfo(validationDiagnostics_.get());
+    auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance_, "vkCreateDebugUtilsMessengerEXT"));
+    if (!create || create(instance_, &info, nullptr, &debugMessenger_) != VK_SUCCESS)
+        throw std::runtime_error("nie udało się uruchomić diagnostyki Vulkan (VK_EXT_debug_utils)");
+    LOG_INFO("Walidacja Vulkan aktywna; Synchronization Validation: {}",
+             synchronizationValidationEnabled_ ? "WŁĄCZONA (validate_sync)" : "wyłączona");
 }
 
 // Wybór karty graficznej: tylko urządzenia z Vulkan >= 1.3, wymaganymi funkcjami (dynamic rendering, bindless,

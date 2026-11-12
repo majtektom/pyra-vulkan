@@ -2,6 +2,14 @@
 
 ## 0.8
 
+### Stały tryb Synchronization Validation
+
+- Debug domyślnie włącza `validate_sync`; Release można uruchomić z `ENGINE_SYNC_VALIDATION=1`.
+- Konfiguracja warstwy przez `VK_EXT_layer_settings`; brak wymaganej warstwy/rozszerzenia zgłasza błąd inicjalizacji.
+- Callback liczy błędy i ostrzeżenia, a raport można zachować także po zniszczeniu silnika.
+- Dodany test GPU: zmiana rozmiaru, minimalizacja/przywracanie, podmiana tekstur i samplerów, usuwanie siatek oraz celów uploadu.
+- Opcja CMake `ENGINE3D_ENABLE_GPU_TESTS` rejestruje test okna w CTest.
+
 ## Czas życia zasobów według timeline
 
 - Wspólna oś kolejki graficznej dla uploadów siatek i renderowania, należąca do VulkanContext.

@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
 #include "queue_timeline.h"
+#include "validation_diagnostics.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -35,8 +36,12 @@ public:
      * @brief Inicjalizuje instancję Vulkana, wybiera kartę graficzną i tworzy logiczne urządzenie.
      * @param appName Nazwa aplikacji.
      * @param enableValidationLayers Czy włączyć warstwy walidacji (Validation Layers) pomocne przy debugowaniu.
+     * @param enableSynchronizationValidation Jawne sprawdzanie hazardów pamięci (wymaga aktualnych Validation Layers).
      */
-    bool initialize(const std::string& appName, bool enableValidationLayers = true);
+    bool initialize(const std::string& appName, bool enableValidationLayers = true,
+                    bool enableSynchronizationValidation = true);
+    std::shared_ptr<const vk::ValidationDiagnostics> validationDiagnostics() const { return validationDiagnostics_; }
+    bool synchronizationValidationEnabled() const { return synchronizationValidationEnabled_; }
     
     /**
      * @brief Tworzy powierzchnię renderowania (VkSurfaceKHR) integrującą Vulkan z oknem systemu operacyjnego (poprzez bibliotekę SDL3).
@@ -77,6 +82,8 @@ private:
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     VmaAllocator allocator_ = VK_NULL_HANDLE;                  // Zarządza pamięcią (buforami, teksturami).
     bool validationLayersEnabled_ = true;
+    bool synchronizationValidationEnabled_ = false;
+    std::shared_ptr<vk::ValidationDiagnostics> validationDiagnostics_ = std::make_shared<vk::ValidationDiagnostics>();
     bool tessellationSupported_ = false;
     bool depthClampSupported_ = false;
     uint32_t instanceApiVersion_ = VK_API_VERSION_1_4;   // co obsługuje loader (vkEnumerateInstanceVersion)

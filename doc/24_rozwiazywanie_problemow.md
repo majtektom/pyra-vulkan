@@ -215,3 +215,51 @@ Test: `ENGINE_CRASH_TEST=segv`, `abort`, `throw`.
 6. Czy problem jest w Release i Debug?
 7. Czy inne przykłady działają (izolacja modułu)?
 8. Dołącz log, seed, wersję sterownika i ewentualny zrzut ekranu.
+
+## Synchronization Validation — tryb deweloperski
+
+Debug domyślnie włącza zwykłą walidację i `validate_sync`. Release domyślnie nie
+włącza walidacji. Silnik konfiguruje `VK_LAYER_KHRONOS_validation` jawnie przez
+`VK_EXT_layer_settings`; nie korzysta z przestarzałego `VK_EXT_validation_features`.
+
+| Ustawienie | Zachowanie |
+|---|---|
+| `ENGINE_SYNC_VALIDATION=1` | Włącza zwykłą walidację i sprawdzanie synchronizacji, także w Release |
+| `ENGINE_VALIDATION=1` | Włącza obie walidacje; `ENGINE_SYNC_VALIDATION=0` pozostawia samą zwykłą |
+| `ENGINE_VALIDATION=0` | Wyłącza obie walidacje, również w Debug |
+| `Engine::initialize(..., false)` | Wyłącza obie walidacje niezależnie od środowiska |
+
+Gdy zażądano sprawdzania synchronizacji, brak warstwy walidacyjnej lub
+`VK_EXT_layer_settings` jest błędem inicjalizacji z komunikatem diagnostycznym.
+Raport `engine.validationDiagnostics()` liczy wszystkie błędy, błędy `SYNC-*`
+i ostrzeżenia. Uchwyt raportu można zachować przez `engine.cleanup()`, aby wykryć
+również błędy zwalniania zasobów. `engine.synchronizationValidationEnabled()`
+potwierdza skonfigurowanie tego trybu w kontekście.
+
+Scenariusz GPU tworzy małe okno i renderuje teksturowaną siatkę. Następnie zmienia
+rozmiar okna, wielokrotnie przeładowuje teksturę i sampler, usuwa/odtwarza siatkę
+oraz usuwa cel uploadu przed renderowaniem. Podczas rzeczywistej minimalizacji
+wykonuje 12 iteracji wymiany zasobów, następnie przywraca okno i wznawia renderowanie.
+Test wymaga przejścia wszystkich faz i zera błędów walidacji, także po cleanup.
+
+Uruchomienie z katalogu projektu (wymaga GPU Vulkan 1.4, aktualnych Validation Layers
+oraz działającego środowiska graficznego z obsługą minimalizacji):
+
+```bash
+ENGINE_VALIDATION=1 ENGINE_SYNC_VALIDATION=1 SDL_AUDIO_DRIVER=dummy ./bin/synchronization_validation_gpu_tests
+```
+
+Zwykły `ctest` obejmuje testy konfiguracji i nie otwiera okien. Aby zarejestrować
+również scenariusz GPU:
+
+```bash
+cmake -S . -B build -DENGINE3D_ENABLE_GPU_TESTS=ON
+cmake --build build -j
+ctest --test-dir build -R synchronization_validation_gpu_tests --output-on-failure
+```
+
+Test ma etykiety `gpu;validation`, limit 180 sekund i działa pojedynczo. Brak
+wymaganej konfiguracji lub niedziałająca minimalizacja oznaczają niepowodzenie,
+a nie pozorne zaliczenie. `-DENGINE3D_ENABLE_GPU_TESTS=OFF` usuwa go z zestawu CTest.
+
+Dokumentacja: [LunarG Synchronization Validation](https://vulkan.lunarg.com/doc/view/latest/windows/synchronization_usage.html).

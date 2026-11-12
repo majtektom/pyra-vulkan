@@ -1,4 +1,5 @@
 #include "core/engine.h"
+#include "render/backend/validation_config.h"
 #include "core/crash_handler.h"
 #include "feature/audio/audio_system.h"
 #include "render/renderer.h"
@@ -38,20 +39,16 @@ Engine::~Engine() { cleanup(); }
 bool Engine::initialize(const std::string& appName, int width, int height, bool enableValidationLayers) {
     // Awaria (błąd pamięci, abort, nieobsłużony wyjątek) - opis ze stosem wywołań do crash/<program>_<data>.log.
     installCrashHandler("crash");
-    // Warstwy walidacji Vulkana sprawdzają KAŻDE polecenie na CPU - przy tysiącu rysowań na klatkę zjadają
-    // większość czasu klatki. To narzędzie programisty: włączone w buildzie Debug albo z ENGINE_VALIDATION=1
-    // (np. po zmianach w rendererze), w zwykłej grze (Release) - wyłączone. ENGINE_VALIDATION=0 wyłącza zawsze.
-    {
-#ifdef NDEBUG
-        bool wanted = false;
-#else
-        bool wanted = true;
-#endif
-        if (const char* v = std::getenv("ENGINE_VALIDATION")) wanted = std::string(v) != "0";
-        enableValidationLayers = enableValidationLayers && wanted;
-        LOG_INFO("Walidacja Vulkan: {}", enableValidationLayers ? "WŁĄCZONA (wolniej)" : "wyłączona (ENGINE_VALIDATION=1 włącza)");
-    }
+    // Debug domyślnie sprawdza także zależności pamięci; Release wymaga jawnego przełącznika.
     try {
+#ifdef NDEBUG
+        constexpr bool debugBuild = false;
+#else
+        constexpr bool debugBuild = true;
+#endif
+        const auto validation = vk::ValidationConfig::resolve(enableValidationLayers, debugBuild,
+            std::getenv("ENGINE_VALIDATION"), std::getenv("ENGINE_SYNC_VALIDATION"));
+        enableValidationLayers = validation.enabled;
         platform = std::make_unique<Platform>(appName, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
         if (!platform) {
             LOG_ERROR("nie udało się utworzyć okna (platformy)");
@@ -63,7 +60,7 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         audio_->init();
 
         vulkanContext = std::make_shared<VulkanContext>();
-        if (!vulkanContext->initialize(appName, enableValidationLayers)) {
+        if (!vulkanContext->initialize(appName, validation.enabled, validation.synchronization)) {
             LOG_ERROR("nie udało się zainicjalizować Vulkana");
             return false;
         }
@@ -105,6 +102,14 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         LOG_CRITICAL("Engine initialization failed: {}", e.what());
         return false;
     }
+}
+
+std::shared_ptr<const vk::ValidationDiagnostics> Engine::validationDiagnostics() const {
+    return vulkanContext ? vulkanContext->validationDiagnostics() : nullptr;
+}
+
+bool Engine::synchronizationValidationEnabled() const {
+    return vulkanContext && vulkanContext->synchronizationValidationEnabled();
 }
 
 void Engine::run() {

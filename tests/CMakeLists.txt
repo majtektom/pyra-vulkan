@@ -34,3 +34,22 @@ add_test(NAME game_settings_tests COMMAND game_settings_tests)
 add_executable(resource_retirement_tests resource_retirement_tests.cpp)
 target_include_directories(resource_retirement_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
 add_test(NAME resource_retirement_tests COMMAND resource_retirement_tests)
+
+add_executable(validation_config_tests validation_config_tests.cpp)
+target_include_directories(validation_config_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+target_link_libraries(validation_config_tests PRIVATE Vulkan::Headers)
+add_test(NAME validation_config_tests COMMAND validation_config_tests)
+
+# Binarka jest zawsze budowana. Test CTest jest opcjonalny: wymaga GPU, warstwy walidacyjnej i menedżera okien.
+add_executable(synchronization_validation_gpu_tests synchronization_validation_gpu_tests.cpp)
+target_link_libraries(synchronization_validation_gpu_tests PRIVATE engine3d)
+option(ENGINE3D_ENABLE_GPU_TESTS "Register windowed Vulkan validation regression tests" OFF)
+if(ENGINE3D_ENABLE_GPU_TESTS)
+    add_test(NAME synchronization_validation_gpu_tests COMMAND synchronization_validation_gpu_tests)
+    set_tests_properties(synchronization_validation_gpu_tests PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        ENVIRONMENT "ENGINE_VALIDATION=1;ENGINE_SYNC_VALIDATION=1;SDL_AUDIO_DRIVER=dummy"
+        LABELS "gpu;validation"
+        TIMEOUT 180
+        RUN_SERIAL TRUE)
+endif()
