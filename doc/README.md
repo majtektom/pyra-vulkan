@@ -76,8 +76,9 @@ Dodatkowo:
 
 ## Co potrafi silnik
 
-* **Vulkan 1.4** — synchronizacja 2, push descriptors, hostImageCopy, dynamic
-  rendering, VMA, swapchain i bufor głębokości.
+* **Vulkan 1.4** — synchronizacja 2 z timeline semaphores, push descriptors,
+  hostImageCopy, dynamic rendering, VMA i RAII obrazów/samplerów, osobna kolejka
+  transferowa, swapchain i bufor głębokości.
 * **Deferred PBR** — G-Buffer, oświetlenie Cook–Torrance, cienie PCF,
   4 kaskady słońca i atlas świateł lokalnych.
 * **Materiały i tekstury** — cache potoków, bindless (1024 sloty), normal
@@ -94,8 +95,8 @@ Dodatkowo:
   ikony pixel-art, atlas glifów UTF-8.
 * **Dźwięk** — efekty WAV/OGG z wariantami i limitami, dźwięk 3D,
   strumieniowana muzyka z przenikaniem.
-* **Narzędzia** — `JobSystem`, `GameSettings`, `Logger`, `Profiler`, raport
-  awarii, `MeshBuilder`.
+* **Narzędzia** — `JobSystem`, `GameSettings`, `Logger`, `Profiler` i `GpuProfiler`
+  (timestamp queries), Synchronization Validation, raport awarii, `MeshBuilder`.
 
 ---
 

@@ -140,7 +140,7 @@ stop
 1. `renderScene.clear()`; ustawienie zbierania cieni.
 2. `renderer->setLights(scene->frameLights())`.
 3. Skopiowanie `scene->mutableRenderPackets()` do `RenderScene` (przenoszenie, bez kopii).
-4. `MeshManager::flushUploads()` — nowe siatki trafiają na GPU.
+4. `MeshManager::flushUploads()` — nowe siatki trafiają na GPU (osobną kolejką transferową, jeśli karta ją ma).
 5. `renderer->render(renderScene, renderView)`.
 
 `RenderView` jest liczone przez `CameraExtractionSystem` w fazie systemów,

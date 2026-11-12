@@ -154,10 +154,13 @@ i obejrzenie go. Wyniki raportuj uczciwie (także niestabilne/nieodtworzone bł�
 ## 9a. Wydajność - najpierw zmierz
 
 - `ENGINE_PROFILE=1`: co 3 s `[profil]` z czasem sekcji klatki (update gry, sekcje symulacji, nagrywanie cieni i
-  G-Buffera, czekanie na GPU, liczba paczek). Własne sekcje: `PROFILE_SCOPE("nazwa")` (blok) albo
-  `Profiler::get().lap("nazwa")` (od poprzedniego punktu) - `core/profiler.h`.
+  G-Buffera, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
+  `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Własne sekcje CPU: `PROFILE_SCOPE("nazwa")`
+  (blok) albo `Profiler::get().lap("nazwa")` (od poprzedniego punktu) - `core/profiler.h`.
 - Walidacja Vulkana (`ENGINE_VALIDATION=1`) kosztuje kilka µs na KAŻDE polecenie - nie mierz z nią wydajności
   (w Release jest domyślnie wyłączona; przy 1000 rysowań zjadała ~90% klatki, a GPU czekało na CPU).
+  Debug domyślnie włącza też `validate_sync`; w Release wymuszasz ją przez `ENGINE_SYNC_VALIDATION=1`, a samą
+  zwykłą walidację bez synchronizacji przez `ENGINE_VALIDATION=1 ENGINE_SYNC_VALIDATION=0`.
 - Typowe pułapki symulacji: porównywanie każdej jednostki z każdą (n^2) - siatka przestrzenna; operacje,
   które nie zależą od dt (np. rozsuwanie), wykonywane w każdym kroku przyspieszonego czasu - ogranicz częstotliwość.
 - Wielowątkowość dopiero, gdy profil pokazuje, że jedna sekcja dominuje i da się ją podzielić (silnik ma

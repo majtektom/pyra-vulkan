@@ -135,8 +135,9 @@ z dysku. W systemach z read-only `/tmp` lub przy braku miejsca może to zawieś�
 
 ### Ładowanie tekstur
 
-Każda tekstura to osobny submit z `vkQueueWaitIdle`. Ładowanie wielu tekstur
-jest więc wolniejsze niż mogłoby być.
+Każda tekstura to osobny jednorazowy submit i oczekiwanie na jego wartość
+timeline (`endOneTimeCommands`). Ładowanie wielu tekstur jest więc wolniejsze,
+niż mogłoby być.
 
 **Obejście:** ładuj raz, używaj DDS z mipmapami, unikaj setek małych plików.
 

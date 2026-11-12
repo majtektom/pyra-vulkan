@@ -286,15 +286,22 @@ Wartości: 0 = nieodkryte, 128 = odkryte, 255 = widoczne. Szczegóły:
 
 ---
 
-## 12. Profilowanie przebiegów
+## 12. Profilowanie przebiegów (CPU i GPU)
 
-`ENGINE_PROFILE=1` daje:
+`ENGINE_PROFILE=1` daje czasy CPU:
 
 ```text
 [profil] klatka 16.4 ms | update 9.1 | gra 8.3 | render.cienie 2.0 |
          render.gbuffer 1.1 | render.deferred 2.3 | render.przezr. 0.4 |
          render.submit 0.2 | render.present 0.1
 ```
+
+Czasy GPU (`vkCmdWriteTimestamp2`) włącza `ENGINE_GPU_PROFILE=1`; raport
+`[profil GPU]` podaje średnie ms i liczbę próbek dla całej klatki oraz przebiegów
+(cienie, G-Buffer, oświetlenie, kopia sceny, przezroczystość, nakładki).
+`ENGINE_PROFILE=1` włącza oba pomiary naraz, a `Renderer::gpuProfile()` udostępnia
+ostatnią zakończoną próbkę. Szczegóły i przykład formatu:
+[24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).
 
 Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 (liczba świateł, rozmiar G-Buffera, rozdzielczość cieni), potem na `update`.

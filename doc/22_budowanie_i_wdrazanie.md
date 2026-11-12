@@ -138,6 +138,17 @@ ctest --test-dir build --output-on-failure
 * polityki usuwania,
 * sanityzację lokalnych wolumenów mgły.
 
+Pozostałe testy bez okna: `queue_timeline_tests` (oś timeline i zawijanie
+licznika), `resource_retirement_tests` (odroczone zwalnianie), `vulkan_image_tests`
+(własność obrazu, widoków i alokacji VMA), `validation_config_tests` (wybór
+walidacji) oraz `gpu_profiler_tests` (niezależne zakresy zapytań i opóźniony
+odczyt). Test okna `synchronization_validation_gpu_tests` jest budowany zawsze,
+ale rejestruje się w CTest dopiero z opcją:
+
+```bash
+cmake -S . -B build -DENGINE3D_ENABLE_GPU_TESTS=ON
+```
+
 Testy gry (`10_settlers`) są wbudowane w aplikację:
 
 ```bash
@@ -159,7 +170,12 @@ Zawsze z katalogu głównego repo. Najważniejsze zmienne:
 |---|---|
 | `ENGINE_VALIDATION=1` | walidacja Vulkan (wolno, do debugowania renderera) |
 | `ENGINE_VALIDATION=0` | wyłącza walidację nawet w Debug |
-| `ENGINE_PROFILE=1` | profil klatki co 3 s (`[profil] ...`) |
+| `ENGINE_SYNC_VALIDATION=1` | walidacja synchronizacji także w Release (Debug ma ją domyślnie) |
+| `ENGINE_SYNC_VALIDATION=0` | wyłącza `validate_sync` (z `ENGINE_VALIDATION=1` zostaje zwykła walidacja) |
+| `ENGINE_PROFILE=1` | profil CPU i GPU co 3 s (`[profil] ...`, `[profil GPU] ...`) |
+| `ENGINE_GPU_PROFILE=1` | tylko czasy GPU z timestamp queries (`[profil GPU] ...`) |
+| `ENGINE_GPU_PROFILE=0` | przy `ENGINE_PROFILE=1` zostawia same pomiary CPU |
+| `ENGINE_DISABLE_TRANSFER_QUEUE=1` | uploady siatek na kolejce graficznej (punkt odniesienia) |
 | `ENGINE_CRASH_TEST=segv\|abort\|throw` | test raportu awarii |
 | `SETTLERS_UITEST=1` | test UI + symulacji |
 | `SETTLERS_UITEST_KEEP=1` | nie zamyka okna po teście |
@@ -198,16 +214,23 @@ ENGINE_VALIDATION=1 ./bin/06_terrain_example 2>&1 | grep -i validation
 ```
 
 Po zmianach w rendererze **zawsze** uruchom z walidacją i sprawdź log.
-W Release walidacja jest wyłączona, bo zjadała ~90% czasu klatki na CPU.
+W Release zwykła walidacja jest wyłączona, bo zjadała ~90% czasu klatki na CPU;
+Debug domyślnie włącza ją razem z `validate_sync`. W Release sprawdzanie
+synchronizacji włączysz przez `ENGINE_SYNC_VALIDATION=1`, a samą zwykłą walidację
+zostawisz przez `ENGINE_VALIDATION=1 ENGINE_SYNC_VALIDATION=0`. Szczegóły i test GPU:
+[24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).
 
 ### Profiler
 
 ```bash
-ENGINE_PROFILE=1 ./bin/10_settlers_example
+ENGINE_PROFILE=1 ./bin/10_settlers_example       # CPU + GPU
+ENGINE_GPU_PROFILE=1 ./bin/10_settlers_example   # tylko GPU
 ```
 
-Czasy sekcji (`update`, `render.cienie`, `render.gbuffer`, `render.deferred`,
-`render.submit`, ...). Najpierw znajdź wąskie gardło, potem optymalizuj.
+Czasy CPU to sekcje (`update`, `render.cienie`, `render.gbuffer`,
+`render.deferred`, `render.submit`, ...). Czasy GPU pochodzą z timestamp queries
+i pojawiają się w linii `[profil GPU]` (cała klatka i przebiegi). Najpierw
+znajdź wąskie gardło, potem optymalizuj.
 
 ### Raport awarii
 

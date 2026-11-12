@@ -231,6 +231,11 @@ dodaje licznik (np. liczbę draw calli).
 
 Używaj, gdy coś jest wolne: najpierw profil, potem optymalizacja. Nie zgaduj.
 
+To narzędzie mierzy **CPU**. Czasy **GPU** zbiera `GpuProfiler`
+(`render/backend/gpu_profiler.h`, `ENGINE_GPU_PROFILE=1`): timestamp queries na
+sloty klatek, raport `[profil GPU]` i `Renderer::gpuProfile()`. `ENGINE_PROFILE=1`
+włącza oba pomiary. Szczegóły: [24](24_rozwiazywanie_problemow.md).
+
 ---
 
 ## 6. Raport awarii (`crash_handler`)

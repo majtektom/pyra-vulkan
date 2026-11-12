@@ -25,6 +25,7 @@ Legenda:
 | `GameSettings` | Ustawienia gracza (dźwięk, okno, VSync, FPS, cienie) | Zapis/odczyt JSON i zastosowanie do `Engine`/`AudioSystem` | `core/game_settings.h` |
 | `JobSystem` | Pula wątków roboczych | `parallelFor` dzieli pracę (ekstrakcja paczek, animacje, cząsteczki); `currentSlot()` daje indeks bufora „na wątek” | `core/job_system.h` |
 | `Profiler` / `ProfileScope` | Licznik czasu sekcji klatki | `ENGINE_PROFILE=1` pokazuje, gdzie idzie czas CPU | `core/profiler.h` |
+| `GpuProfiler` / `GpuProfileSnapshot` | Zapytania timestamp GPU na sloty klatek | `ENGINE_GPU_PROFILE=1` daje `[profil GPU]`; `Renderer::gpuProfile()` zwraca ostatnią próbkę | `render/backend/gpu_profiler.h` |
 | `Logger` / `LogLevel` | System logowania z backendem | Komunikaty `INFO/WARN/ERROR`; ostatnie wpisy trafiają do raportu awarii | `core/logger.h` |
 | `ValueNoise` | Szum wartości 2D + fbm | Proceduralny teren, rozmieszczanie lasów, chmury; ten sam seed = ten sam wynik | `core/noise.h` |
 | `Vec3`, `Quaternion`, `Matrix4` | Podstawowa matematyka 3D | Pozycje, obroty, macierze widoku/projekcji; `Matrix4` w układzie kolumnowym | `core/math.h` |
@@ -84,6 +85,7 @@ Legenda:
 | `SkinVertex` | 4 indeksy kości + 4 wagi | Drugi bufor wierzchołków (binding 1) dla animacji szkieletowej | `core/types.h` |
 | `GpuMesh` | Bufory GPU + liczniki + granice | To, co `MeshManager` zwraca do rysowania; dane są `DEVICE_LOCAL` | `core/mesh_manager.h` |
 | `MeshManager` | Właściciel siatek GPU | `loadMesh`, `updateMesh`, `flushUploads`, `removeMesh`, bufory instancji | `core/mesh_manager.h` |
+| `MeshUploadStats` | Liczniki partii uploadów | Czy jest osobna kolejka transferowa, wysłane partie/bajty i opóźnienie hosta | `core/mesh_manager.h` |
 | `MeshBuilder` | Helper do składania siatek z brył | Box, walec, stożek, sfera, dach, pierścień; kolor w wierzchołkach | `core/mesh_builder.h` |
 
 ---
@@ -159,6 +161,9 @@ klasy, które je realizują.
 | `VulkanContext` | Właściciel instancji, GPU, urządzenia, kolejek, VMA | Wybiera kartę z Vulkanem 1.4 i wymaganymi cechami; tworzy surface/device | `render/backend/vulkan_context.h` |
 | `VulkanSwapchain` | Obrazy koloru + głębi + prezentacja | `acquireNextImage`, `present`, przebudowa po resize | `render/backend/vulkan_swapchain.h` |
 | `VulkanBuffer` | RAII na `VkBuffer` + alokację VMA | `upload` dla host-visible; `DEVICE_LOCAL` wypełniany stagingiem | `render/backend/vulkan_resources.h` |
+| `VulkanImage` / `VulkanImageView` | RAII na `VkImage`, alokację VMA i widoki | Posiada obraz i zwalnia widoki przed obrazem; swapchain pożycza obrazy | `render/backend/vulkan_image.h` |
+| `VulkanSampler` | RAII na `VkSampler` | Właściciel samplera tekstury; stara generacja czeka na timeline | `render/backend/vulkan_image.h` |
+| `QueueTimeline` | Rosnący licznik zgłoszeń kolejki | Wartości zgłoszeń i oczekiwanie CPU bez fences; osobna oś dla transferu | `render/backend/queue_timeline.h` |
 | `ImageBarrier` | Opis bariery w stylu synchronization2 | Jedno miejsce na `oldLayout/newLayout/srcStage/srcAccess/dst...` | `render/vulkan_util.h` |
 | `TextureUploadData` | Zdekodowane piksele + format + regiony kopiowania | Wynik `TextureAssetLoader`; wejście `uploadTexture` | `render/texture_asset_loader.h` |
 | `TextureResources` (wewnętrzna) | Obraz, pamięć, view, sampler, mipmapy | Wpis w mapie tekstur renderera | `render/renderer_impl.h` |

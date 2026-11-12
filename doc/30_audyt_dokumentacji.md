@@ -1,6 +1,6 @@
 # Audyt dokumentacji i ścieżka nauki
 
-Stan przeglądu: **2026-11-11**, według kodu w bieżącym drzewie roboczym.
+Stan przeglądu: **2026-11-12**, według kodu w bieżącym drzewie roboczym.
 To przegląd dokumentacji, nie raport z uruchomienia silnika ani pomiarów GPU.
 
 ## 1. Ocena i zakres
@@ -16,6 +16,9 @@ bindless, nawigacji, dróg i transportu, kroku symulacji, odwołań do slotów,
 przestrzennych zapytań, terytorium, mgły, AI i zapisu. Dodatkowo sprawdzono
 mechanizmy omawiane w nowym rozdziale algorytmów silnika w kodzie C++ i HLSL.
 Pojęcia Vulkan porównano z dokumentacją Khronos podlinkowaną w rozdziale 27.
+Osobno sprawdzono zmiany z 2026-11-12: timeline zamiast fences, odroczone
+zwalnianie zasobów, VMA/RAII obrazów i samplerów, partie uploadów na kolejce
+transferowej, GPU profiler oraz tryb Synchronization Validation.
 
 Wynikiem są trzy lekcje: [27](27_vulkan_od_podstaw.md),
 [28](28_settlers_algorytmy.md), [29](29_algorytmy_silnika.md), uzupełniony
@@ -64,7 +67,7 @@ odróżnić poznanie nazwy API od zrozumienia algorytmu.
 |---|---|
 | Wybór typu synchronizacji GPU-CPU | Usunięty; silnik zawsze używa timeline semaphores i `vkQueueSubmit2` |
 | UBO renderera to `GlobalUniformBufferObject` | rzeczywisty rozbudowany blok to `GlobalUBO` z `renderer_impl.h` |
-| każda alokacja jest przez VMA | np. głębia swapchaina jest alokowana ręcznie |
+| każda alokacja jest przez VMA | obrazy swapchaina dostarcza Vulkan, ale ich widoki oraz osobne obrazy głębi swapchaina są objęte RAII i VMA |
 | pusta maska `srcAccess` zawsze jest błędem | jest poprawna w części zależności; trzeba określić konkretnego producenta i konsumenta |
 | limit bindless bezpiecznie ignoruje nadmiar | brak sprawdzenia granicy 1024 i odzyskiwania indeksów |
 | deferred ma koszt niezależny od liczby świateł | shader wykonuje pętlę po światłach |

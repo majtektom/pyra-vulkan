@@ -28,8 +28,15 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   vulkan_util.h), nie `vkCmdPipelineBarrier`. Deskryptory zmieniane przy rysowaniu: push descriptors
   (`vk::pushImageSamplers`, set z `VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT`) zamiast puli i setów na klatkę.
   Obrazy aktualizowane z CPU (mgła wojny, obrazki GUI): `VK_IMAGE_USAGE_HOST_TRANSFER_BIT` + `vk::hostCopyToImage`
-  po fence klatki, układ `vk::hostCopyLayout()` (także w deskryptorze). Jednorazowe obrazy (tekstury 1x1, atlas
-  czcionki) też z CPU: `hostTransitionToCopyLayout` + `hostCopyToImage`, bez bufora pośredniego.
+  po potwierdzeniu wartości timeline klatki, układ `vk::hostCopyLayout()` (także w deskryptorze). Jednorazowe obrazy
+  (tekstury 1x1, atlas czcionki) też z CPU: `hostTransitionToCopyLayout` + `hostCopyToImage`, bez bufora pośredniego.
+- Obrazy i samplery: `VulkanImage`/`VulkanSampler` (`render/backend/vulkan_image.h`, RAII + VMA) - nie tworzyć
+  `VkImage`/`VkSampler` ręcznie. Stara generacja tekstury idzie do `retireTexture` i żyje do wartości timeline oraz
+  podmiany deskryptorów wszystkich slotów. Zwalnianie buforów siatek i zasobów GPU: kolejka retirement
+  (`resource_retirement.h`) na wspólnej osi `graphicsTimeline()`, bez `vkDeviceWaitIdle`.
+- Uploady siatek: `MeshManager::flushUploads` wysyła partie na osobną kolejkę transferową, jeśli karta ją ma;
+  grafika czeka na `transferTimeline()` i robi acquire. Diagnostyka `MeshManager::uploadStats()`, a
+  `ENGINE_DISABLE_TRANSFER_QUEUE=1` wymusza ścieżkę graficzną.
 - Nowy potok graficzny: `vk::GraphicsPipelineBuilder` + `vk::createPipelineLayout` + `vk::ShaderModule` (RAII, plik
   .spv) z `render/pipeline_builder.h` - podaje się tylko różnice od ustawień domyślnych (TRIANGLE_LIST, cull BACK,
   depth LESS z zapisem, bez mieszania, viewport/scissor dynamiczne). Nie pisać ręcznie `VkGraphicsPipelineCreateInfo`.
@@ -39,10 +46,13 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - Przykłady: kamera swobodna `FlyCamera::bindDefaultKeys` + `FlyCamera::update(engine, dt, prędkość)`
   (camera/fly_camera.h), wyjście `if (e.keyPressed(SDL_SCANCODE_ESCAPE)) e.requestQuit();`. Budowa sceny jako
   osobne funkcje-kroki wołane z `main`, nie jedno długie `main`. Mapa JSON: `engine_map.cpp` (sekcja = funkcja).
-- Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU) - po zmianach w renderze
-  uruchomić z `ENGINE_VALIDATION=1` i sprawdzić log pod kątem `Validation`.
-- Profiler klatki: `ENGINE_PROFILE=1` (co 3 s `[profil]` - czasy sekcji: update gry, sekcje świata, nagrywanie
-  cieni/G-Buffer, czekanie na GPU, liczba paczek). W kodzie: `PROFILE_SCOPE("nazwa")` lub `Profiler::get().lap()`.
+- Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
+  zwykłą walidację razem z `validate_sync`. Po zmianach w renderze uruchomić z `ENGINE_VALIDATION=1` (albo w Release
+  z `ENGINE_SYNC_VALIDATION=1`) i sprawdzić log pod kątem `Validation`. Raport: `Engine::validationDiagnostics()`.
+- Profiler klatki: `ENGINE_PROFILE=1` (co 3 s `[profil]` - czasy CPU sekcji: update gry, sekcje świata, nagrywanie
+  cieni/G-Buffer, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
+  `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. W kodzie CPU: `PROFILE_SCOPE("nazwa")` lub
+  `Profiler::get().lap()`.
   Osadnicy: `SETTLERS_NOVSYNC=1`, `SETTLERS_SLOWAT=<s>` (autoplay zwalnia do x1), `SETTLERS_STRESS=<n>`.
 
 ## Układ silnika (`engine/`)
@@ -51,7 +61,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 |---|---|
 | `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent`, `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach), `math.h` (Vec3: `add/subtract/multiply/normalize/dot/cross/lerp`, dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (`ValueNoise`: value noise + fbm), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
-| `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
+| `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
 | `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
 | `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`), ocean, skydome, roślinność, modele 3ds/md2/gltf |
@@ -90,6 +100,9 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
   (rozmiar `threadCount() + 1`), nie `currentWorkerIndex()`.
 - Podmiana tekstury / samplera, który mogą czytać klatki w locie: `retireTexture` + `queueDescriptorWrite`
   (renderer_textures.cpp), nie `vkDeviceWaitIdle`. Feature czytający kopię koloru sceny: `needsSceneColor() = true`.
+- Nie zakładaj kolejności GPU bez wartości timeline: upload siatek może iść osobną kolejką transferową
+  (`transferTimeline()`), a grafika robi acquire dopiero po jej wartości. Zwalnianie buforów obrazów i siatek
+  planuj przez `resource_retirement` na `graphicsTimeline()`, nie przez odliczanie klatek CPU.
 - Push constants: struktury w `render/push_constants.h` (static_assert na rozmiar) muszą mieć ten sam układ co blok
   w shaderze - materiał: `shared/material_push.hlsl`, cienie: `shared/shadow_push.hlsl` (include, nie kopiować
   bloku do shadera); nowe pole dopisać w obu miejscach.

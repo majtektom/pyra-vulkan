@@ -44,10 +44,17 @@ TextureHandle hm = r->loadTextureFromMemory("heightmap", dane, width, height);
 `loadTexture`:
 
 1. `TextureAssetLoader::load(path)`,
-2. `uploadTexture` → `vk::createImage`, staging, `vkCmdCopyBufferToImage`,
+2. `uploadTexture` → `VulkanImage` (obraz + alokacja VMA + widoki, RAII),
+   staging, `vkCmdCopyBufferToImage`,
 3. mipmapy (jeśli ich brak),
-4. `registerTextureInBindless` → wpis w `textures[]`,
+4. `VulkanSampler` przejmuje własność samplera, a `registerTextureInBindless`
+   dopisuje wpis w `textures[]`,
 5. zwraca `TextureHandle` (rejestruje w `AssetRegistry`).
+
+Obraz i sampler są właścicielami RAII. Po podmianie tekstury stara generacja
+trafia do `retireTexture` i jest zwalniana dopiero po potwierdzeniu przez
+timeline oraz podmianie deskryptorów wszystkich slotów — bez `vkDeviceWaitIdle`
+(szczegóły: [08](08_render_backend.md), [27](27_vulkan_od_podstaw.md)).
 
 ### `mirroredRepeat`
 
@@ -75,7 +82,9 @@ engine.setTextureFilter(TextureFilter::Anisotropic16x);
 
 Adresowanie (`AddressMode`): `Repeat`, `MirroredRepeat`, `ClampToEdge`.
 Sampler jest tworzony razem z obrazem; `vk::createSampler` i
-`vk::createClampSampler(device, filtr)` to gotowe funkcje.
+`vk::createClampSampler(device, filtr)` zwracają uchwyt, który przejmuje
+`VulkanSampler` (RAII, zwalniany po potwierdzeniu użycia przez timeline).
+Nie niszcz samplera ręcznie, jeśli należy do `TextureResources`.
 
 ---
 

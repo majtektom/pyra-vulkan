@@ -58,6 +58,13 @@ int main() {
 instancja Vulkan → surface i urządzenie → menedżery zasobów → renderer →
 domyślna scena `"default"` → systemy ECS (`configureScene`).
 
+Czwarty argument `initialize(..., enableValidationLayers = true)` wyłącza obie
+walidacje niezależnie od zmiennych środowiskowych (używane przez testy).
+Debug domyślnie włącza zwykłą walidację i `validate_sync`; w Release włączysz je
+przez `ENGINE_VALIDATION=1` lub `ENGINE_SYNC_VALIDATION=1`
+([24](24_rozwiazywanie_problemow.md)). Raport: `Engine::validationDiagnostics()`;
+stan trybu potwierdza `Engine::synchronizationValidationEnabled()`.
+
 ```plantuml
 @startuml
 title Engine::initialize

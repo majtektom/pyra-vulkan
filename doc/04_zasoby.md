@@ -133,12 +133,20 @@ meshes->loadMesh("skrzynia", meshData);   // zapisuje dane, kopiuje na GPU w flu
 1. tworzy bufory `DEVICE_LOCAL` (vertex, index) i bufory pośrednie (staging),
 2. kopiuje dane CPU → staging,
 3. zapisuje `PendingCopy` do kolejki,
-4. `flushUploads` (wołane przez `Engine::renderFrame`) nagrywa kopie i wysyła je
-   na kolejkę graficzną.
+4. `flushUploads` (wołane przez `Engine::renderFrame`) nagrywa kopie jako jedną
+   partię i wysyła ją na kolejkę transferową, a bez osobnej kolejki — graficzną.
 
 Dlaczego tak? Duże bufory w VRAM są najszybsze, ale CPU ich nie mapuje.
 Staging + `vkCmdCopyBuffer` to standardowa droga. Wysłanie partii kopii raz na
 klatkę jest tańsze niż osobne submity przy każdym `loadMesh`.
+
+Gdy karta udostępnia osobną rodzinę transferową, kopia idzie na
+`VulkanContext::transferTimeline()`, a zgłoszenie grafiki czeka na jej wartość
+i wykonuje acquire barierami Synchronization 2. Dopiero wtedy bufory są gotowe
+do rysowania. Diagnostyka: `MeshManager::uploadStats()` podaje liczbę partii,
+bajty i opóźnienie hosta od submitu do wykrycia ukończenia (to nie jest czysty
+czas GPU). `ENGINE_DISABLE_TRANSFER_QUEUE=1` wymusza ścieżkę graficzną jako
+punkt odniesienia. Szczegóły backendu: [08](08_render_backend.md).
 
 ### Zmiana siatki co klatkę
 

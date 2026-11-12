@@ -21,6 +21,10 @@ i organizacji backendu w tym repozytorium.
 | `VulkanContext` | Właściciel instancji, karty, urządzenia, kolejek i VMA | Wybiera GPU, tworzy surface/device, udostępnia uchwyty |
 | `VulkanSwapchain` | Zestaw obrazów koloru + głębi | `acquireNextImage`/`present`, przebudowa po resize |
 | `VulkanBuffer` | Bufor + alokacja VMA (RAII) | `upload` dla host-visible, staging dla `DEVICE_LOCAL` |
+| `VulkanImage` / `VulkanSampler` | RAII na obraz (VMA + widoki) i sampler | Sprzątanie po potwierdzeniu użycia przez timeline |
+| `QueueTimeline` | Rosnący licznik zgłoszeń kolejki | Wartości zgłoszeń, czekanie CPU bez fences, osobna oś transferu |
+| `GpuProfiler` | Timestamp queries na sloty klatek | Czasy GPU (`ENGINE_GPU_PROFILE=1`), odczyt po timeline |
+| `ValidationConfig` / `ValidationDiagnostics` | Wybór walidacji i licznik błędów | `validate_sync`, raport po `cleanup()` |
 | `ImageBarrier` | Opis jednej bariery synchronization2 | Czytelne przejścia layoutu i zależności etapów |
 | `TextureUploadData` | Zdekodowane piksele, format, regiony kopiowania | Wynik loadera tekstur, wejście uploadu |
 | `GraphicsPipelineBuilder` | Helper tworzący `VkPipeline` | Podajesz tylko różnice od domyślnych ustawień |
@@ -115,8 +119,9 @@ obraz swapchaina). `Renderer` ma `kMaxFrames = 3` klatki w locie.
 CPU przygotowuje klatkę N+2, GPU rysuje N, prezentacja pokazuje N-1
 ```
 
-Dzięki temu CPU nie czeka na GPU po każdej klatce. `vkWaitForFences` czeka tylko
-na klatkę, której slot chcemy ponownie użyć.
+Dzięki temu CPU nie czeka na GPU po każdej klatce. Przed ponownym użyciem slotu
+CPU czeka tylko na jego wartość osi timeline (`vkWaitSemaphores`), a nie na
+zakończenie całego GPU.
 
 Po zmianie rozmiaru okna `recreateSwapChain` niszczy i tworzy swapchain oraz
 obrazy zależne (G-Buffer, kopia sceny). Nie rób tego w trakcie nagrywania komend.
@@ -158,10 +163,10 @@ buf.upload(dane, size);   // tylko dla host-visible
 VMA. `VulkanImage` posiada `VkImage`, jego alokację VMA i wszystkie utworzone
 widoki. Niszczy najpierw widoki, a potem obraz i alokację. Dotyczy to tekstur,
 G-Buffera, głębi, cieni, kopii sceny oraz obrazów GUI, fontów i mgły.
-Obrazy dostarczone przez swapchain nie należą do VMA; ich widoki są objęte
-RAII. `VulkanImage` nie czeka na GPU — tekstury używane przez renderer muszą
-zostać przeniesione do kolejki odroczonego zwalniania chronionej wartością
-timeline.
+Obrazy koloru dostarczone przez swapchain nie należą do VMA; ich widoki są objęte
+RAII, a osobne obrazy głębi swapchaina tworzy VMA. `VulkanImage` nie czeka na
+GPU — tekstury używane przez renderer muszą zostać przeniesione do kolejki
+odroczonego zwalniania chronionej wartością timeline.
 
 ---
 
@@ -318,7 +323,8 @@ w locie.
 
 ## 11. Walidacja i debugowanie
 
-* W Release walidacja jest **wyłączona** (zjadała ~90% czasu klatki na CPU).
+* W Release zwykła walidacja jest **wyłączona** (zjadała ~90% czasu klatki na CPU).
+  Debug domyślnie włącza ją razem z `validate_sync`.
 * Po zmianach w rendererze uruchom:
 
 ```bash
@@ -326,8 +332,15 @@ ENGINE_VALIDATION=1 ./bin/06_terrain_example
 ```
 
 * `ENGINE_VALIDATION=0` wyłącza walidację nawet w Debug.
+* `ENGINE_SYNC_VALIDATION=1` włącza walidację i sprawdzanie synchronizacji także
+  w Release; `ENGINE_SYNC_VALIDATION=0` wyłącza `validate_sync` (z
+  `ENGINE_VALIDATION=1` zostaje sama zwykła walidacja).
+  Konfiguracja idzie przez `VK_EXT_layer_settings`, a raport liczy
+  `Engine::validationDiagnostics()` (szczegóły: [24](24_rozwiazywanie_problemow.md)).
 * Komunikaty walidacji trafiają do `Logger` (poziom ERROR/WARN).
-* `ENGINE_PROFILE=1` pokazuje czasy sekcji klatki ([05_narzedzia_core.md](05_narzedzia_core.md)).
+* `ENGINE_PROFILE=1` pokazuje czasy sekcji klatki ([05_narzedzia_core.md](05_narzedzia_core.md)),
+  a razem z `ENGINE_GPU_PROFILE=1` także czasy GPU z timestamp queries
+  (`[profil GPU]`, `Renderer::gpuProfile()`).
 
 ---
 
