@@ -1,19 +1,15 @@
 #include <algorithm>
 #include <cstring>
 #include "render/vulkan_util.h"
-#include "render/renderer.h"
 #include "core/mesh_manager.h"
 
 namespace engine3d {
 
-static_assert(MeshManager::kBufferRetireFrames == Renderer::kMaxFrames + 1,
-              "bufor musi przeleżeć o jedną klatkę dłużej, niż jest klatek w locie");
-
 MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(context) {}
 
 MeshManager::~MeshManager() {
+    context_->graphicsTimeline().wait(context_->graphicsTimeline().submittedValue());
     collectFinishedUploads(true);
-    uploadTimeline_.reset();
 }
 
 std::unique_ptr<VulkanBuffer> MeshManager::createStaticBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage) {
@@ -63,17 +59,15 @@ void MeshManager::flushUploads() {
     vkEndCommandBuffer(batch.cmd);
     pending_.clear();
 
-    if (!uploadTimeline_)
-        uploadTimeline_ = std::make_unique<vk::QueueTimeline>(device, context_->graphicsQueue());
-    batch.completionValue = uploadTimeline_->submit(batch.cmd);
+    batch.completionValue = context_->graphicsTimeline().submit(batch.cmd);
     inFlight_.push_back(std::move(batch));
 }
 
 void MeshManager::collectFinishedUploads(bool wait) {
     VkDevice device = context_->device();
     if (inFlight_.empty()) return;
-    if (wait) uploadTimeline_->wait(inFlight_.back().completionValue);
-    const uint64_t completed = uploadTimeline_->completedValue();
+    if (wait) context_->graphicsTimeline().wait(inFlight_.back().completionValue);
+    const uint64_t completed = context_->graphicsTimeline().completedValue();
     for (auto it = inFlight_.begin(); it != inFlight_.end();) {
         if (it->completionValue > completed) {
             ++it;
@@ -85,17 +79,27 @@ void MeshManager::collectFinishedUploads(bool wait) {
 }
 
 void MeshManager::beginFrame() {
-    ++frameIndex_;
-    // Bufory zwolnione dawno temu i nieużyte ponownie (np. po zmianie rozmiaru) — zwalniamy pamięć.
-    const uint64_t keepFrames = kBufferRetireFrames * 4;
-    retired_.erase(std::remove_if(retired_.begin(), retired_.end(), [&](const RetiredBuffer& r) {
-        return r.releaseFrame + keepFrames < frameIndex_;
-    }), retired_.end());
+    completedValue_ = context_->graphicsTimeline().completedValue();
+    collectFinishedUploads(false);
+    // Gotowe bufory hosta zachowujemy do ponownego użycia, z limitem pamięci.
+    // Czas CPU ani liczba pominiętych klatek nie decydują o bezpieczeństwie zwolnienia.
+    constexpr VkDeviceSize cacheBudget = 64 * 1024 * 1024;
+    constexpr size_t cacheBufferLimit = 128;
+    VkDeviceSize cachedBytes = 0;
+    size_t cachedBuffers = 0;
+    std::erase_if(retired_, [&](const RetiredBuffer& r) {
+        if (!r.retirement.ready(completedValue_)) return false;
+        if (!r.buffer->hostVisible() || cachedBuffers >= cacheBufferLimit ||
+            r.buffer->size() > cacheBudget - cachedBytes) return true;
+        cachedBytes += r.buffer->size();
+        ++cachedBuffers;
+        return false;
+    });
 }
 
 std::unique_ptr<VulkanBuffer> MeshManager::acquireBuffer(VkDeviceSize size, VkBufferUsageFlags usage) {
     for (auto it = retired_.begin(); it != retired_.end(); ++it) {
-        if (it->releaseFrame <= frameIndex_ && it->buffer->hostVisible() &&
+        if (it->retirement.ready(completedValue_) && it->buffer->hostVisible() &&
             it->buffer->size() == size && it->buffer->usage() == usage) {
             auto buffer = std::move(it->buffer);
             retired_.erase(it);
@@ -113,7 +117,7 @@ void MeshManager::retire(std::unique_ptr<VulkanBuffer> buffer) {
     pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
                                   [&](const PendingCopy& c) { return c.dst == buffer->handle(); }),
                    pending_.end());
-    retired_.push_back({frameIndex_ + kBufferRetireFrames, std::move(buffer)});
+    retired_.push_back({vk::ResourceRetirement(context_->graphicsTimeline().submittedValue()), std::move(buffer)});
 }
 
 void MeshManager::loadMesh(const std::string& name, const MeshData& meshData) {
@@ -161,7 +165,7 @@ void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) 
     auto& gpuMesh = it->second;
 
     // Nie nadpisujemy bufora, z którego mogą czytać klatki w locie — zapis idzie do innego
-    // bufora, a obecny wraca do puli dopiero po kBufferRetireFrames klatkach.
+    // bufora, a obecny wraca do puli po potwierdzeniu zakończenia przez timeline.
     VkDeviceSize vSize = sizeof(Vertex) * meshData.vertices.size();
     if (vSize > 0) {
         const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
@@ -239,7 +243,7 @@ void MeshManager::updateInstanceBuffer(const std::string& name, const void* data
     if (!gpuMesh->instanceBuffer) return;
 
     // Cząsteczki/sprite'y aktualizują instancje co klatkę — tak jak w updateMesh piszemy
-    // do innego bufora o tej samej pojemności, a obecny odkładamy na kBufferRetireFrames klatek.
+    // do innego bufora o tej samej pojemności, a obecny odkładamy do zakończenia jego zgłoszeń.
     if (data && size > 0) {
         auto next = acquireBuffer(gpuMesh->instanceBuffer->size(), gpuMesh->instanceBuffer->usage());
         next->upload(data, size);

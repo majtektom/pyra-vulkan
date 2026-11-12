@@ -83,12 +83,12 @@ pozyskanego obrazu i zasygnalizowanego semafora tak, jakby acquire się nie odby
 
 ## 3. Monotoniczna oś pracy GPU
 
-Renderer zawsze używa jednej osi `vk::QueueTimeline`. Każdy udany `vkQueueSubmit2`
+Uploady siatek i renderer używają wspólnej osi `VulkanContext::graphicsTimeline()` (`vk::QueueTimeline`). Każdy udany `vkQueueSubmit2`
 sygnalizuje kolejną wartość 64-bitowego licznika. Slot klatki zapamiętuje wartość
 swojego zgłoszenia; `vkWaitSemaphores` czeka na nią przed ponownym nagraniem
 command buffera i zmianą deskryptorów lub UBO. Nie ma resetowania licznika ani fences.
 
-Upload siatek ma osobną oś timeline. Bufory staging i command buffery są zwalniane
+Upload siatek sygnalizuje tę samą oś co renderowanie. Bufory staging i command buffery są zwalniane
 po osiągnięciu wartości danego zgłoszenia (`vkGetSemaphoreCounterValue`).
 Jednorazowe transfery również używają `vkQueueSubmit2` i czekają na swoją wartość
 przez `vkWaitSemaphores`, zamiast zatrzymywać kolejkę przez `vkQueueWaitIdle`.
@@ -229,8 +229,11 @@ Flagi bindingu tekstur wyjaśniają zasady aktualizacji:
 Nowa nazwa otrzymuje nowy indeks i wpis we wszystkich setach. Podmiana
 istniejącej tekstury zachowuje indeks, ale `queueDescriptorWrite` rozkłada
 zmianę na poszczególne sloty. `applyDescriptorWrites` aktualizuje set dopiero
-po oczekiwaniu na GPU tego slotu. `retireTexture` opóźnia zniszczenie starego
-obrazu i samplera, bo starsze klatki wciąż mogą ich używać.
+po potwierdzeniu przez timeline zakończenia pracy tego slotu. Aktualizowane są
+wszystkie wolne sety, także przy zminimalizowanym oknie. `retireTexture` przechowuje
+wartość ostatniego zgłoszenia i maskę zaległych podmian deskryptorów. Obraz i sampler
+są niszczone dopiero po zakończeniu zgłoszenia i usunięciu wszystkich starych odwołań.
+Każda generacja tekstury ma osobną maskę; kolejne przeładowanie nie resetuje starszej.
 
 Koszt rozwiązania: deskryptory na każdy slot, obsługa czasu życia i stały limit
 tablicy. Aktualny kod nie sprawdza `nextTextureIndex_` względem 1024 i nie

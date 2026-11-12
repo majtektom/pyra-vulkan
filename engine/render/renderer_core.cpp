@@ -47,6 +47,9 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
 void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& view) {
     if (!vulkanContext_ || !vulkanContext_->device()) return;
 
+    // Bez blokowania: podmień deskryptory wolnych slotów i zwolnij zakończone zasoby, także po minimalizacji.
+    applyDescriptorWrites();
+
     // Zminimalizowane okno ma powierzchnię 0x0 — swapchaina nie da się utworzyć ani użyć.
     if (platform_->isMinimized()) return;
 
@@ -58,9 +61,8 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     if (!swapchain_) return;
     Profiler::get().lap("render.paczki (renderFrame)");
 
-    renderTimeline_->wait(timelineCounters_[currentFrame_]);
+    vulkanContext_->graphicsTimeline().wait(timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.czekanie na GPU");
-    ++frameNumber_;
     applyDescriptorWrites();   // timeline potwierdza zakończenie użycia setu tej klatki - zaległe podmiany tekstur
 
     uint32_t imageIndex = 0;
@@ -118,7 +120,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     VkSemaphoreSubmitInfo presentReady{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     presentReady.semaphore = presentReadySemaphores_[imageIndex];
     presentReady.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    timelineCounters_[currentFrame_] = renderTimeline_->submit(cmd, {&acquired, 1}, {&presentReady, 1});
+    timelineCounters_[currentFrame_] = vulkanContext_->graphicsTimeline().submit(cmd, {&acquired, 1}, {&presentReady, 1});
     Profiler::get().lap("render.submit");
     if (!swapchain_->present(imageIndex, presentReadySemaphores_[imageIndex]))
         recreateSwapChain();
@@ -168,7 +170,6 @@ void Renderer::RendererImpl::cleanup() {
     }
     textures_.clear();
     destroyPresentSemaphores();
-    renderTimeline_.reset();
     for (int i = 0; i < kMaxFrames; i++) {
         if (imageAvailableSemaphores_[i]) { vkDestroySemaphore(device, imageAvailableSemaphores_[i], nullptr); imageAvailableSemaphores_[i] = VK_NULL_HANDLE; }
         if (uniformBuffersMapped_[i]) { vkUnmapMemory(device, uniformBuffersMemory_[i]); uniformBuffersMapped_[i] = nullptr; }
@@ -572,7 +573,6 @@ void Renderer::RendererImpl::createSyncObjects() {
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
-    renderTimeline_ = std::make_unique<vk::QueueTimeline>(device, vulkanContext_->graphicsQueue());
     timelineCounters_.fill(0);
     for (auto& semaphore : imageAvailableSemaphores_) {
         if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)

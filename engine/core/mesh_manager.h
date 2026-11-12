@@ -9,7 +9,7 @@
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_resources.h"
 #include "core/types.h"
-#include "render/backend/queue_timeline.h"
+#include "render/backend/resource_retirement.h"
 
 namespace engine3d {
 
@@ -26,14 +26,10 @@ struct GpuMesh {
 
 class MeshManager {
 public:
-    // Ile klatek bufor musi przeleżeć po zastąpieniu, zanim można go ponownie użyć:
-    // GPU może jeszcze czytać Renderer::kMaxFrames poprzednich klatek.
-    static constexpr uint64_t kBufferRetireFrames = 4; // Renderer::kMaxFrames + 1
-
     MeshManager(std::shared_ptr<VulkanContext> context);
     ~MeshManager();
 
-    // Wywoływane raz na klatkę, przed aktualizacjami siatek. Odlicza wiek zastąpionych buforów.
+    // Odpytuje GPU i odzyskuje zakończone bufory także wtedy, gdy renderer pomija klatki.
     void beginFrame();
 
     // Podpina rejestr typowanych uchwytow zasobow.
@@ -49,7 +45,7 @@ public:
     void updateInstanceBuffer(const std::string& name, const void* data, VkDeviceSize size, uint32_t instanceCount);
     std::shared_ptr<GpuMesh> getMesh(const std::string& name);
     // Usuwa siatkę (albo wszystkie o nazwie zaczynającej się od prefix). Bufory nie są niszczone od razu -
-    // klatki w locie mogą z nich jeszcze czytać; zwalnia je beginFrame po kBufferRetireFrames klatkach.
+    // GPU może jeszcze z nich czytać; zwalniamy je po osiągnięciu wartości timeline.
     // Siatki tworzone w trakcie gry (drogi, teren nowej mapy) trzeba usuwać, inaczej zostają w pamięci GPU.
     void removeMesh(const std::string& name);
     void removeMeshesWithPrefix(const std::string& prefix);
@@ -60,9 +56,9 @@ public:
     std::optional<MeshHandle> handle(const std::string& name) const;
 
 private:
-    // Bufor, z którego GPU może jeszcze czytać — wolny do ponownego użycia od releaseFrame.
+    // Bufor można ponownie wykorzystać lub zniszczyć dopiero po zakończeniu ostatniego zgłoszenia.
     struct RetiredBuffer {
-        uint64_t releaseFrame;
+        vk::ResourceRetirement retirement;
         std::unique_ptr<VulkanBuffer> buffer;
     };
 
@@ -85,13 +81,12 @@ private:
         uint64_t completionValue = 0;
         std::vector<std::unique_ptr<VulkanBuffer>> staging;
     };
-    std::unique_ptr<vk::QueueTimeline> uploadTimeline_;
     std::vector<PendingCopy> pending_;     // kopie czekające na flushUploads
     std::vector<UploadBatch> inFlight_;    // wysłane, GPU jeszcze może je wykonywać
 
     std::shared_ptr<VulkanContext> context_;
     std::vector<RetiredBuffer> retired_;
-    uint64_t frameIndex_ = 0;
+    uint64_t completedValue_ = 0;
     std::unordered_map<std::string, std::shared_ptr<GpuMesh>> meshes_;
     AssetRegistry* assetRegistry_ = nullptr;
 };

@@ -49,6 +49,8 @@ public:
         return next;
     }
 
+    [[nodiscard]] uint64_t submittedValue() const { return submitted_; }
+
     void wait(uint64_t value) const {
         if (value == 0) return;
         VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};

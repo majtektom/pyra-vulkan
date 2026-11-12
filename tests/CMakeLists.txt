@@ -30,3 +30,7 @@ add_test(NAME queue_timeline_tests COMMAND queue_timeline_tests)
 add_executable(game_settings_tests game_settings_tests.cpp)
 target_link_libraries(game_settings_tests PRIVATE engine3d)
 add_test(NAME game_settings_tests COMMAND game_settings_tests)
+
+add_executable(resource_retirement_tests resource_retirement_tests.cpp)
+target_include_directories(resource_retirement_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+add_test(NAME resource_retirement_tests COMMAND resource_retirement_tests)

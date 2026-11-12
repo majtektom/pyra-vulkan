@@ -158,8 +158,11 @@ meshes->removeMeshesWithPrefix("swiat_");
 ```
 
 Bufory nie są niszczone od razu — GPU może jeszcze czytać poprzednie klatki
-(`kMaxFrames`). `MeshManager` odkłada je do `retired_` i zwalnia po
-`kBufferRetireFrames` (4) klatkach w `beginFrame`. **Nie usuwaj siatek w trakcie
+(`kMaxFrames`). `MeshManager` odkłada je do `retired_` z wartością ostatniego
+zgłoszenia wspólnej osi `VulkanContext::graphicsTimeline()`. `beginFrame` odpytuje
+GPU bez blokowania. Bufory DEVICE_LOCAL są niszczone po zakończeniu użycia;
+gotowe bufory hosta mogą wrócić do puli ponownego użycia (maks. 64 MiB / 128 buforów).
+Liczba iteracji CPU nie wpływa na bezpieczeństwo zwalniania. **Nie usuwaj siatek w trakcie
 rysowania w innym wątku.**
 
 Tworzenie siatek w trakcie gry bez usuwania = wyciek VRAM. W `10_settlers`
@@ -278,7 +281,7 @@ repeat
 repeat while (używany?)
 :removeMesh / retireTexture;
 :odłożenie do kolejki emerytów;
-:po kMaxFrames + 1 klatkach zwolnienie;
+:po osiągnięciu wartości timeline zwolnienie;
 stop
 @enduml
 ```

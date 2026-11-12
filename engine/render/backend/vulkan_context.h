@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 #include "vk_mem_alloc.h"
+#include "queue_timeline.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -48,6 +49,8 @@ public:
     VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     VkDevice device() const { return device_; }
     VkQueue graphicsQueue() const { return graphicsQueue_; }
+    // Wspólna oś uploadów i renderowania; wartości pozostają ważne przez całe życie urządzenia.
+    vk::QueueTimeline& graphicsTimeline() const { return *graphicsTimeline_; }
     VkQueue presentQueue() const { return presentQueue_; }
     VkCommandPool commandPool() const { return commandPool_; }
     VmaAllocator allocator() const { return allocator_; }
@@ -69,6 +72,7 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
+    std::unique_ptr<vk::QueueTimeline> graphicsTimeline_;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     VmaAllocator allocator_ = VK_NULL_HANDLE;                  // Zarządza pamięcią (buforami, teksturami).

@@ -134,13 +134,13 @@ VulkanContext::VulkanContext() {}
 
 VulkanContext::~VulkanContext() {
     // Vulkan wymaga ręcznego niszczenia wszystkich obiektów w kolejności odwrotnej do ich tworzenia.
+    if (device_) vkDeviceWaitIdle(device_);
+    graphicsTimeline_.reset();
     if (allocator_) { 
         vmaDestroyAllocator(allocator_); 
         allocator_ = VK_NULL_HANDLE; 
     }
     if (device_) {
-        // Czekamy na zakończenie wszystkich operacji GPU przed zniszczeniem interfejsu logicznego.
-        vkDeviceWaitIdle(device_);
         if (commandPool_) vkDestroyCommandPool(device_, commandPool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
@@ -181,6 +181,7 @@ void VulkanContext::createSurface(SDL_Window* window) {
     
     // Krok 5: Utworzenie urządzenia logicznego (Logical Device) reprezentującego nasze połączenie z wybranym GPU.
     createLogicalDevice();
+    graphicsTimeline_ = std::make_unique<vk::QueueTimeline>(device_, graphicsQueue_);
     
     // Krok 6: Tworzenie pul komend (Command Pools) do rejestrowania instrukcji przesyłanych na GPU.
     createCommandPool();

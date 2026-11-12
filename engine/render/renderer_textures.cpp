@@ -42,7 +42,7 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     // dopiero po nich (retireTexture), zamiast zatrzymywać GPU (vkDeviceWaitIdle) przy każdym przeładowaniu.
     auto oldIt = textures_.find(name);
     if (oldIt != textures_.end()) {
-        retireTexture(oldIt->second.image, oldIt->second.imageMemory, oldIt->second.imageView, oldIt->second.sampler);
+        retireTexture(getTextureIndex(name), oldIt->second.image, oldIt->second.imageMemory, oldIt->second.imageView, oldIt->second.sampler);
         textures_.erase(oldIt);
     }
 
@@ -192,15 +192,16 @@ void Renderer::RendererImpl::setTextureFilter(TextureFilter filter) {
     // Nowe samplery od razu; stare używają jeszcze klatki w locie - trafiają do kolejki niszczenia, a deskryptory
     // każdej klatki podmieniamy, gdy ta klatka skończy (bez vkDeviceWaitIdle - bez zacięcia przy zmianie filtra).
     for (auto& [name, tex] : textures_) {
-        retireTexture(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, tex.sampler);
+        retireTexture(getTextureIndex(name), VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, tex.sampler);
         tex.sampler = vk::createSampler(device, vulkanContext_->physicalDevice(), tex.mipLevels, filter, tex.addressMode);
         queueDescriptorWrite(getTextureIndex(name), tex.imageView, tex.sampler);
     }
 }
 
 // Zasób tekstury do zniszczenia, gdy skończą wszystkie klatki, które mogły go używać.
-void Renderer::RendererImpl::retireTexture(VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler) {
-    retiredTextures_.push_back({image, memory, view, sampler, frameNumber_});
+void Renderer::RendererImpl::retireTexture(uint32_t descriptorIndex, VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler) {
+    retiredTextures_.push_back({image, memory, view, sampler, descriptorIndex,
+        vk::ResourceRetirement::withDescriptors(vulkanContext_->graphicsTimeline().submittedValue(), kMaxFrames)});
 }
 
 // Podmiana elementu tablicy bindless: w secie każdej klatki osobno, na początku jej nagrywania (applyDescriptorWrites).
@@ -216,42 +217,43 @@ void Renderer::RendererImpl::queueDescriptorWrite(uint32_t index, VkImageView vi
     pendingDescriptorWrites_.push_back({index, view, sampler, {}});
 }
 
-// Po osiągnięciu wartości timeline klatki currentFrame_: jej set nie jest już używany przez GPU - wolno go zmieniać.
-// Tu też niszczymy zasoby, których nie może już czytać żadna klatka w locie.
+// Podmieniamy wszystkie wolne sety, również gdy okno jest zminimalizowane.
+// Każda generacja zasobu śledzi własne zaległe odwołania, więc częste podmiany
+// tego samego indeksu nie resetują postępu zwalniania starszych generacji.
 void Renderer::RendererImpl::applyDescriptorWrites() {
+    if (pendingDescriptorWrites_.empty() && retiredTextures_.empty()) return;
     VkDevice device = vulkanContext_->device();
+    const uint64_t completed = vulkanContext_->graphicsTimeline().completedValue();
     for (auto& p : pendingDescriptorWrites_) {
-        if (p.done[currentFrame_]) continue;
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = p.view;
-        imageInfo.sampler = p.sampler;
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = descriptorSets_[currentFrame_];
-        write.dstBinding = 1;
-        write.dstArrayElement = p.index;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.descriptorCount = 1;
-        write.pImageInfo = &imageInfo;
-        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-        p.done[currentFrame_] = true;
+        for (uint32_t slot = 0; slot < kMaxFrames; ++slot) {
+            if (p.done[slot] || timelineCounters_[slot] > completed) continue;
+            VkDescriptorImageInfo imageInfo{};
+            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            imageInfo.imageView = p.view;
+            imageInfo.sampler = p.sampler;
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = descriptorSets_[slot];
+            write.dstBinding = 1;
+            write.dstArrayElement = p.index;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.descriptorCount = 1;
+            write.pImageInfo = &imageInfo;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            p.done[slot] = true;
+            for (auto& retired : retiredTextures_) {
+                if (retired.descriptorIndex == p.index) retired.retirement.descriptorReplaced(slot);
+            }
+        }
     }
-    pendingDescriptorWrites_.erase(std::remove_if(pendingDescriptorWrites_.begin(), pendingDescriptorWrites_.end(),
-                                                  [](const PendingDescriptorWrite& p) {
-                                                      for (bool d : p.done) if (!d) return false;
-                                                      return true;
-                                                  }),
-                                   pendingDescriptorWrites_.end());
-    // Zasób odłożony w klatce N mogły czytać klatki do N + kMaxFrames - 1 (w tym te, którym jeszcze nie
-    // podmieniono deskryptora) - po osiągnięciu ich wartości timeline jest wolny.
-    retiredTextures_.erase(std::remove_if(retiredTextures_.begin(), retiredTextures_.end(),
-                                          [&](const RetiredTexture& r) {
-                                              if (frameNumber_ < r.frame + kMaxFrames + 1) return false;
-                                              destroyRetired(r);
-                                              return true;
-                                          }),
-                           retiredTextures_.end());
+    std::erase_if(pendingDescriptorWrites_, [](const PendingDescriptorWrite& p) {
+        return std::all_of(p.done.begin(), p.done.end(), [](bool done) { return done; });
+    });
+    std::erase_if(retiredTextures_, [&](const RetiredTexture& r) {
+        if (!r.retirement.ready(completed)) return false;
+        destroyRetired(r);
+        return true;
+    });
 }
 
 void Renderer::RendererImpl::destroyRetired(const RetiredTexture& r) {

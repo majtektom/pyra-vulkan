@@ -126,13 +126,13 @@ obrazy zależne (G-Buffer, kopia sceny). Nie rób tego w trakcie nagrywania kome
 ## 3. Synchronizacja
 
 Synchronizacja GPU-CPU zawsze korzysta z `vk::QueueTimeline` i `vkQueueSubmit2`.
-Jedna oś renderera ma rosnący licznik zgłoszeń. Każdy slot klatki zapamiętuje
+Jedna oś kolejki graficznej ma rosnący licznik uploadów i renderowania. Każdy slot klatki zapamiętuje
 swoją wartość, a CPU czeka na nią przez `vkWaitSemaphores` przed ponownym użyciem
-zasobów. Upload siatek ma osobny licznik i odpytuje zakończenie bez blokowania CPU.
+zasobów. Upload siatek odpytuje tę samą oś bez blokowania CPU.
 
 * `imageAvailableSemaphores_[frame]` — binarny semafor acquire, wymagany przez WSI,
 * `presentReadySemaphores_[imageIndex]` — binarny semafor prezentacji, per obraz,
-* `renderTimeline_` i `timelineCounters_[frame]` — zakończenie pracy danego slotu.
+* `VulkanContext::graphicsTimeline()` i `timelineCounters_[frame]` — zakończenie pracy danego slotu.
 
 Nie ma trybów Standard/Off ani fences. V-Sync ustawia `PresentMode`.
 
@@ -230,7 +230,7 @@ między obiektami. Limit: `kMaxBindlessTextures = 1024`.
 
 Tekstury dołączane są w `Renderer::registerTextureInBindless`; podmiana w locie
 używa `queueDescriptorWrite` (per klatka), a stare obrazy trafiają do
-`retireTexture` (zwalniane po `kMaxFrames`).
+`retireTexture` (zwalniane po zakończeniu zgłoszeń i podmianie deskryptorów wszystkich slotów).
 
 ---
 

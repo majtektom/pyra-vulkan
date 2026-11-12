@@ -1,4 +1,5 @@
 #include "render/backend/queue_timeline.h"
+#include "render/backend/resource_retirement.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -51,17 +52,25 @@ int main() {
     try {
         {
             engine3d::vk::QueueTimeline timeline(VK_NULL_HANDLE, VK_NULL_HANDLE);
+            require(timeline.submittedValue() == 0);
             timeline.wait(0);
             require(timeline.completedValue() == 0);
             auto first = timeline.submit(VK_NULL_HANDLE);
             auto second = timeline.submit(VK_NULL_HANDLE);
             require(first == 1 && second == 2 && timeline.completedValue() == 0);
+            // Pierwszy submit to upload, drugi to render na tej samej osi.
+            // Usunięcie siatki musi zaczekać również na późniejszy odczyt, nawet bez nowych klatek.
+            engine3d::vk::ResourceRetirement mesh(timeline.submittedValue());
             timeline.wait(first);
             require(timeline.completedValue() == first);
+            require(!mesh.ready(timeline.completedValue()));
+            timeline.wait(second);
+            require(mesh.ready(timeline.completedValue()));
             submitResult = VK_ERROR_DEVICE_LOST;
             bool threw = false;
             try { timeline.submit(VK_NULL_HANDLE); } catch (const std::runtime_error&) { threw = true; }
             require(threw);
+            require(timeline.submittedValue() == 2);
             submitResult = VK_SUCCESS;
             require(timeline.submit(VK_NULL_HANDLE) == 3);
             timeline.wait(3);
@@ -75,6 +84,7 @@ int main() {
             present.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
             require(timeline.submit(VK_NULL_HANDLE, {&acquired, 1}, {&present, 1}) == 4);
             timeline.wait(4);
+            require(timeline.submittedValue() == 4);
         }
         require(destroyed);
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

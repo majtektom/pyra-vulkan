@@ -115,14 +115,15 @@ note right
   gdy timeline potwierdzi zakończenie tej klatki
 end note
 :retireTexture(stary obraz);
-:po kMaxFrames klatkach\ndestroyRetired;
+:po zakończeniu zgłoszeń i podmianie wszystkich setów\ndestroyRetired;
 stop
 @enduml
 ```
 
-`applyDescriptorWrites()` jest wołane na początku klatki, po czekaniu na wartość timeline
-slotu. `queueDescriptorWrite` odkłada zapis na **każdą** klatkę w locie, żeby
-wszystkie sety w końcu dostały nowy obraz.
+`applyDescriptorWrites()` aktualizuje wszystkie sloty, których pracę zakończyło GPU,
+bez blokowania CPU. Działa również przed pominięciem renderowania zminimalizowanego
+okna. `queueDescriptorWrite` odkłada zapis na **każdy** set; stare zasoby zwalniamy
+po osiągnięciu wartości timeline i potwierdzeniu podmian wszystkich deskryptorów.
 
 **Nie używaj `vkDeviceWaitIdle`** do podmiany tekstury — zablokujesz GPU i CPU
 na całą klatkę.

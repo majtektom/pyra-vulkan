@@ -2,6 +2,14 @@
 
 ## 0.8
 
+## Czas życia zasobów według timeline
+
+- Wspólna oś kolejki graficznej dla uploadów siatek i renderowania, należąca do VulkanContext.
+- Bufory siatek wracają do puli lub są niszczone po potwierdzeniu zakończenia zgłoszeń GPU, bez odliczania klatek CPU.
+- Pula gotowych buforów hosta ma limit 64 MiB / 128 buforów.
+- Każda stara generacja tekstury/samplera czeka na zakończenie pracy GPU i podmianę deskryptorów wszystkich slotów.
+- Odpytanie i sprzątanie zasobów działa także przy zminimalizowanym oknie.
+
 ### Synchronization 2 i timeline jako jedyna ścieżka
 
 - Zgłoszenia GPU przez `vkQueueSubmit2`; renderer i uploady czekają na rosnące wartości timeline.

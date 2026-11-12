@@ -38,7 +38,7 @@
 #include "render/render_pass.h"
 #include "render/texture_manager.h"
 #include "render/vulkan_util.h"
-#include "render/backend/queue_timeline.h"
+#include "render/backend/resource_retirement.h"
 #include "render/texture_asset_loader.h"
 #include "render/renderer.h"
 #include "render/render_feature.h"
@@ -213,12 +213,12 @@ public:
         VkDeviceMemory memory;
         VkImageView view;
         VkSampler sampler;
-        uint64_t frame;
+        uint32_t descriptorIndex;
+        vk::ResourceRetirement retirement;
     };
     std::vector<PendingDescriptorWrite> pendingDescriptorWrites_;
     std::vector<RetiredTexture> retiredTextures_;
-    uint64_t frameNumber_ = 0;   // licznik klatek (opóźnione niszczenie zasobów)
-    void retireTexture(VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler);
+    void retireTexture(uint32_t descriptorIndex, VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler);
     void queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler);
     void applyDescriptorWrites();
     void destroyRetired(const RetiredTexture& r);
@@ -562,7 +562,6 @@ private:
     uint32_t defaultMaskIndex_ = 0;
 
     std::array<VkSemaphore, kMaxFrames> imageAvailableSemaphores_{};
-    std::unique_ptr<vk::QueueTimeline> renderTimeline_;
     // Semafory sygnalizowane dla prezentacji są per OBRAZ swapchaina, nie per klatkę w locie:
     // timeline klatki nie gwarantuje, że silnik prezentacji przestał już używać semafora.
     std::vector<VkSemaphore> presentReadySemaphores_;

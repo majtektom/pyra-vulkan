@@ -212,7 +212,7 @@ void Engine::configureScene(Scene& scene) {
 void Engine::update(TimeDelta deltaTime) {
     float dtSeconds = std::chrono::duration<float>(deltaTime).count();
 
-    // Odliczanie wieku buforów zastąpionych w poprzednich klatkach (bezpieczne ponowne użycie).
+    // Odzyskiwanie zastąpionych buforów po zakończeniu używających ich zgłoszeń GPU.
     if (meshManager) meshManager->beginFrame();
 
     // Proporcje kamery zgodne z oknem (przed onUpdate, aby picking myszą liczył się poprawnie).
