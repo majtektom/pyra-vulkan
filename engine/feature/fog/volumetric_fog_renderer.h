@@ -7,6 +7,7 @@
 
 #include "core/math.h"
 #include "render/render_feature.h"
+#include "render/backend/vulkan_image.h"
 
 namespace engine3d {
 
@@ -75,8 +76,7 @@ private:
 
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
 
-    VkImage volumeImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory volumeImageMemory_ = VK_NULL_HANDLE;
+    VulkanImage volumeImage_;
     VkImageView volumeImageView_ = VK_NULL_HANDLE;
     VkSampler volumeSampler_ = VK_NULL_HANDLE;
     VkBuffer localVolumeBuffer_ = VK_NULL_HANDLE;

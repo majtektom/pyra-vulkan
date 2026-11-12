@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "render/backend/vulkan_resources.h"
 
 namespace engine3d {
 
@@ -36,16 +37,6 @@ TextureHandle Renderer::RendererImpl::loadTextureFromMemory(const std::string& n
 TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, TextureUploadData& uploadData,
                                                     bool mirroredRepeat, bool disableAlpha) {
     VkDevice device = vulkanContext_->device();
-    VkPhysicalDevice physicalDevice = vulkanContext_->physicalDevice();
-
-    // Przeładowanie pod tą samą nazwą: stara tekstura może być używana przez klatki w locie - niszczymy ją
-    // dopiero po nich (retireTexture), zamiast zatrzymywać GPU (vkDeviceWaitIdle) przy każdym przeładowaniu.
-    auto oldIt = textures_.find(name);
-    if (oldIt != textures_.end()) {
-        retireTexture(getTextureIndex(name), oldIt->second.image, oldIt->second.imageMemory, oldIt->second.imageView, oldIt->second.sampler);
-        textures_.erase(oldIt);
-    }
-
     // Plik bez gotowych mipmap (PNG, BMP, dane z pamięci) - pełny łańcuch liczymy na GPU.
     const bool needsMipmapGen = (uploadData.mipLevels <= 1);
     if (needsMipmapGen) {
@@ -57,45 +48,32 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     TextureResources tex;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (needsMipmapGen) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    vk::createImage(device, physicalDevice,
-                    uploadData.width, uploadData.height, uploadData.mipLevels,
-                    uploadData.format, usage,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                    tex.image, tex.imageMemory);
+    tex.image = VulkanImage::create2D(vulkanContext_, uploadData.width, uploadData.height,
+        uploadData.mipLevels, uploadData.format, usage);
 
     vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
-                              tex.image, uploadData.format,
+                              tex.image.handle(), uploadData.format,
                               VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                               uploadData.mipLevels);
 
-    VkBuffer stagingBuffer;
-    VkDeviceMemory stagingMemory;
-    VkDeviceSize dataSize = uploadData.pixelBytes.size();
-    vk::createBuffer(device, physicalDevice, dataSize,
-                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     stagingBuffer, stagingMemory);
-
-    void* mappedMemory;
-    vkMapMemory(device, stagingMemory, 0, dataSize, 0, &mappedMemory);
-    std::memcpy(mappedMemory, uploadData.pixelBytes.data(), dataSize);
-    vkUnmapMemory(device, stagingMemory);
+    const VkDeviceSize dataSize = uploadData.pixelBytes.size();
+    VulkanBuffer staging(vulkanContext_, dataSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    staging.upload(uploadData.pixelBytes.data(), dataSize);
 
     VkCommandBuffer cmd = beginSingleTimeCommands();
-    vkCmdCopyBufferToImage(cmd, stagingBuffer, tex.image,
+    vkCmdCopyBufferToImage(cmd, staging.handle(), tex.image.handle(),
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            static_cast<uint32_t>(uploadData.copyRegions.size()),
                            uploadData.copyRegions.data());
 
-    if (needsMipmapGen) vk::generateMipmaps(cmd, tex.image, uploadData.width, uploadData.height, uploadData.mipLevels);
+    if (needsMipmapGen) vk::generateMipmaps(cmd, tex.image.handle(), uploadData.width, uploadData.height, uploadData.mipLevels);
 
     endSingleTimeCommands(cmd);
-    vkDestroyBuffer(device, stagingBuffer, nullptr);
-    vkFreeMemory(device, stagingMemory, nullptr);
 
     if (!needsMipmapGen)
         vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
-                                  tex.image, uploadData.format,
+                                  tex.image.handle(), uploadData.format,
                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                   uploadData.mipLevels);
@@ -103,7 +81,7 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     if (disableAlpha) {
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = tex.image;
+        viewInfo.image = tex.image.handle();
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = uploadData.format;
         viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -116,20 +94,21 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
         viewInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
         viewInfo.components.a = VK_COMPONENT_SWIZZLE_ONE;
 
-        if (vkCreateImageView(device, &viewInfo, nullptr, &tex.imageView) != VK_SUCCESS) {
-            throw std::runtime_error("nie udało się utworzyć widoku obrazu (bez kanału alfa)");
-        }
+        tex.imageView = tex.image.createView(viewInfo);
     } else {
-        tex.imageView = vk::createImageView(device, tex.image, uploadData.format,
-                                            VK_IMAGE_ASPECT_COLOR_BIT, uploadData.mipLevels);
+        tex.imageView = tex.image.createView(VK_IMAGE_ASPECT_COLOR_BIT);
     }
     tex.sampler = vk::createSampler(device, vulkanContext_->physicalDevice(), uploadData.mipLevels,
                     textureFilter_, mirroredRepeat ? AddressMode::MirroredRepeat : AddressMode::Repeat);
+    tex.samplerOwner = VulkanSampler(vulkanContext_, tex.sampler);
     tex.mipLevels = uploadData.mipLevels;
     tex.addressMode = mirroredRepeat ? AddressMode::MirroredRepeat : AddressMode::Repeat;
-    textures_[name] = tex;
-    
-    registerTextureInBindless(name, tex.imageView, tex.sampler);
+    // Nowa tekstura jest w pełni gotowa. Błąd jej tworzenia pozostawia starą wersję przy życiu.
+    if (auto old = textures_.find(name); old != textures_.end())
+        retireTexture(getTextureIndex(name), std::move(old->second.image), std::move(old->second.samplerOwner));
+    textures_[name] = std::move(tex);
+    const auto& uploaded = textures_.at(name);
+    registerTextureInBindless(name, uploaded.imageView, uploaded.sampler);
     LOG_INFO("Wczytano teksturę: {} (indeks {}, poziomów mip: {})", name, textureNameToIndex_[name], uploadData.mipLevels);
 
     if (assetRegistry_) {
@@ -192,15 +171,19 @@ void Renderer::RendererImpl::setTextureFilter(TextureFilter filter) {
     // Nowe samplery od razu; stare używają jeszcze klatki w locie - trafiają do kolejki niszczenia, a deskryptory
     // każdej klatki podmieniamy, gdy ta klatka skończy (bez vkDeviceWaitIdle - bez zacięcia przy zmianie filtra).
     for (auto& [name, tex] : textures_) {
-        retireTexture(getTextureIndex(name), VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, tex.sampler);
-        tex.sampler = vk::createSampler(device, vulkanContext_->physicalDevice(), tex.mipLevels, filter, tex.addressMode);
+        VulkanSampler next(vulkanContext_, vk::createSampler(device, vulkanContext_->physicalDevice(), tex.mipLevels, filter, tex.addressMode));
+        retireTexture(getTextureIndex(name), VulkanImage{}, std::move(tex.samplerOwner));
+        tex.samplerOwner = std::move(next);
+        tex.sampler = tex.samplerOwner.handle();
         queueDescriptorWrite(getTextureIndex(name), tex.imageView, tex.sampler);
     }
 }
 
 // Zasób tekstury do zniszczenia, gdy skończą wszystkie klatki, które mogły go używać.
-void Renderer::RendererImpl::retireTexture(uint32_t descriptorIndex, VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler) {
-    retiredTextures_.push_back({image, memory, view, sampler, descriptorIndex,
+void Renderer::RendererImpl::retireTexture(uint32_t descriptorIndex, VulkanImage&& image, VulkanSampler&& sampler) {
+    // Najpierw miejsce w kolejce; dopiero potem przekazanie własności zasobu nadal używanego przez GPU.
+    retiredTextures_.reserve(retiredTextures_.size() + 1);
+    retiredTextures_.push_back({std::move(image), std::move(sampler), descriptorIndex,
         vk::ResourceRetirement::withDescriptors(vulkanContext_->graphicsTimeline().submittedValue(), kMaxFrames)});
 }
 
@@ -250,18 +233,8 @@ void Renderer::RendererImpl::applyDescriptorWrites() {
         return std::all_of(p.done.begin(), p.done.end(), [](bool done) { return done; });
     });
     std::erase_if(retiredTextures_, [&](const RetiredTexture& r) {
-        if (!r.retirement.ready(completed)) return false;
-        destroyRetired(r);
-        return true;
+        return r.retirement.ready(completed);
     });
-}
-
-void Renderer::RendererImpl::destroyRetired(const RetiredTexture& r) {
-    VkDevice device = vulkanContext_->device();
-    if (r.view) vkDestroyImageView(device, r.view, nullptr);
-    if (r.image) vkDestroyImage(device, r.image, nullptr);
-    if (r.memory) vkFreeMemory(device, r.memory, nullptr);
-    if (r.sampler) vkDestroySampler(device, r.sampler, nullptr);
 }
 
 uint32_t Renderer::RendererImpl::getTextureIndex(TextureHandle handle) const {
@@ -377,22 +350,17 @@ bool Renderer::RendererImpl::getTextureInfo(TextureHandle handle, VkImageView& v
 Renderer::RendererImpl::SolidTexture Renderer::RendererImpl::createSolidTexture(const uint8_t rgba[4], VkSampler sampler) {
     VkDevice device = vulkanContext_->device();
     SolidTexture t;
-    vk::createImage(device, vulkanContext_->physicalDevice(), 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
-                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.image, t.memory);
-    vk::hostTransitionToCopyLayout(device, t.image);
-    vk::hostCopyToImage(device, t.image, rgba, 1, 1);
-    t.view = vk::createImageView(device, t.image, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    t.samplerOwner = VulkanSampler(vulkanContext_, sampler);
+    t.image = VulkanImage::create2D(vulkanContext_, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+    vk::hostTransitionToCopyLayout(device, t.image.handle());
+    vk::hostCopyToImage(device, t.image.handle(), rgba, 1, 1);
+    t.view = t.image.createView(VK_IMAGE_ASPECT_COLOR_BIT);
     t.sampler = sampler;
     return t;
 }
 
 void Renderer::RendererImpl::destroySolidTexture(SolidTexture& t) {
-    VkDevice device = vulkanContext_->device();
-    if (t.sampler) vkDestroySampler(device, t.sampler, nullptr);
-    if (t.view) vkDestroyImageView(device, t.view, nullptr);
-    if (t.image) vkDestroyImage(device, t.image, nullptr);
-    if (t.memory) vkFreeMemory(device, t.memory, nullptr);
     t = {};
 }
 

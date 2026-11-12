@@ -17,7 +17,7 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
     // G-Buffer gotowy: zapisy rysowania widoczne dla odczytu w shaderze oświetlenia (głębia zostaje celem rysowania).
     vk::ImageBarrier toRead[kGBufferAttachments];
     for (int a = 0; a < kGBufferAttachments; a++) {
-        toRead[a] = {.image = gbufferImages_[a][currentFrame_],
+        toRead[a] = {.image = gbufferImages_[a][currentFrame_].handle(),
                      .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -32,7 +32,7 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
 void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t imageIndex) {
     vk::ImageBarrier toDraw[kGBufferAttachments + 1];
     for (int a = 0; a < kGBufferAttachments; a++) {
-        toDraw[a] = {.image = gbufferImages_[a][currentFrame_],
+        toDraw[a] = {.image = gbufferImages_[a][currentFrame_].handle(),
                      .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
@@ -142,9 +142,8 @@ void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
-            if (gbufferViews_[a][f]) { vkDestroyImageView(device, gbufferViews_[a][f], nullptr); gbufferViews_[a][f] = VK_NULL_HANDLE; }
-            if (gbufferImages_[a][f]) { vkDestroyImage(device, gbufferImages_[a][f], nullptr); gbufferImages_[a][f] = VK_NULL_HANDLE; }
-            if (gbufferMemories_[a][f]) { vkFreeMemory(device, gbufferMemories_[a][f], nullptr); gbufferMemories_[a][f] = VK_NULL_HANDLE; }
+            gbufferImages_[a][f].reset();
+            gbufferViews_[a][f] = VK_NULL_HANDLE;
         }
     }
     if (gbufferSampler_) { vkDestroySampler(device, gbufferSampler_, nullptr); gbufferSampler_ = VK_NULL_HANDLE; }
@@ -176,29 +175,20 @@ void Renderer::RendererImpl::createGBufferResources() {
             ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
             ci.samples = VK_SAMPLE_COUNT_1_BIT;
             ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            vkCreateImage(device, &ci, nullptr, &gbufferImages_[a][f]);
-
-            VkMemoryRequirements mr;
-            vkGetImageMemoryRequirements(device, gbufferImages_[a][f], &mr);
-            VkMemoryAllocateInfo ai{};
-            ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            ai.allocationSize = mr.size;
-            ai.memoryTypeIndex = vk::findMemoryType(pd, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            vkAllocateMemory(device, &ai, nullptr, &gbufferMemories_[a][f]);
-            vkBindImageMemory(device, gbufferImages_[a][f], gbufferMemories_[a][f], 0);
+            gbufferImages_[a][f] = VulkanImage(vulkanContext_, ci);
 
             VkImageViewCreateInfo vi{};
             vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            vi.image = gbufferImages_[a][f];
+            vi.image = gbufferImages_[a][f].handle();
             vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
             vi.format = gbufferAttachmentFormat(a);
             vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             vi.subresourceRange.levelCount = 1;
             vi.subresourceRange.layerCount = 1;
-            vkCreateImageView(device, &vi, nullptr, &gbufferViews_[a][f]);
+            gbufferViews_[a][f] = gbufferImages_[a][f].createView(vi);
 
             vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
-                                      gbufferImages_[a][f], gbufferAttachmentFormat(a),
+                                      gbufferImages_[a][f].handle(), gbufferAttachmentFormat(a),
                                       VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
         }
     }

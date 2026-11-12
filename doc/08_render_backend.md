@@ -138,9 +138,10 @@ Nie ma trybów Standard/Off ani fences. V-Sync ustawia `PresentMode`.
 
 ---
 
-## 4. Pamięć — VMA i `VulkanBuffer`
+## 4. Pamięć — VMA i właściciele RAII
 
-Silnik używa **Vulkan Memory Allocator (VMA)**. `VulkanBuffer`:
+Silnik używa **Vulkan Memory Allocator (VMA)** dla buforów i obrazów.
+`VulkanBuffer`:
 
 ```cpp
 VulkanBuffer buf(context, size, usage, properties);
@@ -154,8 +155,13 @@ buf.upload(dane, size);   // tylko dla host-visible
   siatek zmienianych co klatkę (`updateMesh`).
 
 `VmaAllocator` dobiera typ pamięci i dzieli duże bloki dla zasobów używających
-VMA. Część obrazów silnika, np. głębia swapchaina, nadal jest alokowana ręcznie.
-Przy rozszerzaniu kodu zachowaj zgodność sposobu alokacji i zwalniania.
+VMA. `VulkanImage` posiada `VkImage`, jego alokację VMA i wszystkie utworzone
+widoki. Niszczy najpierw widoki, a potem obraz i alokację. Dotyczy to tekstur,
+G-Buffera, głębi, cieni, kopii sceny oraz obrazów GUI, fontów i mgły.
+Obrazy dostarczone przez swapchain nie należą do VMA; ich widoki są objęte
+RAII. `VulkanImage` nie czeka na GPU — tekstury używane przez renderer muszą
+zostać przeniesione do kolejki odroczonego zwalniania chronionej wartością
+timeline.
 
 ---
 

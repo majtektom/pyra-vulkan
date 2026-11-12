@@ -30,7 +30,7 @@ void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd, uint32_t i
          .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
          .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT},
-        {.image = sceneColorImages_[currentFrame_],
+        {.image = sceneColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT},
@@ -46,13 +46,13 @@ void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd, uint32_t i
     copyRegion.extent = {swapchain_->extent().width, swapchain_->extent().height, 1};
     vkCmdCopyImage(cmd,
         swapchain_->images()[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        sceneColorImages_[currentFrame_], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        sceneColorImages_[currentFrame_].handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         1, &copyRegion);
 
     // Po kopii: kopia koloru -> odczyt w shaderze (ocean), obraz ekranu -> znowu cel rysowania (część 2 wczytuje go
     // przez loadOp = LOAD i blenduje, więc potrzebny jest też odczyt).
     const vk::ImageBarrier afterCopy[2] = {
-        {.image = sceneColorImages_[currentFrame_],
+        {.image = sceneColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
          .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
@@ -104,29 +104,20 @@ void Renderer::RendererImpl::createSceneColorResources() {
         ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        vkCreateImage(device, &ci, nullptr, &sceneColorImages_[f]);
-
-        VkMemoryRequirements mr;
-        vkGetImageMemoryRequirements(device, sceneColorImages_[f], &mr);
-        VkMemoryAllocateInfo ai{};
-        ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        ai.allocationSize = mr.size;
-        ai.memoryTypeIndex = vk::findMemoryType(pd, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        vkAllocateMemory(device, &ai, nullptr, &sceneColorMemories_[f]);
-        vkBindImageMemory(device, sceneColorImages_[f], sceneColorMemories_[f], 0);
+        sceneColorImages_[f] = VulkanImage(vulkanContext_, ci);
 
         VkImageViewCreateInfo vi{};
         vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vi.image = sceneColorImages_[f];
+        vi.image = sceneColorImages_[f].handle();
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = colorFmt;
         vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         vi.subresourceRange.levelCount = 1;
         vi.subresourceRange.layerCount = 1;
-        vkCreateImageView(device, &vi, nullptr, &sceneColorViews_[f]);
+        sceneColorViews_[f] = sceneColorImages_[f].createView(vi);
 
         vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
-                                  sceneColorImages_[f], colorFmt,
+                                  sceneColorImages_[f].handle(), colorFmt,
                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
     }
 }
@@ -161,9 +152,8 @@ void Renderer::RendererImpl::registerSceneColorForFrame(uint32_t frameIndex) {
 void Renderer::RendererImpl::destroySceneColorResources() {
     VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; f++) {
-        if (sceneColorViews_[f]) { vkDestroyImageView(device, sceneColorViews_[f], nullptr); sceneColorViews_[f] = VK_NULL_HANDLE; }
-        if (sceneColorImages_[f]) { vkDestroyImage(device, sceneColorImages_[f], nullptr); sceneColorImages_[f] = VK_NULL_HANDLE; }
-        if (sceneColorMemories_[f]) { vkFreeMemory(device, sceneColorMemories_[f], nullptr); sceneColorMemories_[f] = VK_NULL_HANDLE; }
+        sceneColorImages_[f].reset();
+        sceneColorViews_[f] = VK_NULL_HANDLE;
     }
     if (sceneColorSampler_) { vkDestroySampler(device, sceneColorSampler_, nullptr); sceneColorSampler_ = VK_NULL_HANDLE; }
 }

@@ -18,6 +18,7 @@
  */
 #include "core/profiler.h"
 #include "render/backend/gpu_profiler.h"
+#include "render/backend/vulkan_image.h"
 #include "render/material_compiler.h"
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
@@ -115,8 +116,8 @@ struct GlobalUBO {
 };
 
 struct TextureResources {
-    VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory imageMemory = VK_NULL_HANDLE;
+    VulkanImage image;
+    VulkanSampler samplerOwner;
     VkImageView imageView = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     uint32_t mipLevels = 1;
@@ -211,22 +212,21 @@ public:
         std::array<bool, kMaxFrames> done;
     };
     struct RetiredTexture {
-        VkImage image;
-        VkDeviceMemory memory;
-        VkImageView view;
-        VkSampler sampler;
+        VulkanImage image;
+        VulkanSampler sampler;
         uint32_t descriptorIndex;
         vk::ResourceRetirement retirement;
     };
     std::vector<PendingDescriptorWrite> pendingDescriptorWrites_;
     std::vector<RetiredTexture> retiredTextures_;
-    void retireTexture(uint32_t descriptorIndex, VkImage image, VkDeviceMemory memory, VkImageView view, VkSampler sampler);
+    void retireTexture(uint32_t descriptorIndex, VulkanImage&& image, VulkanSampler&& sampler);
     void queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler);
     void applyDescriptorWrites();
-    void destroyRetired(const RetiredTexture& r);
 
 
     // Dostęp dla pod-rendererów
+    std::shared_ptr<VulkanContext> context() const { return vulkanContext_; }
+
     VkDevice device() const { return vulkanContext_->device(); }
     VkPhysicalDevice physicalDevice() const { return vulkanContext_->physicalDevice(); }
     VkFormat colorFormat() const { return swapchain_ ? swapchain_->imageFormat() : VK_FORMAT_UNDEFINED; }
@@ -289,8 +289,7 @@ public:
     // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/surface_lighting.hlsl, applyAtmosphere().
     // ---------------------------------------------------------------------------------
     static constexpr uint32_t kFowSize = Renderer::kFogOfWarSize;
-    VkImage fowImage_[kMaxFrames]{};
-    VkDeviceMemory fowImageMem_[kMaxFrames]{};
+    VulkanImage fowImage_[kMaxFrames];
     VkImageView fowView_[kMaxFrames]{};
     VkSampler fowSampler_ = VK_NULL_HANDLE;
     std::vector<uint8_t> fowData_ = std::vector<uint8_t>(kFowSize * kFowSize, 255);
@@ -461,8 +460,8 @@ private:
 
     // Domyślne tekstury 1x1 (biała, płaska normalna, ORM, czarna) - podstawiane, gdy materiał nie ma własnej.
     struct SolidTexture {
-        VkImage image = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VulkanImage image;
+        VulkanSampler samplerOwner;
         VkImageView view = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE;
     };
@@ -609,8 +608,7 @@ private:
     uint32_t storedLightCount_ = 0;
 
     static constexpr uint32_t kShadowMapSize = 2048;
-    VkImage shadowMapImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory shadowMapMemory_ = VK_NULL_HANDLE;
+    VulkanImage shadowMapImage_;
     VkImageView shadowMapView_ = VK_NULL_HANDLE;
     std::vector<VkImageView> shadowMapLayerViews_;
     VkSampler shadowSampler_ = VK_NULL_HANDLE;
@@ -633,8 +631,7 @@ private:
     // (bufor 3) potrzebuje 32 bitów: half float ma tylko 11 bitów mantysy, więc przy współrzędnych
     // rzędu 256-512 krok wynosi 0,25 jednostki. Cienie liczone z tak zaokrąglonej pozycji miały
     // regularne paski (shadow acne) niezależnie od biasu.
-    VkImage gbufferImages_[kGBufferAttachments][kMaxFrames] = {};
-    VkDeviceMemory gbufferMemories_[kGBufferAttachments][kMaxFrames] = {};
+    VulkanImage gbufferImages_[kGBufferAttachments][kMaxFrames];
     VkImageView gbufferViews_[kGBufferAttachments][kMaxFrames] = {};
     VkSampler gbufferSampler_ = VK_NULL_HANDLE;
 
@@ -663,8 +660,7 @@ private:
     VkDescriptorSetLayout deferredDescriptorSetLayout_ = VK_NULL_HANDLE;
 
     // Ocean scene color (captured scene before ocean renders)
-    VkImage sceneColorImages_[kMaxFrames] = {};
-    VkDeviceMemory sceneColorMemories_[kMaxFrames] = {};
+    VulkanImage sceneColorImages_[kMaxFrames];
     VkImageView sceneColorViews_[kMaxFrames] = {};
     VkSampler sceneColorSampler_ = VK_NULL_HANDLE;
 

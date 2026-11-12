@@ -9,12 +9,11 @@ void Renderer::RendererImpl::createFogOfWarResources() {
     VkPhysicalDevice phys = vulkanContext_->physicalDevice();
     fowSampler_ = vk::createSampler(device, phys, 1, TextureFilter::Linear, AddressMode::ClampToEdge);
     for (int f = 0; f < kMaxFrames; ++f) {
-        vk::createImage(device, phys, kFowSize, kFowSize, 1, VK_FORMAT_R8_UNORM,
-                        VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                        fowImage_[f], fowImageMem_[f]);
-        fowView_[f] = vk::createImageView(device, fowImage_[f], VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1);
-        vk::hostTransitionToCopyLayout(device, fowImage_[f]);
-        vk::hostCopyToImage(device, fowImage_[f], fowData_.data(), kFowSize, kFowSize);   // start: wszystko widoczne
+        fowImage_[f] = VulkanImage::create2D(vulkanContext_, kFowSize, kFowSize, 1, VK_FORMAT_R8_UNORM,
+            VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        fowView_[f] = fowImage_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        vk::hostTransitionToCopyLayout(device, fowImage_[f].handle());
+        vk::hostCopyToImage(device, fowImage_[f].handle(), fowData_.data(), kFowSize, kFowSize);   // start: wszystko widoczne
         fowUploaded_[f] = fowVersion_;
         const std::string name = "fog_of_war_" + std::to_string(f);
         registerTextureInBindless(name, fowView_[f], fowSampler_, vk::hostCopyLayout());
@@ -27,7 +26,7 @@ void Renderer::RendererImpl::createFogOfWarResources() {
 void Renderer::RendererImpl::uploadFogOfWarIfChanged() {
     const int f = currentFrame_;
     if (fowUploaded_[f] == fowVersion_) return;
-    vk::hostCopyToImage(vulkanContext_->device(), fowImage_[f], fowData_.data(), kFowSize, kFowSize);
+    vk::hostCopyToImage(vulkanContext_->device(), fowImage_[f].handle(), fowData_.data(), kFowSize, kFowSize);
     fowUploaded_[f] = fowVersion_;
 }
 
@@ -42,12 +41,8 @@ void Renderer::RendererImpl::setFogOfWar(bool enabled, float originX, float orig
 void Renderer::RendererImpl::destroyFogOfWarResources() {
     VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; ++f) {
-        if (fowView_[f]) vkDestroyImageView(device, fowView_[f], nullptr);
-        if (fowImage_[f]) vkDestroyImage(device, fowImage_[f], nullptr);
-        if (fowImageMem_[f]) vkFreeMemory(device, fowImageMem_[f], nullptr);
+        fowImage_[f].reset();
         fowView_[f] = VK_NULL_HANDLE;
-        fowImage_[f] = VK_NULL_HANDLE;
-        fowImageMem_[f] = VK_NULL_HANDLE;
     }
     if (fowSampler_) vkDestroySampler(device, fowSampler_, nullptr);
     fowSampler_ = VK_NULL_HANDLE;

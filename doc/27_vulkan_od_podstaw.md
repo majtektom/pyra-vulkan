@@ -273,10 +273,12 @@ różne właściwości, które na części sprzętu mogą występować razem; sa
 `DEVICE_LOCAL` nie dowodzi, że pamięć jest niemapowalna. Siatki statyczne tego
 silnika są przesyłane przez staging.
 
-**VMA** dobiera i poddziela alokacje pamięci dla zasobów, np. `VulkanBuffer`.
-Nie steruje kolejnością pracy GPU ani życiem deskryptorów. Część zasobów,
-w tym głębia swapchaina, nadal używa ręcznych alokacji Vulkan — nie wszystkie
-obrazy przechodzą przez VMA.
+**VMA** dobiera i poddziela alokacje pamięci dla buforów i obrazów. `VulkanImage`
+jest właścicielem obrazu, alokacji VMA i wszystkich widoków; zwalnia widoki
+przed obrazem. Nie steruje kolejnością pracy GPU ani życiem deskryptorów, więc
+zasoby używane przez renderer nadal wymagają odroczonego zwolnienia po wartości
+timeline. Obrazy swapchaina dostarcza Vulkan, dlatego VMA ich nie alokuje;
+silnik obejmuje RAII tylko ich widoki.
 
 **Host image copy** kopiuje dane CPU do obrazu bez nagrywania transferu GPU.
 Użyto go do małych aktualizowanych obrazów (mgła wojny, GUI), żeby uprościć

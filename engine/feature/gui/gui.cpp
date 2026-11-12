@@ -28,7 +28,7 @@ GuiMgr::~GuiMgr() {
 
 void GuiMgr::init(Renderer* renderer) {
     renderer_ = renderer;
-    guiRenderer_.init(renderer_->device(), renderer_->physicalDevice(),
+    guiRenderer_.init(renderer_->context(),
                       renderer_->colorFormat(), renderer_->depthFormat());
 }
 

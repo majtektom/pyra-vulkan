@@ -7,7 +7,7 @@ namespace engine3d {
 // Mapy cieni: 4 kaskady słońca (warstwy 0-3) i atlas 2x2 świateł lokalnych (warstwa 4).
 void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene) {
     // Tablica map cieni (5 warstw): z odczytu w shaderze (poprzednia klatka) na cel rysowania głębokości.
-    vk::imageBarrier(cmd, {.image = shadowMapImage_,
+    vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
                            .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                            .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
@@ -40,7 +40,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     vkCmdEndRendering(cmd);
 
     // Mapy cieni gotowe: zapisy głębokości widoczne dla odczytu w shaderze oświetlenia.
-    vk::imageBarrier(cmd, {.image = shadowMapImage_,
+    vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
                            .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -368,14 +368,10 @@ void Renderer::RendererImpl::createShadowResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice pd = vulkanContext_->physicalDevice();
 
-    vk::createImage(device, pd, kShadowMapSize, kShadowMapSize, 1,
-                    VK_FORMAT_D32_SFLOAT,
-                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                    shadowMapImage_, shadowMapMemory_, kShadowLayerCount);
-
-    shadowMapView_ = vk::createImageView(device, shadowMapImage_, VK_FORMAT_D32_SFLOAT,
-                                          VK_IMAGE_ASPECT_DEPTH_BIT, 1, kShadowLayerCount, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+    shadowMapImage_ = VulkanImage::create2D(vulkanContext_, kShadowMapSize, kShadowMapSize, 1,
+        VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        kShadowLayerCount);
+    shadowMapView_ = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
 
     LOG_INFO("Mapy cieni: {} warstw {}x{} (D32) = {} MB VRAM (kaskady słońca: {}, atlas świateł lokalnych: {} x {}^2)",
              kShadowLayerCount, kShadowMapSize, kShadowMapSize,
@@ -383,14 +379,9 @@ void Renderer::RendererImpl::createShadowResources() {
              kShadowCascades, kLocalShadowSlots, kShadowMapSize / 2);
     shadowMapLayerViews_.resize(kShadowLayerCount);
     for (uint32_t i = 0; i < kShadowLayerCount; i++) {
-        shadowMapLayerViews_[i] = vk::createImageView(device, shadowMapImage_, VK_FORMAT_D32_SFLOAT,
-                                                       VK_IMAGE_ASPECT_DEPTH_BIT, 1, 1, VK_IMAGE_VIEW_TYPE_2D);
-        // Każdy widok pokazuje jedną warstwę tablicy map cieni
-        vkDestroyImageView(device, shadowMapLayerViews_[i], nullptr);
-        
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = shadowMapImage_;
+        viewInfo.image = shadowMapImage_.handle();
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = VK_FORMAT_D32_SFLOAT;
         viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -398,7 +389,7 @@ void Renderer::RendererImpl::createShadowResources() {
         viewInfo.subresourceRange.levelCount = 1;
         viewInfo.subresourceRange.baseArrayLayer = i;
         viewInfo.subresourceRange.layerCount = 1;
-        vkCreateImageView(device, &viewInfo, nullptr, &shadowMapLayerViews_[i]);
+        shadowMapLayerViews_[i] = shadowMapImage_.createView(viewInfo);
     }
 
     VkSamplerCreateInfo samplerInfo{};
@@ -441,7 +432,7 @@ void Renderer::RendererImpl::transitionShadowMapLayout(VkImageLayout newLayout) 
     VkCommandBuffer cmd = beginSingleTimeCommands();
 
     // Przejście całej tablicy map cieni; pełna bariera - wołane tylko przy tworzeniu zasobów.
-    vk::imageBarrier(cmd, {.image = shadowMapImage_,
+    vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
                            .oldLayout = shadowMapLayout_,
                            .newLayout = newLayout,
                            .srcStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccess = VK_ACCESS_2_MEMORY_WRITE_BIT,

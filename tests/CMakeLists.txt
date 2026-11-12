@@ -40,6 +40,14 @@ target_include_directories(validation_config_tests PRIVATE ${PROJECT_SOURCE_DIR}
 target_link_libraries(validation_config_tests PRIVATE Vulkan::Headers)
 add_test(NAME validation_config_tests COMMAND validation_config_tests)
 
+# Własność obrazu, widoków i alokacji VMA; mockowane API Vulkan, bez GPU.
+add_executable(vulkan_image_tests
+    vulkan_image_tests.cpp
+    ${PROJECT_SOURCE_DIR}/engine/render/backend/vulkan_image.cpp)
+target_include_directories(vulkan_image_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+target_link_libraries(vulkan_image_tests PRIVATE Vulkan::Headers)
+add_test(NAME vulkan_image_tests COMMAND vulkan_image_tests)
+
 # Binarka jest zawsze budowana. Test CTest jest opcjonalny: wymaga GPU, warstwy walidacyjnej i menedżera okien.
 add_executable(synchronization_validation_gpu_tests synchronization_validation_gpu_tests.cpp)
 target_link_libraries(synchronization_validation_gpu_tests PRIVATE engine3d)

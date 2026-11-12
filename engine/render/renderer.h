@@ -175,6 +175,7 @@ public:
     VkFormat depthFormat() const;
 
     // Niskopoziomowy dostęp do zasobów Vulkan na potrzeby sub-rendererów i rozszerzeń:
+    std::shared_ptr<VulkanContext> context() const;
     VkDevice device() const;
     VkPhysicalDevice physicalDevice() const;
     VkDescriptorSetLayout descriptorSetLayout() const;

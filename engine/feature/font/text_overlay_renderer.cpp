@@ -69,13 +69,11 @@ void TextOverlayRenderer::loadFont(const FontAsset& fontAsset) {
 // Atlas znaków (fontAtlas_) -> obraz GPU + widok + sampler + descriptor set. Wspólne dla pierwszego wczytania
 // i przebudowy po pojawieniu się nowych znaków. Piksele idą z CPU prosto do obrazu (hostImageCopy, Vulkan 1.4).
 void TextOverlayRenderer::uploadFontAtlas() {
-    vk::createImage(device_, physicalDevice_, fontAtlas_.atlasWidth, fontAtlas_.atlasHeight, 1,
-                    fontAtlas_.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, fontImage_, fontImageMemory_);
-    vk::hostTransitionToCopyLayout(device_, fontImage_);
-    vk::hostCopyToImage(device_, fontImage_, fontAtlas_.pixelBytes.data(), fontAtlas_.atlasWidth, fontAtlas_.atlasHeight);
-
-    fontImageView_ = vk::createImageView(device_, fontImage_, fontAtlas_.format, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    fontImage_ = VulkanImage::create2D(renderer_->context(), fontAtlas_.atlasWidth, fontAtlas_.atlasHeight, 1,
+        fontAtlas_.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+    vk::hostTransitionToCopyLayout(device_, fontImage_.handle());
+    vk::hostCopyToImage(device_, fontImage_.handle(), fontAtlas_.pixelBytes.data(), fontAtlas_.atlasWidth, fontAtlas_.atlasHeight);
+    fontImageView_ = fontImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
     fontSampler_ = vk::createClampSampler(device_);
 
     VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
@@ -246,8 +244,8 @@ void TextOverlayRenderer::releaseFontResources() {
     descriptorSet_ = VK_NULL_HANDLE;
     if (descriptorPool_ != VK_NULL_HANDLE) { vkDestroyDescriptorPool(device_, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
     if (fontSampler_ != VK_NULL_HANDLE) { vkDestroySampler(device_, fontSampler_, nullptr); fontSampler_ = VK_NULL_HANDLE; }
-    if (fontImageView_ != VK_NULL_HANDLE) { vkDestroyImageView(device_, fontImageView_, nullptr); fontImageView_ = VK_NULL_HANDLE; }
-    if (fontImage_ != VK_NULL_HANDLE) { vkDestroyImage(device_, fontImage_, nullptr); vkFreeMemory(device_, fontImageMemory_, nullptr); fontImage_ = VK_NULL_HANDLE; }
+    fontImage_.reset();
+    fontImageView_ = VK_NULL_HANDLE;
 }
 
 void TextOverlayRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, uint32_t fi) const {

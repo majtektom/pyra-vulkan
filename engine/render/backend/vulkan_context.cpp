@@ -219,7 +219,12 @@ void VulkanContext::createSurface(SDL_Window* window) {
     allocInfo.device = device_;
     allocInfo.instance = instance_;
     allocInfo.vulkanApiVersion = VK_API_VERSION_1_4;
-    vmaCreateAllocator(&allocInfo, &allocator_);
+    const VkResult allocatorResult = vmaCreateAllocator(&allocInfo, &allocator_);
+    if (allocatorResult != VK_SUCCESS) {
+        allocator_ = VK_NULL_HANDLE;
+        throw std::runtime_error("nie udało się utworzyć alokatora VMA (VkResult " +
+                                 std::to_string(static_cast<int>(allocatorResult)) + ")");
+    }
 }
 
 void VulkanContext::createInstance(const std::string& appName) {

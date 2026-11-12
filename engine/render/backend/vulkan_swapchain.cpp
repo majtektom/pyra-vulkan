@@ -23,7 +23,9 @@ static VkFormat findDepthFormat(VkPhysicalDevice d) {
 }
 
 VulkanSwapchain::VulkanSwapchain(std::shared_ptr<VulkanContext> ctx, uint32_t w, uint32_t h, VkPresentModeKHR mode)
-    : context_(std::move(ctx)), presentMode_(mode) { recreate(w, h); }
+    : context_(std::move(ctx)), presentMode_(mode) {
+    try { recreate(w, h); } catch (...) { cleanup(); throw; }
+}
 
 VulkanSwapchain::~VulkanSwapchain() { cleanup(); }
 
@@ -37,17 +39,12 @@ void VulkanSwapchain::recreate(uint32_t w, uint32_t h) {
 
 void VulkanSwapchain::cleanup() {
     VkDevice d = context_->device();
-    for (auto v : depthImageViews_) vkDestroyImageView(d, v, nullptr);
-    for (size_t i = 0; i < depthImages_.size(); ++i) {
-        if (depthImages_[i]) vkDestroyImage(d, depthImages_[i], nullptr);
-        if (depthMemories_[i]) vkFreeMemory(d, depthMemories_[i], nullptr);
-    }
-    for (auto v : imageViews_) vkDestroyImageView(d, v, nullptr);
-    if (swapchain_) vkDestroySwapchainKHR(d, swapchain_, nullptr);
-    imageViews_.clear();
     depthImages_.clear();
-    depthMemories_.clear();
     depthImageViews_.clear();
+    imageViews_.clear();
+    if (swapchain_) vkDestroySwapchainKHR(d, swapchain_, nullptr);
+    swapchain_ = VK_NULL_HANDLE;
+    images_.clear();
 }
 
 void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
@@ -116,7 +113,7 @@ void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
 
 void VulkanSwapchain::createImageViews() {
     VkDevice dev = context_->device();
-    imageViews_.resize(images_.size());
+    imageViews_.reserve(images_.size());
     for (size_t i = 0; i < images_.size(); ++i) {
         VkImageViewCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -126,8 +123,7 @@ void VulkanSwapchain::createImageViews() {
         ci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         ci.subresourceRange.levelCount = 1;
         ci.subresourceRange.layerCount = 1;
-        if (vkCreateImageView(dev, &ci, nullptr, &imageViews_[i]) != VK_SUCCESS)
-            throw std::runtime_error("nie udało się utworzyć widoku obrazu");
+        imageViews_.emplace_back(context_, ci);
     }
 }
 
@@ -137,7 +133,6 @@ void VulkanSwapchain::createDepthResources() {
     depthFormat_ = findDepthFormat(pd);
     size_t n = images_.size();
     depthImages_.resize(n);
-    depthMemories_.resize(n);
     depthImageViews_.resize(n);
     for (size_t i = 0; i < n; ++i) {
         VkImageCreateInfo ci{};
@@ -149,37 +144,17 @@ void VulkanSwapchain::createDepthResources() {
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
-        if (vkCreateImage(dev, &ci, nullptr, &depthImages_[i]) != VK_SUCCESS)
-            throw std::runtime_error("nie udało się utworzyć bufora głębokości");
-
-        VkMemoryRequirements mr;
-        vkGetImageMemoryRequirements(dev, depthImages_[i], &mr);
-        VkMemoryAllocateInfo ai{};
-        ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        ai.allocationSize = mr.size;
-        uint32_t tBits = mr.memoryTypeBits;
-        for (uint32_t j = 0; j < 32; ++j) {
-            if (tBits & (1u << j)) {
-                VkPhysicalDeviceMemoryProperties mp;
-                vkGetPhysicalDeviceMemoryProperties(pd, &mp);
-                if (mp.memoryTypes[j].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                    { ai.memoryTypeIndex = j; break; }
-            }
-        }
-        if (vkAllocateMemory(dev, &ai, nullptr, &depthMemories_[i]) != VK_SUCCESS)
-            throw std::runtime_error("nie udało się przydzielić pamięci bufora głębokości");
-        vkBindImageMemory(dev, depthImages_[i], depthMemories_[i], 0);
+        depthImages_[i] = VulkanImage(context_, ci);
 
         VkImageViewCreateInfo vi{};
         vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vi.image = depthImages_[i];
+        vi.image = depthImages_[i].handle();
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = depthFormat_;
         vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         vi.subresourceRange.levelCount = 1;
         vi.subresourceRange.layerCount = 1;
-        if (vkCreateImageView(dev, &vi, nullptr, &depthImageViews_[i]) != VK_SUCCESS)
-            throw std::runtime_error("nie udało się utworzyć widoku bufora głębokości");
+        depthImageViews_[i] = depthImages_[i].createView(vi);
     }
 }
 

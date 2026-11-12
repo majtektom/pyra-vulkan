@@ -2,6 +2,15 @@
 
 ## 0.8
 
+### Obrazy GPU przez VMA i RAII
+
+- Dodany move-only `VulkanImage`, który posiada obraz, alokację VMA i utworzone widoki; `VulkanSampler` porządkuje własność samplerów tekstur.
+- Przeniesione tekstury, G-Buffer, głębia, cienie, kopia sceny, mgła wojny, GUI, atlas fontów oraz głębia swapchaina.
+- Obrazy swapchaina nadal należą do Vulkan, a ich widoki mają właściciela RAII.
+- Stare generacje tekstur zachowują obraz i sampler do potwierdzenia użycia przez timeline oraz aktualizacji deskryptorów.
+- Usunięta ręczna funkcja alokacji obrazów; awaria tworzenia VMA jest zgłaszana podczas inicjalizacji.
+- Dodany test bez GPU dla własności, przenoszenia, częściowych błędów inicjalizacji i kolejności zwalniania.
+
 ### Profiler rzeczywistego czasu GPU
 
 - `ENGINE_GPU_PROFILE=1` włącza timestamp queries; `ENGINE_PROFILE=1` włącza pomiary CPU i GPU.

@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include "render/backend/vulkan_context.h"
+#include "render/backend/vulkan_image.h"
 
 namespace engine3d {
 
@@ -30,9 +31,9 @@ public:
     VkExtent2D extent() const { return extent_; }
     
     // Zwraca widok obrazu (ImageView) koloru i głębokości o danym indeksie w buforze.
-    VkImageView imageView(uint32_t index) const { return imageViews_[index]; }
+    VkImageView imageView(uint32_t index) const { return imageViews_[index].handle(); }
     VkImageView depthImageView(uint32_t index) const { return depthImageViews_[index]; }
-    VkImage depthImage(uint32_t index) const { return depthImages_[index]; }
+    VkImage depthImage(uint32_t index) const { return depthImages_[index].handle(); }
     
     // Pobiera formaty tekstur koloru i głębokości.
     VkFormat imageFormat() const { return imageFormat_; }
@@ -78,11 +79,10 @@ private:
     VkExtent2D extent_;
     VkPresentModeKHR presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkImage> images_;
-    std::vector<VkImageView> imageViews_;
+    std::vector<VulkanImageView> imageViews_;
  
     // Zasoby bufora głębokości (Depth Buffer) potrzebnego do prawidłowego sprawdzania przesłaniania obiektów 3D:
-    std::vector<VkImage> depthImages_;
-    std::vector<VkDeviceMemory> depthMemories_;
+    std::vector<VulkanImage> depthImages_;
     std::vector<VkImageView> depthImageViews_;
 };
 

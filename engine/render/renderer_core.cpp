@@ -172,7 +172,6 @@ void Renderer::RendererImpl::cleanup() {
         gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
         gpuProfiler_.reset();
     }
-    for (const auto& r : retiredTextures_) destroyRetired(r);   // GPU bezczynne - odłożone zasoby można zniszczyć
     retiredTextures_.clear();
     pendingDescriptorWrites_.clear();
 
@@ -182,13 +181,9 @@ void Renderer::RendererImpl::cleanup() {
     destroySceneColorResources();
     cleanupGBuffer();
     destroyFogOfWarResources();
-    if (shadowMapView_) { vkDestroyImageView(device, shadowMapView_, nullptr); shadowMapView_ = VK_NULL_HANDLE; }
-    for (auto view : shadowMapLayerViews_) {
-        if (view) vkDestroyImageView(device, view, nullptr);
-    }
     shadowMapLayerViews_.clear();
-    if (shadowMapImage_) { vkDestroyImage(device, shadowMapImage_, nullptr); shadowMapImage_ = VK_NULL_HANDLE; }
-    if (shadowMapMemory_) { vkFreeMemory(device, shadowMapMemory_, nullptr); shadowMapMemory_ = VK_NULL_HANDLE; }
+    shadowMapView_ = VK_NULL_HANDLE;
+    shadowMapImage_.reset();
     if (shadowSampler_) { vkDestroySampler(device, shadowSampler_, nullptr); shadowSampler_ = VK_NULL_HANDLE; }
     if (shadowPipeline_) { vkDestroyPipeline(device, shadowPipeline_, nullptr); shadowPipeline_ = VK_NULL_HANDLE; }
     if (shadowSunPipeline_) { vkDestroyPipeline(device, shadowSunPipeline_, nullptr); shadowSunPipeline_ = VK_NULL_HANDLE; }
@@ -200,14 +195,6 @@ void Renderer::RendererImpl::cleanup() {
     if (shadowSkinnedPipeline_) { vkDestroyPipeline(device, shadowSkinnedPipeline_, nullptr); shadowSkinnedPipeline_ = VK_NULL_HANDLE; }
     if (shadowSkinnedPipelineLayout_) { vkDestroyPipelineLayout(device, shadowSkinnedPipelineLayout_, nullptr); shadowSkinnedPipelineLayout_ = VK_NULL_HANDLE; }
 
-    for (auto& [name, tex] : textures_) {
-        if (tex.sampler) { vkDestroySampler(device, tex.sampler, nullptr); tex.sampler = VK_NULL_HANDLE; }
-        if (tex.imageView) { vkDestroyImageView(device, tex.imageView, nullptr); tex.imageView = VK_NULL_HANDLE; }
-        if (tex.image) {
-            vkDestroyImage(device, tex.image, nullptr); tex.image = VK_NULL_HANDLE;
-            vkFreeMemory(device, tex.imageMemory, nullptr); tex.imageMemory = VK_NULL_HANDLE;
-        }
-    }
     textures_.clear();
     destroyPresentSemaphores();
     for (int i = 0; i < kMaxFrames; i++) {
@@ -234,8 +221,6 @@ void Renderer::RendererImpl::cleanup() {
     if (shadowSkinnedSunPipeline_) { vkDestroyPipeline(device, shadowSkinnedSunPipeline_, nullptr); shadowSkinnedSunPipeline_ = VK_NULL_HANDLE; }
     if (shadowPipelineLayout_) { vkDestroyPipelineLayout(device, shadowPipelineLayout_, nullptr); shadowPipelineLayout_ = VK_NULL_HANDLE; }
     if (shadowSampler_) { vkDestroySampler(device, shadowSampler_, nullptr); shadowSampler_ = VK_NULL_HANDLE; }
-    if (shadowMapView_) { vkDestroyImageView(device, shadowMapView_, nullptr); shadowMapView_ = VK_NULL_HANDLE; }
-    if (shadowMapImage_) { vkDestroyImage(device, shadowMapImage_, nullptr); shadowMapImage_ = VK_NULL_HANDLE; vkFreeMemory(device, shadowMapMemory_, nullptr); shadowMapMemory_ = VK_NULL_HANDLE; }
 
     cleanedUp_ = true;
 }
@@ -733,6 +718,7 @@ void Renderer::prepareRenderPacket(RenderPacket& packet) const {
     impl_->prepareRenderPacket(packet);
 }
 
+std::shared_ptr<VulkanContext> Renderer::context() const { return impl_->context(); }
 VkDevice Renderer::device() const { return impl_->device(); }
 VkPhysicalDevice Renderer::physicalDevice() const { return impl_->physicalDevice(); }
 

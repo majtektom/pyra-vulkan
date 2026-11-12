@@ -11,6 +11,8 @@
 #include "feature/font/font_atlas_loader.h"
 #include "render/render_feature.h"
 
+#include "render/backend/vulkan_image.h"
+
 namespace engine3d {
 
 class Renderer;
@@ -99,8 +101,7 @@ private:
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
 
-    VkImage fontImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory fontImageMemory_ = VK_NULL_HANDLE;
+    VulkanImage fontImage_;
     VkImageView fontImageView_ = VK_NULL_HANDLE;
     VkSampler fontSampler_ = VK_NULL_HANDLE;
 

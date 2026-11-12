@@ -79,9 +79,8 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
 
     if (volumeSampler_) { vkDestroySampler(device, volumeSampler_, nullptr); volumeSampler_ = VK_NULL_HANDLE; }
-    if (volumeImageView_) { vkDestroyImageView(device, volumeImageView_, nullptr); volumeImageView_ = VK_NULL_HANDLE; }
-    if (volumeImage_) { vkDestroyImage(device, volumeImage_, nullptr); volumeImage_ = VK_NULL_HANDLE; }
-    if (volumeImageMemory_) { vkFreeMemory(device, volumeImageMemory_, nullptr); volumeImageMemory_ = VK_NULL_HANDLE; }
+    volumeImage_.reset();
+    volumeImageView_ = VK_NULL_HANDLE;
     if (localVolumeBufferMapped_) {
         vkUnmapMemory(device, localVolumeBufferMemory_);
         localVolumeBufferMapped_ = nullptr;
@@ -109,38 +108,11 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device, VkPhysicalDevic
     ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    if (vkCreateImage(device, &ci, nullptr, &volumeImage_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć obrazu 3D mgły");
-    }
-
-    VkMemoryRequirements memReq;
-    vkGetImageMemoryRequirements(device, volumeImage_, &memReq);
-
-    VkMemoryAllocateInfo ai{};
-    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    ai.allocationSize = memReq.size;
-
-    VkPhysicalDeviceMemoryProperties memProps;
-    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProps);
-    bool found = false;
-    for (uint32_t i = 0; i < memProps.memoryTypeCount; i++) {
-        if ((memReq.memoryTypeBits & (1 << i)) &&
-            (memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
-            ai.memoryTypeIndex = i;
-            found = true;
-            break;
-        }
-    }
-    if (!found || vkAllocateMemory(device, &ai, nullptr, &volumeImageMemory_) != VK_SUCCESS) {
-        vkDestroyImage(device, volumeImage_, nullptr);
-        volumeImage_ = VK_NULL_HANDLE;
-        throw std::runtime_error("nie udało się przydzielić pamięci mgły");
-    }
-    vkBindImageMemory(device, volumeImage_, volumeImageMemory_, 0);
+    volumeImage_ = VulkanImage(renderer_->context(), ci);
 
     VkImageViewCreateInfo iv{};
     iv.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    iv.image = volumeImage_;
+    iv.image = volumeImage_.handle();
     iv.viewType = VK_IMAGE_VIEW_TYPE_3D;
     iv.format = format;
     iv.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -148,14 +120,12 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device, VkPhysicalDevic
     iv.subresourceRange.levelCount = 1;
     iv.subresourceRange.baseArrayLayer = 0;
     iv.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(device, &iv, nullptr, &volumeImageView_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć widoku obrazu mgły");
-    }
+    volumeImageView_ = volumeImage_.createView(iv);
 
     volumeSampler_ = vk::createClampSampler(device);
 
     // Obraz od razu w układzie do odczytu w shaderze.
-    vk::transitionImageLayout(device, renderer_->commandPool(), renderer_->graphicsQueue(), volumeImage_,
+    vk::transitionImageLayout(device, renderer_->commandPool(), renderer_->graphicsQueue(), volumeImage_.handle(),
                               VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_LAYOUT_UNDEFINED,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
 }
@@ -346,7 +316,7 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
     }
 
     // Wolumen mgły: z odczytu w shaderze (poprzednia klatka) na zapis w compute shaderze.
-    vk::imageBarrier(cmd, {.image = volumeImage_, .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    vk::imageBarrier(cmd, {.image = volumeImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                            .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
                            .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -387,7 +357,7 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
     vkCmdDispatch(cmd, kFroxelX, kFroxelY, 1);
 
     // Zapisy compute widoczne dla odczytu w shaderze pikseli (nałożenie mgły na obraz).
-    vk::imageBarrier(cmd, {.image = volumeImage_, .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+    vk::imageBarrier(cmd, {.image = volumeImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
                            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                            .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,

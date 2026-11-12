@@ -108,43 +108,6 @@ void createDeviceLocalBufferWithStaging(
 );
 
 /**
- * @brief Tworzy obiekt obrazu Vulkan (VkImage) i przydziela mu pamięć GPU.
- * 
- * Używane do tworzenia tekstur, map cieni, buforów głębokości czy buforów ramki G-Buffer.
- */
-void createImage(
-    VkDevice device,
-    VkPhysicalDevice physicalDevice,
-    uint32_t width,
-    uint32_t height,
-    uint32_t mipLevels,
-    VkFormat format,
-    VkImageUsageFlags usage,
-    VkMemoryPropertyFlags properties,
-    VkImage& image,
-    VkDeviceMemory& imageMemory,
-    uint32_t arrayLayers = 1,
-    VkImageCreateFlags flags = 0
-);
-
-/**
- * @brief Tworzy widok obrazu (VkImageView).
- * 
- * W Vulkanie shader nie może czytać bezpośrednio z obiektu VkImage. Musi korzystać z 
- * widoku obrazu (VkImageView), który definiuje jak interpretować dany obraz (np. jako 
- * teksturę 2D, teksturę warstwową, czy kostkę 3D Skyboxa) oraz jakie kanały i poziomy mipmap udostępnić.
- */
-[[nodiscard]] VkImageView createImageView(
-    VkDevice device,
-    VkImage image,
-    VkFormat format,
-    VkImageAspectFlags aspectFlags,
-    uint32_t mipLevels = 1,
-    uint32_t layerCount = 1,
-    VkImageViewType viewType = VK_IMAGE_VIEW_TYPE_2D
-);
-
-/**
  * @brief Bariera obrazu w stylu synchronizacji 2 (Vulkan 1.3): każdy obraz ma własne etapy i dostępy.
  *
  * Bariera mówi GPU: "zanim etapy dst zaczną dostęp dstAccess do obrazu, muszą skończyć się zapisy srcAccess

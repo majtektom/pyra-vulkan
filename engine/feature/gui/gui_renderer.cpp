@@ -18,9 +18,11 @@ std::array<VkVertexInputAttributeDescription, 3> GuiVertex::attributeDescription
     }};
 }
 
-void GuiRenderer::init(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat colorFormat, VkFormat depthFormat) {
+void GuiRenderer::init(std::shared_ptr<VulkanContext> context, VkFormat colorFormat, VkFormat depthFormat) {
+    context_ = std::move(context);
+    const VkDevice device = context_->device();
     device_ = device;
-    physicalDevice_ = physicalDevice;
+    physicalDevice_ = context_->physicalDevice();
 
     // GUI używa shaderów nakładki tekstu (ten sam format wierzchołków).
     const std::string dir = "bin/assets/shaders/text_overlay/";
@@ -58,11 +60,11 @@ void GuiRenderer::init(VkDevice device, VkPhysicalDevice physicalDevice, VkForma
 // Biała tekstura 1x1 (prostokąty i tekst używają tego samego potoku co obrazki) - piksel kopiowany z CPU.
 void GuiRenderer::createWhiteTexture() {
     const uint32_t white = 0xFFFFFFFF;
-    vk::createImage(device_, physicalDevice_, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, whiteImage_, whiteMemory_);
-    vk::hostTransitionToCopyLayout(device_, whiteImage_);
-    vk::hostCopyToImage(device_, whiteImage_, &white, 1, 1);
-    whiteView_ = vk::createImageView(device_, whiteImage_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    whiteImage_ = VulkanImage::create2D(context_, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    vk::hostTransitionToCopyLayout(device_, whiteImage_.handle());
+    vk::hostCopyToImage(device_, whiteImage_.handle(), &white, 1, 1);
+    whiteView_ = whiteImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
     sampler_ = vk::createClampSampler(device_);
 }
 
@@ -95,12 +97,11 @@ int GuiRenderer::createImage(uint32_t width, uint32_t height) {
     img.data.assign(static_cast<size_t>(width) * height * 4, 0);
     for (uint32_t f = 0; f < kGuiMaxFrames; ++f) {
         // Obraz dla każdej klatki w locie; treść kopiowana z CPU prosto do obrazu (hostImageCopy), bez bufora pośredniego.
-        vk::createImage(device_, physicalDevice_, width, height, 1, VK_FORMAT_R8G8B8A8_UNORM,
-                        VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                        img.image[f], img.memory[f]);
-        img.view[f] = vk::createImageView(device_, img.image[f], VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, 1);
-        vk::hostTransitionToCopyLayout(device_, img.image[f]);
-        vk::hostCopyToImage(device_, img.image[f], img.data.data(), width, height);   // start: czarny obraz
+        img.image[f] = VulkanImage::create2D(context_, width, height, 1, VK_FORMAT_R8G8B8A8_UNORM,
+            VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        img.view[f] = img.image[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        vk::hostTransitionToCopyLayout(device_, img.image[f].handle());
+        vk::hostCopyToImage(device_, img.image[f].handle(), img.data.data(), width, height);   // start: czarny obraz
         img.uploaded[f] = img.version;
     }
     images_.push_back(std::move(img));
@@ -134,7 +135,7 @@ void GuiRenderer::addImage(int id, float x, float y, float w, float h, float z) 
 void GuiRenderer::uploadImages(uint32_t frameIndex) {
     for (auto& img : images_) {
         if (img.uploaded[frameIndex] == img.version) continue;
-        vk::hostCopyToImage(device_, img.image[frameIndex], img.data.data(), img.width, img.height);
+        vk::hostCopyToImage(device_, img.image[frameIndex].handle(), img.data.data(), img.width, img.height);
         img.uploaded[frameIndex] = img.version;
     }
 }
@@ -195,13 +196,6 @@ void GuiRenderer::recordDrawCommands(VkCommandBuffer cmd, uint32_t frameIndex) {
 }
 
 void GuiRenderer::cleanup() {
-    for (auto& img : images_) {
-        for (uint32_t f = 0; f < kGuiMaxFrames; ++f) {
-            if (img.view[f]) vkDestroyImageView(device_, img.view[f], nullptr);
-            if (img.image[f]) vkDestroyImage(device_, img.image[f], nullptr);
-            if (img.memory[f]) vkFreeMemory(device_, img.memory[f], nullptr);
-        }
-    }
     images_.clear();
     for (uint32_t f = 0; f < kGuiMaxFrames; f++) {
         if (!vertexBuffer_[f]) continue;
@@ -210,8 +204,8 @@ void GuiRenderer::cleanup() {
         vertexBuffer_[f] = VK_NULL_HANDLE;
     }
     if (sampler_) { vkDestroySampler(device_, sampler_, nullptr); sampler_ = VK_NULL_HANDLE; }
-    if (whiteView_) { vkDestroyImageView(device_, whiteView_, nullptr); whiteView_ = VK_NULL_HANDLE; }
-    if (whiteImage_) { vkDestroyImage(device_, whiteImage_, nullptr); vkFreeMemory(device_, whiteMemory_, nullptr); whiteImage_ = VK_NULL_HANDLE; }
+    whiteImage_.reset();
+    whiteView_ = VK_NULL_HANDLE;
     if (pipeline_) { vkDestroyPipeline(device_, pipeline_, nullptr); pipeline_ = VK_NULL_HANDLE; }
     if (pipelineLayout_) { vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr); pipelineLayout_ = VK_NULL_HANDLE; }
     if (textureSetLayout_) { vkDestroyDescriptorSetLayout(device_, textureSetLayout_, nullptr); textureSetLayout_ = VK_NULL_HANDLE; }

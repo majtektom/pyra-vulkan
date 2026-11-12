@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "render/renderer.h"
+#include "render/backend/vulkan_image.h"
 
 namespace engine3d {
 
@@ -23,7 +24,7 @@ static constexpr uint32_t kGuiMaxFrames = Renderer::kMaxFrames;
 // Wszystko idzie jednym potokiem: prostokąty i tekst z białą teksturą 1x1, obrazki z własną.
 class GuiRenderer {
 public:
-    void init(VkDevice device, VkPhysicalDevice physicalDevice, VkFormat colorFormat, VkFormat depthFormat);
+    void init(std::shared_ptr<VulkanContext> context, VkFormat colorFormat, VkFormat depthFormat);
     void cleanup();
 
     // Głębokość "bieżąca" (setDepth) - domyślna wartość z w addRect / addRectPx.
@@ -60,6 +61,7 @@ public:
 private:
     float currentDepth_ = 0.0f;
     bool ready_ = false;
+    std::shared_ptr<VulkanContext> context_;
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
 
@@ -67,8 +69,7 @@ private:
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout textureSetLayout_ = VK_NULL_HANDLE;   // set 0: jedna tekstura (push descriptor)
     VkSampler sampler_ = VK_NULL_HANDLE;
-    VkImage whiteImage_ = VK_NULL_HANDLE;
-    VkDeviceMemory whiteMemory_ = VK_NULL_HANDLE;
+    VulkanImage whiteImage_;
     VkImageView whiteView_ = VK_NULL_HANDLE;
 
     // Bufor wierzchołków osobno dla każdej klatki w locie (pamięć hosta, przepisywany co klatkę).
@@ -81,8 +82,7 @@ private:
 
     struct GuiImage {
         uint32_t width = 0, height = 0;
-        std::array<VkImage, kGuiMaxFrames> image{};
-        std::array<VkDeviceMemory, kGuiMaxFrames> memory{};
+        std::array<VulkanImage, kGuiMaxFrames> image{};
         std::array<VkImageView, kGuiMaxFrames> view{};
         std::vector<uint8_t> data;                     // piksele RGBA po stronie CPU
         uint64_t version = 1;                          // rośnie przy każdym updateImage
