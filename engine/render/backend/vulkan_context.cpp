@@ -489,6 +489,11 @@ void VulkanContext::createLogicalDevice() {
     
     // Pobieramy uchwyty do poszczególnych kolejek urządzenia logicznego.
     vkGetDeviceQueue(device_, indices.graphicsFamily.value(), 0, &graphicsQueue_);
+    uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, families.data());
+    graphicsTimestampValidBits_ = families.at(indices.graphicsFamily.value()).timestampValidBits;
     vkGetDeviceQueue(device_, indices.presentFamily.value(), 0, &presentQueue_);
 }
 

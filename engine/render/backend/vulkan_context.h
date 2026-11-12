@@ -54,6 +54,7 @@ public:
     VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     VkDevice device() const { return device_; }
     VkQueue graphicsQueue() const { return graphicsQueue_; }
+    uint32_t graphicsTimestampValidBits() const { return graphicsTimestampValidBits_; }
     // Wspólna oś uploadów i renderowania; wartości pozostają ważne przez całe życie urządzenia.
     vk::QueueTimeline& graphicsTimeline() const { return *graphicsTimeline_; }
     VkQueue presentQueue() const { return presentQueue_; }
@@ -77,6 +78,7 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
+    uint32_t graphicsTimestampValidBits_ = 0;
     std::unique_ptr<vk::QueueTimeline> graphicsTimeline_;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;

@@ -118,12 +118,14 @@ void Renderer::RendererImpl::executeFeatures(VkCommandBuffer cmd, const RenderVi
         auto rend = features_.rend();
         for (; rit != rend; ++rit) {
             if ((*rit)->isActive() && (*rit)->getStage() == stage) {
+                auto timing = gpuProfiler_->scope(cmd, currentFrame_, (*rit)->getName() + ".draw");
                 (*rit)->render(cmd, currentFrame_, view);
             }
         }
     } else {
         for (auto& feature : features_) {
             if (feature->isActive() && feature->getStage() == stage) {
+                auto timing = gpuProfiler_->scope(cmd, currentFrame_, feature->getName() + ".draw");
                 feature->render(cmd, currentFrame_, view);
             }
         }

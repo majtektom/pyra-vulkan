@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include <cstdlib>
 
 namespace engine3d {
 
@@ -27,6 +28,11 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         passes_.push_back(std::make_unique<TransparentDepthPrepass>());
         passes_.push_back(std::make_unique<TransparentPass>());
 
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(vulkanContext_->physicalDevice(), &properties);
+        gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
+            vulkanContext_->graphicsTimestampValidBits(), kMaxFrames,
+            vk::GpuProfiler::requested(std::getenv("ENGINE_GPU_PROFILE"), std::getenv("ENGINE_PROFILE")));
         createSyncObjects();
         createCommandBuffers();
         createShadowResources();
@@ -47,6 +53,9 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
 void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& view) {
     if (!vulkanContext_ || !vulkanContext_->device()) return;
 
+    if (gpuProfiler_ && gpuProfiler_->enabled())
+        gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
+
     // Bez blokowania: podmień deskryptory wolnych slotów i zwolnij zakończone zasoby, także po minimalizacji.
     applyDescriptorWrites();
 
@@ -63,6 +72,8 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
 
     vulkanContext_->graphicsTimeline().wait(timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.czekanie na GPU");
+    if (gpuProfiler_ && gpuProfiler_->enabled())
+        gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
     applyDescriptorWrites();   // timeline potwierdza zakończenie użycia setu tej klatki - zaległe podmiany tekstur
 
     uint32_t imageIndex = 0;
@@ -86,30 +97,54 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &beginInfo);
 
-    uploadFogOfWarIfChanged();
+    gpuProfiler_->beginFrame(cmd, currentFrame_);
+    {
+        auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka");
+        uploadFogOfWarIfChanged();
 
-    // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute)
-    for (auto& feature : features_) {
-        if (feature->isActive()) {
-            feature->preRender(cmd, currentFrame_, view);
+        // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute)
+        for (auto& feature : features_) {
+            if (feature->isActive()) {
+                auto timing = gpuProfiler_->scope(cmd, currentFrame_, feature->getName() + ".pre");
+                feature->preRender(cmd, currentFrame_, view);
+            }
         }
-    }
 
-    if (shadowsEnabled_) recordShadowPass(cmd, scene);
-    Profiler::get().lap("render.cienie (nagrywanie)");
-    recordGBufferPass(cmd, scene, imageIndex);
-    Profiler::get().lap("render.gbuffer (nagrywanie)");
-    recordLightingPass(cmd, scene, view, imageIndex);
-    copySceneColor(cmd, imageIndex);
-    recordTransparentPass(cmd, scene, view, imageIndex);
-    recordOverlayPass(cmd, view, imageIndex);
+        if (shadowsEnabled_) {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
+            recordShadowPass(cmd, scene);
+        }
+        Profiler::get().lap("render.cienie (nagrywanie)");
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "G-Buffer");
+            recordGBufferPass(cmd, scene, imageIndex);
+        }
+        Profiler::get().lap("render.gbuffer (nagrywanie)");
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "oświetlenie");
+            recordLightingPass(cmd, scene, view, imageIndex);
+        }
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kopia sceny");
+            copySceneColor(cmd, imageIndex);
+        }
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "przezroczystość");
+            recordTransparentPass(cmd, scene, view, imageIndex);
+        }
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "nakładki");
+            recordOverlayPass(cmd, view, imageIndex);
+        }
 
-    // Gotowy obraz do prezentacji (dalej czeka semafor submit -> present, więc dst bez etapów).
-    vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
-                           .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                           .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           .dstStage = VK_PIPELINE_STAGE_2_NONE, .dstAccess = VK_ACCESS_2_NONE});
+        // Gotowy obraz do prezentacji (dalej czeka semafor submit -> present, więc dst bez etapów).
+        vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
+                               .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                               .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                               .dstStage = VK_PIPELINE_STAGE_2_NONE, .dstAccess = VK_ACCESS_2_NONE});
+
+    } // Timestamp końca klatki, przed vkEndCommandBuffer.
 
     vkEndCommandBuffer(cmd);
     Profiler::get().lap("render.deferred+przezr.+GUI (nagrywanie)");
@@ -121,6 +156,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     presentReady.semaphore = presentReadySemaphores_[imageIndex];
     presentReady.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     timelineCounters_[currentFrame_] = vulkanContext_->graphicsTimeline().submit(cmd, {&acquired, 1}, {&presentReady, 1});
+    gpuProfiler_->submitted(currentFrame_, timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.submit");
     if (!swapchain_->present(imageIndex, presentReadySemaphores_[imageIndex]))
         recreateSwapChain();
@@ -132,6 +168,10 @@ void Renderer::RendererImpl::cleanup() {
     if (cleanedUp_ || !vulkanContext_ || !vulkanContext_->device()) return;
     VkDevice device = vulkanContext_->device();
     vkDeviceWaitIdle(device);
+    if (gpuProfiler_) {
+        gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
+        gpuProfiler_.reset();
+    }
     for (const auto& r : retiredTextures_) destroyRetired(r);   // GPU bezczynne - odłożone zasoby można zniszczyć
     retiredTextures_.clear();
     pendingDescriptorWrites_.clear();
@@ -622,6 +662,9 @@ bool Renderer::initialize(const std::string& appName, bool enableValidationLayer
     return impl_->initialize(appName, enableValidationLayers);
 }
 void Renderer::cleanup() { impl_->cleanup(); }
+GpuProfileSnapshot Renderer::gpuProfile() const {
+    return impl_->gpuProfile();
+}
 void Renderer::render(const RenderScene& s, const RenderView& v) {
     impl_->render(s, v);
 }

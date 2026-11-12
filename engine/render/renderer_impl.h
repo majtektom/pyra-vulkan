@@ -17,6 +17,7 @@
  * Układ push constants: push_constants.h; rysowanie paczki materiałem: packet_draw.h.
  */
 #include "core/profiler.h"
+#include "render/backend/gpu_profiler.h"
 #include "render/material_compiler.h"
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
@@ -141,6 +142,7 @@ public:
     bool initialize(const std::string& appName, bool enableValidationLayers);
 
     void render(const RenderScene& scene, const RenderView& view);
+    GpuProfileSnapshot gpuProfile() const { return gpuProfiler_ ? gpuProfiler_->latest() : GpuProfileSnapshot{}; }
 
     // ---------------------------------------------------------------------------------------------------
     // Przebiegi jednej klatki (kolejność w render()): cienie -> G-Buffer -> oświetlenie (deferred) i obiekty
@@ -273,6 +275,8 @@ public:
     void waitIdle() {
         if (vulkanContext_ && vulkanContext_->device()) {
             vkDeviceWaitIdle(vulkanContext_->device());
+            if (gpuProfiler_ && gpuProfiler_->enabled())
+                gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
         }
     }
 
@@ -532,6 +536,7 @@ private:
     std::unique_ptr<VulkanSwapchain> swapchain_;
 
     std::vector<std::shared_ptr<IRenderFeature>> features_;
+    std::unique_ptr<vk::GpuProfiler> gpuProfiler_;
     std::vector<std::unique_ptr<IRenderPass>> passes_;
 
 

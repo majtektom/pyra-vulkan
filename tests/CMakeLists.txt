@@ -53,3 +53,11 @@ if(ENGINE3D_ENABLE_GPU_TESTS)
         TIMEOUT 180
         RUN_SERIAL TRUE)
 endif()
+
+# Testy opóźnionego odczytu, zawijania licznika i niezależnych zakresów query; bez GPU.
+add_executable(gpu_profiler_tests gpu_profiler_tests.cpp
+    ${PROJECT_SOURCE_DIR}/engine/render/backend/gpu_profiler.cpp
+    ${PROJECT_SOURCE_DIR}/engine/core/logger.cpp)
+target_include_directories(gpu_profiler_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+target_link_libraries(gpu_profiler_tests PRIVATE Vulkan::Headers)
+add_test(NAME gpu_profiler_tests COMMAND gpu_profiler_tests)

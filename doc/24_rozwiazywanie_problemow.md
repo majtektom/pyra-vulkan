@@ -263,3 +263,50 @@ wymaganej konfiguracji lub niedziałająca minimalizacja oznaczają niepowodzeni
 a nie pozorne zaliczenie. `-DENGINE3D_ENABLE_GPU_TESTS=OFF` usuwa go z zestawu CTest.
 
 Dokumentacja: [LunarG Synchronization Validation](https://vulkan.lunarg.com/doc/view/latest/windows/synchronization_usage.html).
+
+## Profiler czasu GPU
+
+`ENGINE_GPU_PROFILE=1` włącza timestamp queries (`vkCmdWriteTimestamp2`) na kolejce
+graficznej. `ENGINE_PROFILE=1` włącza zarówno istniejące pomiary CPU, jak i GPU.
+`ENGINE_GPU_PROFILE=0` pozostawia same pomiary CPU, jeśli `ENGINE_PROFILE` jest włączone.
+
+```bash
+ENGINE_GPU_PROFILE=1 ./bin/10_settlers_example
+ENGINE_PROFILE=1 ./bin/10_settlers_example
+```
+
+Raport `[profil GPU]` pojawia się co około 3 sekundy oraz przy zamykaniu renderera.
+Podaje średnie czasy w milisekundach i liczbę rzeczywistych próbek każdej sekcji:
+
+```text
+[profil GPU] próbki 120 | klatka 4.200 ms (120) | cienie 1.100 ms (120) | G-Buffer 0.900 ms (120) | oświetlenie 0.700 ms (120)
+```
+
+To przykład formatu, nie wynik pomiaru konkretnej sceny. Mierzone są: cała klatka,
+cienie (gdy włączone), G-Buffer, oświetlenie, kopia sceny, przezroczystość i nakładki.
+Dodatkowo każda aktywna funkcja ma sekcje `<nazwa>.pre` i `<nazwa>.draw`;
+`VolumetricFogRenderer.pre` obejmuje obliczanie mgły, a `.draw` jej nałożenie.
+
+Pula ma niezależny zakres zapytań na każdy slot klatki. Wyniki są odczytywane po
+potwierdzeniu zakończenia zgłoszenia przez timeline, bez `VK_QUERY_RESULT_WAIT_BIT`.
+Niedostępny wynik jest ponawiany później; jego zakres nie zostaje nadpisany.
+Reset zapytań następuje dopiero przed nagraniem kolejnej próbki w wolnym slocie.
+Odczyt działa również przy minimalizacji, a pominięte klatki nie dodają zerowych ani
+powtórzonych próbek. Zmiana rozmiaru nie wymaga przebudowy query pool.
+
+Przeliczenie ticków uwzględnia `timestampPeriod` i `timestampValidBits` faktycznie
+używanej rodziny kolejek, w tym zawinięcie licznika. Brak obsługi timestampów
+wyłącza tylko profiler GPU i daje komunikat diagnostyczny.
+
+Sekcje są zagnieżdżone i praca potoku może się nakładać. Nie należy sumować ich
+czasów; obejmują także zależności i przestoje wewnątrz mierzonego zakresu. Sekcja
+`klatka` mierzy zakres poleceń GPU, a FPS, czas CPU i prezentację analizuj oddzielnie.
+Sam profiler dodaje polecenia pomiarowe, więc porównuj wyniki z tym samym zestawem sekcji.
+
+`Renderer::gpuProfile()` zwraca ostatnią zakończoną próbkę, numer zgłoszenia timeline,
+łączną liczbę odczytanych klatek i stan dostępności profilera. API nie czeka na GPU.
+Test `synchronization_validation_gpu_tests` włącza również profilowanie, sprawdza
+czasy cieni, G-Buffera, oświetlenia i obu etapów mgły oraz brak nowych próbek podczas
+minimalizacji. Test `gpu_profiler_tests` sprawdza opóźniony odczyt i przeliczenia bez GPU.
+
+Dokumentacja: [Vulkan GPU timestamp queries](https://docs.vulkan.org/guide/latest/profiling.html).

@@ -9,6 +9,7 @@
 #include "core/types.h"
 #include "core/math.h"
 #include "render/render_pass.h"
+#include "render/gpu_profile.h"
 
 namespace engine3d {
 
@@ -75,6 +76,9 @@ public:
      * Używane przed niszczeniem zasobów lub rekonfiguracją okna.
      */
     void waitIdle();
+
+    // Ostatnia zakończona próbka; odczyt nie czeka na GPU.
+    GpuProfileSnapshot gpuProfile() const;
 
     /**
      * @brief Rejestruje dodatkową funkcję graficzną (np. Skybox, Ocean, GUI).

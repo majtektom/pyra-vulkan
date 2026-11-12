@@ -1,5 +1,8 @@
 #include <SDL3/SDL.h>
 #include <chrono>
+#include <algorithm>
+#include <cmath>
+#include "feature/fog/volumetric_fog_renderer.h"
 #include <iostream>
 #include <stdexcept>
 #include "core/engine.h"
@@ -45,11 +48,17 @@ int main() {
     {
         Engine engine;
         try {
+            require(SDL_setenv_unsafe("ENGINE_GPU_PROFILE", "1", 1) == 0, "cannot enable GPU profiling in test");
             require(engine.initialize("Synchronization Validation regression", 320, 240), "engine initialization failed");
             report = engine.validationDiagnostics();
             require(report && engine.synchronizationValidationEnabled(), "run with ENGINE_SYNC_VALIDATION=1 and ENGINE_VALIDATION=1");
             engine.setFrameRateLimit(120);
-            engine.setShadowsEnabled(false);
+            engine.setShadowsEnabled(true);
+            auto fog = std::make_shared<VolumetricFogRenderer>();
+            fog->configure("bin/assets/shaders/fog");
+            fog->setEnabled(true);
+            engine.getRenderer()->addFeature(fog);
+            require(fog->isActive(), "fog must be active to test its GPU timestamps");
             const auto mesh = triangle();
             engine.getMeshManager()->loadMesh("sync-triangle", mesh);
             Material material;
@@ -70,6 +79,7 @@ int main() {
             Phase phase = Phase::Warmup;
             unsigned ticks = 0, phaseTicks = 0, minimizedTicks = 0;
             bool resized = false, restored = false;
+            uint64_t minimizedSamples = 0;
             const auto start = std::chrono::steady_clock::now();
             engine.onUpdate = [&](float, Engine& e) {
                 require(std::chrono::steady_clock::now() - start < std::chrono::seconds(45), "scenario timed out (window manager may not support minimize)");
@@ -94,6 +104,10 @@ int main() {
                     require(e.getPlatform()->isMinimized(), "window restored before minimized scenario completed");
                     reloadResources(e, mesh, ticks);
                     ++minimizedTicks;
+                    if (minimizedTicks == 4) minimizedSamples = e.getRenderer()->gpuProfile().completedSamples;
+                    if (minimizedTicks > 4)
+                        require(e.getRenderer()->gpuProfile().completedSamples == minimizedSamples,
+                                "minimized CPU iterations must not add GPU frame samples");
                     if (minimizedTicks >= 12) {
                         require(SDL_RestoreWindow(window), "SDL_RestoreWindow failed");
                         require(SDL_RaiseWindow(window), "SDL_RaiseWindow failed");
@@ -111,6 +125,15 @@ int main() {
             engine.run();
             require(resized && restored && minimizedTicks >= 12 && phase == Phase::Finish && phaseTicks >= 8,
                     "scenario ended without covering every phase");
+            const auto gpu = engine.getRenderer()->gpuProfile();
+            require(gpu.enabled && gpu.completedSamples > 0 && gpu.submissionValue > 0, "GPU timestamp samples were not collected");
+            for (const char* label : {"klatka", "cienie", "G-Buffer", "oświetlenie", "VolumetricFogRenderer.pre", "VolumetricFogRenderer.draw"}) {
+                const auto timing = std::find_if(gpu.timings.begin(), gpu.timings.end(), [&](const auto& t) { return t.name == label; });
+                require(timing != gpu.timings.end() && std::isfinite(timing->milliseconds) && timing->milliseconds >= 0,
+                        "missing or invalid GPU pass timing");
+                std::cout << "[syncval-test] GPU " << timing->name << ": " << timing->milliseconds << " ms\n";
+            }
+            std::cout << "[syncval-test] GPU samples=" << gpu.completedSamples << '\n';
             success = true;
         } catch (const std::exception& e) {
             std::cerr << "[syncval-test] FAIL: " << e.what() << '\n';

@@ -2,6 +2,14 @@
 
 ## 0.8
 
+### Profiler rzeczywistego czasu GPU
+
+- `ENGINE_GPU_PROFILE=1` włącza timestamp queries; `ENGINE_PROFILE=1` włącza pomiary CPU i GPU.
+- Pomiar całej klatki i przebiegów: cienie, G-Buffer, oświetlenie, kopia sceny, przezroczystość, nakładki oraz etapy aktywnych funkcji (w tym mgły).
+- Osobne zakresy zapytań dla slotów klatek, odczyt po timeline bez oczekiwania na query i bez doliczania pominiętych klatek.
+- Raport `[profil GPU]` zawiera średnie w ms i liczbę próbek; `Renderer::gpuProfile()` udostępnia ostatnią zakończoną klatkę.
+- Obsługa okresu i szerokości licznika timestampów oraz bezpieczne wyłączenie profilera przy braku obsługi.
+
 ### Stały tryb Synchronization Validation
 
 - Debug domyślnie włącza `validate_sync`; Release można uruchomić z `ENGINE_SYNC_VALIDATION=1`.

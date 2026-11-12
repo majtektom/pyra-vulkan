@@ -42,6 +42,7 @@ add_library(engine3d SHARED
     render/material_system.cpp
     render/base_material_instance.cpp
     render/shader_hot_reload.cpp
+    render/backend/gpu_profiler.cpp
     render/backend/vulkan_context.cpp
     render/backend/vulkan_resources.cpp
     render/backend/vulkan_swapchain.cpp
