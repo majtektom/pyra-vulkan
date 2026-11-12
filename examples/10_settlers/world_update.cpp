@@ -194,177 +194,6 @@ void World::present(float realDt) {
     }
 }
 
-// Dla każdej frakcji: liczy populację i limit ludności, zamek przyjmuje nowych osadników
-// (za żywność; za darmo, gdy osadników prawie nie ma), a co 0,5 s przydzielane są prace.
-void World::updateFactions(float dt) {
-    for (int f = 0; f < kFactionCount; ++f) {
-        FactionState& fs = factions[f];
-        fs.population = 0;
-        fs.popCap = 0;
-        int idleSettlers = 0;
-        int settlerCount = 0;
-        for (const auto& u : units) {
-            if (!u.alive || u.faction != f) continue;
-            ++fs.population;
-            if (u.type == UnitType::Settler) ++settlerCount;
-            if (u.type == UnitType::Settler && u.state == UnitState::Idle) ++idleSettlers;
-        }
-        for (const auto& b : buildings) {
-            if (b.alive && b.faction == f && b.constructed) fs.popCap += buildingDef(b.type).popBonus;
-        }
-        fs.popCap = std::min(fs.popCap, kMaxPopulation);
-
-        // Zamek przyjmuje nowych osadników, gdy brakuje rąk do pracy
-        if (fs.castle >= 0 && buildings[fs.castle].alive) {
-            Building& castle = buildings[fs.castle];
-            castle.settlerTimer += dt;
-            int jobs = 0;
-            for (const auto& b : buildings) {
-                if (!b.alive || b.faction != f) continue;
-                if (!b.constructed) jobs += b.delivered.total() > 0 || buildingDef(b.type).cost.total() == 0 ? 1 : 0;
-                else if (buildingDef(b.type).needsWorker && b.worker < 0) jobs += 1;
-                else if (needsRepair(b) && gameTime - b.lastDamagedTime > kRecoveryDelay && !b.repairBlocked) jobs += 1;
-            }
-            int carriers = 0;
-            for (const auto& u : units) {
-                if (u.alive && u.faction == f && isCarrierState(u.state)) ++carriers;
-            }
-            jobs += std::max(0, carrierTargetOf(f) - carriers);
-            const int wantedIdle = std::max(2, jobs + 1);
-            // Gdy osadników prawie nie ma, zamek przyjmuje ich za darmo (ochrona przed "spiralą śmierci")
-            const int settlerCost = settlerCount < 3 ? 0 : 3;
-            if (castle.settlerTimer >= 7.0f && idleSettlers < wantedIdle && fs.population < fs.popCap &&
-                fs.res.food() >= settlerCost) {
-                castle.settlerTimer = 0.0f;
-                spend(f, Resources{{CarryType::AnyFood, settlerCost}});
-                const int id = spawnUnit(UnitType::Settler, f, castle.door());
-                units[id].timer = 0.5f;
-                if (f == kPlayer) {
-                    pushMessage("Nowy osadnik przybył do zamku", {0.8f, 0.9f, 1.0f, 1.0f});
-                    emitSound("settler", castle.door(), 0.5f, false);
-                }
-            } else if (f == kPlayer && fs.population >= fs.popCap && idleSettlers < wantedIdle && jobs > 0 &&
-                       gameTime - fs.popCapMsgTime > 45.0f) {
-                fs.popCapMsgTime = gameTime;
-                pushMessage(fs.popCap >= kMaxPopulation
-                                ? "Osiągnięto maksymalną ludność (" + std::to_string(kMaxPopulation) + ") - kolejne domy nie zwiększą limitu"
-                                : std::string("Limit populacji osiągnięty - zbuduj Dom"),
-                            {1.0f, 0.85f, 0.4f, 1.0f});
-            }
-        }
-
-        // Puste wieże dostają załogę z wolnych żołnierzy.
-        fs.garrisonTimer -= dt;
-        if (fs.garrisonTimer <= 0.0f) {
-            fs.garrisonTimer = 2.0f;
-            autoGarrison(f);
-        }
-
-        fs.jobTimer -= dt;
-        if (fs.jobTimer <= 0.0f) {
-            fs.jobTimer = 0.5f;
-            dispatchJobs(f);
-        }
-    }
-}
-
-// Osadnik do pracy przy budynku: wolny, a gdy takiego nie ma - czekający tragarz (zostaje co najmniej
-// dwóch tragarzy). Dzięki temu pula tragarzy nie zabiera ludzi potrzebnych na budowach i w warsztatach.
-int World::takeSettlerForJob(int f, const Vec3& near) {
-    const int idle = findIdleSettler(f, near);
-    if (idle >= 0) return idle;
-    int carriers = 0, best = -1;
-    float bestD = 1e9f;
-    for (size_t i = 0; i < units.size(); ++i) {
-        const Unit& u = units[i];
-        if (!u.alive || u.faction != f || !isCarrierState(u.state)) continue;
-        ++carriers;
-        if (u.state != UnitState::CarrierWait) continue;
-        const float d = distanceXZ(u.pos, near);
-        if (d < bestD) {
-            bestD = d;
-            best = static_cast<int>(i);
-        }
-    }
-    if (carriers <= 2 || best < 0) return -1;
-    becomeIdleSettler(units[best]);
-    return best;
-}
-
-// Przydział prac dla wolnych osadników, w kolejności ważności:
-//  1. pierwsi dwaj tragarze (bez nich nic nie dotrze do magazynu ani na budowę),
-//  2. place budowy, na które dowieziono już materiały (do 2 budowniczych),
-//  3. warsztaty bez pracownika,
-//  4. pozostali tragarze (do liczby ustawionej w oknie gospodarki),
-//  5. naprawy budynków, przy których od 8 s nie ma walki.
-// Przed wysłaniem sprawdzamy, czy do budynku w ogóle da się dojść.
-void World::dispatchJobs(int f) {
-    transport_.manageCarriers(f, 2);
-    for (size_t bi = 0; bi < buildings.size(); ++bi) {
-        Building& b = buildings[bi];
-        if (!b.alive || b.faction != f) continue;
-        const BuildingDef& def = buildingDef(b.type);
-        if (b.unreachable && gameTime - b.unreachableTime < 30.0f) continue;   // ponowna próba co 30 s
-        if (!b.constructed) {
-            // Budowniczowie idą dopiero, gdy tragarze dowiozą część materiałów. Dojście sprawdzamy od razu
-            // (od bramy zamku) - na plac bez dojścia materiały i tak nigdy nie dotrą.
-            if (def.cost.total() > 0 && b.delivered.total() <= 0) {
-                const int castle = factions[f].castle;
-                if (castle >= 0 && buildings[castle].alive && !b.unreachable && !buildingReachableFrom(b, buildings[castle].door())) {
-                    markUnreachable(static_cast<int>(bi));
-                }
-                continue;
-            }
-            int builders = 0;
-            for (const auto& u : units) {
-                if (u.alive && u.building == static_cast<int>(bi) &&
-                    (u.state == UnitState::GoBuild || u.state == UnitState::Building)) ++builders;
-            }
-            if (builders < 2) {
-                const int s = takeSettlerForJob(f, b.pos);
-                if (s >= 0 && !buildingReachableFrom(b, units[s].pos)) {
-                    markUnreachable(static_cast<int>(bi));
-                } else if (s >= 0) {
-                    Unit& u = units[s];
-                    u.state = UnitState::GoBuild;
-                    u.building = static_cast<int>(bi);
-                    u.path.clear();
-                }
-            }
-        } else if (def.needsWorker && (b.worker < 0 || !units[b.worker].alive)) {
-            const int s = takeSettlerForJob(f, b.pos);
-            if (s >= 0 && !buildingReachableFrom(b, units[s].pos)) {
-                markUnreachable(static_cast<int>(bi));
-            } else if (s >= 0) {
-                Unit& u = units[s];
-                u.state = UnitState::GoToWork;
-                u.building = static_cast<int>(bi);
-                u.path.clear();
-                b.worker = s;
-            }
-        }
-    }
-
-    transport_.manageCarriers(f, 1000);
-
-    // Naprawy: uszkodzone budynki, przy których od 8 s nie ma walki (budowa i pracownicy mają pierwszeństwo)
-    for (size_t bi = 0; bi < buildings.size(); ++bi) {
-        Building& b = buildings[bi];
-        if (b.faction != f || !needsRepair(b) || gameTime - b.lastDamagedTime < kRecoveryDelay) continue;
-        if (b.repairBlocked) {
-            if (factions[f].res[CarryType::Planks] < 1) continue;
-            b.repairBlocked = false;
-        }
-        const int limit = b.type == BuildingType::Castle ? 3 : 2;
-        if (repairersOf(static_cast<int>(bi)) >= limit) continue;
-        const int s = takeSettlerForJob(f, b.pos);
-        if (s < 0) continue;
-        Unit& u = units[s];
-        u.state = UnitState::GoBuild;
-        u.building = static_cast<int>(bi);
-        u.path.clear();
-    }
-}
 
 // Wspólna część kroku każdej jednostki: wykrywanie tłoku (przeciskanie się) i zawieszeń,
 // potem logika osadnika albo żołnierza, na końcu leczenie.
@@ -504,6 +333,16 @@ void World::updateBuildings(float dt) {
         Building& b = buildings[i];
         if (!b.alive || !b.constructed) continue;
         const BuildingDef& def = buildingDef(b.type);
+        normalizeBuildingRepairState(b);
+        // Flaga ze starego zapisu nie może blokować naprawy po pojawieniu się desek.
+        if (b.repairBlocked && (b.repairCredit > 0.0f || hasPlanksForRepair(b.faction))) b.repairBlocked = false;
+        if (b.sleeping) continue;   // uśpiony warsztat nie zamawia wejść i nie produkuje
+
+        // Znacznik "flaga pełna" jest aktualny tylko dopóki na flagę nie zmieści się kolejny wyrób.
+        if (b.outputBlocked && b.flag >= 0 && flags[b.flag].alive &&
+            static_cast<int>(flags[b.flag].goods.size()) + productionDef(b.type).outputCount <= kFlagCapacity) {
+            b.outputBlocked = false;
+        }
 
         // Warsztaty z towarami wejściowymi zamawiają je z magazynów (co 1 s).
         b.inputRequestTimer -= dt;

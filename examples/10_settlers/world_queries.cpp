@@ -293,10 +293,9 @@ bool World::isWorkerOnFarm(const Unit& u, int id) const {
     return b.alive && b.type == BuildingType::Farm && b.worker == id;
 }
 
-// Budynek wymaga naprawy, gdy ma mniej niż 97% PŻ.
+// To samo kryterium dla przydziału naprawiacza i znacznika w HUD.
 bool World::needsRepair(const Building& b) const {
-    if (!b.alive || !b.constructed) return false;
-    return b.hp < buildingDef(b.type).maxHp * kRepairBelowHp;
+    return buildingNeedsRepair(b);
 }
 
 // Ilu osadników idzie naprawiać / naprawia budynek.
@@ -465,6 +464,36 @@ void World::rebuildUnitBuckets() {
 }
 
 // Najbliższy wrogi budynek w promieniu.
+// Najbliższy wrogi żołnierz w promieniu (pomija wrogich osadników - nie stanowią zagrożenia).
+int World::findEnemySoldierNear(int faction, const Vec3& p, float radius) const {
+    int best = -1;
+    float bestD = radius + 1.0f;
+    auto consider = [&](int i) {
+        const auto& u = units[static_cast<size_t>(i)];
+        if (!u.alive || u.faction == faction || u.type == UnitType::Settler || u.state == UnitState::Garrison) return;
+        const float d = distanceXZ(u.pos, p);
+        if (d < bestD || (d == bestD && i < best)) {
+            bestD = d;
+            best = i;
+        }
+    };
+    if (unitBuckets_.empty()) {
+        for (size_t i = 0; i < units.size(); ++i) consider(static_cast<int>(i));
+        return best;
+    }
+    const float r = radius + 8.0f;
+    const int x0 = std::max(0, static_cast<int>((p.x - r + kWorldHalf) / kUnitBucketSize));
+    const int x1 = std::min(kUnitBuckets - 1, static_cast<int>((p.x + r + kWorldHalf) / kUnitBucketSize));
+    const int z0 = std::max(0, static_cast<int>((p.z - r + kWorldHalf) / kUnitBucketSize));
+    const int z1 = std::min(kUnitBuckets - 1, static_cast<int>((p.z + r + kWorldHalf) / kUnitBucketSize));
+    for (int z = z0; z <= z1; ++z) {
+        for (int x = x0; x <= x1; ++x) {
+            for (int i : unitBuckets_[static_cast<size_t>(z) * kUnitBuckets + x]) consider(i);
+        }
+    }
+    return best;
+}
+
 int World::findEnemyBuildingNear(int faction, const Vec3& p, float radius) const {
     int best = -1;
     float bestD = radius;
@@ -525,7 +554,7 @@ bool World::landReachable(const Vec3& from, const Vec3& p) const {
 const char* World::stateName(UnitState s) {
     static const char* names[] = {"Idle", "Moving", "GoBuild", "Building", "GoToWork", "WorkWait",
                                   "GoGather", "Gathering", "ReturnHome", "Attack",
-                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison"};
+                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee"};
     return names[static_cast<int>(s)];
 }
 
@@ -534,7 +563,8 @@ const char* World::stateName(UnitState s) {
 // wydostają się sami (przechodzą przez inne jednostki).
 bool World::isTravelState(UnitState s) {
     return s == UnitState::Moving || s == UnitState::GoBuild || s == UnitState::GoToWork ||
-           s == UnitState::GoGather || s == UnitState::ReturnHome || s == UnitState::GoGarrison;
+           s == UnitState::GoGather || s == UnitState::ReturnHome || s == UnitState::GoGarrison ||
+           s == UnitState::Flee;
 }
 
 // Pełny opis jednostki do logów: stan, pozycja i cel (z informacją o komórkach nawigacji i obszarach),
@@ -542,7 +572,7 @@ bool World::isTravelState(UnitState s) {
 std::string World::describeUnit(int id) const {
     static const char* stateNames[] = {"Idle", "Moving", "GoBuild", "Building", "GoToWork", "WorkWait",
                                        "GoGather", "Gathering", "ReturnHome", "Attack",
-                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison"};
+                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee"};
     const Unit& u = units[id];
     char buf[512];
     int cx = -1, cz = -1;

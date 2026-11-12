@@ -6,6 +6,8 @@
  * rozkazy wojsku). Klasa nie ma własnej kopii stanu gry - czyta World przez referencję (jest jego "friend",
  * bo potrzebuje też wewnętrznych zapytań, np. szukania miejsca na budynek). Stan AI zapisywany w grze leży
  * w FactionState (aiThinkTimer, aiExpandFor...), tu jest tylko pamięć robocza jednego kroku myślenia.
+ * Pliki: ai_planner.cpp (koordynacja), ai_economy.cpp (priorytety), ai_placement.cpp (mapa),
+ * ai_military.cpp (wojsko). Czyste reguły: ProductionPlanner i ai_economy_rules.h.
  */
 #include <array>
 #include <string>
@@ -13,6 +15,7 @@
 
 #include "core/math.h"
 #include "settlers_defs.h"
+#include "economy_snapshot.h"
 
 namespace settlers {
 
@@ -30,27 +33,13 @@ public:
     [[nodiscard]] bool knows(int faction, const Vec3& p) const;
 
     // Stan gospodarki frakcji widziany przez AI (liczony raz na krok myślenia).
-    struct Economy {
-        std::array<int, kBuildingTypeCount> total{}, inProgress{}, warmingUp{}, blocked{}, starved{};
-        std::array<int, kBuildingTypeCount> backlog{};   // producenci z zaległymi towarami na fladze (>= 4)
-        int underConstruction = 0;
-        int onFlags = 0;
-        bool peopleShort = false;   // za mało tragarzy / brak jedzenia na nowych osadników
-        Resources have;      // magazyny + wolne towary na flagach
-        Resources waiting;   // dostawy czekające na towar (brak w magazynach)
-        // Pamięć na jeden krok myślenia AI (zamiast przeglądać wszystkie budynki świata w każdym zapytaniu):
-        std::array<std::vector<int>, kBuildingTypeCount> own;   // żywe budynki frakcji według typu
-        int buildingCount = 0;
-        int storageBlocked = 0;     // warsztaty wstrzymane, bo magazyny pełne
-        int soldiers = 0;           // żołnierze frakcji (załogi wież)
-        std::vector<int> knownEnemyBuildings;   // budynki wroga na terenie odkrytym przez AI
-    };
+    using Economy = EconomySnapshot;
     [[nodiscard]] Economy economyOf(int faction) const;
 
     // Dla testów: jaki budynek AI postawiłoby po brakujący towar (pamięć ekonomii z bieżącego stanu).
     BuildingType planForTest(int faction, CarryType good) {
         eco_[faction] = economyOf(faction);
-        return planFor(faction, eco_[faction], good, 0);
+        return planFor(faction, eco_[faction], good);
     }
 
 private:
@@ -79,10 +68,9 @@ private:
     bool redirectToMaterialProducer(int faction, const Economy& e, Choice& choice);
     void placeChosen(int faction, Choice choice);
 
-    // --- Gospodarka: kto produkuje towar, gdzie stawiać ---
-    [[nodiscard]] bool producerReady(const Economy& e, BuildingType t) const;
-    // Jaki budynek wyprodukuje brakujący towar, schodząc po łańcuchu (Count = żaden / już powstaje).
-    BuildingType planFor(int faction, const Economy& e, CarryType good, int depth);
+    // --- Adapter produkcji i zapytania geograficzne ---
+    // Dostarcza wiedzę o skałach do ProductionPlanner (Count = żaden / już powstaje).
+    BuildingType planFor(int faction, const Economy& e, CarryType good);
     int resourceCluster(int faction, NodeKind kind, BuildingType worker, Vec3& center) const;
     bool findSpot(int faction, BuildingType type, Vec3& spot);
     // Punkt poza terytorium, w stronę którego warto postawić wieżę (las / skały / góry / wolny teren).

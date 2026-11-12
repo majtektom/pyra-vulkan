@@ -170,6 +170,55 @@ void SettlersApp::repairHealResourceTest() {
     LOG_INFO("[uitest] dom: {:.0f}/{:.0f} PŻ, zużyte deski: {}, żołnierz: {:.0f} PŻ", w.buildings[house].hp, houseMax,
              woodBefore - w.factions[kPlayer].res[CarryType::Planks], w.units[soldier].hp);
     uiCheck("osadnicy naprawiają uszkodzony budynek", sawRepairer && w.buildings[house].hp >= houseMax * 0.99f);
+    w.buildings[house].repairBlocked = true;   // stary zapis: znacznik został po naprawie
+    w.update(0.1f);
+    uiCheck("pełny budynek nie pokazuje braku desek do naprawy", !w.buildings[house].repairBlocked);
+    // Rzeczywisty brak 1 PŻ nie może utknąć poniżej dawnego progu 97%.
+    w.buildings[house].hp = houseMax - 1.0f;
+    w.buildings[house].repairCredit = 0.0f;
+    w.buildings[house].repairBlocked = true;
+    w.buildings[house].lastDamagedTime = w.gameTime - 100.0f;
+    const int planksBeforeSmallRepair = w.factions[kPlayer].res[CarryType::Planks];
+    uiCheck("małe rzeczywiste uszkodzenie ma zlecenie naprawy", w.needsRepairPublic(w.buildings[house]));
+    for (int i = 0; i < 1500 && w.buildings[house].hp < houseMax; ++i) w.update(0.1f);
+    uiCheck("stary znacznik braku desek nie blokuje naprawy z magazynu",
+            w.buildings[house].hp == houseMax && !w.buildings[house].repairBlocked &&
+            w.factions[kPlayer].res[CarryType::Planks] < planksBeforeSmallRepair);
+    // Naprawa może wziąć deski z połączonej flagi, gdy w magazynach ich nie ma.
+    FactionState& fs = w.factions[kPlayer];
+    const int oldPlankLimit = fs.stockLimit[static_cast<int>(CarryType::Planks)];
+    fs.stockLimit[static_cast<int>(CarryType::Planks)] = 0;   // tragarze nie zabiorą desek z flagi
+    for (auto& b : w.buildings) {
+        if (b.alive && b.faction == kPlayer && storageCapacity(b.type) > 0) b.stock[CarryType::Planks] = 0;
+    }
+    w.refreshFactionResources();
+    int woodFlag = -1;
+    for (size_t i = 0; i < w.flags.size(); ++i) {
+        const Flag& fl = w.flags[i];
+        if (fl.alive && fl.faction == kPlayer && fl.connected && fl.building < 0) {
+            woodFlag = static_cast<int>(i);
+            break;
+        }
+    }
+    if (woodFlag >= 0) {
+        w.flags[woodFlag].goods.push_back(CarryType::Planks);
+        w.flags[woodFlag].goods.push_back(CarryType::Planks);
+        w.flags[woodFlag].reserved[static_cast<int>(CarryType::Planks)] = 0;
+        w.buildings[house].hp = houseMax * 0.6f;
+        w.buildings[house].lastDamagedTime = w.gameTime - 100.0f;
+        w.buildings[house].repairBlocked = true;
+        const float before = w.buildings[house].hp;
+        for (int i = 0; i < 200; ++i) w.update(0.1f);
+        const int planksOnFlag = static_cast<int>(std::count(w.flags[woodFlag].goods.begin(), w.flags[woodFlag].goods.end(),
+                                                             CarryType::Planks));
+        LOG_INFO("[uitest] naprawa z flagi: {:.0f} -> {:.0f} PŻ, deski na fladze {}", before, w.buildings[house].hp,
+                 planksOnFlag);
+        uiCheck("naprawa bierze deski z flagi, gdy magazyny puste", w.buildings[house].hp > before + houseMax * 0.03f &&
+                                                                     planksOnFlag < 2);
+    } else {
+        LOG_INFO("[uitest] brak flagi poza magazynem - test naprawy z flagi pominięty");
+    }
+    fs.stockLimit[static_cast<int>(CarryType::Planks)] = oldPlankLimit;
     uiCheck("jednostka poza walką się leczy", w.units[soldier].hp >= unitDef(UnitType::Swordsman).maxHp * 0.99f);
 
     // Brak surowca: drwal bez drzew w zasięgu
@@ -502,6 +551,8 @@ void SettlersApp::economyRoadTest() {
         LOG_INFO("[uitest] dom: dowiezione materiały (max) {}/{}, ukończony: {}", maxDelivered,
                  buildingDef(BuildingType::House).cost.total(), w.buildings[house].constructed ? "tak" : "nie");
         uiCheck("tragarze dowożą materiały i dom zostaje ukończony", w.buildings[house].constructed);
+        uiCheck("ukończony dom ma pełne PŻ (nie wymaga naprawy)",
+                w.buildings[house].hp >= buildingDef(BuildingType::House).maxHp * 0.999f);
     } else {
         uiCheck("jest miejsce na dom do testu dostaw", false);
     }
@@ -786,6 +837,36 @@ void SettlersApp::saveLoadTest() {
     for (const auto& u : world_->units) unitsAfter += u.alive ? 1 : 0;
     LOG_INFO("[uitest] po wczytaniu 60 s gry: jednostek {} (było {})", unitsAfter, unitsBefore);
     uiCheck("po wczytaniu gra toczy się dalej", world_->gameTime > t0 + 59.0f && unitsAfter > unitsBefore / 2);
+    // Zapis z końcówką float (jak w sejwie użytkownika) oraz rzeczywiste uszkodzenie.
+    int repairHouse = -1;
+    for (size_t i = 0; i < world_->buildings.size(); ++i) {
+        const Building& b = world_->buildings[i];
+        if (b.alive && b.constructed && b.faction == kPlayer && b.type == BuildingType::House) {
+            repairHouse = static_cast<int>(i);
+            break;
+        }
+    }
+    uiCheck("zapis testowy zawiera dom do kontroli napraw", repairHouse >= 0);
+    if (repairHouse >= 0) {
+        const float maximum = buildingDef(BuildingType::House).maxHp;
+        world_->buildings[repairHouse].hp = maximum - 0.00336f;
+        world_->buildings[repairHouse].repairBlocked = true;
+        const bool residueLoaded = saveGame(path) && loadGame(path);
+        uiCheck("wczytanie usuwa końcówkę float i błędny brak desek", residueLoaded &&
+                world_->buildings[repairHouse].hp == maximum && !world_->buildings[repairHouse].repairBlocked);
+        world_->buildings[repairHouse].hp = 119.0f;
+        world_->buildings[repairHouse].repairCredit = 0.0f;
+        world_->buildings[repairHouse].repairBlocked = true;
+        world_->buildings[repairHouse].lastDamagedTime = world_->gameTime - 100.0f;
+        world_->debugSetStock(kPlayer, Resources::filled(100));
+        world_->debugSpawnUnit(UnitType::Settler, kPlayer, world_->buildings[repairHouse].door());
+        const bool damageLoaded = saveGame(path) && loadGame(path);
+        uiCheck("wczytanie zachowuje prawdziwe obrażenia i potrzebę naprawy", damageLoaded &&
+                world_->buildings[repairHouse].hp == 119.0f && world_->needsRepairPublic(world_->buildings[repairHouse]));
+        for (int i = 0; i < 1500 && world_->buildings[repairHouse].hp < maximum; ++i) world_->update(0.1f);
+        uiCheck("uszkodzony dom po wczytaniu jest naprawiany do pełna", damageLoaded &&
+                world_->buildings[repairHouse].hp == maximum && !world_->buildings[repairHouse].repairBlocked);
+    }
     std::error_code ec;
     std::filesystem::remove(path, ec);
     mode_ = prevMode;
@@ -990,12 +1071,17 @@ void SettlersApp::fogOfWarTest() {
 // zamek wroga pada -> okno zwycięstwa -> "Graj dalej" -> symulacja biegnie, można budować, okno nie wraca.
 void SettlersApp::freePlayTest() {
     World& w = *world_;
+    w.fogOfWar = true;   // koniec gry ma odkryć mapę także wtedy, gdy mgła była włączona
     w.factions[kEnemy].defeated = true;
     w.update(0.1f);
     uiCheck("pokonanie wroga = zwycięstwo gracza", w.winner == kPlayer);
     showGameOver();
     const bool overShown = mode_ == Mode::GameOver && gameOverWindow_->isVisible();
+    const Vec3 far{kWorldHalf - 30.0f, 0.0f, -kWorldHalf + 30.0f};
+    uiCheck("koniec gry odkrywa całą mapę", !w.fogOfWar && w.visibleToPlayer(far) && w.exploredByPlayer(far));
     continueAfterGameOver();
+    uiCheck("mgła pozostaje odkryta po kliknięciu Graj dalej / Oglądaj mapę",
+            !w.fogOfWar && w.visibleToPlayer(far) && w.exploredByPlayer(far));
     const float t0 = w.gameTime;
     for (int i = 0; i < 20 && simulationRunning(); ++i) w.update(0.1f);
     // Budowa w wolnej grze: plac budowy Domu obok zamku.
@@ -1012,6 +1098,385 @@ void SettlersApp::freePlayTest() {
              mode_ == Mode::Game ? "Game" : "inny", w.gameTime - t0, house >= 0 ? "jest" : "brak");
     uiCheck("po zwycięstwie 'Graj dalej' wraca do gry i symulacja biegnie",
             overShown && freePlay_ && mode_ == Mode::Game && gameStarted_ && w.gameTime > t0 + 1.5f && house >= 0);
+}
+
+// Osadnicy uciekają przed wrogim wojskiem (zamiast pracować i ginąć), a obrońca na własnej ziemi
+// dostaje mniej obrażeń niż walczący na obcym terytorium.
+void SettlersApp::fleeAndDefenseTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    const int castle = w.factions[kPlayer].castle;
+    if (castle < 0 || !w.buildings[castle].alive) {
+        uiCheck("jest zamek do testu ucieczki", false);
+        return;
+    }
+    const Vec3 c = w.buildings[castle].pos;
+    const Vec3 ref = w.buildings[castle].door();   // środek zamku blokuje nawigację (region -1)
+
+    Vec3 spot{};
+    bool found = false;
+    for (float r = 70.0f; r < 200.0f && !found; r += 8.0f) {
+        for (int k = 0; k < 32 && !found; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 32.0f + r * 0.03f;
+            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (w.nav().isWalkableWorld(p.x, p.z) && w.nav().sameRegion(ref, p)) {
+                spot = p;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        uiCheck("jest miejsce do testu ucieczki", false);
+        return;
+    }
+    const int settler = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
+    const int enemy = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {10.0f, 0.0f, 0.0f}));
+    w.update(0.1f);
+    const Unit& s = w.units[settler];
+    const bool shelter = s.fleeTo >= 0 && w.buildings[s.fleeTo.get()].alive &&
+                         (w.buildings[s.fleeTo.get()].type == BuildingType::Castle ||
+                          w.buildings[s.fleeTo.get()].type == BuildingType::Tower);
+    LOG_INFO("[uitest] ucieczka: stan {}, schronienie {} (cel {})", World::stateName(s.state),
+             shelter ? buildingDef(w.buildings[s.fleeTo.get()].type).name : "brak", s.fleeTo.get());
+    uiCheck("osadnik ucieka przed wrogim żołnierzem", s.alive && s.state == UnitState::Flee);
+    uiCheck("ucieczka prowadzi pod wieżę albo zamek", shelter);
+    // Ucieczka w pole ma trwać także w następnym kroku. Wcześniej brak fleeTo
+    // był odczytywany jako polecenie ponownego wyboru zamku, mimo aktywnej trasy.
+    w.units[settler].fleeTo = -1;
+    w.units[settler].fleeCheck = 0.8f;
+    const Vec3 fieldStart = w.units[settler].pos;
+    const Vec3 fieldGoal = add(fieldStart, {-40.0f, 0.0f, 0.0f});
+    w.units[settler].goal = fieldGoal;
+    w.units[settler].path = {fieldGoal};
+    w.units[settler].pathIndex = 0;
+    w.units[enemy].attackCooldown = 1000.0f;
+    w.update(0.1f);
+    uiCheck("ucieczka w pole nie wraca od razu pod zamek", w.units[settler].alive &&
+            w.units[settler].state == UnitState::Flee && w.units[settler].fleeTo < 0 &&
+            distanceXZ(w.units[settler].goal, fieldGoal) < 0.1f &&
+            distanceXZ(w.units[settler].pos, w.units[enemy].pos) > distanceXZ(fieldStart, w.units[enemy].pos));
+    w.debugKillUnit(enemy);
+    w.debugKillUnit(settler);
+
+    // Osadnik JUŻ stoi przy zamku i dostaje kolejne obrażenia. Musi porzucić
+    // ten cel i zachować nowy kierunek (dalsze schronienie lub pole) przez wiele kroków.
+    const int cornered = w.debugSpawnUnit(UnitType::Settler, kPlayer, ref);
+    const int pursuer = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(ref, {10.0f, 0.0f, 0.0f}));
+    w.units[cornered].hp = 1000.0f;
+    w.units[cornered].state = UnitState::Flee;
+    w.units[cornered].fleeTo = castle;
+    w.units[cornered].fleeCheck = 0.0f;
+    w.units[pursuer].hp = 10000.0f;   // obrona zamku nie kończy scenariusza przed sprawdzeniem ucieczki
+    w.units[pursuer].attackCooldown = 1000.0f;
+    bool leftCastle = false, returnedToCastle = false;
+    for (int step = 0; step < 12; ++step) {
+        w.debugDamageUnit(cornered, 0.01f, kEnemy);
+        w.update(0.1f);
+        if (w.units[cornered].fleeTo != castle) leftCastle = true;
+        else if (leftCastle) returnedToCastle = true;
+    }
+    uiCheck("atakowany osadnik porzuca zamek i nie wybiera go ponownie", w.units[cornered].alive &&
+            leftCastle && !returnedToCastle && distanceXZ(w.units[cornered].pos, ref) > 1.0f);
+    w.debugKillUnit(pursuer);
+    w.debugKillUnit(cornered);
+
+    // Wroga wieża z załogą strzela - osadnik musi uciekać, nawet gdy nie ma w pobliżu wrogiego żołnierza.
+    Vec3 towerPos{};
+    bool towerSpot = false;
+    for (float r = 220.0f; r < 430.0f && !towerSpot; r += 10.0f) {
+        for (int k = 0; k < 48 && !towerSpot; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.017f;
+            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (std::abs(p.x) > kWorldHalf - 40.0f || std::abs(p.z) > kWorldHalf - 40.0f) continue;
+            if (w.heightAt(p.x, p.z) < kWaterLevel + 4.0f || !w.nav().isAreaFree(p.x - 10.0f, p.z - 10.0f, p.x + 10.0f, p.z + 10.0f)) continue;
+            bool nearPlayer = false;
+            for (const auto& b : w.buildings) {
+                nearPlayer |= b.alive && b.faction == kPlayer && distanceXZ(b.pos, p) < 200.0f;
+            }
+            if (!nearPlayer) {
+                towerPos = p;
+                towerSpot = true;
+            }
+        }
+    }
+    if (towerSpot) {
+        const int tower = w.placeBuilding(BuildingType::Tower, towerPos, kEnemy, true);
+        const int guard = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, w.buildings[tower].door());
+        w.commandGarrison({guard}, tower);
+        for (int i = 0; i < 20 && w.garrisonOf(tower) == 0 && w.units[guard].alive; ++i) w.update(0.1f);
+        Vec3 settlerPos{};
+        bool settlerSpot = false;
+        for (float r = 70.0f; r < 110.0f && !settlerSpot; r += 6.0f) {
+            for (int k = 0; k < 24 && !settlerSpot; ++k) {
+                const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
+                const Vec3 p = add(towerPos, {std::cos(a) * r, 0.0f, std::sin(a) * r});
+                if (w.nav().isWalkableWorld(p.x, p.z)) {
+                    settlerPos = p;
+                    settlerSpot = true;
+                }
+            }
+        }
+        if (w.garrisonOf(tower) > 0 && settlerSpot) {
+            const int towerVictim = w.debugSpawnUnit(UnitType::Settler, kPlayer, settlerPos);
+            w.update(0.1f);
+            LOG_INFO("[uitest] wroga wieża: załoga {}, osadnik stan {}", w.garrisonOf(tower),
+                     World::stateName(w.units[towerVictim].state));
+            uiCheck("osadnik ucieka przed wrogą wieżą z załogą", w.units[towerVictim].alive &&
+                                                                      w.units[towerVictim].state == UnitState::Flee);
+        } else {
+            LOG_INFO("[uitest] wroga wieża: brak załogi/miejsca - test wieży pominięty");
+        }
+    } else {
+        LOG_INFO("[uitest] brak miejsca na wrogą wieżę - test wieży pominięty");
+    }
+
+    // Bonus obrony: identyczni miecznicy na własnej ziemi i poza nią, obrażenia od wroga.
+    Vec3 outside{};
+    bool haveOutside = false;
+    for (float r = 200.0f; r < 430.0f && !haveOutside; r += 10.0f) {
+        for (int k = 0; k < 32 && !haveOutside; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 32.0f + r * 0.02f;
+            const Vec3 p = w.snapToGrid({c.x + std::cos(a) * r, 0.0f, c.z + std::sin(a) * r});
+            if (w.territoryOwnerAt(p) != kPlayer && w.nav().isWalkableWorld(p.x, p.z)) {
+                outside = p;
+                haveOutside = true;
+            }
+        }
+    }
+    if (!haveOutside) {
+        LOG_INFO("[uitest] brak miejsca poza terytorium - test bonusu obrony pominięty");
+        return;
+    }
+    const Vec3 home = w.buildings[castle].door();
+    const int defender = w.debugSpawnUnit(UnitType::Swordsman, kPlayer, home);
+    const int invader = w.debugSpawnUnit(UnitType::Swordsman, kPlayer, outside);
+    const float maxHp = unitDef(UnitType::Swordsman).maxHp;
+    w.units[defender].hp = maxHp;
+    w.units[invader].hp = maxHp;
+    w.debugDamageUnit(defender, 60.0f, kEnemy);
+    w.debugDamageUnit(invader, 60.0f, kEnemy);
+    LOG_INFO("[uitest] bonus obrony: na własnej ziemi {:.0f} PŻ, poza terytorium {:.0f} PŻ", w.units[defender].hp,
+             w.units[invader].hp);
+    uiCheck("obrońca na własnej ziemi dostaje mniej obrażeń", w.units[defender].hp > w.units[invader].hp + 5.0f);
+    w.debugKillUnit(defender);
+    w.debugKillUnit(invader);
+}
+
+// Zgłoszenie gracza: po wybiciu tragarzy wszystko stoi (nie ma komu nosić towarów), a nowi osadnicy nie
+// pomagają, bo są zajęci w warsztatach - trzeba burzyć budynki, żeby zwolnić ludzi. Po stracie tragarzy
+// pracownik warsztatu z pełną flagą ma wrócić do puli tragarzy bez burzenia budynków.
+void SettlersApp::carrierLossRecoveryTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    FactionState& fs = w.factions[kPlayer];
+    const int castle = fs.castle;
+    if (castle < 0 || !w.buildings[castle].alive) {
+        uiCheck("jest zamek do testu utraty tragarzy", false);
+        return;
+    }
+    w.buildings[castle].settlerTimer = 0.0f;   // nowi osadnicy nie pomogą w teście "bez wolnych rąk"
+    fs.carrierAuto = false;
+    fs.carrierTarget = 4;
+    for (auto& u : w.units) {
+        if (u.alive && u.faction == kPlayer && (u.state == UnitState::GoToRoad || u.state == UnitState::CarrierWait ||
+                                                u.state == UnitState::CarrierWalk)) {
+            w.debugKillUnit(static_cast<int>(&u - &w.units[0]));
+        }
+    }
+
+    // Warsztat z pełną flagą - jego pracownik jest bezproduktywny, dopóki nikt nie odbierze towarów.
+    int producer = -1;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        const Building& b = w.buildings[i];
+        if (!b.alive || b.faction != kPlayer || !b.constructed || !buildingDef(b.type).needsWorker) continue;
+        if (b.worker >= 0 && w.units[b.worker].alive && b.flag >= 0 && w.flags[b.flag].alive) {
+            producer = static_cast<int>(i);
+            break;
+        }
+    }
+    if (producer < 0) {
+        LOG_INFO("[uitest] brak warsztatu z pracownikiem - test utraty tragarzy pominięty");
+        uiCheck("jest warsztat do testu utraty tragarzy", false);
+        fs.carrierAuto = true;
+        return;
+    }
+    Building& prod = w.buildings[producer];
+    const int workerBefore = prod.worker.get();
+    const CarryType out = productionDef(prod.type).output != CarryType::None ? productionDef(prod.type).output : CarryType::Wood;
+    w.flags[prod.flag].goods.assign(static_cast<size_t>(kFlagCapacity), out);
+    prod.outputBlocked = true;
+
+    // Wszyscy wolni osadnicy znikają - zostają tylko pracownicy (jak u gracza po wybiciu części ludzi).
+    for (size_t i = 0; i < w.units.size(); ++i) {
+        const Unit& u = w.units[i];
+        if (u.alive && u.faction == kPlayer && u.type == UnitType::Settler && u.state == UnitState::Idle) {
+            w.debugKillUnit(static_cast<int>(i));
+        }
+    }
+    int carriersAfter = 0;
+    for (int i = 0; i < 60 && carriersAfter == 0; ++i) {
+        w.update(0.1f);
+        for (const auto& u : w.units) {
+            carriersAfter += (u.alive && u.faction == kPlayer &&
+                              (u.state == UnitState::GoToRoad || u.state == UnitState::CarrierWait ||
+                               u.state == UnitState::CarrierWalk)) ? 1 : 0;
+        }
+    }
+    LOG_INFO("[uitest] utrata tragarzy: tragarzy {}, warsztat {} pracownik {} -> {}", carriersAfter,
+             buildingDef(prod.type).name, workerBefore, prod.worker.get());
+    uiCheck("po wybiciu tragarzy warsztat oddaje pracownika do noszenia towarów", carriersAfter > 0);
+    fs.carrierAuto = true;
+}
+
+// Zgłoszenie gracza: warsztat stoi z nieaktualnym znacznikiem "flaga pełna", a ratunek transportu zabiera mu
+// pracownika, zanim ten odłoży towar. Pracownik wraca, znowu jest zabierany i tartak nigdy nie produkuje.
+// Ratunek ma zwalniać ludzi tylko wtedy, gdy flaga jest naprawdę pełna I blokuje ją brak tragarzy.
+void SettlersApp::staleBlockedWorkshopTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    FactionState& fs = w.factions[kPlayer];
+    int id = -1;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        const Building& b = w.buildings[i];
+        if (b.alive && b.faction == kPlayer && b.constructed && buildingDef(b.type).needsWorker &&
+            b.worker >= 0 && w.units[b.worker].alive && b.flag >= 0 && w.flags[b.flag].alive) {
+            id = static_cast<int>(i);
+            break;
+        }
+    }
+    if (id < 0) {
+        LOG_INFO("[uitest] brak warsztatu z pracownikiem - test nieaktualnej flagi pominięty");
+        uiCheck("jest warsztat do testu nieaktualnej flagi", false);
+        return;
+    }
+    Building& b = w.buildings[id];
+    const int worker = b.worker.get();
+    const std::vector<CarryType> oldGoods = w.flags[b.flag].goods;
+    const std::array<int, kGoodTypeCount + 1> oldReserved = w.flags[b.flag].reserved;
+    const bool oldBlocked = b.outputBlocked;
+    const bool wasAuto = fs.carrierAuto;
+    const int wasTarget = fs.carrierTarget;
+
+    w.flags[b.flag].goods.clear();   // flaga pusta, ale outputBlocked został z przeszłości
+    w.flags[b.flag].reserved = {};
+    b.outputBlocked = true;
+    fs.carrierAuto = false;
+    fs.carrierTarget = 50;           // duże zapotrzebowanie: ratunek transportu chciałby kogoś zwolnić
+    for (size_t i = 0; i < w.units.size(); ++i) {
+        const Unit& u = w.units[i];
+        if (u.alive && u.faction == kPlayer && u.type == UnitType::Settler && u.state == UnitState::Idle) {
+            w.debugKillUnit(static_cast<int>(i));
+        }
+    }
+    for (int i = 0; i < 30; ++i) w.update(0.1f);
+    const bool kept = b.alive && b.worker == worker && w.units[worker].alive;
+    LOG_INFO("[uitest] nieaktualna pełna flaga: pracownik {} -> {}, wyprodukowano {}", worker, b.worker.get(), b.produced);
+    uiCheck("nieaktualny znacznik pełnej flagi nie zabiera pracownika warsztatu", kept);
+
+    w.flags[b.flag].goods = oldGoods;
+    w.flags[b.flag].reserved = oldReserved;
+    b.outputBlocked = oldBlocked;
+    fs.carrierAuto = wasAuto;
+    fs.carrierTarget = wasTarget;
+}
+
+// Uśpienie warsztatu: pracownik zostaje zwolniony (może iść do innej pracy), budynek nie produkuje
+// i nie dostaje nowego pracownika, dopóki gracz go nie wybudzi.
+void SettlersApp::sleepBuildingTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    FactionState& fs = w.factions[kPlayer];
+    int id = -1;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        const Building& b = w.buildings[i];
+        const Vec3 door = b.door();
+        if (b.alive && b.faction == kPlayer && b.constructed && buildingDef(b.type).needsWorker &&
+            b.worker >= 0 && w.units[b.worker].alive && w.nav().isWalkableWorld(door.x, door.z)) {
+            id = static_cast<int>(i);
+            break;
+        }
+    }
+    if (id < 0) {
+        LOG_INFO("[uitest] brak warsztatu z pracownikiem - test uśpienia pominięty");
+        uiCheck("jest warsztat do testu uśpienia", false);
+        return;
+    }
+    Building& b = w.buildings[id];
+    const int worker = b.worker.get();
+    const bool wasAuto = fs.carrierAuto;
+    const int wasTarget = fs.carrierTarget;
+    int carriersNow = 0;
+    for (const auto& u : w.units) {
+        if (u.alive && u.faction == kPlayer && (u.state == UnitState::GoToRoad || u.state == UnitState::CarrierWait ||
+                                                u.state == UnitState::CarrierWalk)) {
+            ++carriersNow;
+        }
+    }
+    fs.carrierAuto = false;
+    fs.carrierTarget = carriersNow;   // utrzymujemy obecnych tragarzy: ani naboru, ani zwalniania do idle
+
+    w.setBuildingSleeping(id, true);
+    const bool freed = b.sleeping && b.worker < 0 && w.units[worker].alive && w.units[worker].state == UnitState::Idle;
+    for (int i = 0; i < 50; ++i) w.update(0.1f);   // 5 s: dispatcher nie może obsadzić uśpionego budynku
+    const bool stayedSleeping = b.sleeping && b.worker < 0;
+    LOG_INFO("[uitest] uśpienie: pracownik {} -> {}, po 5 s pracownik {}", worker,
+             freed ? "zwolniony" : "NIE zwolniony", b.worker.get());
+
+    // Na czas testu blokujemy inne wakaty (place budowy / warsztaty bez pracownika), żeby wybudzony
+    // budynek na pewno dostał jednego z przygotowanych osadników.
+    struct SavedAccess {
+        int id;
+        uint32_t gen;
+        bool unreachable;
+        float time;
+    };
+    std::vector<SavedAccess> saved;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        Building& o = w.buildings[i];
+        if (static_cast<int>(i) == id || !o.alive || o.faction != kPlayer) continue;
+        const bool vacancy = !o.constructed || (buildingDef(o.type).needsWorker && o.worker < 0);
+        if (!vacancy) continue;
+        saved.push_back({static_cast<int>(i), o.gen, o.unreachable, o.unreachableTime});
+        o.unreachable = true;
+        o.unreachableTime = w.gameTime + 1000.0f;
+    }
+    // Tylko przygotowani osadnicy są wolni - żaden stojący gdzie indziej nie zabierze miejsca w budynku.
+    for (size_t i = 0; i < w.units.size(); ++i) {
+        const Unit& u = w.units[i];
+        if (u.alive && u.faction == kPlayer && u.type == UnitType::Settler && u.state == UnitState::Idle) {
+            w.debugKillUnit(static_cast<int>(i));
+        }
+    }
+    const Vec3 door = b.door();
+    const Vec3 offsets[4] = {{0.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 3.0f}, {-3.0f, 0.0f, 0.0f}};
+    for (const Vec3& off : offsets) {
+        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, add(door, off));
+        w.units[s].state = UnitState::Idle;
+        w.units[s].timer = 1000.0f;   // stoją w miejscu (nie spacerują), czekają na przydział
+    }
+    w.setBuildingSleeping(id, false);
+    bool assigned = false;
+    for (int i = 0; i < 100 && !assigned; ++i) {
+        w.update(0.1f);
+        assigned = b.worker >= 0 && w.units[b.worker].alive;
+    }
+    for (const SavedAccess& s : saved) {
+        Building& o = w.buildings[s.id];
+        if (o.alive && o.gen == s.gen) {
+            o.unreachable = s.unreachable;
+            o.unreachableTime = s.time;
+        }
+    }
+    int idleAfter = 0;
+    for (const auto& u : w.units) {
+        idleAfter += (u.alive && u.faction == kPlayer && u.type == UnitType::Settler && u.state == UnitState::Idle) ? 1 : 0;
+    }
+    LOG_INFO("[uitest] wybudzenie: pracownik {} (produkcja {}), wolni osadnicy {}, budynek osiagalny {}", b.worker.get(),
+             assigned ? "wznowiona" : "brak", idleAfter, b.unreachable ? "nie" : "tak");
+    uiCheck("uśpiony budynek zwalnia pracownika i nie przyjmuje nowego", freed && stayedSleeping);
+    uiCheck("po wybudzeniu pracownik wraca do budynku", assigned);
+    fs.carrierAuto = wasAuto;
+    fs.carrierTarget = wasTarget;
 }
 
 // Planista AI (zgłoszenie gracza: AI budowało pełno kamieniarzy i drwali według sztywnej listy):
@@ -1317,6 +1782,10 @@ void SettlersApp::runUiTestStep() {
         fogOfWarTest();
         saveLoadTest();
         freePlayTest();
+        fleeAndDefenseTest();
+        carrierLossRecoveryTest();
+        staleBlockedWorkshopTest();
+        sleepBuildingTest();
         showPause();
         uiOrigW_ = static_cast<int>(renderer_->width());
         uiOrigH_ = static_cast<int>(renderer_->height());

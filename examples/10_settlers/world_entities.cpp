@@ -225,8 +225,8 @@ void World::completeBuilding(int id) {
     b.constructed = true;
     b.constructedTime = gameTime;
     b.progress = 1.0f;
-    b.hp = std::max(b.hp, def.maxHp * 0.9f);
-    b.hp = std::min(b.hp, def.maxHp);
+    b.hp = def.maxHp;   // ukończony budynek jest zdrowy - naprawa ma sens dopiero po zniszczeniach
+    b.repairBlocked = false;
     b.delivered = {};   // materiały budowy zużyte
     b.entity->transform().scale = {1.0f, 1.0f, 1.0f};
     destroyEntity(b.scaffold);
@@ -339,6 +339,36 @@ void World::destroyBuilding(int id, int killerFaction) {
 
     if (b.type == BuildingType::Castle) {
         factions[b.faction].defeated = true;
+    }
+}
+
+// Uśpienie / wybudzenie warsztatu. Uśpiony budynek nie produkuje i nie zajmuje pracownika (dispatcher go
+// pomija); po wybudzeniu produkcja rusza, gdy tylko przydzielony zostanie pracownik.
+void World::setBuildingSleeping(int id, bool sleeping) {
+    if (id < 0 || id >= static_cast<int>(buildings.size())) return;
+    Building& b = buildings[id];
+    if (!b.alive || !b.constructed || !buildingDef(b.type).needsWorker) return;
+    if (b.sleeping == sleeping) return;
+    b.sleeping = sleeping;
+    if (sleeping) {
+        if (b.worker >= 0 && units[b.worker].alive) {
+            Unit& worker = units[b.worker];
+            // Pracownik wracający z towarem odkłada go na flagę (uśpienie nie może go zgubić).
+            if (worker.carry != CarryType::None) depositAtWorkshopFlag(worker, b);
+            becomeIdleSettler(worker);
+        }
+        b.worker = -1;
+        if (b.faction == kPlayer) {
+            pushMessage(std::string("Uśpiono: ") + buildingDef(b.type).name + " - pracownik zwolniony do innych zadań",
+                        {0.8f, 0.85f, 1.0f, 1.0f});
+        }
+    } else {
+        b.unreachable = false;   // po wybudzeniu osadnicy mają znowu spróbować dojścia
+        b.accessFailures = 0;
+        if (b.faction == kPlayer) {
+            pushMessage(std::string("Wybudzono: ") + buildingDef(b.type).name + " - produkcja ruszy po przydziale pracownika",
+                        {0.6f, 1.0f, 0.6f, 1.0f});
+        }
     }
 }
 

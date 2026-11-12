@@ -117,9 +117,16 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
 ## Przykład 10_settlers (gra RTS w stylu Osadników)
 
 Podział: `World` (`settlers_world.h`, pliki `world_*.cpp`) = symulacja, bez wejścia i GUI; wydzielone z niej klasy
-`AiPlanner` (komputerowy przeciwnik) i `Transport` (trasy po drogach, zlecenia, tragarze - `transport.h/.cpp`)
+`AiPlanner` (komputerowy przeciwnik) i `Transport` (trasy po drogach, zlecenia, tragarze - `transport*.cpp`)
 czytają i zmieniają świat przez referencję `w_` (są `friend` World);
 `SettlersApp` (`settlers_app.h`, pliki `app_*.cpp`) = prezentacja, wejście, HUD, dźwięk, debug, testy.
+Dane obiektów: `world_state.h`. Reguły niezależne od GPU: `StockView`/`StockLedger` (`stock_ledger.*`),
+`ProductionPlanner` (`production_planner.*`, `economy_snapshot.h`, `ai_economy_rules.h`) i `RoadNetwork`
+(`road_network.*`). `world_economy.cpp` jest adapterem księgowania, `world_logistics.cpp` obsługuje potrzeby
+warsztatów i zlecenia, `world_jobs.cpp` - ludność i przydział prac. AI: `ai_planner.cpp` koordynuje,
+`ai_economy.cpp` ustala priorytety, `ai_placement.cpp` szuka lokalizacji, `ai_military.cpp` prowadzi wojsko.
+Testy bez okna: `cmake --build build --target settlers_economy_tests` i `ctest --test-dir build --output-on-failure`.
+Przewodnik po odpowiedzialnościach: `doc/31_settlers_architektura_ekonomii.md`.
 Panel budowy to `GuiToolbar` z silnika (`app_buildbar.cpp` dostarcza tylko ikony i treść kart).
 Zasada: elementy przydatne innym grom (GUI, ustawienia, szum, matematyka) trafiają do `engine/`, a nie do przykładu.
 Zapis gry (`world_save.cpp`, `app_save.cpp`): nowe pole stanu w Building/Unit/Flag/Road/FactionState = dopisać je
@@ -129,7 +136,7 @@ Mapa plików i opis każdego modułu: komentarz na górze `main.cpp`, `settlers_
 Wszystkie liczby balansu: `settlers_defs.h/.cpp` (budynki, `productionDef` - co produkuje i zużywa warsztat,
 jednostki, nazwy/kolory towarów). Nowy warsztat = wpis w obu tabelach + model (`settlers_assets.cpp`) + ikona
 (`app_buildbar.cpp`) + pozycja w `kBuildMenu`; zachowanie wynika z `WorkKind`; dla AI: producent towaru w
-`AiPlanner::planFor`, ewentualnie proporcja w `kAiRatios` (`ai_planner.cpp`) - czasy pracy dostroić pomiarem (log "wydajność").
+`ProductionPlanner::plan` (`production_planner.cpp`), ewentualnie proporcja w `kAiRatios` (`ai_economy_rules.h`) - czasy pracy dostroić pomiarem (log "wydajność").
 AI to planista potrzeb (bez listy budowy) - decyzje w logu `[ai]` (`SETTLERS_AILOG=1` lub autoplay).
 
 Tryby uruchomienia (zmienne środowiskowe):

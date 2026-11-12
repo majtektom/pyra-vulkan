@@ -223,7 +223,7 @@ toolbar.draw(*gui);
 ```cpp
 GuiCard card;
 card.title = "Dom";
-card.lines = {{"Zwiększa limit populacji o 6."}};
+card.lines = {{"Zwiększa limit populacji o 15."}};
 card.chipsLabel = "Koszt:";
 card.chips = {{woodColor, "20 drewna", true},
               {stoneColor, "10 kamienia", false}};   // false = czerwony

@@ -451,6 +451,14 @@ void SettlersApp::layoutSideWindows() {
     barracksWindow_->setPosition(14, actionsY - kTitleH - barracksWindow_->height());
 }
 
+// Uśpienie / wybudzenie zaznaczonego warsztatu: uśpiony oddaje pracownika i nie produkuje.
+void SettlersApp::toggleSleepSelected() {
+    if (selectedBuilding_ < 0 || spectator_) return;
+    const Building& b = world_->buildings[selectedBuilding_];
+    if (!b.alive || b.faction != kPlayer || !buildingDef(b.type).needsWorker) return;
+    world_->setBuildingSleeping(selectedBuilding_, !b.sleeping);
+}
+
 void SettlersApp::releaseGarrisonSelected() {
     if (selectedBuilding_ < 0 || spectator_) return;
     const Building& b = world_->buildings[selectedBuilding_];
@@ -509,6 +517,15 @@ void SettlersApp::updateContextWindows() {
         btnCarrierAuto_->setText(world_->factions[kPlayer].carrierAuto ? "Auto: tak" : "Auto: nie");
     }
     actionsWindow_->setVisible(actions && !spectator_);
+    if (actions) {
+        const Building& b = world_->buildings[selectedBuilding_];
+        const bool canSleep = b.constructed && buildingDef(b.type).needsWorker;
+        btnSleep_->setText(!canSleep ? "Uśpienie: tylko warsztaty z pracownikiem"
+                                     : b.sleeping ? "Wybudź budynek (produkcja)"
+                                                  : "Uśpij budynek (zwolnij pracownika)");
+        btnSleep_->color_ = canSleep ? std::array<float, 4>{0.3f, 0.3f, 0.38f, 0.9f}
+                                     : std::array<float, 4>{0.22f, 0.2f, 0.2f, 0.75f};
+    }
     // Pasek budowy: przycisk pod kursorem i brakujące surowce (pokazywane na karcie informacji).
     const auto& in = engine_.input();
     refreshBuildBar();

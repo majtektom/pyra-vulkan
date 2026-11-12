@@ -32,6 +32,9 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 | `09_vegetation` | roślinność i wiatr |
 | `10_settlers` | pełna gra RTS z AI, ekonomią i mgłą wojny |
 
+W Osadnikach zamek zapewnia 30 miejsc dla ludności, a każdy ukończony dom
+zwiększa limit o 15 (maksymalnie 500 osób na stronę).
+
 ## Dokumentacja
 
 **[doc/README.md](doc/README.md)** — dokumentacja modułów, opis API,
@@ -45,6 +48,7 @@ Najważniejsze punkty wejścia:
 * [pierwsza gra / przewodnik po przykładach](doc/23_przyklady.md)
 * [gra Osadnicy](doc/25_settlers.md)
 * [algorytmy Osadników, w tym pamięć wyników Dijkstry](doc/28_settlers_algorytmy.md)
+* [architektura ekonomii i AI: SOLID i rozszerzanie gry](doc/31_settlers_architektura_ekonomii.md)
 * [audyt dokumentacji i kolejność nauki](doc/30_audyt_dokumentacji.md)
 * [znane ograniczenia i plan](doc/26_ograniczenia_i_plan.md)
 * [rozwiązywanie problemów](doc/24_rozwiazywanie_problemow.md)

@@ -1,16 +1,16 @@
 #pragma once
 /**
- * transport.h - przewóz towarów w Osadnikach (klasa Transport, implementacja: transport.cpp).
+ * transport.h - koordynator przewozu towarów (klasa Transport).
  *
- * Trzy części:
- *   - trasy po drogach: odległości Dijkstry od flagi (z pamięcią do zmiany sieci dróg) i trasa flaga -> flaga,
- *   - zlecenia: opłacenie dostawy towarem z magazynu albo z flagi (fundOrder / unfundOrder),
- *   - tragarze: nabór do docelowej liczby, przydział zleceń i automat stanów tragarza.
+ *   transport.cpp          - adapter świata do RoadNetwork i odtwarzanie punktów trasy,
+ *   transport_orders.cpp   - wybór źródła, finansowanie i zwrot rezerwacji,
+ *   transport_dispatch.cpp - nabór ludzi i wybór ich zadań,
+ *   transport_carrier.cpp  - automat tragarza i porzucanie zadania.
  * Dane (flagi, drogi, zlecenia, jednostki) należą do World - Transport czyta je i zmienia przez referencję
- * (jest "friend" World). Flagi, drogi i magazyny jako takie (budowa, usuwanie, zapasy) są w World (world_roads.cpp).
+ * (jest "friend" World). RoadNetwork liczy trasy bez zależności od świata i grafiki.
  */
 #include <cstdint>
-#include <unordered_map>
+#include "road_network.h"
 #include <vector>
 
 #include "core/math.h"
@@ -31,13 +31,9 @@ public:
     // --- Trasy po drogach ---
     // Odległości po drogach od flagi - z pamięci podręcznej (Dijkstra liczona raz na flagę startową, dopóki
     // sieć dróg się nie zmieni). Wcześniej przydział zleceń liczył Dijkstrę dla każdego tragarza i zlecenia.
-    struct NetDistances {
-        std::vector<float> dist;     // odległość od flagi startowej (>= 1e8 = brak połączenia)
-        std::vector<int> prev;       // odcinek drogi, którym doszliśmy do flagi (do odtworzenia trasy)
-        uint64_t version = 0;
-    };
+    using NetDistances = RoadNetwork::Distances;
     const NetDistances& networkFrom(int fromFlag) const;
-    // Dijkstra po sieci dróg od flagi: odległości do wszystkich flag i odcinek, którym do nich doszliśmy.
+    // Kopia wyniku Dijkstry do tablic (np. dla diagnostyki); korzysta z tego samego cache.
     void networkDistances(int fromFlag, std::vector<float>& dist, std::vector<int>& prevRoad) const;
     // Trasa po drogach od flagi do flagi (punkty dróg w kolejności marszu); false = brak połączenia.
     bool networkPath(int fromFlag, int toFlag, std::vector<Vec3>& out) const;
@@ -62,6 +58,18 @@ public:
     void assignTransportJobs(int faction);
 
 private:
+    // Wybór źródła jest zapytaniem. Rezerwacja / zdjęcie zapasu następuje
+    // dopiero w fundOrder, po porównaniu wszystkich dostępnych źródeł.
+    enum class SourceKind { Storage, Flag };
+    struct FundingSource {
+        SourceKind kind = SourceKind::Storage;
+        int id = -1;
+        CarryType type = CarryType::None;
+        float score = 1e9f;
+        [[nodiscard]] bool found() const { return id >= 0; }
+    };
+    [[nodiscard]] FundingSource findFundingSource(const TransportOrder& order) const;
+
     // Stany automatu tragarza: czeka / idzie bez ładunku / niesie towar.
     void carrierWait(Unit& u, float dt);
     void carrierGoToRoad(Unit& u, float dt);
@@ -75,7 +83,10 @@ private:
     static int takeGoodsFromFlag(Flag& flag, CarryType type, int maxCount);
 
     World& w_;
-    mutable std::unordered_map<int, NetDistances> netCache_;   // flaga startowa -> odległości po drogach
+    void refreshRoadNetwork() const;
+    mutable RoadNetwork roadNetwork_;
+    mutable uint64_t networkSnapshotVersion_ = 0;
+    mutable size_t networkFlagSlots_ = 0;
     uint64_t roadGraphVersion_ = 1;
 };
 

@@ -180,6 +180,7 @@ inline const ControlLine kControls[] = {
     {"Shift + LPM", "postawienie kilku budynków z rzędu"},
     {"T", "droga: LPM na fladze/budynku, potem LPM kolejne punkty, PPM koniec"},
     {"Del", "zburzenie budynku (zwrot 50%) / usunięcie flagi z drogami"},
+    {"okno Akcje", "Uśpij / Wybudź warsztat (zwalnia lub przywraca pracownika)"},
     {"", "INNE"},
     {"I", "gospodarka: zapasy, magazyny, tragarze"},
     {"ESC", "pauza / powrót z okna"},
@@ -240,6 +241,7 @@ inline const char* stateText(const Unit& u, const World& w) {
     case UnitState::Attack: return u.homeTower >= 0 ? "Broni wieży" : "Walczy";
     case UnitState::GoGarrison: return "Idzie obsadzić wieżę";
     case UnitState::Garrison: return "W załodze wieży";
+    case UnitState::Flee: return "Ucieka przed wrogiem";
     case UnitState::GoToRoad:
         if (u.jobFlag >= 0) return "Tragarz - idzie po towar do warsztatu";
         if (u.jobOrder >= 0) return "Tragarz - idzie do magazynu po materiały";
@@ -291,6 +293,10 @@ private:
     // Krok gry w trakcie partii: symulacja w krótkich krokach (prędkość gry) + prezentacja raz na klatkę.
     void advanceSimulation(float dt);
     void freePlayTest();
+    void fleeAndDefenseTest();
+    void carrierLossRecoveryTest();
+    void staleBlockedWorkshopTest();
+    void sleepBuildingTest();
     void fogOfWarTest();
     void spatialGridTest();
     void slotReuseTest();
@@ -423,6 +429,8 @@ private:
     // Akcje zaznaczonego budynku
     void trainSelected(UnitType type);
     void demolishSelected();
+    // Uśpienie / wybudzenie warsztatu (zwalnia / przydziela z powrotem pracownika).
+    void toggleSleepSelected();
     // Przycisk "Wyprowadź załogę" (zaznaczona własna wieża).
     void releaseGarrisonSelected();
     // Koszary: włączenie rekrutacji automatycznej i zmiana udziału mieczników (krok 10%).
@@ -656,6 +664,7 @@ private:
     GuiButton* btnAutoTrain_ = nullptr;       // "Auto-rekrutacja" w oknie koszar
     GuiButton* btnTrainRatio_ = nullptr;      // napis z proporcją mieczników / łuczników
     GuiButton* btnConnect_ = nullptr;         // "Połącz drogą" w oknie akcji budynku
+    GuiButton* btnSleep_ = nullptr;           // "Uśpij / Wybudź" w oknie akcji budynku
     GuiWindow* carriersWindow_ = nullptr;     // przyciski -/+/Auto liczby tragarzy (przy oknie gospodarki)
     GuiButton* btnCarrierAuto_ = nullptr;
     std::string hoverMissing_;                // brakujące surowce budynku pod kursorem (karta na pasku budowy)

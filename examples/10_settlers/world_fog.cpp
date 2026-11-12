@@ -195,6 +195,25 @@ void World::updateFogOfWar(float dt) {
     }
 }
 
+// Koniec gry: mgła znika na stałe. Wyłączamy ją dla gracza (widoczne też jednostki wroga) i wypełniamy teksturę
+// widoczności, żeby nawet klatka przed wyłączeniem mgły w rendererze nie pokazała ciemnej mapy.
+void World::revealAllFog() {
+    const size_t cells = static_cast<size_t>(kFowSize) * kFowSize;
+    fogOfWar = false;
+    fowTexture_.assign(cells, 255);
+    ++fowVersion_;
+    FactionFog& pf = fog_[kPlayer];
+    pf.explored.assign(cells, 1);
+    pf.visible.assign(cells, 1);
+    pf.count.assign(cells, 1);
+    pf.exploredCells = static_cast<int>(cells);
+    pf.newlyExplored = 0;
+    pf.dirtyX0 = pf.dirtyZ0 = 0;
+    pf.dirtyX1 = pf.dirtyZ1 = kFowSize - 1;
+    territoryMeshDirty_ = true;
+    fowTimer_ = 0.0f;
+}
+
 // Zapis odkrytego terenu: kodowanie długości serii (RLE) - "0:12000,1:340,..." zamiast 65 tys. zer i jedynek.
 std::string World::fogExploredRle(int faction) const {
     const auto& explored = fog_[static_cast<size_t>(faction)].explored;

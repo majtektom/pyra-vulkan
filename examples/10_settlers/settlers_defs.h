@@ -30,11 +30,20 @@ constexpr float kSnowLine = 98.0f;       // powyżej - ośnieżone szczyty, nied
 constexpr float kTreeGrowSeconds = 120.0f; // ile rośnie sadzonka posadzona przez leśniczego
 // Walka i naprawy: ile sekund bez obrażeń, zanim jednostka zacznie się leczyć, a budynek dostanie naprawiacza.
 constexpr float kRecoveryDelay = 8.0f;
-// Budynek wymaga naprawy poniżej tej części życia (drobne zadrapania się nie liczą).
-constexpr float kRepairBelowHp = 0.97f;
+// Tolerancja błędu float w PŻ. Każde większe uszkodzenie kwalifikuje budynek do naprawy.
+constexpr float kBuildingHpEpsilon = 0.01f;
+
 // Jak długo po trafieniu widać pasek życia nad jednostką / budynkiem (HUD).
 constexpr float kHpBarAfterHitSeconds = 4.0f;
 constexpr float kNavCell = 4.0f;         // rozmiar komórki siatki nawigacji
+
+// Ucieczka osadników przed wrogim wojskiem (osadnik nie walczy - chowa się pod wieżą albo w zamku).
+constexpr float kSettlerThreatRadius = 55.0f;   // wróg bliżej niż to - osadnik porzuca pracę i ucieka
+constexpr float kSettlerCalmRadius = 90.0f;     // wróg dalej niż to - można wracać do pracy
+constexpr float kSettlerSafeRadius = 16.0f;     // tyle od drzwi wieży / zamku uznajemy za schronienie
+constexpr float kSettlerFleeSearchRadius = 260.0f;   // jak daleko szukamy wieży (zamek zawsze wolno wybrać)
+// Obrońca na WŁASNEJ ziemi dostaje mniej obrażeń (bonus obrony); na ziemi wroga walczy bez bonusu.
+constexpr float kHomeDefenseDamageReduction = 0.175f;
 
 enum class Difficulty { Easy = 0, Normal = 1, Hard = 2 };
 
@@ -134,7 +143,7 @@ inline int resourceOf(const Resources& r, CarryType t) {
 // --- Ludność ---
 // Górna granica ludności jednej strony (osadnicy + żołnierze), niezależnie od liczby domów: chroni płynność gry
 // (każda osoba to osobna jednostka z wyszukiwaniem ścieżek). Domy ponad tę granicę nic nie dają - gra o tym mówi.
-constexpr int kMaxPopulation = 250;
+constexpr int kMaxPopulation = 500;
 
 // --- Drogi i transport ---
 constexpr int kFlagCapacity = 8;           // tyle towarów mieści flaga przed warsztatem

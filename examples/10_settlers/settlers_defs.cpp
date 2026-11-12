@@ -79,10 +79,10 @@ std::string missingText(const Resources& cost, const Resources& have) {
 const BuildingDef& buildingDef(BuildingType type) {
     //                         name               mesh            cost       time   hp    half  terr   worker pop  workR  atkR   dmg  cd    h
     static const std::array<BuildingDef, kBuildingTypeCount> defs = {{
-        {"Zamek",            "b_castle",     C(0, 0),   1.0f,  2200, 16.0f, 175.0f, false, 14, 0.0f,   95.0f, 7.0f, 1.6f, 34.0f,
-         "Siedziba rodu. Przyjmuje nowych osadników. Jego utrata kończy grę."},
-        {"Dom",              "b_house",      C(20, 10), 14.0f, 320,  7.0f,  0.0f,   false, 6,  0.0f,   0.0f,  0.0f, 0.0f, 14.0f,
-         "Zwiększa limit populacji o 6 (ludność najwyżej 250)."},
+        {"Zamek",            "b_castle",     C(0, 0),   1.0f,  2200, 16.0f, 175.0f, false, 30, 0.0f,   95.0f, 7.0f, 1.6f, 34.0f,
+         "Siedziba rodu. Zapewnia 30 miejsc dla ludności i przyjmuje nowych osadników. Jego utrata kończy grę."},
+        {"Dom",              "b_house",      C(20, 10), 14.0f, 320,  7.0f,  0.0f,   false, 15, 0.0f,   0.0f,  0.0f, 0.0f, 14.0f,
+         "Zwiększa limit populacji o 15 (ludność najwyżej 500)."},
         {"Drwal",            "b_wood",       C(12, 0),  12.0f, 260,  7.5f,  0.0f,   true,  0,  170.0f, 0.0f,  0.0f, 0.0f, 13.0f,
          "Ścina drzewa i przynosi kłody. 1 tartak przerabia kłody 4 drwali."},
         {"Kamieniarz",       "b_quarry",     C(15, 5),  14.0f, 300,  7.5f,  0.0f,   true,  0,  170.0f, 0.0f,  0.0f, 0.0f, 13.0f,
@@ -181,14 +181,16 @@ const char* factionName(int faction) {
     return faction == kPlayer ? "Gracz" : "Wróg";
 }
 
-// Surowce, półprodukty i żywność mają limit (zapychały magazyny: żywność zużywa się powoli),
-// deski i broń - bez limitu.
+// Surowce, półprodukty, żywność, deski i broń mają limit (zapychały magazyny: żywność i broń zużywają się
+// powoli). Bez limitu zostają tylko pseudo-towary (None, AnyFood).
 int defaultStockLimit(CarryType t) {
     switch (t) {
     case CarryType::Bread:
     case CarryType::Fish:
     case CarryType::Meat: return 40;
-    case CarryType::Wood: return 40;
+    case CarryType::Wood:
+    case CarryType::Planks:
+    case CarryType::Weapons: return 40;
     case CarryType::Stone: return 60;
     case CarryType::Grain:
     case CarryType::Flour:

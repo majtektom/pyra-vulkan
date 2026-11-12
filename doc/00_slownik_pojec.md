@@ -332,7 +332,9 @@ klasy, które je realizują.
 | Pojęcie | Znaczenie |
 |---|---|
 | `Transport::NetDistances` | dystanse i drogi poprzedzające flagi, obliczone Dijkstrą od jednego źródła |
-| pamięć Dijkstry (`netCache_`) | cache `źródło → NetDistances`, unieważniany wersją grafu dróg |
+| `RoadNetwork`, pamięć Dijkstry (`cache_`) | niezależny graf i cache `źródło → Distances`, unieważniany wersją grafu dróg |
+| `StockView`, `StockLedger` | odczyt stanu zapasów oraz księgowanie płatności, wpłat i desek na naprawy |
+| `EconomySnapshot`, `ProductionPlanner` | migawka gospodarki dla AI oraz wybór brakującego ogniwa produkcji bez zależności od mapy i GPU |
 | `Ref<T>` | odwołanie do slotu z kontrolą generacji; nadal wymaga sprawdzania `alive` |
 | `SlotFreeList` | kolejka martwych slotów, które po kwarantannie można wykorzystać ponownie |
 | `FactionFog` | odkrycie, bieżąca widoczność, liczniki obserwatorów i obszar zmian jednej frakcji |

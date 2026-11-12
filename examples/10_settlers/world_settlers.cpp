@@ -17,6 +17,10 @@
  *     Idle --(manageCarriers)--> GoToRoad (do flagi zamku) --> CarrierWait
  *     CarrierWait --(zlecenie)--> GoToRoad (po towar) --> CarrierWalk (z towarem do celu) --> CarrierWait
  *
+ *   UCIECZKA (osadnicy):
+ *     dowolny stan --(wróg w pobliżu)--> Flee --(wróg odszedł)--> Idle
+ *     Osadnik chowa się pod wieżą / w zamku; jeśli tam też jest atakowany - ucieka dalej od wroga.
+ *
  * Przydział prac (kto buduje, kto pracuje) robi World::dispatchJobs w world_update.cpp.
  * Ten sam stan GoBuild/Building służy też do naprawy ukończonego, uszkodzonego budynku.
  *
@@ -32,7 +36,18 @@ namespace settlers {
 // =====================================================================================
 
 void World::updateSettler(Unit& u, int id, float dt) {
-    switch (u.state) {
+    // Osadnik nie walczy: wróg w pobliżu przerywa pracę i każe szukać schronienia.
+    if (u.state != UnitState::Flee) {
+        u.fleeCheck -= dt;
+        if (u.fleeCheck <= 0.0f) {
+            u.fleeCheck = 0.5f;
+            Vec3 threatPos;
+            if (findSettlerThreat(u, kSettlerThreatRadius, threatPos)) startFlee(u, threatPos);
+        }
+    }
+    if (u.state == UnitState::Flee) {
+        settlerFlee(u, id, dt);
+    } else switch (u.state) {
     case UnitState::Idle:       settlerIdle(u, dt); break;
     case UnitState::GoBuild:    settlerGoBuild(u, dt); break;
     case UnitState::Building:   settlerBuild(u, dt); break;
@@ -64,8 +79,8 @@ Building* World::assignedBuilding(Unit& u) {
 // Warsztat, w którym osadnik jest pracownikiem - albo nullptr, gdy przestał nim być.
 Building* World::workplaceOf(Unit& u, int id) {
     Building* b = assignedBuilding(u);
-    // Miejscem pracy jest tylko ukończony budynek, w którym ten osadnik jest pracownikiem.
-    if (!b || !b->constructed || b->worker != id) return nullptr;
+    // Miejscem pracy jest tylko ukończony, nieuśpiony budynek, w którym ten osadnik jest pracownikiem.
+    if (!b || !b->constructed || b->sleeping || b->worker != id) return nullptr;
     return b;
 }
 
@@ -124,11 +139,156 @@ void World::settlerIdle(Unit& u, float dt) {
     followPath(u, dt * 0.45f, 0.5f);   // spacer: ok. połowa normalnej szybkości
 }
 
+// Punkt ucieczki w pole: przeciwnie do wroga, z próbami obrotu (żeby nie wpaść w wodę / skałę).
+void World::runFromThreat(Unit& u, const Vec3& threatPos) {
+    Vec3 dir = subtract(u.pos, threatPos);
+    dir.y = 0.0f;
+    if (dot(dir, dir) < 0.01f) dir = {1.0f, 0.0f, 0.0f};
+    dir = normalize(dir);
+    for (int k = 0; k < 5; ++k) {
+        const float a = (k % 2 == 0 ? 1.0f : -1.0f) * static_cast<float>((k + 1) / 2) * 0.6f;
+        setPath(u, add(u.pos, multiply(rotateY(dir, a), 90.0f)));
+        if (!u.path.empty()) return;
+    }
+    u.path.clear();   // nie ma gdzie uciec - zostaje na miejscu
+}
+
+// Najbliższe schronienie frakcji. Zamek bierzemy zawsze, wieżę - tylko z zasięgu poszukiwań.
+// fartherFromThreat: szukamy dopiero miejsca ODDALONEGO od wroga niż obecne (gdy schronienie nie wystarcza).
+int World::chooseFleeBuilding(const Unit& u, const Vec3& threatPos, int avoid, bool fartherFromThreat) const {
+    int best = -1;
+    float bestScore = 1e9f;
+    const float hereFromThreat = distanceXZ(u.pos, threatPos);
+    for (size_t i = 0; i < buildings.size(); ++i) {
+        const Building& b = buildings[i];
+        if (!b.alive || !b.constructed || b.faction != u.faction) continue;
+        if (b.type != BuildingType::Castle && b.type != BuildingType::Tower) continue;
+        if (static_cast<int>(i) == avoid) continue;
+        const float reach = distanceXZ(u.pos, b.pos);
+        if (b.type == BuildingType::Tower && reach > kSettlerFleeSearchRadius) continue;
+        const float fromThreat = distanceXZ(b.pos, threatPos);
+        if (fartherFromThreat && fromThreat < hereFromThreat + 20.0f) continue;
+        // Blisko i daleko od wroga; obsadzona wieża jest pewniejszym schronieniem (strzela).
+        float score = reach - std::min(fromThreat, 150.0f) * 0.4f;
+        if (b.type == BuildingType::Tower && garrisonOf(static_cast<int>(i)) > 0) score -= 25.0f;
+        if (score < bestScore) {
+            bestScore = score;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+// Czy osadnikowi zagraża wrogi żołnierz albo wieża/zamek, który właśnie może do niego strzelać.
+// Wieża bez załogi nie strzela, więc sama w sobie nie jest zagrożeniem.
+bool World::findSettlerThreat(const Unit& u, float radius, Vec3& outPos) const {
+    int best = findEnemySoldierNear(u.faction, u.pos, radius);
+    float bestD = best >= 0 ? distanceXZ(u.pos, units[best].pos) : 1e9f;
+    if (best >= 0) outPos = units[best].pos;
+    for (size_t i = 0; i < buildings.size(); ++i) {
+        const Building& b = buildings[i];
+        if (!b.alive || !b.constructed || b.faction == u.faction) continue;
+        const BuildingDef& def = buildingDef(b.type);
+        if (def.attackRange <= 0.0f) continue;
+        const bool shoots = b.type == BuildingType::Castle || garrisonOf(static_cast<int>(i)) > 0;
+        if (!shoots) continue;
+        const float d = distanceXZ(u.pos, b.pos);
+        if (d > def.attackRange + 5.0f) continue;   // poza zasięgiem strzału
+        if (d < bestD) {
+            bestD = d;
+            outPos = b.pos;
+        }
+    }
+    return bestD < 1e8f;
+}
+
+// Osadnik porzuca pracę i zaczyna uciekać: najpierw pod najbliższą wieżę / zamek, a bez schronienia - w pole.
+void World::startFlee(Unit& u, const Vec3& threatPos) {
+    becomeIdleSettler(u);   // zwalnia pracę, zlecenie tragarza, rezerwacje (ładunek zostaje na fladze)
+    u.state = UnitState::Flee;
+    u.fleeCheck = 0.8f;
+    u.timer = 2.0f;
+    u.fleeTo = chooseFleeBuilding(u, threatPos, -1, false);
+    u.path.clear();
+    if (u.fleeTo >= 0) {
+        setPath(u, buildings[u.fleeTo].door());
+    } else {
+        runFromThreat(u, threatPos);
+    }
+}
+
+// Ucieczka: do schronienia, a gdy wróg nie odpuszcza - dalej (inne schronienie albo w pole).
+void World::settlerFlee(Unit& u, int id, float dt) {
+    (void)id;
+    u.fleeCheck -= dt;
+    Vec3 threatPos;
+    if (!findSettlerThreat(u, kSettlerCalmRadius, threatPos)) {
+        // Wróg odszedł - po chwili wracamy do pracy (dokończ dojście do schronienia).
+        u.timer -= dt;
+        if (u.timer <= 0.0f) {
+            becomeIdleSettler(u);
+            return;
+        }
+        if (u.fleeTo >= 0 && buildings[u.fleeTo].alive && buildings[u.fleeTo].faction == u.faction &&
+            !pathFinished(u)) {
+            followPath(u, dt, 0.6f);
+        }
+        return;
+    }
+    u.timer = 2.0f;   // wróg w zasięgu - licznik spokoju od nowa
+
+    const bool hasTarget = u.fleeTo >= 0 && buildings[u.fleeTo].alive && buildings[u.fleeTo].constructed &&
+                           buildings[u.fleeTo].faction == u.faction;
+    const bool arrived = hasTarget && distanceXZ(u.pos, buildings[u.fleeTo].door()) < kSettlerSafeRadius;
+    // Schronienie broni tylko, gdy to zamek albo wieża z załogą (pusta wieża nie strzela).
+    const bool shelterDefends = hasTarget &&
+                                (buildings[u.fleeTo].type == BuildingType::Castle || garrisonOf(u.fleeTo.get()) > 0);
+    // Pod schronieniem, które nie broni (pusta wieża), wystarczy samo zbliżenie się wroga, żeby uciekać dalej.
+    const bool stillAttacked = distanceXZ(u.pos, threatPos) < kSettlerThreatRadius + 15.0f ||
+                               gameTime - u.lastDamagedTime < 3.0f || !shelterDefends;
+    if (!hasTarget) {
+        u.fleeTo = chooseFleeBuilding(u, threatPos, -1, false);
+        if (u.fleeTo >= 0) setPath(u, buildings[u.fleeTo].door());
+        else runFromThreat(u, threatPos);
+        u.fleeCheck = 0.8f;
+    } else if (arrived && stillAttacked && u.fleeCheck <= 0.0f) {
+        // Pod schronieniem, a wróg dalej atakuje - szukamy miejsca dalej od niego.
+        const int better = chooseFleeBuilding(u, threatPos, u.fleeTo.get(), true);
+        if (better >= 0) {
+            u.fleeTo = better;
+            setPath(u, buildings[better].door());
+        } else {
+            u.fleeTo = -1;
+            runFromThreat(u, threatPos);
+        }
+        u.fleeCheck = 0.8f;
+    } else if (!arrived && u.fleeCheck <= 0.0f) {
+        // Wróg się ruszył - zmieniamy schronienie tylko, gdy nowe jest wyraźnie bliżej.
+        const int better = chooseFleeBuilding(u, threatPos, u.fleeTo.get(), false);
+        if (better >= 0 &&
+            distanceXZ(u.pos, buildings[better].pos) + 30.0f < distanceXZ(u.pos, buildings[u.fleeTo].pos)) {
+            u.fleeTo = better;
+            setPath(u, buildings[better].door());
+        }
+        u.fleeCheck = 0.8f;
+    }
+
+    if (u.fleeTo < 0) {
+        if (!pathFinished(u)) followPath(u, dt, 0.6f);
+        else if (u.fleeCheck <= 0.0f) {
+            runFromThreat(u, threatPos);
+            u.fleeCheck = 0.8f;
+        }
+        return;
+    }
+    if (!pathFinished(u)) followPath(u, dt, 0.6f);
+}
+
 // Marsz na plac budowy (albo do budynku wymagającego naprawy).
 void World::settlerGoBuild(Unit& u, float dt) {
     Building* b = assignedBuilding(u);
     // Rezygnacja: budynek zniknął, albo to naprawa, która nie jest już potrzebna / możliwa.
-    // (Rozpoczęta naprawa trwa do pełnych PŻ, choć zlecana jest dopiero poniżej 97%.)
+    if (b) normalizeBuildingRepairState(*b);
     if (!b || (b->constructed && (b->hp >= buildingDef(b->type).maxHp || b->repairBlocked))) {
         becomeIdleSettler(u);
         return;
@@ -201,11 +361,17 @@ void World::settlerBuild(Unit& u, float dt) {
 // Naprawa: 1 drewno przywraca 10% PŻ, tempo to połowa szybkości budowy.
 void World::settlerRepair(Unit& u, Building& b, float dt) {
     const BuildingDef& def = buildingDef(b.type);
+    normalizeBuildingRepairState(b);
+    // Mógł nas uprzedzić inny naprawiacz/ukończenie budowy - nie płać drugi raz za pełny budynek.
+    if (b.hp >= def.maxHp) {
+        b.repairBlocked = false;
+        becomeIdleSettler(u);
+        return;
+    }
 
     // Drewno jest pobierane "z góry" za kolejne 10% (repairCredit = PŻ już opłacone).
     if (b.repairCredit <= 0.0f) {
-        FactionState& fs = factions[b.faction];
-        if (fs.res[CarryType::Planks] < 1) {
+        if (!spendPlankForRepair(b.faction)) {
             b.repairBlocked = true;
             if (b.faction == kPlayer && gameTime - b.repairMsgTime > 30.0f) {
                 b.repairMsgTime = gameTime;
@@ -214,13 +380,13 @@ void World::settlerRepair(Unit& u, Building& b, float dt) {
             becomeIdleSettler(u);
             return;
         }
-        spend(b.faction, Resources{{CarryType::Planks, 1}});
         b.repairCredit += def.maxHp * 0.1f;
     }
 
     const float heal = std::min(b.repairCredit, def.maxHp / (def.buildTime * 2.0f) * dt);
     b.hp = std::min(def.maxHp, b.hp + heal);
     b.repairCredit -= heal;
+    normalizeBuildingRepairState(b);   // zakończ także przy końcówce float, bez opłacania kolejnej deski
     playWorkSound(u, "hammer", u.pos, 0.75f, 1.05f, 0.5f, dt);
     faceTowards(u, b.pos, dt);
 

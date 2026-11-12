@@ -5,6 +5,9 @@ przechodzimy od problemu do rozwiązania i konkretnego kodu. To logika
 **przykładu**, nie uniwersalne API silnika. `NavGrid` należy do silnika,
 natomiast `Transport`, `AiPlanner`, ekonomia i terytorium należą do gry.
 
+Mapa plików i zasady rozszerzania po refaktoringu:
+[31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md).
+
 ## 1. Dwie mapy do dwóch różnych pytań
 
 | Reprezentacja | Węzeł i połączenie | Pytanie | Algorytm |
@@ -24,10 +27,14 @@ tych zapytań jednym „najbliższym punktem”.
 wiele magazynów. Same współrzędne flag nie wystarczą — liczy się długość
 połączonych odcinków dróg.
 
-[`Transport::networkDistances`](../examples/10_settlers/transport.cpp) oblicza
+[`RoadNetwork::calculate`](../examples/10_settlers/road_network.cpp) oblicza
 odległości od **jednego źródła do wszystkich flag**, nie tylko do jednego celu.
 Wagą krawędzi jest `Road::length` (nieujemna długość), więc można użyć
 algorytmu Dijkstry.
+
+`Transport::refreshRoadNetwork` buduje migawkę sąsiedztwa z żywych flag i dróg.
+`networkFrom` przekazuje zapytanie do grafu, a `networkDistances` kopiuje wynik
+do tablic używanych m.in. przez diagnostykę. Sam algorytm nie zależy od `World`.
 
 1. `dist` dostaje `1e9f` (umowna nieskończoność), a `prevRoad` wartość `-1`.
 2. Źródło ma odległość 0. Para `(0, źródło)` trafia do kolejki priorytetowej
@@ -67,7 +74,8 @@ algorytm trasowania. Wcześniej przydział pracy mógł liczyć podobne dystanse
 wielokrotnie dla tragarzy i zleceń. Dopóki sieć dróg się nie zmieniła, wyniki
 od tego samego źródła pozostają użyteczne.
 
-[`Transport::NetDistances`](../examples/10_settlers/transport.h) trzyma:
+[`RoadNetwork::Distances`](../examples/10_settlers/road_network.h)
+(alias `Transport::NetDistances`) trzyma:
 
 | Pole | Znaczenie |
 |---|---|
@@ -75,14 +83,14 @@ od tego samego źródła pozostają użyteczne.
 | `prev[flaga]` | numer drogi poprzedzającej tę flagę na trasie |
 | `version` | wersja sieci, dla której obliczono wynik |
 
-`netCache_` jest mapą `flaga źródłowa → NetDistances`. Metoda `networkFrom`
+`RoadNetwork::cache_` jest mapą `flaga źródłowa → Distances`. Metoda `from`
 działa następująco (pseudokod odpowiadający implementacji):
 
 ```text
 wpis = cache[źródło]
-jeżeli wpis.version != roadGraphVersion albo rozmiar dist != liczba slotów flag:
+jeżeli wpis.version != wersja migawki grafu albo rozmiar dist != liczba węzłów:
     policz Dijkstrę do wpis.dist i wpis.prev
-    wpis.version = roadGraphVersion
+    wpis.version = wersja migawki grafu
 zwróć wpis
 ```
 
@@ -92,8 +100,9 @@ do `dist[B]` jest O(1), a odtworzenie trasy nadal wymaga przejścia jej odcinkó
 
 ### Unieważnianie
 
-`roadGraphChanged()` zwiększa `roadGraphVersion_`. Nie przelicza natychmiast
-wszystkich źródeł. Dopiero następne zapytanie przeliczy potrzebny wpis:
+`roadGraphChanged()` zwiększa `Transport::roadGraphVersion_`. Następne
+zapytanie odtwarza migawkę sąsiedztwa przez `replaceGraph`, zwiększając jej
+własną wersję. Nie przelicza natychmiast wszystkich źródeł — `from` oblicza potrzebny wpis:
 to **leniwe unieważnianie**. Sprawdź wywołania w
 [`world_roads.cpp`](../examples/10_settlers/world_roads.cpp), m.in. dodawanie
 i usuwanie dróg oraz usuwanie flag.
@@ -112,7 +121,7 @@ wyniki, nawet jeśli dotyczy odległej części sieci. Cache nie ma limitu LRU
 Przy często przebudowywanej sieci oszczędność będzie mniejsza.
 
 Nie jest to też gwarancja bezpieczeństwa wątkowego: metody `const` modyfikują
-`mutable netCache_`. Obecny model używa go w sekwencyjnej symulacji.
+`mutable cache_`. Obecny model używa go w sekwencyjnej symulacji.
 
 Ćwiczenie: policz wynik dla grafu powyżej, dodaj drogę A–C długości 2 i wyjaśnij,
 dlaczego zmiana numeru wersji wystarcza bez czyszczenia całej mapy cache.
@@ -207,9 +216,39 @@ sam brak. `AnyFood` oznacza dowolny dopuszczony rodzaj żywności; `fundOrder`
 wybiera konkretny towar. Czekanie na wejścia albo wolną flagę jest prawidłowym
 stanem, a nie dowodem, że jednostka się zawiesiła.
 
-`dispatchJobs` w `world_update.cpp` przydziela prace okresowo, z pierwszeństwem
+`dispatchJobs` w `world_jobs.cpp` przydziela prace okresowo, z pierwszeństwem
 minimalnej obsady transportu, budów i warsztatów. Przy diagnozie bezczynności
 sprawdź zarówno warunki przydziału, jak i automat już przydzielonej jednostki.
+Po wybiciu tragarzy `recoverCarrierShortage` oddaje do puli tragarzy pracownika
+warsztatu z pełną flagą (gdy nie ma żadnego wolnego osadnika) - dzięki temu
+transport wznawia się bez burzenia budynków, a nadmiar tragarzy później wraca
+do warsztatów. Warunek jest sprawdzany przez `flagBlockReason` (tylko powód
+`Carriers`): sam znacznik `outputBlocked` bywa nieaktualny po opróżnieniu flagi
+i odebranie wtedy pracownika blokowałoby warsztat na zawsze (pracownik wracałby
+na chwilę i znowu był zabierany).
+
+Naprawa nie wymaga deski fizycznie dowiezionej do budynku: `spendPlankForRepair`
+bierze ją z magazynu albo z wolnych desek na połączonej fladze. Gdy nie ma
+wolnego osadnika, `takeWorkerFromBlockedWorkshop` może oddać na chwilę
+pracownika warsztatu z pełną flagą (taki warsztat i tak stoi).
+
+Warsztat można też uśpić (`Building::sleeping`, `setBuildingSleeping`).
+Uśpiony budynek jest pomijany przez `dispatchJobs` i `updateBuildings`, więc nie
+zajmuje pracownika i nie zamawia towarów wejściowych; pracownik wraca do puli
+wolnych osadników. Po wybudzeniu flaga "nieosiągalny" jest czyszczona i zwykły
+przydział prac może znowu dać budynkowi pracownika.
+
+Osadnik ma też stan `Flee`: gdy w promieniu `kSettlerThreatRadius` pojawi się
+wrogi żołnierz, porzuca zadanie (zwalnia rezerwacje przez `becomeIdleSettler`)
+i idzie pod najbliższą wieżę albo do zamku. `findSettlerThreat` uwzględnia też
+wrogie wieże i zamki, które właśnie mogą strzelać (wieża bez załogi nie
+strzela). `settlerFlee` co pewien czas sprawdza zagrożenie; jeśli wróg atakuje
+także pod schronieniem, wybiera budynek dalej od niego, a gdy takiego nie ma -
+ucieka w pole. Pod pustą własną wieżą wystarczy zbliżenie się wroga, bo taka
+wieża już nie broni - osadnicy szukają schronienia dalej. Po odejściu wroga poza
+`kSettlerCalmRadius` wracają do pracy. Obrońca na własnym terytorium dostaje
+mniej obrażeń (`damageUnit`), więc walka na cudzej ziemi jest wyraźnie
+trudniejsza.
 
 ## 8. Ruch, rozpychanie i wykrywanie braku postępu
 
@@ -366,12 +405,13 @@ towarów oraz minimum gospodarki i wzrost. `applyMaterialReserve` i
 `redirectToMaterialProducer` chronią materiały potrzebne do utrzymania
 podstawowej produkcji. Nie jest to sztywna lista kolejnych budynków.
 
-`planFor` schodzi po zależnościach produktu: brak broni może wynikać z braku
+`ProductionPlanner::plan` schodzi po zależnościach produktu (`AiPlanner::planFor`
+jest adapterem wiedzy o mapie): brak broni może wynikać z braku
 żelaza, rudy, węgla lub żywności dla kopalń. Sama budowa drugiej kuźni nie
 usunie problemu kopalni bez jedzenia. Z kolei zalegający produkt na fladze
 wskazuje kłopot z odbiorem, a nie automatycznie brak producenta.
 
-Proporcje są tabelą `kAiRatios`, więc ich poprawność zależy od czasów
+Proporcje są tabelą `kAiRatios` w `ai_economy_rules.h`, więc ich poprawność zależy od czasów
 produkcji i logistyki. `knows`, zwiad oraz pamięć nieosiągalnych celów
 ograniczają decyzje do wiedzy frakcji. Log `[ai]` podaje wybrany budynek
 i powód; porównania rób na tym samym `SETTLERS_SEED`.

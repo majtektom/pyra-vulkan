@@ -2,7 +2,7 @@
 /**
  * world_internal.h - wspólne nagłówki i drobne funkcje matematyczne dla plików world_*.cpp.
  *
- * To nagłówek "wewnętrzny": dołączają go tylko implementacje klasy World,
+ * To nagłówek "wewnętrzny": dołączają go adaptery World, AiPlanner i Transport,
  * reszta gry korzysta z settlers_world.h.
  */
 
@@ -23,6 +23,7 @@
 #include "render/renderer.h"
 #include "scene/scene.h"
 #include "settlers_world.h"
+#include "building_repair.h"
 
 namespace settlers {
 

@@ -14,12 +14,19 @@
  *     world_entities.cpp      -   tworzenie/usuwanie jednostek, budynków i encji 3D
  *     world_queries.cpp       -   zapytania: picking, gdzie można budować, wyszukiwanie celów
  *     world_movement.cpp      -   ścieżki, ruch, rozpychanie jednostek, wykrywanie zawieszeń
- *     world_update.cpp        -   krok symulacji: frakcje, przydział prac, budynki, efekty, wizualizacja
+ *     world_update.cpp        -   krok symulacji, budynki, efekty i wizualizacja
+ *     world_jobs.cpp          -   ludność i obsada prac
+ *     world_economy.cpp        -   adapter księgowania zapasów
+ *     world_logistics.cpp      -   zapotrzebowanie i przepływ towarów
  *     world_settlers.cpp      -   zachowanie osadników (automat stanów: budowa, praca, transport)
  *     world_combat.cpp        -   walka: żołnierze, strzały, obrażenia, rozkazy wojskowe
- *     ai_planner.cpp/.h       -   komputerowy przeciwnik (klasa AiPlanner)
- *     transport.cpp/.h        -   przewóz towarów: trasy, zlecenia, tragarze (klasa Transport)
- *     world_roads.cpp         -   drogi, flagi, tragarze, magazyny (transport towarów)
+ *     ai_planner.cpp/.h       -   koordynacja AI; ai_economy / ai_placement / ai_military - decyzje
+ *     production_planner.*    -   czyste reguły łańcuchów produkcji i ai_economy_rules.h - polityka
+ *     transport*.cpp/.h       -   adapter tras, finansowanie, przydział i automat tragarza
+ *     road_network.*          -   niezależny graf Dijkstry z pamięcią wyników
+ *     stock_ledger.*          -   zapytania o zapasy i płatności bez Engine
+ *     world_state.h           -   dane obiektów i frakcji
+ *     world_roads.cpp         -   budowa i geometria dróg/flag, spójność sieci
  *   settlers_app.h            - SETTLERSAPP: silnik, sterowanie, interfejs, dźwięk (opis w nagłówku)
  *     app_*.cpp               -   poszczególne części aplikacji
  *

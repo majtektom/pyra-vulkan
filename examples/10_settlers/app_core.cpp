@@ -359,6 +359,10 @@ void SettlersApp::showPause() {
 // Koniec partii: melodia wygranej/przegranej, okno z wynikiem i statystykami.
 void SettlersApp::showGameOver() {
     mode_ = Mode::GameOver;
+    // Koniec partii: cała mapa odkryta (także po „Oglądaj mapę” / „Graj dalej”).
+    world_->revealAllFog();
+    minimapFogVersion_ = ~0ull;   // minimapa musi się przeliczyć bez mgły
+    fogVersionSent_ = ~0ull;
     cancelPlacement();
     hideAllWindows();
     gameOverWindow_->setVisible(true);
@@ -381,6 +385,10 @@ void SettlersApp::showGameOver() {
 
 void SettlersApp::continueAfterGameOver() {
     if (!world_) return;
+    // Mgła zostaje odkryta także po zamknięciu okna końca gry (oglądanie mapy / wolna gra).
+    world_->revealAllFog();
+    minimapFogVersion_ = ~0ull;
+    fogVersionSent_ = ~0ull;
     if (world_->winner != kPlayer) {   // porażka: zamek stracony - tylko oglądanie mapy
         gameOverWindow_->setVisible(false);
         return;

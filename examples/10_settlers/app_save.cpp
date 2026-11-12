@@ -89,6 +89,7 @@ bool SettlersApp::loadGame(const std::string& path) {
         spectator_ = a.value("spectator", false);
         freePlay_ = a.value("freePlay", false) && world_->winner == kPlayer;
     }
+    if (world_->winner >= 0) world_->revealAllFog();   // zapis po zakończeniu gry: mapa bez mgły
     world_->aiEnabled = true;
     world_->aiControlsPlayer = spectator_;
     updateSpeedButton();

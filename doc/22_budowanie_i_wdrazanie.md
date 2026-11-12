@@ -13,7 +13,7 @@ engine/                 — biblioteka libengine3d.so
 examples/NN_nazwa/      — aplikacje (każda linkuje engine3d)
 cmake/                  — ProjectSettings.cmake, ShaderBundles.cmake
 assets/                 — shadery, tekstury, modele, dźwięki, mapy
-tests/                  — testy jednostkowe (scene_hierarchy_tests)
+tests/                  — testy sceny i reguł gospodarki (scene_hierarchy_tests, settlers_economy_tests)
 tools/build_release.sh  — paczka dla innych (kontener Ubuntu)
 bin/                    — wynik: libengine3d.so, przykłady, assets/shaders
 ```

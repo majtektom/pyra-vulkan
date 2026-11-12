@@ -63,6 +63,7 @@ albo na <https://www.plantuml.com/plantuml>.
 | [28_settlers_algorytmy.md](28_settlers_algorytmy.md) | Dijkstra i cache, transport, rezerwacje, automaty, sloty z generacją, mgła, terytorium, AI |
 | [29_algorytmy_silnika.md](29_algorytmy_silnika.md) | Ekstrakcja, równoległość, deferred/PBR, cienie, teren, A*, animacje, audio, froxele |
 | [30_audyt_dokumentacji.md](30_audyt_dokumentacji.md) | Zakres przeglądu, mapa pokrycia, poprawione nieścisłości, kolejność nauki |
+| [31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md) | SOLID w praktyce: księgowanie, planowanie produkcji, graf dróg, adaptery świata i rozszerzanie AI |
 
 Dodatkowo:
 

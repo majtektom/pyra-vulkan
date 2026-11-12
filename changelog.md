@@ -2,7 +2,47 @@
 
 ## 0.7.0
 
+Refaktoring ekonomii i AI (bez zmiany balansu):
+ - Wydzielone reguły niezależne od uruchomionego silnika: `StockView`/`StockLedger` (zapasy i płatności),
+   `ProductionPlanner` (brakujące ogniwo produkcji) i `RoadNetwork` (Dijkstra z pamięcią wyników).
+ - `EconomySnapshot` opisuje stan gospodarki na krok AI; proporcje i minimum gospodarki są w `ai_economy_rules.h`.
+ - Kod AI podzielony na koordynację, ekonomię, lokalizację budynków i wojsko; transport na trasy,
+   finansowanie, przydział i automat tragarza. Osobne pliki gospodarki, logistyki oraz obsady prac świata.
+ - Dane obiektów w `world_state.h`; wybór źródła dostawy oddzielony od rezerwacji towaru.
+ - Testy reguł `settlers_economy_tests` uruchamiane przez CTest bez okna, SDL i Vulkan.
+ - Przewodnik po odpowiedzialnościach, przepływie danych i dodawaniu produkcji: `doc/31_settlers_architektura_ekonomii.md`.
+
 Przykład `10_settlers` — gra strategiczna w stylu "Osadników" (budowa, ekonomia, walka z AI).
+
+Zachowanie ludności i walka:
+ - Naprawy obejmują każde rzeczywiste uszkodzenie, także powyżej dawnego progu 97% PŻ. Końcówki float
+   mniejsze niż 0,01 PŻ (np. 319,99664/320 w starym zapisie) są domykane do pełna bez zużywania desek.
+ - Wczytanie normalizuje te końcówki i usuwa błędną blokadę naprawy; dostępne deski lub opłacony kredyt
+   ponownie odblokowują rzeczywistą naprawę. Panel zaokrągla PŻ zamiast obcinać je do niższej liczby.
+ - Maksymalna ludność zwiększona z 250 do 500 osób na stronę.
+ - Zamek zapewnia 30 miejsc dla ludności (wcześniej 14), a dom zwiększa limit o 15 (wcześniej 6).
+ - Osadnicy uciekają przed wrogim wojskiem (nowy stan `Flee`) pod wieżę albo do zamku; gdy są tam dalej
+   atakowani - szukają schronienia dalej od wroga albo uciekają w pole. Po odejściu wroga wracają do pracy.
+ - Obrońca na własnym terytorium dostaje o 17,5% mniej obrażeń (`kHomeDefenseDamageReduction`); na ziemi
+   wroga walczy bez bonusu.
+ - Po wybiciu tragarzy warsztat z pełną flagą oddaje pracownika do puli tragarzy (`recoverCarrierShortage`),
+   więc gospodarka wznawia się bez burzenia budynków; nadmiar tragarzy później wraca do warsztatów.
+ - Domyślny limit zapasu desek i broni w magazynach to 40 (oba towary były wcześniej bez limitu); drewno
+   pozostaje z limitem 40.
+ - Uśpienie warsztatu (okno Akcje): budynek przestaje produkować i zwalnia pracownika do innych zadań;
+   po wybudzeniu dispatcher przydziela pracownika ponownie i produkcja rusza. Nad uśpionym budynkiem widać
+   ikonkę księżyca z podpisem „uśpiony”. Stan `sleeping` jest w zapisie gry.
+ - Po zakończeniu gry mgła wojny znika na stałe (`World::revealAllFog`) - całą mapę widać w podglądzie po
+   porażce i w wolnej grze po zwycięstwie; zapis i wczytanie zachowują odkrytą mapę.
+ - Naprawione zabieranie pracownika warsztatu z nieaktualnym znacznikiem pełnej flagi (`recoverCarrierShortage`):
+   wcześniej tartak nigdy nie kończył produkcji, bo kolejni pracownicy byli od razu przenoszeni do tragarzy.
+ - Naprawa budynków korzysta z desek w magazynach **oraz** z wolnych desek na połączonych flagach
+   (`spendPlankForRepair`); gdy brak wolnych ludzi, naprawę może przejąć pracownik zablokowanego warsztatu.
+   Usunięte wcześniejsze samoleczenie budynków - naprawa ma znowu zużywać deski.
+ - Osadnicy uciekają też przed wrogą wieżą/zamkiem, który może do nich strzelać (nie tylko przed żołnierzami);
+   pod pustą własną wieżą (bez załogi, więc niestrzelającą) uciekają dalej, gdy zbliża się wroga armia.
+ - Ukończony budynek ma od razu pełne PŻ (wcześniej 90% i od razu prosił o naprawę). Nieaktualny znacznik
+   "brak desek do naprawy" na pełnym budynku jest czyszczony; naprawiacz nie płaci drugi raz za pełny budynek.
 
 Czytelność kodu:
  - Komunikaty logów i wyjątków silnika oraz komentarze po polsku (ok. 120 komunikatów, 45 komentarzy); usunięta

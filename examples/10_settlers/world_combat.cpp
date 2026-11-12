@@ -508,6 +508,10 @@ void World::soldierChase(Unit& u, const Vec3& targetPos, float dt) {
 void World::damageUnit(int target, float amount, int attackerFaction, int attackerUnit) {
     Unit& t = units[target];
     if (!t.alive) return;
+    // Bonus obrony: na własnej ziemi obrońca dostaje mniej obrażeń, na ziemi wroga walczy bez bonusu.
+    if (attackerFaction >= 0 && attackerFaction != t.faction && isInTerritory(t.faction, t.pos)) {
+        amount *= 1.0f - kHomeDefenseDamageReduction;
+    }
     t.hp -= amount;
     t.hitFlash = 0.2f;
     t.lastDamagedTime = gameTime;

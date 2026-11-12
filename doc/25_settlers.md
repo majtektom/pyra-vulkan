@@ -9,6 +9,9 @@ Opis techniczny algorytmów znajduje się w
 grafu, rezerwacje transportu, automaty jednostek, kroki symulacji, uchwyty
 z generacją, kubełki przestrzenne, terytorium, przyrostowa mgła i planista AI.
 
+Podział kodu po refaktoringu, zastosowanie SOLID i instrukcja rozszerzania:
+[31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md).
+
 Uruchamianie:
 
 ```bash
@@ -32,7 +35,8 @@ Gospodarka opiera się na **łańcuchach produkcji** (12 towarów):
 | metal | kopalnie węgla i rudy (w górach, zjadają żywność) → huta (żelazo) → kuźnia (broń) |
 | las | leśniczy sadzi las |
 
-Domy podnoszą limit ludności. Koszary szkolą mieczników i łuczników (ręcznie
+Zamek zapewnia limit 30 osób, a każdy ukończony dom dodaje 15 miejsc
+(łącznie najwyżej 500 na stronę). Koszary szkolą mieczników i łuczników (ręcznie
 albo **Auto-rekrutacją** z ustawioną proporcją). Wieże poszerzają terytorium
 i strzelają do wrogów.
 
@@ -51,13 +55,18 @@ i strzelają do wrogów.
 Liczbę tragarzy ustawia się w oknie **Gospodarka** (I) przyciskami −/+ albo
 trybem Auto.
 
+Zaznaczony warsztat można **uśpić** w oknie **Akcje**: przestaje produkować
+i zwalnia pracownika do innych zadań. Nad uśpionym budynkiem pojawia się ikonka
+księżyca z napisem „uśpiony”. Po wybudzeniu pracownik wraca do budynku,
+a produkcja rusza od nowa.
+
 ### Limity zapasu
 
 W oknie Gospodarka każdy towar ma **limit zapasu** (−/+). Domyślnie limitowane
-są surowce i półprodukty: drewno 40, kamień 60, zboże/mąka/węgiel/ruda/żelazo
-po 20. Powyżej limitu tragarze nie wnoszą towaru do magazynu, więc magazyny nie
-zapychają się jednym towarem, a warsztat z pełną flagą czeka, aż ktoś zużyje
-jego wyroby.
+są surowce, półprodukty, żywność, deski i broń: deski 40, broń 40, drewno 40,
+kamień 60, zboże/mąka/węgiel/ruda/żelazo po 20, żywność po 40. Powyżej limitu
+tragarze nie wnoszą towaru do magazynu, więc magazyny nie zapychają się jednym
+towarem, a warsztat z pełną flagą czeka, aż ktoś zużyje jego wyroby.
 
 Do finansowania dostaw służą zapasy magazynów oraz dostępne towary na
 połączonych flagach (`spendable`, `fundOrder`). Zamek i Magazyn mieszczą
@@ -70,6 +79,20 @@ tragarzy i wstrzymane warsztaty.
 ## 2. Walka i terytorium
 
 * Komputerowy przeciwnik rozbudowuje osadę i wysyła fale ataku.
+* Osadnicy nie walczą: gdy w pobliżu pojawi się wrogie wojsko, porzucają pracę i
+  uciekają pod najbliższą wieżę albo do zamku. Jeśli wróg atakuje ich także tam,
+  szukają schronienia dalej od niego (albo uciekają w pole).
+* Obrońca na **własnym terytorium** dostaje o 17,5% mniej obrażeń; na ziemi wroga
+  walczy bez tego bonusu.
+* Po wybiciu tragarzy warsztat z pełną flagą oddaje jednego pracownika do puli
+  tragarzy - transport rusza bez burzenia budynków. Nadmiar tragarzy wraca później
+  do warsztatów sam.
+* Naprawa bierze deski z magazynów, a gdy ich tam nie ma - z wolnych desek na
+  flagach połączonych drogami. Jeśli brakuje wolnych osadników, naprawę może
+  przejąć pracownik warsztatu z pełną flagą (i tak nie produkuje).
+  Naprawiane są również małe rzeczywiste uszkodzenia. Końcówki błędów obliczeń
+  poniżej 0,01 PŻ są wyrównywane do pełnego zdrowia, także przy wczytaniu
+  starszego zapisu; nie wymagają dodatkowej deski.
 * Wygrywa ten, kto zniszczy wrogi zamek.
 * Wieża przy granicy odbiera wrogowi pas ziemi (granica wypada w połowie
   nakładania się zasięgów). Budynki na przejętym terenie płoną.
@@ -94,6 +117,8 @@ tragarzy i wstrzymane warsztaty.
 * Komputer też gra w mgle: zna tylko teren odkryty przez swoich ludzi, wysyła
   zwiadowcę (łucznika), rozbudowuje się w stronę znanych lasów i skał, a falę
   ataku kieruje dopiero na budynek, który już zobaczył.
+* Po zakończeniu gry mgła wojny znika na stałe: cała mapa jest widoczna także
+  po kliknięciu **Oglądaj mapę** i w wolnej grze po **Graj dalej**.
 
 Implementacja: [17_mgly.md](17_mgly.md).
 
@@ -198,9 +223,12 @@ Kod jest podzielony na:
 
 * `World` (`settlers_world.h`, pliki `world_*.cpp`) — **symulacja** bez wejścia
   i GUI: jednostki, budynki, drogi, transport, ekonomia, walka, AI, mgła,
-* `Transport` (`transport.h/.cpp`) — trasy, pamięć wyników Dijkstry, zlecenia
+* `Transport` (`transport*.cpp`) — adapter tras, finansowanie, przydział
   i automat tragarza; operuje na danych `World`,
-* `AiPlanner` (`ai_planner.h/.cpp`) — gospodarcze i wojskowe decyzje komputera,
+* `AiPlanner` (`ai_*.cpp`) — koordynacja, decyzje gospodarcze, lokalizacja
+  budynków, zwiad i wojsko,
+* `StockView`/`StockLedger`, `ProductionPlanner`, `RoadNetwork` — reguły
+  zapasów, produkcji i trasowania testowane bez uruchamiania silnika,
 * `SettlersApp` (`settlers_app.h`, pliki `app_*.cpp`) — **prezentacja**: silnik,
   kamera, HUD, menu, dźwięk, zapis, debug, testy.
 

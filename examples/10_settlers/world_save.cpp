@@ -101,7 +101,8 @@ template <class A> void fields(A& a, Unit& u) {
     a("pos", u.pos);               a("yaw", u.yaw);               a("hp", u.hp);
     a("state", u.state);           a("path", u.path);             a("pathIndex", u.pathIndex);
     a("goal", u.goal);             a("attackMove", u.attackMove); a("repathTimer", u.repathTimer);
-    a("stuckTimer", u.stuckTimer); a("building", u.building);     a("resourceNode", u.resourceNode);
+    a("stuckTimer", u.stuckTimer); a("fleeCheck", u.fleeCheck);   a("fleeTo", u.fleeTo);
+    a("building", u.building);     a("resourceNode", u.resourceNode);
     a("carry", u.carry);           a("workSpot", u.workSpot);     a("atFlag", u.atFlag);
     a("jobFlag", u.jobFlag);       a("jobOrder", u.jobOrder);     a("jobDest", u.jobDest);
     a("carryCount", u.carryCount); a("targetUnit", u.targetUnit); a("targetBuilding", u.targetBuilding);
@@ -115,7 +116,7 @@ template <class A> void fields(A& a, Building& b) {
     a("alive", b.alive);           a("type", b.type);             a("faction", b.faction);
     a("pos", b.pos);               a("rotY", b.rotY);             a("hp", b.hp);
     a("constructed", b.constructed); a("progress", b.progress);   a("worker", b.worker);
-    a("produced", b.produced);     a("lastDamagedTime", b.lastDamagedTime);
+    a("sleeping", b.sleeping);     a("produced", b.produced);     a("lastDamagedTime", b.lastDamagedTime);
     a("placedTime", b.placedTime); a("constructedTime", b.constructedTime);
     a("trainQueue", b.trainQueue); a("trainTimer", b.trainTimer); a("trainPaid", b.trainPaid);
     a("autoTrain", b.autoTrain);   a("swordShare", b.swordShare); a("autoSwords", b.autoSwords);
@@ -284,6 +285,7 @@ bool World::loadState(engine3d::Scene* scene, const json& in, std::string* error
             Building b;
             Reader r{jb};
             fields(r, b);
+            normalizeBuildingRepairState(b);   // stare zapisy mogą mieć np. 319,99664 / 320 i repairBlocked
             if (b.alive) {
                 const BuildingDef& def = buildingDef(b.type);
                 b.entity = makeEntity("bld", buildingMeshName(b.type, b.faction));

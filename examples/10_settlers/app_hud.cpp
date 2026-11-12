@@ -177,14 +177,27 @@ void SettlersApp::drawWorldBars() {
             bar(sx - bw * 0.5f, sy + 8.0f, bw, 4.0f, b.progress, {0.35f, 0.65f, 1.0f, 1.0f});
         }
     }
-    // Znaczniki problemów nad budynkami gracza (widoczne zawsze)
+    // Znaczniki problemów nad budynkami gracza (widoczne zawsze). Uśpienie ma własną ikonkę (księżyc).
+    static const PixelIcon kSleepIcon{{
+        "...www..",
+        "..ww....",
+        ".ww.....",
+        ".ww.....",
+        ".ww.....",
+        ".ww.....",
+        "..ww....",
+        "...www..",
+    }};
     for (const auto& b : w.buildings) {
         if (!b.alive || b.faction != kPlayer) continue;
         const BuildingDef& def = buildingDef(b.type);
         std::string label;
         Color color{1.0f, 0.55f, 0.3f, 1.0f};
         const bool needsRoad = producesGoods(b.type) || b.type == BuildingType::Warehouse;
-        if (b.unreachable) {
+        if (b.sleeping) {
+            label = "uśpiony";
+            color = {0.7f, 0.85f, 1.0f, 1.0f};
+        } else if (b.unreachable) {
             label = "! brak dojścia";
         } else if (!b.constructed) {
             if (def.cost.total() <= 0 || w.flagConnected(b.flag)) continue;
@@ -215,8 +228,14 @@ void SettlersApp::drawWorldBars() {
         float sx, sy;
         if (!worldToScreen(*camera_, add(b.pos, {0.0f, def.height + 7.0f, 0.0f}), screenW_, screenH_, sx, sy)) continue;
         const float tw = engine_.measureText(label, 0.5f);
-        gui_->addOverlayRect(sx - tw * 0.5f - 5.0f, sy - 16.0f, tw + 10.0f, 21.0f, {0.08f, 0.05f, 0.03f, 0.8f}, 0.952f);
-        text(label, sx - tw * 0.5f, sy, 0.5f, color);
+        const float iconPx = 2.0f;
+        const float iconW = b.sleeping ? static_cast<float>(kSleepIcon.width()) * iconPx : 0.0f;
+        const float gap = b.sleeping ? 6.0f : 0.0f;
+        const float total = iconW + gap + tw;
+        const float left = sx - total * 0.5f;
+        gui_->addOverlayRect(left - 5.0f, sy - 16.0f, total + 10.0f, 21.0f, {0.08f, 0.05f, 0.03f, 0.8f}, 0.952f);
+        if (b.sleeping) drawPixelIcon(*gui_, kSleepIcon, left, sy - 14.0f, iconPx, 1.0f, 0.951f);
+        text(label, left + iconW + gap, sy, 0.5f, color);
     }
 }
 
@@ -339,7 +358,7 @@ void SettlersApp::drawBuildingPanel(float px, float py) {
     const BuildingDef& def = buildingDef(b.type);
     text(std::string(def.name) + (b.faction == kPlayer ? "" : " (wróg)"), px + 14, py + 26, 0.7f, kPanelTitle);
     bar(px + 14, py + 38, 200, 8, b.hp / def.maxHp, hpColor(b.hp / def.maxHp));
-    text(std::to_string(static_cast<int>(b.hp)) + " / " + std::to_string(static_cast<int>(def.maxHp)), px + 224, py + 47, 0.45f,
+    text(std::to_string(static_cast<int>(std::lround(b.hp))) + " / " + std::to_string(static_cast<int>(def.maxHp)), px + 224, py + 47, 0.45f,
          kPanelBody);
 
     PanelText status;
@@ -358,6 +377,11 @@ void SettlersApp::drawBuildingPanel(float px, float py) {
 void SettlersApp::describeBuildingState(const Building& b, PanelText& status, PanelText& hint) const {
     const World& w = *world_;
     const BuildingDef& def = buildingDef(b.type);
+    if (b.constructed && b.sleeping) {
+        status.text = "UŚPIONY - produkcja wstrzymana, pracownik zwolniony";
+        hint = {"Wybudź budynek w oknie Akcje, żeby pracownik wrócił i produkcja ruszyła", kPanelInfo};
+        return;
+    }
     if (!b.constructed) {
         status.text = "W budowie: " + std::to_string(static_cast<int>(b.progress * 100.0f)) + "%   Materiały: " +
                       std::to_string(b.delivered.total()) + "/" + std::to_string(def.cost.total());
@@ -422,6 +446,10 @@ void SettlersApp::describeBuildingState(const Building& b, PanelText& status, Pa
 void SettlersApp::describeBuildingRepair(const Building& b, PanelText& status) const {
     const World& w = *world_;
     if (!b.constructed || !w.needsRepairPublic(b)) return;
+    if (b.sleeping) {
+        status.text += "   Naprawa wstrzymana (budynek uśpiony)";
+        return;
+    }
     const int repairers = w.repairersOf(selectedBuilding_);
     if (b.repairBlocked) status.text += "   Naprawa: brak desek";
     else if (repairers > 0) status.text += "   Naprawia: " + std::to_string(repairers);
@@ -432,7 +460,7 @@ void SettlersApp::describeBuildingRepair(const Building& b, PanelText& status) c
 // Towary: zapas magazynu, dostarczone surowce warsztatu i towary na fladze wyjściowej.
 void SettlersApp::describeBuildingGoods(const Building& b, PanelText& status, PanelText& hint) const {
     const World& w = *world_;
-    if (!b.constructed) return;
+    if (!b.constructed || b.sleeping) return;
     if (storageCapacity(b.type) > 0) {
         const bool full = b.stock.total() >= storageCapacity(b.type);
         hint = {"Zapas " + std::to_string(b.stock.total()) + "/" + std::to_string(storageCapacity(b.type)) + ": " + stockSummary(b.stock, 5),

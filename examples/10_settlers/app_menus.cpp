@@ -107,7 +107,7 @@ void SettlersApp::setupGui() {
     carriersWindow_->setVisible(false);
 
     // Akcje budynku
-    actionsWindow_ = gui_->addWindow("Akcje", 0, 0, 250, 176);
+    actionsWindow_ = gui_->addWindow("Akcje", 0, 0, 250, 218);
     makeButton(actionsWindow_, "demolish", 8, 8, 234, 34, "Zburz (Del, zwrot 50%)", [this]() { demolishSelected(); });
     btnConnect_ = makeButton(actionsWindow_, "connect", 8, 50, 234, 34, "Połącz drogą z magazynem",
                              [this]() { connectSelected(); });
@@ -115,6 +115,7 @@ void SettlersApp::setupGui() {
         if (selectedBuilding_ >= 0) beginRoad(world_->buildings[selectedBuilding_].flag);
     });
     makeButton(actionsWindow_, "release", 8, 134, 234, 34, "Wyprowadź załogę (wieża)", [this]() { releaseGarrisonSelected(); });
+    btnSleep_ = makeButton(actionsWindow_, "sleep", 8, 176, 234, 34, "Uśpij budynek", [this]() { toggleSleepSelected(); });
 
     layoutGui();
 }
