@@ -216,7 +216,7 @@ void Renderer::RendererImpl::queueDescriptorWrite(uint32_t index, VkImageView vi
     pendingDescriptorWrites_.push_back({index, view, sampler, {}});
 }
 
-// Po czekaniu na fence klatki currentFrame_: jej set nie jest już używany przez GPU - wolno go zmieniać.
+// Po osiągnięciu wartości timeline klatki currentFrame_: jej set nie jest już używany przez GPU - wolno go zmieniać.
 // Tu też niszczymy zasoby, których nie może już czytać żadna klatka w locie.
 void Renderer::RendererImpl::applyDescriptorWrites() {
     VkDevice device = vulkanContext_->device();
@@ -244,7 +244,7 @@ void Renderer::RendererImpl::applyDescriptorWrites() {
                                                   }),
                                    pendingDescriptorWrites_.end());
     // Zasób odłożony w klatce N mogły czytać klatki do N + kMaxFrames - 1 (w tym te, którym jeszcze nie
-    // podmieniono deskryptora) - po ich fence'ach jest wolny.
+    // podmieniono deskryptora) - po osiągnięciu ich wartości timeline jest wolny.
     retiredTextures_.erase(std::remove_if(retiredTextures_.begin(), retiredTextures_.end(),
                                           [&](const RetiredTexture& r) {
                                               if (frameNumber_ < r.frame + kMaxFrames + 1) return false;

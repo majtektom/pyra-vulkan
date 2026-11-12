@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 #include "render/vulkan_util.h"
+#include "render/backend/queue_timeline.h"
 
 namespace engine3d {
 namespace vk {
@@ -225,19 +226,9 @@ void createDeviceLocalBufferWithStaging(
     copyRegion.size = bufferSize;
     vkCmdCopyBuffer(commandBuffer, stagingBuffer, buffer, 1, &copyRegion);
 
-    vkEndCommandBuffer(commandBuffer);
-
-    // Złożenie zlecenia (Submit) do wykonania przez GPU
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &commandBuffer;
-
-    vkQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(graphicsQueue); // Czekamy na zakończenie transferu przez GPU (prosta synchronizacja CPU-GPU)
+    endOneTimeCommands(device, commandPool, graphicsQueue, commandBuffer);
 
     // KROK 5: Posprzątanie bufora tymczasowego
-    vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
     vkDestroyBuffer(device, stagingBuffer, nullptr);
     vkFreeMemory(device, stagingBufferMemory, nullptr);
 }
@@ -381,12 +372,8 @@ VkCommandBuffer beginOneTimeCommands(VkDevice device, VkCommandPool pool) {
 
 void endOneTimeCommands(VkDevice device, VkCommandPool pool, VkQueue queue, VkCommandBuffer cmd) {
     vkEndCommandBuffer(cmd);
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &cmd;
-    vkQueueSubmit(queue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue);
+    QueueTimeline completion(device, queue);
+    completion.wait(completion.submit(cmd));
     vkFreeCommandBuffers(device, pool, 1, &cmd);
 }
 

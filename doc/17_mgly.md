@@ -135,7 +135,7 @@ engine.updateFogOfWar(visibility);   // 256*256 bajtów
 ```
 
 Aktualizuj `visibility` tylko, gdy się zmieni. Renderer trzyma **osobną kopię
-obrazu na każdą klatkę w locie** i wgrywa dane przez hostImageCopy po fence tej
+obrazu na każdą klatkę w locie** i wgrywa dane przez hostImageCopy po osiągnięciu wartości timeline tej
 klatki — bez wyścigu z GPU.
 
 ### Jak liczyć widoczność

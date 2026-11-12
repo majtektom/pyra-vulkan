@@ -262,48 +262,40 @@ private:
         comboRefresh_->addItem("120 FPS");
         comboRefresh_->setSelected(0);
 
-        auto* syncLabel = new GuiStaticText(settingsWindow_, "sync_label", 10, 186);
-        syncLabel->setText("Synchronizacja GPU-CPU");
-        comboSync_ = new GuiComboBox(settingsWindow_, "sync", 10, 210, 260);
-        comboSync_->addItem("Standard");
-        comboSync_->addItem("Timeline");
-        comboSync_->addItem("Off");
-        comboSync_->setSelected(0);
-
-        auto* presentLabel = new GuiStaticText(settingsWindow_, "present_label", 10, 254);
+        auto* presentLabel = new GuiStaticText(settingsWindow_, "present_label", 10, 186);
         presentLabel->setText("Synchronizacja pionowa");
-        comboPresent_ = new GuiComboBox(settingsWindow_, "present", 10, 278, 260);
+        comboPresent_ = new GuiComboBox(settingsWindow_, "present", 10, 210, 260);
         comboPresent_->addItem("FIFO (ON)");
         comboPresent_->addItem("Immediate (OFF)");
         comboPresent_->addItem("Mailbox (OFF)");
         comboPresent_->setSelected(0);
 
-        checkFullscreen_ = new GuiCheckBox(settingsWindow_, "fullscreen", 10, 322);
+        checkFullscreen_ = new GuiCheckBox(settingsWindow_, "fullscreen", 10, 254);
         checkFullscreen_->setText("Pelny ekran");
         checkFullscreen_->setChecked(engine_.isFullscreen());
 
-        checkWireframe_ = new GuiCheckBox(settingsWindow_, "wireframe", 10, 352);
+        checkWireframe_ = new GuiCheckBox(settingsWindow_, "wireframe", 10, 284);
         checkWireframe_->setText("Wyswietlaj siatke (Wireframe)");
         checkWireframe_->setChecked(engine_.isWireframeEnabled());
 
-        checkFog_ = new GuiCheckBox(settingsWindow_, "fog", 10, 382);
+        checkFog_ = new GuiCheckBox(settingsWindow_, "fog", 10, 314);
         checkFog_->setText("Wlacz mgle (Fog)");
         checkFog_->setChecked(engine_.isFogEnabled());
 
-        checkLighting_ = new GuiCheckBox(settingsWindow_, "lighting", 10, 412);
+        checkLighting_ = new GuiCheckBox(settingsWindow_, "lighting", 10, 344);
         checkLighting_->setText("Wlacz oswietlenie (Lighting)");
         checkLighting_->setChecked(engine_.isLightingEnabled());
 
-        checkShadows_ = new GuiCheckBox(settingsWindow_, "shadows", 10, 442);
+        checkShadows_ = new GuiCheckBox(settingsWindow_, "shadows", 10, 374);
         checkShadows_->setText("Wlacz cienie (Shadows)");
         checkShadows_->setChecked(engine_.shadowsEnabled());
 
-        auto* timeSpeedLabel = new GuiStaticText(settingsWindow_, "time_speed_label", 10, 466);
+        auto* timeSpeedLabel = new GuiStaticText(settingsWindow_, "time_speed_label", 10, 398);
         timeSpeedLabel->setText("Szybkosc uplywu czasu (mnoznik)");
-        trackTimeSpeed_ = new GuiTrackBar(settingsWindow_, "time_speed", 10, 490, 260, 1, 500);
+        trackTimeSpeed_ = new GuiTrackBar(settingsWindow_, "time_speed", 10, 422, 260, 1, 500);
         trackTimeSpeed_->setValue(static_cast<int>(timeSpeedMultiplier_));
 
-        btnSettingsBack_ = new GuiButton(settingsWindow_, "back", 10, 524, 180, 30);
+        btnSettingsBack_ = new GuiButton(settingsWindow_, "back", 10, 456, 180, 30);
         btnSettingsBack_->setText("Wroc");
 
         // Okno wyboru mapy przy nowej grze
@@ -418,15 +410,6 @@ private:
                 engine_.setFrameRateLimit(120);
             } else {
                 engine_.setFrameRateLimit(0);
-            }
-        });
-        comboSync_->setOnSelect([this](const std::string& value) {
-            if (value == "Timeline") {
-                engine_.setSynchronizationMode(SynchronizationMode::Timeline);
-            } else if (value == "Off") {
-                engine_.setSynchronizationMode(SynchronizationMode::Off);
-            } else {
-                engine_.setSynchronizationMode(SynchronizationMode::Standard);
             }
         });
         comboPresent_->setOnSelect([this](const std::string& value) {
@@ -1057,7 +1040,6 @@ private:
 
     GuiComboBox* comboGraphics_ = nullptr;
     GuiComboBox* comboRefresh_ = nullptr;
-    GuiComboBox* comboSync_ = nullptr;
     GuiComboBox* comboPresent_ = nullptr;
     GuiCheckBox* checkFullscreen_ = nullptr;
     GuiCheckBox* checkWireframe_ = nullptr;

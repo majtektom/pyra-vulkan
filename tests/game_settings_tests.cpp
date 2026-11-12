@@ -1,0 +1,26 @@
+#include "core/game_settings.h"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
+
+int main() {
+    const auto path = std::filesystem::temp_directory_path() / "pyra-timeline-settings-test.json";
+    bool ok = true;
+    // Starsze pliki nadal się wczytują; żaden stary wybór nie steruje już rendererem.
+    for (const auto& legacy : {nlohmann::json(0), nlohmann::json(1), nlohmann::json(2), nlohmann::json("Off")}) {
+        {
+            std::ofstream file(path);
+            file << nlohmann::json{{"syncMode", legacy}, {"fpsLimit", 144}, {"presentMode", 2}};
+        }
+        engine3d::GameSettings settings;
+        ok = settings.load(path.string()) && settings.fpsLimit == 144 && settings.presentMode == 2 && ok;
+        ok = settings.save(path.string()) && ok;
+        nlohmann::json saved;
+        std::ifstream(path) >> saved;
+        ok = !saved.contains("syncMode") && saved.at("fpsLimit") == 144 && saved.at("presentMode") == 2 && ok;
+    }
+    std::filesystem::remove(path);
+    if (!ok) std::cerr << "Legacy settings migration failed\n";
+    return ok ? 0 : 1;
+}

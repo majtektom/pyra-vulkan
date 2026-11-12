@@ -184,7 +184,7 @@ Zasady:
 * **Brak Vulkan 1.4** — zaktualizuj sterownik (NVIDIA 550+, Mesa 25+).
 * **Błąd swapchain przy resize** — nie przebudowuj go ręcznie; ustaw flagę
   `resized_` (robi to `Platform`).
-* **`vkDeviceWaitIdle` w pętli** — zabija wydajność; używaj fence/emerytów.
+* **`vkDeviceWaitIdle` w pętli** — zabija wydajność; używaj timeline i odłożonego zwalniania zasobów.
 * **Tekstura używana po zniszczeniu** — `retireTexture` + odroczenie o
   `kMaxFrames`.
 

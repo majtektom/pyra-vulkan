@@ -96,9 +96,7 @@ public:
     // Konfiguracja koloru tła (czyszczenia ekranu).
     void setClearColor(float r, float g, float b, float a);
 
-    // Konfiguracja trybów synchronizacji (np. V-Sync).
-    void setSynchronizationMode(SynchronizationMode mode);
-    SynchronizationMode synchronizationMode() const;
+    // Tryb prezentacji (V-Sync).
     void setPresentMode(PresentMode mode);
     PresentMode presentMode() const;
 

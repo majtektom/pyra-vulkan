@@ -130,7 +130,7 @@ void GuiRenderer::addImage(int id, float x, float y, float w, float h, float z) 
     put(x, y, 0, 0); put(x + w, y + h, 1, 1); put(x, y + h, 0, 1);
 }
 
-// Przed rysowaniem klatki (po czekaniu na jej fence - GPU nie używa jej obrazów): zmienione obrazki kopiujemy z CPU.
+// Przed rysowaniem klatki (po osiągnięciu jej wartości timeline - GPU nie używa jej obrazów): zmienione obrazki kopiujemy z CPU.
 void GuiRenderer::uploadImages(uint32_t frameIndex) {
     for (auto& img : images_) {
         if (img.uploaded[frameIndex] == img.version) continue;

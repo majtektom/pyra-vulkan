@@ -124,8 +124,6 @@ public:
 
     void configureScene(Scene& scene);
 
-    void setSynchronizationMode(SynchronizationMode mode);
-    SynchronizationMode synchronizationMode() const;
     void setFrameRateLimit(int fps);
     void setPresentMode(PresentMode mode);
     PresentMode presentMode() const;

@@ -212,24 +212,17 @@ void SettlersApp::setupSettingsWindow() {
     y += 44;
 
     // Combo boxy od dołu do góry w kolejności tworzenia, żeby rozwinięta lista przykrywała niższe
-    const int comboY[4] = {y + 4, y + 60, y + 116, y + 172};
+    const int comboY[3] = {y + 4, y + 60, y + 116};
     label(w, 12, comboY[0] - 6, "Rozdzielczość okna");
     label(w, 12, comboY[1] - 6, "Synchronizacja pionowa");
-    label(w, 12, comboY[2] - 6, "Synchronizacja GPU-CPU");
-    label(w, 12, comboY[3] - 6, "Limit klatek (FPS)");
+    label(w, 12, comboY[2] - 6, "Limit klatek (FPS)");
 
-    comboFps_ = new GuiComboBox(w, "fps", 12, comboY[3], 300);
+    comboFps_ = new GuiComboBox(w, "fps", 12, comboY[2], 300);
     for (const char* s : {"Bez limitu", "30 FPS", "60 FPS", "120 FPS", "144 FPS"}) comboFps_->addItem(s);
     comboFps_->setOnSelect([this](const std::string&) {
         static const int limits[] = {0, 30, 60, 120, 144};
         settings_.fpsLimit = limits[std::clamp(comboFps_->selectedIdx(), 0, 4)];
         engine_.setFrameRateLimit(settings_.fpsLimit);
-    });
-    comboSync_ = new GuiComboBox(w, "sync", 12, comboY[2], 300);
-    for (const auto& s : GameSettings::syncModeNames()) comboSync_->addItem(s);
-    comboSync_->setOnSelect([this](const std::string&) {
-        settings_.syncMode = comboSync_->selectedIdx();
-        applySyncMode();
     });
     comboPresent_ = new GuiComboBox(w, "present", 12, comboY[1], 300);
     for (const auto& s : GameSettings::presentModeNames()) comboPresent_->addItem(s);
@@ -273,7 +266,6 @@ void SettlersApp::syncSettingsWidgets() {
     checkFullscreen_->setChecked(engine_.isFullscreen());
     checkShadows_->setChecked(settings_.shadows);
     comboPresent_->setSelected(settings_.presentMode);
-    comboSync_->setSelected(settings_.syncMode);
     static const int limits[] = {0, 30, 60, 120, 144};
     for (int i = 0; i < 5; ++i) {
         if (limits[i] == settings_.fpsLimit) comboFps_->setSelected(i);
@@ -321,10 +313,6 @@ void SettlersApp::applyAudioSettings() {
 
 void SettlersApp::applyPresentMode() {
     settings_.applyPresentMode(engine_);
-}
-
-void SettlersApp::applySyncMode() {
-    settings_.applySyncMode(engine_);
 }
 
 // Stosuje wszystkie ustawienia (przy starcie gry i po przycisku 'Domyślne').

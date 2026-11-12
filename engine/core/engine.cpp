@@ -411,14 +411,6 @@ void Engine::enableShaderHotReload(bool enable) {
     }
 }
 
-void Engine::setSynchronizationMode(SynchronizationMode mode) {
-    if (renderer) renderer->setSynchronizationMode(mode);
-}
-
-SynchronizationMode Engine::synchronizationMode() const {
-    return renderer ? renderer->synchronizationMode() : SynchronizationMode::Standard;
-}
-
 void Engine::setPresentMode(PresentMode mode) {
     if (renderer) renderer->setPresentMode(mode);
 }

@@ -29,7 +29,6 @@ bool GameSettings::load(const std::string& path) {
         s.windowH = std::clamp(j.value("windowH", s.windowH), 480, 4320);
         s.fullscreen = j.value("fullscreen", s.fullscreen);
         s.presentMode = std::clamp(j.value("presentMode", s.presentMode), 0, 2);
-        s.syncMode = std::clamp(j.value("syncMode", s.syncMode), 0, 2);
         s.fpsLimit = std::clamp(j.value("fpsLimit", s.fpsLimit), 0, 1000);
         s.shadows = j.value("shadows", s.shadows);
         *this = s;
@@ -46,7 +45,7 @@ bool GameSettings::save(const std::string& path) const {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
-        {"syncMode", syncMode},       {"fpsLimit", fpsLimit},     {"shadows", shadows},
+        {"fpsLimit", fpsLimit},     {"shadows", shadows},
     };
     std::error_code ec;
     const auto dir = std::filesystem::path(path).parent_path();
@@ -73,17 +72,10 @@ void GameSettings::applyPresentMode(Engine& engine) const {
     engine.setPresentMode(modes[std::clamp(presentMode, 0, 2)]);
 }
 
-void GameSettings::applySyncMode(Engine& engine) const {
-    static const SynchronizationMode modes[] = {SynchronizationMode::Standard, SynchronizationMode::Timeline,
-                                                SynchronizationMode::Off};
-    engine.setSynchronizationMode(modes[std::clamp(syncMode, 0, 2)]);
-}
-
 void GameSettings::applyDisplay(Engine& engine, bool startup) const {
     engine.setShadowsEnabled(shadows);
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
-    if (!startup || syncMode != 0) applySyncMode(engine);
     Renderer* r = engine.getRenderer();
     if (!fullscreen && r &&
         (static_cast<int>(r->width()) != windowW || static_cast<int>(r->height()) != windowH)) {
@@ -111,9 +103,5 @@ const std::vector<std::string>& GameSettings::presentModeNames() {
     return names;
 }
 
-const std::vector<std::string>& GameSettings::syncModeNames() {
-    static const std::vector<std::string> names = {"Standard (fence)", "Timeline (semafory)", "Wyłączona"};
-    return names;
-}
 
 } // namespace engine3d

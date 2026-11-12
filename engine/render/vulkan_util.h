@@ -201,7 +201,7 @@ void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccess
  */
 /**
  * @brief Jednorazowy bufor poleceń (inicjalizacja zasobów): begin -> nagranie -> end (wysyła i CZEKA na GPU).
- * Tylko poza pętlą klatki - vkQueueWaitIdle zatrzymuje CPU do końca pracy kolejki.
+ * Tylko poza pętlą klatki - CPU czeka na wartość timeline tego zgłoszenia.
  */
 VkCommandBuffer beginOneTimeCommands(VkDevice device, VkCommandPool pool);
 void endOneTimeCommands(VkDevice device, VkCommandPool pool, VkQueue queue, VkCommandBuffer cmd);

@@ -1,5 +1,14 @@
 # changelog
 
+## 0.8
+
+### Synchronization 2 i timeline jako jedyna ścieżka
+
+- Zgłoszenia GPU przez `vkQueueSubmit2`; renderer i uploady czekają na rosnące wartości timeline.
+- Usunięte fences, API `SynchronizationMode` oraz wybór Standard/Timeline/Off w przykładach 05, 08 i 10.
+- Pole ustawień `syncMode` jest ignorowane w starszych plikach i nie jest już zapisywane.
+- Binarne semafory pozostały na wymaganej przez WSI granicy acquire/present, per slot/per obraz.
+
 ## 0.7.0
 
 Refaktoring ekonomii i AI (bez zmiany balansu):

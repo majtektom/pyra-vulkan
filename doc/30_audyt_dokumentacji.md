@@ -62,7 +62,7 @@ odróżnić poznanie nazwy API od zrozumienia algorytmu.
 
 | Poprzedni opis | Ustalenie z implementacji |
 |---|---|
-| `Off` oznacza brak czekania CPU | `render()` dla każdego trybu poza Timeline używa fence |
+| Wybór typu synchronizacji GPU-CPU | Usunięty; silnik zawsze używa timeline semaphores i `vkQueueSubmit2` |
 | UBO renderera to `GlobalUniformBufferObject` | rzeczywisty rozbudowany blok to `GlobalUBO` z `renderer_impl.h` |
 | każda alokacja jest przez VMA | np. głębia swapchaina jest alokowana ręcznie |
 | pusta maska `srcAccess` zawsze jest błędem | jest poprawna w części zależności; trzeba określić konkretnego producenta i konsumenta |

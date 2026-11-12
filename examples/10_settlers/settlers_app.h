@@ -366,7 +366,6 @@ private:
     // Stosowanie ustawień w silniku i systemie dźwięku.
     void applyAudioSettings();
     void applyPresentMode();
-    void applySyncMode();
     // Stosuje wszystkie ustawienia (startup = true przy starcie gry).
     void applySettings(bool startup);
     void loadSettings();
@@ -684,7 +683,6 @@ private:
     GuiStaticText* lblMasterVol_ = nullptr;
     GuiComboBox* comboResolution_ = nullptr;
     GuiComboBox* comboPresent_ = nullptr;
-    GuiComboBox* comboSync_ = nullptr;
     GuiComboBox* comboFps_ = nullptr;
 
     // --- Debug ---

@@ -38,6 +38,7 @@
 #include "render/render_pass.h"
 #include "render/texture_manager.h"
 #include "render/vulkan_util.h"
+#include "render/backend/queue_timeline.h"
 #include "render/texture_asset_loader.h"
 #include "render/renderer.h"
 #include "render/render_feature.h"
@@ -48,7 +49,7 @@
 namespace engine3d {
 
 // Triple buffering: CPU może przygotowywać klatkę N+2 gdy GPU renderuje N.
-// Eliminuje vkWaitForFences stall który ograniczał do ~120fps.
+// Slot klatki wraca do CPU po osiągnięciu jego wartości timeline.
 constexpr int kMaxFrames = Renderer::kMaxFrames;
 constexpr int kMaxDescriptorSets = 64;
 
@@ -279,7 +280,7 @@ public:
 
     // ---------------------------------------------------------------------------------
     // Mgła wojny: tekstura widoczności R8 kFogOfWarSize^2, osobna na każdą klatkę w locie (na początku klatki, po jej
-    // fence, CPU kopiuje dane prosto do jej obrazu - hostImageCopy; bez wyścigu z klatką, która jeszcze czyta
+    // timeline, CPU kopiuje dane prosto do jej obrazu - hostImageCopy; bez wyścigu z klatką, która jeszcze czyta
     // poprzednią wersję). Shadery czytają ją z tablicy bindless
     // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/surface_lighting.hlsl, applyAtmosphere().
     // ---------------------------------------------------------------------------------
@@ -321,9 +322,7 @@ public:
         features_.push_back(feature);
     }
 
-    void setSynchronizationMode(SynchronizationMode mode);
 
-    SynchronizationMode synchronizationMode() const { return synchronizationMode_; }
 
     void setPresentMode(PresentMode mode);
 
@@ -562,18 +561,14 @@ private:
     uint32_t defaultEmissiveIndex_ = 0;
     uint32_t defaultMaskIndex_ = 0;
 
-    std::array<VkSemaphore, kMaxFrames> imageAvailableSemaphores_;
+    std::array<VkSemaphore, kMaxFrames> imageAvailableSemaphores_{};
+    std::unique_ptr<vk::QueueTimeline> renderTimeline_;
     // Semafory sygnalizowane dla prezentacji są per OBRAZ swapchaina, nie per klatkę w locie:
-    // fence klatki nie gwarantuje, że silnik prezentacji przestał już używać semafora.
-    std::vector<VkSemaphore> renderFinishedSemaphores_;
+    // timeline klatki nie gwarantuje, że silnik prezentacji przestał już używać semafora.
     std::vector<VkSemaphore> presentReadySemaphores_;
-    std::array<VkSemaphore, kMaxFrames> renderTimelineSemaphores_;
     std::array<uint64_t, kMaxFrames> timelineCounters_{};
-    uint64_t globalTimelineCounter_ = 0;
-    std::array<VkFence, kMaxFrames> inFlightFences_;
     std::vector<VkCommandBuffer> commandBuffers_;
     uint32_t currentFrame_ = 0;
-    SynchronizationMode synchronizationMode_ = SynchronizationMode::Standard;
     PresentMode presentMode_ = PresentMode::Fifo;
     std::array<std::array<float, 4>, 3> lightDirection_{};
     float lightAmbient_ = 0.25f;

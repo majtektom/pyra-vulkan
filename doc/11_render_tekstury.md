@@ -112,7 +112,7 @@ start
 :queueDescriptorWrite(index, view, sampler);
 note right
   zapis trafi do setu klatki,
-  gdy fence tej klatki będzie wolny
+  gdy timeline potwierdzi zakończenie tej klatki
 end note
 :retireTexture(stary obraz);
 :po kMaxFrames klatkach\ndestroyRetired;
@@ -120,7 +120,7 @@ stop
 @enduml
 ```
 
-`applyDescriptorWrites()` jest wołane na początku klatki, po czekaniu na fence
+`applyDescriptorWrites()` jest wołane na początku klatki, po czekaniu na wartość timeline
 slotu. `queueDescriptorWrite` odkłada zapis na **każdą** klatkę w locie, żeby
 wszystkie sety w końcu dostały nowy obraz.
 
@@ -184,7 +184,7 @@ Kod gry nie musi sam wiązać zestawów Vulkan dla każdego obiektu.
 * **`mirroredRepeat` na GUI** — tekst wygląda dziwnie przy krawędziach; użyj
   `ClampToEdge`.
 * **Brak mipmap + minifikacja** — migotanie i aliasing. Włącz `generateMipmaps`.
-* **Aktualizacja tekstury w trakcie klatki** — poczekaj na fence lub użyj
+* **Aktualizacja tekstury w trakcie klatki** — poczekaj na wartość timeline lub użyj
   hostImageCopy z osobną kopią na klatkę.
 * **Zbyt wiele unikalnych tekstur** — limit 1024 w bindless; aktualny kod nie
   sprawdza granicy i nie odzyskuje indeksów. Przekroczenie może dać nieprawidłowy

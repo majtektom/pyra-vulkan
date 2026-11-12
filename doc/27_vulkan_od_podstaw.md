@@ -16,7 +16,7 @@ Dlatego renderer musi odpowiedzieć na trzy osobne pytania:
 
 | Pytanie | Mechanizm |
 |---|---|
-| Kiedy CPU może nadpisać UBO lub ponownie nagrać command buffer? | fence lub oczekiwanie na wartość timeline |
+| Kiedy CPU może nadpisać UBO lub ponownie nagrać command buffer? | oczekiwanie na wartość timeline |
 | Kiedy GPU może rysować do pozyskanego obrazu, a prezentacja go pokazać? | semafory acquire → submit → present |
 | Kiedy następny przebieg GPU może odczytać wcześniejsze zapisy? | bariery etapów i pamięci, przejścia layoutów |
 
@@ -81,26 +81,27 @@ rysowania. Przy `VK_SUBOPTIMAL_KHR` obraz został pozyskany: kod kończy klatkę
 `present()` może następnie zgłosić potrzebę przebudowy. Nie wolno porzucić
 pozyskanego obrazu i zasygnalizowanego semafora tak, jakby acquire się nie odbyło.
 
-## 3. Fence, semafor binarny i timeline
+## 3. Monotoniczna oś pracy GPU
 
-**Fence** informuje CPU, że wysłana praca GPU się zakończyła. Przed ponownym
-wykorzystaniem slotu silnik woła `vkWaitForFences`. Fence resetuje dopiero po
-udanym acquire — reset przed acquire zakończonym błędem zostawiłby slot
-czekający na pracę, której nigdy nie wysłano.
+Renderer zawsze używa jednej osi `vk::QueueTimeline`. Każdy udany `vkQueueSubmit2`
+sygnalizuje kolejną wartość 64-bitowego licznika. Slot klatki zapamiętuje wartość
+swojego zgłoszenia; `vkWaitSemaphores` czeka na nią przed ponownym nagraniem
+command buffera i zmianą deskryptorów lub UBO. Nie ma resetowania licznika ani fences.
 
-**Semafor binarny** łączy operacje wykonywane asynchronicznie: acquire sygnalizuje,
-submit czeka; submit sygnalizuje, present czeka. Zwykle CPU nie czeka na niego
-wprost tak jak na fence.
+Upload siatek ma osobną oś timeline. Bufory staging i command buffery są zwalniane
+po osiągnięciu wartości danego zgłoszenia (`vkGetSemaphoreCounterValue`).
+Jednorazowe transfery również używają `vkQueueSubmit2` i czekają na swoją wartość
+przez `vkWaitSemaphores`, zamiast zatrzymywać kolejkę przez `vkQueueWaitIdle`.
 
-**Semafor timeline** ma rosnącą wartość. Submit sygnalizuje numer zakończonej
-pracy, a CPU czeka przez `vkWaitSemaphores` na potrzebną wartość. Ten renderer
-ma semafor timeline na slot klatki (`renderTimelineSemaphores_`), liczniki
-slotów i wspólny rosnący licznik zgłoszeń. Nadal używa binarnych semaforów
-do acquire i prezentacji.
+Binarne semafory pozostają wyłącznie na granicy WSI: acquire sygnalizuje semafor
+slotu klatki, submit czeka na `COLOR_ATTACHMENT_OUTPUT`; po wykonaniu całego
+zgłoszenia sygnalizuje semafor prezentacji przypisany do obrazu swapchaina.
+WSI wymaga semaforów binarnych. Osiągnięcie wartości timeline renderera nie oznacza,
+że prezentacja przestała używać swojego semafora.
 
-Ważna zgodność z kodem: `SynchronizationMode::Off` **obecnie przechodzi przez
-tę samą ścieżkę fence co Standard**. Nazwa nie oznacza rzeczywistego wyłączenia
-czekania. Zobacz warunki `Timeline` / `else` w `render()`.
+Nie ma przełącznika typu synchronizacji. V-Sync i limit FPS to niezależne ustawienia.
+[Zalety Synchronization 2](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/03_sync2_advantage.html),
+[timeline i ograniczenia WSI](https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html).
 
 ## 4. Bariery i synchronization2
 
@@ -112,7 +113,7 @@ layout. Bariera opisuje tę zależność na GPU; nie jest oczekiwaniem CPU.
 każdej bariery oraz zbiera bariery w `VkDependencyInfo`. Ułatwia wyrażenie
 zależności i rozszerza maski do 64 bitów. Weszło do rdzenia w Vulkanie 1.3;
 ten silnik wymaga 1.4 i używa nazw rdzenia. Nie należy mylić wersji API
-z `SynchronizationMode::Timeline` — są to różne zagadnienia.
+z licznikiem timeline — są to różne zagadnienia.
 [Zmiany synchronization2 według Khronos](https://docs.vulkan.org/guide/latest/extensions/VK_KHR_synchronization2.html).
 
 ### Jak dobrać pola
@@ -287,7 +288,7 @@ tylko bezpieczny slot.
    GPU może jeszcze jej nie odczytać; potrzebne jest potwierdzenie zakończenia
    wszystkich użyć lub odroczone zwolnienie.
 2. Czy bariera G-Buffer → deferred pozwala CPU nadpisać UBO? Nie. Ta bariera
-   opisuje inne zasoby i zależność GPU, a slot UBO chroni fence/timeline.
+   opisuje inne zasoby i zależność GPU, a slot UBO chroni timeline.
 3. Czy `UNDEFINED` jest sposobem na zachowanie poprzedniego koloru? Nie,
    pozwala odrzucić poprzednią zawartość.
 4. Dlaczego po dodaniu bindless nadal są `vkCmdBindDescriptorSets`? Shader

@@ -140,26 +140,13 @@ void createControlWindow(Engine& engine, GuiMgr& gui, CameraComponent* camera, D
     }
 }
 
-// Okno "Synchronizacja": tryb synchronizacji CPU-GPU, tryb prezentacji (V-Sync) i pełny ekran.
+// Okno "Synchronizacja": tryb prezentacji (V-Sync) i pełny ekran.
 void createSyncWindow(Engine& engine, GuiMgr& gui) {
-    GuiWindow* win = gui.addWindow("Synchronizacja", 880, 560, 430, 55);
-    (new GuiStaticText(win, "", 5, 5))->setText("GPU-CPU:");
-
-    // Standard - semafory binarne; Timeline - semafor z rosnącym licznikiem; Off - bez czekania CPU na GPU.
-    auto* sync = new GuiComboBox(win, "SyncMode", 5, 28, 140);
-    sync->addItem("Standard (binarne)");
-    sync->addItem("Timeline");
-    sync->addItem("Off");
-    sync->setOnSelect([&engine](const std::string& s) {
-        if (s == "Standard (binarne)") engine.setSynchronizationMode(SynchronizationMode::Standard);
-        else if (s == "Timeline") engine.setSynchronizationMode(SynchronizationMode::Timeline);
-        else if (s == "Off") engine.setSynchronizationMode(SynchronizationMode::Off);
-    });
-
-    (new GuiStaticText(win, "", 155, 5))->setText("V-Sync:");
+    GuiWindow* win = gui.addWindow("Synchronizacja", 880, 560, 300, 55);
+    (new GuiStaticText(win, "", 5, 5))->setText("V-Sync:");
     // FIFO - czeka na odświeżenie monitora (bez rwania obrazu); Immediate - od razu (rwanie);
     // Mailbox - potrójne buforowanie: bez rwania i z małym opóźnieniem.
-    auto* present = new GuiComboBox(win, "PresentMode", 155, 28, 140);
+    auto* present = new GuiComboBox(win, "PresentMode", 5, 28, 140);
     present->addItem("FIFO (ON)");
     present->addItem("Immediate (OFF)");
     present->addItem("Mailbox (OFF)");
@@ -169,7 +156,7 @@ void createSyncWindow(Engine& engine, GuiMgr& gui) {
         else if (s == "Mailbox (OFF)") engine.setPresentMode(PresentMode::Mailbox);
     });
 
-    auto* fullscreen = new GuiCheckBox(win, "Fullscreen", 305, 28);
+    auto* fullscreen = new GuiCheckBox(win, "Fullscreen", 155, 28);
     fullscreen->setText("Pełny ekran");
     fullscreen->setOnToggle([&engine](bool on) { engine.setFullscreen(on); });
 }

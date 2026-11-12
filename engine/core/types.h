@@ -221,13 +221,6 @@ enum class AddressMode {
     ClampToEdge,    // Rozciągnięcie krawędzi (np. dla interfejsu użytkownika).
 };
 
-// Tryb synchronizacji GPU-CPU.
-enum class SynchronizationMode {
-    Standard,
-    Timeline, // Wykorzystuje Timeline Semaphores z nowszego standardu Vulkan.
-    Off,
-};
-
 // Tryb prezentacji klatek (Swapchain Present Mode).
 enum class PresentMode {
     Fifo,      // V-Sync włączony (blokada klatek do odświeżania monitora, brak screen tearing).

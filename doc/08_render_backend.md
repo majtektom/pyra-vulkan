@@ -9,7 +9,7 @@ mniej kodu, mniej błędów.
 
 Jeśli uczysz się tych pojęć, zacznij od
 [Vulkan od podstaw](27_vulkan_od_podstaw.md): CPU/GPU, swapchain, sloty klatek,
-fence/semafory, dobór barier, deskryptory i bindless. Poniżej jest opis API
+timeline/semafory WSI, dobór barier, deskryptory i bindless. Poniżej jest opis API
 i organizacji backendu w tym repozytorium.
 
 ---
@@ -97,7 +97,7 @@ crash em.
 |---|---|
 | `dynamicRendering` | `vkCmdBeginRendering` zamiast `VkRenderPass`/framebufferów |
 | `synchronization2` | bariery `vkCmdPipelineBarrier2`, czytelne etapy/dostępy |
-| `timelineSemaphore` | tryb synchronizacji `Timeline` |
+| `timelineSemaphore` | synchronizacja GPU-CPU i zakończenie uploadów |
 | `descriptorIndexing` | tablica tekstur bindless (1024 sloty) |
 | `pushDescriptor` | deskryptory podawane w buforze komend (G-Buffer, GUI) |
 | `hostImageCopy` | kopiowanie pikseli z CPU prosto do obrazu (mgła wojny, minimapa) |
@@ -125,25 +125,16 @@ obrazy zależne (G-Buffer, kopia sceny). Nie rób tego w trakcie nagrywania kome
 
 ## 3. Synchronizacja
 
-Trzy tryby (`SynchronizationMode`):
+Synchronizacja GPU-CPU zawsze korzysta z `vk::QueueTimeline` i `vkQueueSubmit2`.
+Jedna oś renderera ma rosnący licznik zgłoszeń. Każdy slot klatki zapamiętuje
+swoją wartość, a CPU czeka na nią przez `vkWaitSemaphores` przed ponownym użyciem
+zasobów. Upload siatek ma osobny licznik i odpytuje zakończenie bez blokowania CPU.
 
-| Tryb | Mechanizm | Uwagi |
-|---|---|---|
-| `Standard` | binarny semafor + fence | klasyka, domyślny |
-| `Timeline` | semafor timeline z wartością | CPU czeka na numer zakończonej pracy slotu |
-| `Off` | obecnie ta sama ścieżka fence co `Standard` | nazwa opcji nie oznacza wyłączenia czekania w aktualnym `render()` |
+* `imageAvailableSemaphores_[frame]` — binarny semafor acquire, wymagany przez WSI,
+* `presentReadySemaphores_[imageIndex]` — binarny semafor prezentacji, per obraz,
+* `renderTimeline_` i `timelineCounters_[frame]` — zakończenie pracy danego slotu.
 
-W `Standard`:
-
-* `imageAvailableSemaphores_[frame]` — sygnalizowany przez `acquireNextImage`,
-* `renderFinishedSemaphores_[imageIndex]` — sygnalizowany po rysowaniu,
-  **per obraz swapchaina** (nie per klatka; prezentacja może jeszcze używać
-  semafora poprzedniej klatki),
-* `inFlightFences_[frame]` — CPU czeka przed ponownym użyciem slotu.
-
-W `Timeline` zamiast fence używany jest `vkWaitSemaphores` z wartością
-monotoniczną. Implementacja ma semafor timeline na slot klatki; binarny
-semafor prezentacji jest per obraz.
+Nie ma trybów Standard/Off ani fences. V-Sync ustawia `PresentMode`.
 
 ---
 

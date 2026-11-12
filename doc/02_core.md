@@ -167,7 +167,6 @@ engine.setTessellationLevel(4.0f);
 engine.setWireframeEnabled(false);
 
 engine.setPresentMode(PresentMode::Fifo);       // V-Sync
-engine.setSynchronizationMode(SynchronizationMode::Timeline);
 engine.setFrameRateLimit(0);                    // 0 = bez limitu
 engine.setFullscreen(true);
 engine.setWindowSize(1920, 1080);
@@ -308,10 +307,10 @@ s.save("save/moja_gra.json");
 
 Pola: `musicOn`, `sfxOn`, `musicVolume`, `sfxVolume`, `masterVolume`,
 `windowW`, `windowH`, `fullscreen`, `presentMode` (0 FIFO / 1 Immediate / 2 Mailbox),
-`syncMode` (0 Standard / 1 Timeline / 2 Off), `fpsLimit` (0 = bez limitu), `shadows`.
+`fpsLimit` (0 = bez limitu), `shadows`.
 
 `resolutionList(engine)` zwraca rozdzielczości mieszczące się na ekranie, a
-`presentModeNames()` / `syncModeNames()` — gotowe napisy do list wyboru w GUI.
+`presentModeNames()` — gotowe napisy do list wyboru w GUI.
 Wartości są przycinane do bezpiecznych zakresów, więc uszkodzony plik nie
 wyłączy gry.
 
@@ -332,3 +331,6 @@ zapisywane — testy muszą być powtarzalne.
 
 Kolejność jest istotna: zasoby GPU muszą zniknąć przed zniszczeniem urządzenia,
 a wątek audio przed zamknięciem SDL.
+
+Synchronizacja GPU-CPU zawsze używa timeline semaphores i Synchronization 2.
+Stare pole JSON `syncMode` jest ignorowane przy odczycie i pomijane przy zapisie.

@@ -58,21 +58,10 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     if (!swapchain_) return;
     Profiler::get().lap("render.paczki (renderFrame)");
 
-    VkDevice device = vulkanContext_->device();
-
-    if (synchronizationMode_ == SynchronizationMode::Timeline) {
-        VkSemaphoreWaitInfo waitInfo{};
-        waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-        waitInfo.semaphoreCount = 1;
-        waitInfo.pSemaphores = &renderTimelineSemaphores_[currentFrame_];
-        waitInfo.pValues = &timelineCounters_[currentFrame_];
-        vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
-    } else {
-        vkWaitForFences(device, 1, &inFlightFences_[currentFrame_], VK_TRUE, UINT64_MAX);
-    }
+    renderTimeline_->wait(timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.czekanie na GPU");
     ++frameNumber_;
-    applyDescriptorWrites();   // set tej klatki jest wolny (fence) - zaległe podmiany tekstur
+    applyDescriptorWrites();   // timeline potwierdza zakończenie użycia setu tej klatki - zaległe podmiany tekstur
 
     uint32_t imageIndex = 0;
     try {
@@ -82,10 +71,6 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
         currentFrame_ = (currentFrame_ + 1) % kMaxFrames;
         return;
     }
-    if (synchronizationMode_ != SynchronizationMode::Timeline) {
-        vkResetFences(device, 1, &inFlightFences_[currentFrame_]);
-    }
-
     Profiler::get().lap("render.acquire");
     resolveTerrainSurfaces(scene);
     if (shadowsEnabled_) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
@@ -127,45 +112,15 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     vkEndCommandBuffer(cmd);
     Profiler::get().lap("render.deferred+przezr.+GUI (nagrywanie)");
 
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    VkSemaphore waitSemaphores[] = {imageAvailableSemaphores_[currentFrame_]};
-    VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = waitSemaphores;
-    submitInfo.pWaitDstStageMask = waitStages;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &cmd;
-
-    if (synchronizationMode_ == SynchronizationMode::Timeline) {
-        uint64_t timelineValue = ++globalTimelineCounter_;
-        timelineCounters_[currentFrame_] = timelineValue;
-
-        VkSemaphore signalSemaphores[] = {presentReadySemaphores_[imageIndex], renderTimelineSemaphores_[currentFrame_]};
-        submitInfo.signalSemaphoreCount = 2;
-        submitInfo.pSignalSemaphores = signalSemaphores;
-
-        VkTimelineSemaphoreSubmitInfo timelineInfo{};
-        timelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-        uint64_t waitValues[] = {0};
-        uint64_t signalValues[] = {0, timelineValue};
-        timelineInfo.waitSemaphoreValueCount = 1;
-        timelineInfo.pWaitSemaphoreValues = waitValues;
-        timelineInfo.signalSemaphoreValueCount = 2;
-        timelineInfo.pSignalSemaphoreValues = signalValues;
-        submitInfo.pNext = &timelineInfo;
-
-        vkQueueSubmit(vulkanContext_->graphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
-    } else {
-        VkSemaphore signalSemaphores[] = {renderFinishedSemaphores_[imageIndex]};
-        submitInfo.signalSemaphoreCount = 1;
-        submitInfo.pSignalSemaphores = signalSemaphores;
-        vkQueueSubmit(vulkanContext_->graphicsQueue(), 1, &submitInfo, inFlightFences_[currentFrame_]);
-    }
-    VkSemaphore presentWaitSemaphore = (synchronizationMode_ == SynchronizationMode::Timeline)
-        ? presentReadySemaphores_[imageIndex] : renderFinishedSemaphores_[imageIndex];
+    VkSemaphoreSubmitInfo acquired{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    acquired.semaphore = imageAvailableSemaphores_[currentFrame_];
+    acquired.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSemaphoreSubmitInfo presentReady{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    presentReady.semaphore = presentReadySemaphores_[imageIndex];
+    presentReady.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    timelineCounters_[currentFrame_] = renderTimeline_->submit(cmd, {&acquired, 1}, {&presentReady, 1});
     Profiler::get().lap("render.submit");
-    if (!swapchain_->present(imageIndex, presentWaitSemaphore))
+    if (!swapchain_->present(imageIndex, presentReadySemaphores_[imageIndex]))
         recreateSwapChain();
     Profiler::get().lap("render.present");
     currentFrame_ = (currentFrame_ + 1) % kMaxFrames;
@@ -213,10 +168,9 @@ void Renderer::RendererImpl::cleanup() {
     }
     textures_.clear();
     destroyPresentSemaphores();
+    renderTimeline_.reset();
     for (int i = 0; i < kMaxFrames; i++) {
         if (imageAvailableSemaphores_[i]) { vkDestroySemaphore(device, imageAvailableSemaphores_[i], nullptr); imageAvailableSemaphores_[i] = VK_NULL_HANDLE; }
-        if (renderTimelineSemaphores_[i]) { vkDestroySemaphore(device, renderTimelineSemaphores_[i], nullptr); renderTimelineSemaphores_[i] = VK_NULL_HANDLE; }
-        if (inFlightFences_[i]) { vkDestroyFence(device, inFlightFences_[i], nullptr); inFlightFences_[i] = VK_NULL_HANDLE; }
         if (uniformBuffersMapped_[i]) { vkUnmapMemory(device, uniformBuffersMemory_[i]); uniformBuffersMapped_[i] = nullptr; }
         if (uniformBuffers_[i]) { vkDestroyBuffer(device, uniformBuffers_[i], nullptr); uniformBuffers_[i] = VK_NULL_HANDLE;
             vkFreeMemory(device, uniformBuffersMemory_[i], nullptr); uniformBuffersMemory_[i] = VK_NULL_HANDLE; }
@@ -243,14 +197,6 @@ void Renderer::RendererImpl::cleanup() {
     if (shadowMapImage_) { vkDestroyImage(device, shadowMapImage_, nullptr); shadowMapImage_ = VK_NULL_HANDLE; vkFreeMemory(device, shadowMapMemory_, nullptr); shadowMapMemory_ = VK_NULL_HANDLE; }
 
     cleanedUp_ = true;
-}
-
-void Renderer::RendererImpl::setSynchronizationMode(SynchronizationMode mode) {
-    if (synchronizationMode_ == mode) return;
-    // Klatki w locie zostały zgłoszone ze starym mechanizmem (fence albo timeline);
-    // nowy tryb by na nie nie czekał i nadpisałby bufory komend używane przez GPU.
-    waitIdle();
-    synchronizationMode_ = mode;
 }
 
 void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
@@ -626,26 +572,12 @@ void Renderer::RendererImpl::createSyncObjects() {
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
-    VkSemaphoreTypeCreateInfo timelineTypeInfo{};
-    timelineTypeInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-    timelineTypeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-    timelineTypeInfo.initialValue = 0;
-
-    VkSemaphoreCreateInfo timelineInfo{};
-    timelineInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    timelineInfo.pNext = &timelineTypeInfo;
-
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
-    for (int i = 0; i < kMaxFrames; i++) {
-        vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphores_[i]);
-        vkCreateSemaphore(device, &timelineInfo, nullptr, &renderTimelineSemaphores_[i]);
-        vkCreateFence(device, &fenceInfo, nullptr, &inFlightFences_[i]);
-        timelineCounters_[i] = 0;
+    renderTimeline_ = std::make_unique<vk::QueueTimeline>(device, vulkanContext_->graphicsQueue());
+    timelineCounters_.fill(0);
+    for (auto& semaphore : imageAvailableSemaphores_) {
+        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)
+            throw std::runtime_error("create acquire semaphore");
     }
-    globalTimelineCounter_ = 0;
     createPresentSemaphores();
 }
 
@@ -654,19 +586,16 @@ void Renderer::RendererImpl::createPresentSemaphores() {
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     const size_t imageCount = swapchain_->images().size();
-    renderFinishedSemaphores_.assign(imageCount, VK_NULL_HANDLE);
     presentReadySemaphores_.assign(imageCount, VK_NULL_HANDLE);
     for (size_t i = 0; i < imageCount; i++) {
-        vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinishedSemaphores_[i]);
-        vkCreateSemaphore(device, &semaphoreInfo, nullptr, &presentReadySemaphores_[i]);
+        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &presentReadySemaphores_[i]) != VK_SUCCESS)
+            throw std::runtime_error("create present semaphore");
     }
 }
 
 void Renderer::RendererImpl::destroyPresentSemaphores() {
     VkDevice device = vulkanContext_->device();
-    for (VkSemaphore sem : renderFinishedSemaphores_) if (sem) vkDestroySemaphore(device, sem, nullptr);
     for (VkSemaphore sem : presentReadySemaphores_) if (sem) vkDestroySemaphore(device, sem, nullptr);
-    renderFinishedSemaphores_.clear();
     presentReadySemaphores_.clear();
 }
 
@@ -722,8 +651,6 @@ uint32_t Renderer::getTextureIndex(const std::string& name) const {
     return impl_->getTextureIndex(name);
 }
 void Renderer::setClearColor(float r, float g, float b, float a) { impl_->clearColor_ = {{r,g,b,a}}; }
-void Renderer::setSynchronizationMode(SynchronizationMode mode) { impl_->setSynchronizationMode(mode); }
-SynchronizationMode Renderer::synchronizationMode() const { return impl_->synchronizationMode(); }
 void Renderer::setPresentMode(PresentMode mode) { impl_->setPresentMode(mode); }
 PresentMode Renderer::presentMode() const { return impl_->presentMode(); }
 void Renderer::setShadowsEnabled(bool enabled) { impl_->setShadowsEnabled(enabled); }

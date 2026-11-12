@@ -9,6 +9,7 @@
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_resources.h"
 #include "core/types.h"
+#include "render/backend/queue_timeline.h"
 
 namespace engine3d {
 
@@ -81,9 +82,10 @@ private:
     };
     struct UploadBatch {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
-        VkFence fence = VK_NULL_HANDLE;
+        uint64_t completionValue = 0;
         std::vector<std::unique_ptr<VulkanBuffer>> staging;
     };
+    std::unique_ptr<vk::QueueTimeline> uploadTimeline_;
     std::vector<PendingCopy> pending_;     // kopie czekające na flushUploads
     std::vector<UploadBatch> inFlight_;    // wysłane, GPU jeszcze może je wykonywać
 

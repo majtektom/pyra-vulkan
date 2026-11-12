@@ -22,7 +22,7 @@ void Renderer::RendererImpl::createFogOfWarResources() {
     }
 }
 
-// Na początku klatki (po czekaniu na jej fence - GPU nie używa już obrazu tej klatki): gdy dane widoczności się
+// Na początku klatki (po osiągnięciu jej wartości timeline - GPU nie używa już obrazu tej klatki): gdy dane widoczności się
 // zmieniły, kopiujemy je z CPU do obrazu tej klatki.
 void Renderer::RendererImpl::uploadFogOfWarIfChanged() {
     const int f = currentFrame_;

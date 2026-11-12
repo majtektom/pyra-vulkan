@@ -10,20 +10,20 @@ class Engine;
 class AudioSystem;
 
 /**
- * @brief Ustawienia gracza wspólne dla gier: dźwięk, okno, synchronizacja, limit FPS, cienie.
+ * @brief Ustawienia gracza wspólne dla gier: dźwięk, okno, VSync, limit FPS, cienie.
  *
  * Zapis/odczyt w JSON (brakujące pola zostają domyślne, wartości są przycinane do zakresu),
  * stosowanie w silniku i w systemie dźwięku:
  *
  *   GameSettings settings;
  *   settings.load("save/moja_gra.json");
- *   settings.applyDisplay(engine, true);       // okno, pełny ekran, VSync, synchronizacja, FPS, cienie
+ *   settings.applyDisplay(engine, true);       // okno, pełny ekran, VSync, FPS, cienie
  *   settings.applyAudio(engine.getAudio());    // głośności
  *   ...
  *   settings.save("save/moja_gra.json");
  *
  * Wartości trybów: presentMode 0 FIFO (VSync) / 1 Immediate / 2 Mailbox,
- * syncMode 0 Standard / 1 Timeline / 2 wyłączona, fpsLimit 0 = bez limitu.
+ * fpsLimit 0 = bez limitu. Synchronizacja GPU zawsze używa timeline semaphores.
  */
 struct GameSettings {
     // Dźwięk (głośności w procentach)
@@ -37,7 +37,6 @@ struct GameSettings {
     int windowH = 900;
     bool fullscreen = false;
     int presentMode = 0;
-    int syncMode = 0;
     int fpsLimit = 0;
     bool shadows = true;
 
@@ -51,13 +50,11 @@ struct GameSettings {
     // od domyślnych (przebudowa swapchaina przy starcie jest zbędna).
     void applyDisplay(Engine& engine, bool startup) const;
     void applyPresentMode(Engine& engine) const;
-    void applySyncMode(Engine& engine) const;
 
     // Typowe rozdzielczości okna, które mieszczą się na ekranie.
     static std::vector<std::array<int, 2>> resolutionList(const Engine& engine);
     // Nazwy do list wyboru w oknie ustawień.
     static const std::vector<std::string>& presentModeNames();
-    static const std::vector<std::string>& syncModeNames();
 };
 
 } // namespace engine3d

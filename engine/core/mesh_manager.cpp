@@ -13,6 +13,7 @@ MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(cont
 
 MeshManager::~MeshManager() {
     collectFinishedUploads(true);
+    uploadTimeline_.reset();
 }
 
 std::unique_ptr<VulkanBuffer> MeshManager::createStaticBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage) {
@@ -32,7 +33,7 @@ std::unique_ptr<VulkanBuffer> MeshManager::createStaticBuffer(const void* data, 
  * Wszystkie kopie zebrane w tej klatce (nowe siatki, przebudowane drogi itp.) idą jednym buforem poleceń.
  * Bariera na końcu: zapis kopii (TRANSFER) musi być widoczny dla odczytu wierzchołków/indeksów (VERTEX_INPUT).
  * Bariera obejmuje wszystkie późniejsze polecenia na tej samej kolejce - także render klatki, zgłoszony po nas.
- * Bufory pośrednie zwalniamy dopiero, gdy fence powie, że GPU skończyło kopiować.
+ * Bufory pośrednie zwalniamy dopiero, gdy timeline potwierdzi zakończenie kopiowania.
  */
 void MeshManager::flushUploads() {
     collectFinishedUploads(false);
@@ -62,26 +63,22 @@ void MeshManager::flushUploads() {
     vkEndCommandBuffer(batch.cmd);
     pending_.clear();
 
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    vkCreateFence(device, &fenceInfo, nullptr, &batch.fence);
-    VkSubmitInfo submit{};
-    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &batch.cmd;
-    vkQueueSubmit(context_->graphicsQueue(), 1, &submit, batch.fence);
+    if (!uploadTimeline_)
+        uploadTimeline_ = std::make_unique<vk::QueueTimeline>(device, context_->graphicsQueue());
+    batch.completionValue = uploadTimeline_->submit(batch.cmd);
     inFlight_.push_back(std::move(batch));
 }
 
 void MeshManager::collectFinishedUploads(bool wait) {
     VkDevice device = context_->device();
+    if (inFlight_.empty()) return;
+    if (wait) uploadTimeline_->wait(inFlight_.back().completionValue);
+    const uint64_t completed = uploadTimeline_->completedValue();
     for (auto it = inFlight_.begin(); it != inFlight_.end();) {
-        if (wait) vkWaitForFences(device, 1, &it->fence, VK_TRUE, UINT64_MAX);
-        if (vkGetFenceStatus(device, it->fence) != VK_SUCCESS) {
+        if (it->completionValue > completed) {
             ++it;
             continue;
         }
-        vkDestroyFence(device, it->fence, nullptr);
         vkFreeCommandBuffers(device, context_->commandPool(), 1, &it->cmd);
         it = inFlight_.erase(it);   // bufory pośrednie zwalniają się razem z wpisem
     }

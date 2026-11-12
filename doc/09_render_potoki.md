@@ -61,7 +61,7 @@ participant "GPU" as G
 participant "IRenderFeature" as F
 participant "Swapchain" as S
 
-R -> R : wait na fence/timeline klatki
+R -> R : wait na timeline klatki
 R -> R : applyDescriptorWrites()
 R -> S : acquireNextImage()
 R -> R : resolveTerrainSurfaces()
@@ -277,7 +277,7 @@ Układ **musi** się zgadzać z `assets/shaders/shared/material_push.hlsl` —
 
 * tekstura `R8` `kFogOfWarSize × kFogOfWarSize` (256×256),
 * osobna kopia na każdą klatkę w locie (hostImageCopy),
-* dane z CPU wgrywane na początku klatki, po fence tej klatki,
+* dane z CPU wgrywane na początku klatki, po osiągnięciu wartości timeline tej klatki,
 * indeks w tablicy bindless w UBO (`fowTextureIndex`),
 * shadery czytają `fogOfWarVisibility()` w `applyAtmosphere`.
 
