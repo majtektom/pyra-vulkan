@@ -1,14 +1,18 @@
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 #include "render/vulkan_util.h"
 #include "core/mesh_manager.h"
 
 namespace engine3d {
 
-MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(context) {}
+MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(std::move(context)) {
+    uploadStats_.dedicatedTransferQueue = context_->hasDedicatedTransferQueue();
+}
 
 MeshManager::~MeshManager() {
     context_->graphicsTimeline().wait(context_->graphicsTimeline().submittedValue());
+    if (auto* transfer = context_->transferTimeline()) transfer->wait(transfer->submittedValue());
     collectFinishedUploads(true);
 }
 
@@ -21,59 +25,145 @@ std::unique_ptr<VulkanBuffer> MeshManager::createStaticBuffer(const void* data, 
     copy.staging->upload(data, size);
     copy.dst = buffer->handle();
     copy.size = size;
+    copy.destinationAccess = (usage & VK_BUFFER_USAGE_INDEX_BUFFER_BIT)
+        ? VK_ACCESS_2_INDEX_READ_BIT : VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT;
     pending_.push_back(std::move(copy));
     return buffer;
 }
 
 /**
- * Wszystkie kopie zebrane w tej klatce (nowe siatki, przebudowane drogi itp.) idą jednym buforem poleceń.
- * Bariera na końcu: zapis kopii (TRANSFER) musi być widoczny dla odczytu wierzchołków/indeksów (VERTEX_INPUT).
- * Bariera obejmuje wszystkie późniejsze polecenia na tej samej kolejce - także render klatki, zgłoszony po nas.
- * Bufory pośrednie zwalniamy dopiero, gdy timeline potwierdzi zakończenie kopiowania.
+ * Kopie zebrane z wielu siatek idą jedną partią. Na dedykowanej kolejce timeline
+ * grafiki czeka na transfer i wykonuje acquire bariery przed następnym renderem.
+ * Bufory pośrednie zwalniamy dopiero po ukończeniu zależnego zgłoszenia grafiki.
  */
 void MeshManager::flushUploads() {
     collectFinishedUploads(false);
     if (pending_.empty()) return;
     VkDevice device = context_->device();
 
+    // Rezerwujemy wpis przed submitami: po wysłaniu GPU właściciel stagingu musi pozostać w kolejce.
+    inFlight_.reserve(inFlight_.size() + 1);
     UploadBatch batch;
     VkCommandBufferAllocateInfo alloc{};
     alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    alloc.commandPool = context_->commandPool();
+    alloc.commandPool = context_->transferCommandPool();
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc.commandBufferCount = 1;
-    vkAllocateCommandBuffers(device, &alloc, &batch.cmd);
+    if (vkAllocateCommandBuffers(device, &alloc, &batch.transferCmd) != VK_SUCCESS)
+        throw std::runtime_error("nie udało się zaalokować transferowego bufora poleceń");
 
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(batch.cmd, &begin);
+    if (vkBeginCommandBuffer(batch.transferCmd, &begin) != VK_SUCCESS)
+        throw std::runtime_error("nie udało się rozpocząć transferowego bufora poleceń");
     for (auto& copy : pending_) {
         VkBufferCopy region{0, 0, copy.size};
-        vkCmdCopyBuffer(batch.cmd, copy.staging->handle(), copy.dst, 1, &region);
+        vkCmdCopyBuffer(batch.transferCmd, copy.staging->handle(), copy.dst, 1, &region);
+        batch.acquires.push_back({copy.dst, copy.size, copy.destinationAccess});
         batch.staging.push_back(std::move(copy.staging));
     }
-    vk::memoryBarrier(batch.cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
-                      VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
-    vkEndCommandBuffer(batch.cmd);
+    if (context_->hasDedicatedTransferQueue()) {
+        std::vector<VkBufferMemoryBarrier2> releases;
+        releases.reserve(batch.acquires.size());
+        for (const auto& acquire : batch.acquires) {
+            VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+            barrier.dstAccessMask = VK_ACCESS_2_NONE;
+            barrier.srcQueueFamilyIndex = context_->transferFamily();
+            barrier.dstQueueFamilyIndex = context_->graphicsFamily();
+            barrier.buffer = acquire.buffer;
+            barrier.size = acquire.size;
+            releases.push_back(barrier);
+        }
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(releases.size());
+        dependency.pBufferMemoryBarriers = releases.data();
+        vkCmdPipelineBarrier2(batch.transferCmd, &dependency);
+    } else {
+        vk::memoryBarrier(batch.transferCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
+                          VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
+    }
+    if (vkEndCommandBuffer(batch.transferCmd) != VK_SUCCESS)
+        throw std::runtime_error("nie udało się zakończyć transferowego bufora poleceń");
     pending_.clear();
 
-    batch.completionValue = context_->graphicsTimeline().submit(batch.cmd);
+    if (context_->hasDedicatedTransferQueue()) {
+        auto* transfer = context_->transferTimeline();
+        if (!transfer) throw std::logic_error("brak osi timeline kolejki transferowej");
+        alloc.commandPool = context_->commandPool();
+        if (vkAllocateCommandBuffers(device, &alloc, &batch.graphicsCmd) != VK_SUCCESS)
+            throw std::runtime_error("nie udało się zaalokować bufora odbioru uploadów");
+        if (vkBeginCommandBuffer(batch.graphicsCmd, &begin) != VK_SUCCESS)
+            throw std::runtime_error("nie udało się rozpocząć bufora odbioru uploadów");
+        std::vector<VkBufferMemoryBarrier2> acquires;
+        acquires.reserve(batch.acquires.size());
+        for (const auto& acquire : batch.acquires) {
+            VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+            barrier.srcAccessMask = VK_ACCESS_2_NONE;
+            barrier.dstStageMask = (acquire.destinationAccess & VK_ACCESS_2_INDEX_READ_BIT)
+                ? VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT : VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT;
+            barrier.dstAccessMask = acquire.destinationAccess;
+            barrier.srcQueueFamilyIndex = context_->transferFamily();
+            barrier.dstQueueFamilyIndex = context_->graphicsFamily();
+            barrier.buffer = acquire.buffer;
+            barrier.size = acquire.size;
+            acquires.push_back(barrier);
+        }
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(acquires.size());
+        dependency.pBufferMemoryBarriers = acquires.data();
+        vkCmdPipelineBarrier2(batch.graphicsCmd, &dependency);
+        if (vkEndCommandBuffer(batch.graphicsCmd) != VK_SUCCESS)
+            throw std::runtime_error("nie udało się zakończyć bufora odbioru uploadów");
+
+        batch.submittedAt = std::chrono::steady_clock::now();
+        batch.transferCompletionValue = transfer->submit(batch.transferCmd);
+        VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+        wait.semaphore = transfer->semaphore();
+        wait.value = batch.transferCompletionValue;
+        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        try {
+            batch.completionValue = context_->graphicsTimeline().submit(batch.graphicsCmd, {&wait, 1});
+        } catch (...) {
+            // Submit transferu już się udał: staging musi pozostać żywy do jego zakończenia.
+            transfer->wait(batch.transferCompletionValue);
+            vkFreeCommandBuffers(device, context_->transferCommandPool(), 1, &batch.transferCmd);
+            vkFreeCommandBuffers(device, context_->commandPool(), 1, &batch.graphicsCmd);
+            throw;
+        }
+    } else {
+        // Karta bez osobnej rodziny transferowej zachowuje dotychczasową ścieżkę.
+        batch.submittedAt = std::chrono::steady_clock::now();
+        batch.completionValue = context_->graphicsTimeline().submit(batch.transferCmd);
+    }
+    uploadStats_.submittedBatches++;
+    for (const auto& acquire : batch.acquires) uploadStats_.submittedBytes += acquire.size;
     inFlight_.push_back(std::move(batch));
 }
 
 void MeshManager::collectFinishedUploads(bool wait) {
     VkDevice device = context_->device();
     if (inFlight_.empty()) return;
-    if (wait) context_->graphicsTimeline().wait(inFlight_.back().completionValue);
+    if (wait) {
+        context_->graphicsTimeline().wait(inFlight_.back().completionValue);
+        if (auto* transfer = context_->transferTimeline()) transfer->wait(transfer->submittedValue());
+    }
     const uint64_t completed = context_->graphicsTimeline().completedValue();
     for (auto it = inFlight_.begin(); it != inFlight_.end();) {
         if (it->completionValue > completed) {
             ++it;
             continue;
         }
-        vkFreeCommandBuffers(device, context_->commandPool(), 1, &it->cmd);
+        if (it->transferCmd) vkFreeCommandBuffers(device, context_->transferCommandPool(), 1, &it->transferCmd);
+        if (it->graphicsCmd) vkFreeCommandBuffers(device, context_->commandPool(), 1, &it->graphicsCmd);
+        uploadStats_.completedBatches++;
+        uploadStats_.lastCompletionLatencyMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - it->submittedAt).count();
         it = inFlight_.erase(it);   // bufory pośrednie zwalniają się razem z wpisem
     }
 }

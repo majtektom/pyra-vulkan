@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <chrono>
 #include "core/asset_registry.h"
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_resources.h"
@@ -24,6 +25,14 @@ struct GpuMesh {
     Vec3 boundsMin{}, boundsMax{};
 };
 
+struct MeshUploadStats {
+    bool dedicatedTransferQueue = false;
+    uint64_t submittedBatches = 0;
+    uint64_t submittedBytes = 0;
+    uint64_t completedBatches = 0;
+    double lastCompletionLatencyMs = 0.0;
+};
+
 class MeshManager {
 public:
     MeshManager(std::shared_ptr<VulkanContext> context);
@@ -38,8 +47,9 @@ public:
     // Siatka statyczna: bufory w pamięci karty (DEVICE_LOCAL), dane idą przez bufor pośredni (staging) -
     // kopia trafia do GPU w flushUploads(). Siatki zmieniane co klatkę (updateMesh) zostają w pamięci hosta.
     void loadMesh(const std::string& name, const MeshData& meshData);
-    // Wysyła zebrane kopie z buforów pośrednich do GPU jednym zgłoszeniem (Engine woła to przed renderem klatki).
+    // Wysyła zebrane kopie jako jedną partię (Engine woła to przed renderem klatki).
     void flushUploads();
+    [[nodiscard]] MeshUploadStats uploadStats() const { return uploadStats_; }
     void updateMesh(const std::string& name, const MeshData& meshData);
     void loadInstanceBuffer(const std::string& name, VkDeviceSize size);
     void updateInstanceBuffer(const std::string& name, const void* data, VkDeviceSize size, uint32_t instanceCount);
@@ -75,11 +85,21 @@ private:
         std::unique_ptr<VulkanBuffer> staging;
         VkBuffer dst = VK_NULL_HANDLE;
         VkDeviceSize size = 0;
+        VkAccessFlags2 destinationAccess = 0;
+    };
+    struct BufferAcquire {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceSize size = 0;
+        VkAccessFlags2 destinationAccess = 0;
     };
     struct UploadBatch {
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkCommandBuffer transferCmd = VK_NULL_HANDLE;
+        VkCommandBuffer graphicsCmd = VK_NULL_HANDLE;
+        uint64_t transferCompletionValue = 0;
         uint64_t completionValue = 0;
+        std::chrono::steady_clock::time_point submittedAt{};
         std::vector<std::unique_ptr<VulkanBuffer>> staging;
+        std::vector<BufferAcquire> acquires;
     };
     std::vector<PendingCopy> pending_;     // kopie czekające na flushUploads
     std::vector<UploadBatch> inFlight_;    // wysłane, GPU jeszcze może je wykonywać
@@ -87,6 +107,7 @@ private:
     std::shared_ptr<VulkanContext> context_;
     std::vector<RetiredBuffer> retired_;
     uint64_t completedValue_ = 0;
+    MeshUploadStats uploadStats_{};
     std::unordered_map<std::string, std::shared_ptr<GpuMesh>> meshes_;
     AssetRegistry* assetRegistry_ = nullptr;
 };

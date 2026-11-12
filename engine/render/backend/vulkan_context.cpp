@@ -39,6 +39,7 @@ namespace {
         std::optional<uint32_t> graphicsFamily; // Rodzina obsługująca operacje rysowania (Graphics).
         std::optional<uint32_t> presentFamily;  // Rodzina obsługująca wyświetlanie na ekranie (Presentation).
         std::optional<uint32_t> computeFamily;  // Rodzina obsługująca obliczenia ogólne (Compute Shaders).
+        std::optional<uint32_t> transferFamily; // Preferowana rodzina transferowa bez grafiki.
 
         // Sprawdza, czy znaleziono co najmniej kolejki do grafiki i prezentacji na ekranie.
         bool isComplete() { return graphicsFamily.has_value() && presentFamily.has_value(); }
@@ -54,15 +55,20 @@ namespace {
         std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
         vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
 
-        int i = 0;
-        for (const auto& queueFamily : queueFamilies) {
+        for (uint32_t i = 0; i < queueFamilies.size(); ++i) {
+            const auto& queueFamily = queueFamilies[i];
+            if (queueFamily.queueCount == 0) continue;
             // Sprawdzamy wsparcie dla komend graficznych.
-            if (queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+            if ((queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && !indices.graphicsFamily) {
                 indices.graphicsFamily = i;
             }
             // Szukamy dedykowanej rodziny obliczeniowej (która nie jest jednocześnie graficzną) dla optymalizacji Compute.
-            if ((queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT) && !(queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+            if ((queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT) && !(queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) && !indices.computeFamily) {
                 indices.computeFamily = i;
+            }
+            if ((queueFamily.queueFlags & VK_QUEUE_TRANSFER_BIT) && !(queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+                const bool transferOnly = !(queueFamily.queueFlags & VK_QUEUE_COMPUTE_BIT);
+                if (!indices.transferFamily || transferOnly) indices.transferFamily = i;
             }
             // Sprawdzamy wsparcie dla prezentacji klatek na ekranie w danym oknie.
             VkBool32 presentSupport = false;
@@ -70,15 +76,13 @@ namespace {
             if (presentSupport) {
                 indices.presentFamily = i;
             }
-            // Jeśli znaleźliśmy komplet kolejek (grafika, prezentacja i obliczenia), możemy przerwać wyszukiwanie.
-            if (indices.isComplete() && indices.computeFamily.has_value()) break;
-            i++;
         }
         
         // Jeśli nie znaleziono dedykowanej kolejki obliczeniowej, używamy kolejki graficznej do obliczeń (fallback).
         if (!indices.computeFamily.has_value()) {
             indices.computeFamily = indices.graphicsFamily;
         }
+        if (!indices.transferFamily.has_value()) indices.transferFamily = indices.graphicsFamily;
         return indices;
     }
 
@@ -158,11 +162,13 @@ VulkanContext::~VulkanContext() {
     // Vulkan wymaga ręcznego niszczenia wszystkich obiektów w kolejności odwrotnej do ich tworzenia.
     if (device_) vkDeviceWaitIdle(device_);
     graphicsTimeline_.reset();
+    transferTimeline_.reset();
     if (allocator_) { 
         vmaDestroyAllocator(allocator_); 
         allocator_ = VK_NULL_HANDLE; 
     }
     if (device_) {
+        if (transferCommandPool_) vkDestroyCommandPool(device_, transferCommandPool_, nullptr);
         if (commandPool_) vkDestroyCommandPool(device_, commandPool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
@@ -208,9 +214,11 @@ void VulkanContext::createSurface(SDL_Window* window) {
     // Krok 5: Utworzenie urządzenia logicznego (Logical Device) reprezentującego nasze połączenie z wybranym GPU.
     createLogicalDevice();
     graphicsTimeline_ = std::make_unique<vk::QueueTimeline>(device_, graphicsQueue_);
+    if (dedicatedTransferQueue_) transferTimeline_ = std::make_unique<vk::QueueTimeline>(device_, transferQueue_);
     
     // Krok 6: Tworzenie pul komend (Command Pools) do rejestrowania instrukcji przesyłanych na GPU.
     createCommandPool();
+    if (dedicatedTransferQueue_) createTransferCommandPool();
 
     // Krok 7: Inicjalizacja alokatora pamięci GPU (Vulkan Memory Allocator).
     // VMA automatycznie grupuje małe alokacje w większe bloki pamięci GPU, co drastycznie zwiększa wydajność.
@@ -403,10 +411,17 @@ void VulkanContext::pickPhysicalDevice() {
 
 void VulkanContext::createLogicalDevice() {
     auto indices = findQueueFamilies(physicalDevice_, surface_);
+    // Diagnostyczny punkt odniesienia do pomiarów na tej samej karcie.
+    if (const char* disableTransfer = std::getenv("ENGINE_DISABLE_TRANSFER_QUEUE");
+        disableTransfer && std::strcmp(disableTransfer, "1") == 0) {
+        indices.transferFamily = indices.graphicsFamily;
+    }
 
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     // Używamy std::set, aby wyeliminować duplikaty rodzin kolejek (często kolejka graficzna i prezentacji to ta sama rodzina).
-    std::set<uint32_t> uniqueFamilies = {indices.graphicsFamily.value(), indices.presentFamily.value()};
+    std::set<uint32_t> uniqueFamilies = {
+        indices.graphicsFamily.value(), indices.presentFamily.value(), indices.transferFamily.value()
+    };
     if (indices.computeFamily.value() != indices.graphicsFamily.value()) {
         uniqueFamilies.insert(indices.computeFamily.value());
     }
@@ -494,6 +509,12 @@ void VulkanContext::createLogicalDevice() {
     
     // Pobieramy uchwyty do poszczególnych kolejek urządzenia logicznego.
     vkGetDeviceQueue(device_, indices.graphicsFamily.value(), 0, &graphicsQueue_);
+    graphicsFamily_ = indices.graphicsFamily.value();
+    transferFamily_ = indices.transferFamily.value();
+    dedicatedTransferQueue_ = transferFamily_ != graphicsFamily_;
+    vkGetDeviceQueue(device_, transferFamily_, 0, &transferQueue_);
+    LOG_INFO("[VulkanContext] Kolejka uploadów siatek: {}",
+             dedicatedTransferQueue_ ? "osobna rodzina transferowa" : "kolejka graficzna (brak osobnej rodziny)");
     uint32_t familyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, nullptr);
     std::vector<VkQueueFamilyProperties> families(familyCount);
@@ -512,6 +533,16 @@ void VulkanContext::createCommandPool() {
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     if (vkCreateCommandPool(device_, &poolInfo, nullptr, &commandPool_) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć puli poleceń");
+    }
+}
+
+void VulkanContext::createTransferCommandPool() {
+    VkCommandPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = transferFamily_;
+    if (vkCreateCommandPool(device_, &poolInfo, nullptr, &transferCommandPool_) != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się utworzyć transferowej puli poleceń");
     }
 }
 

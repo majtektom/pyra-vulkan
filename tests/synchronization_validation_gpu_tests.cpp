@@ -127,6 +127,14 @@ int main() {
                     "scenario ended without covering every phase");
             const auto gpu = engine.getRenderer()->gpuProfile();
             require(gpu.enabled && gpu.completedSamples > 0 && gpu.submissionValue > 0, "GPU timestamp samples were not collected");
+            const auto uploads = engine.getMeshManager()->uploadStats();
+            require(uploads.submittedBatches > 0 && uploads.submittedBytes > 0, "mesh uploads were not submitted in batches");
+            std::cout << "[syncval-test] mesh uploads: queue="
+                      << (uploads.dedicatedTransferQueue ? "transfer" : "graphics fallback")
+                      << ", batches=" << uploads.submittedBatches
+                      << ", bytes=" << uploads.submittedBytes
+                      << ", completed=" << uploads.completedBatches
+                      << ", last completion latency=" << uploads.lastCompletionLatencyMs << " ms\n";
             for (const char* label : {"klatka", "cienie", "G-Buffer", "oświetlenie", "VolumetricFogRenderer.pre", "VolumetricFogRenderer.draw"}) {
                 const auto timing = std::find_if(gpu.timings.begin(), gpu.timings.end(), [&](const auto& t) { return t.name == label; });
                 require(timing != gpu.timings.end() && std::isfinite(timing->milliseconds) && timing->milliseconds >= 0,

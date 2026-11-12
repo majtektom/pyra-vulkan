@@ -165,7 +165,25 @@ timeline.
 
 ---
 
-## 5. Bariery (synchronizacja 2)
+## 5. Uploady siatek na kolejce transferowej
+
+`MeshManager::loadMesh` przygotowuje staging na CPU, a `flushUploads` zbiera kopie
+siatek w partię. Jeśli GPU udostępnia osobną rodzinę transferową, kopie trafiają
+na tę kolejkę; oś timeline transferu sygnalizuje koniec partii. Krótkie zgłoszenie
+na kolejce grafiki czeka na tę wartość i przejmuje własność buforów przez bariery
+release/acquire, zanim render zacznie ich używać. Staging żyje do potwierdzenia
+zakończenia przez timeline grafiki. Bez osobnej rodziny działa poprzednia ścieżka
+na kolejce graficznej.
+
+To asynchroniczne względem CPU i wcześniejszych zgłoszeń grafiki, ale wczytanie
+pliku, przygotowanie `MeshData` oraz zapis stagingu nadal odbywają się w wątku
+wywołującym `loadMesh`. `MeshManager::uploadStats()` udostępnia liczbę partii,
+wysłane bajty i czas od wysłania do wykrycia zakończenia (to opóźnienie hosta,
+nie sam czas wykonania GPU). Osobna kolejka może nie przyspieszyć renderowania;
+porównuj te liczniki i czas klatek na docelowych kartach.
+`ENGINE_DISABLE_TRANSFER_QUEUE=1` wymusza ścieżkę graficzną jako punkt odniesienia.
+
+## 6. Bariery (synchronizacja 2)
 
 Zamiast ręcznych `VkImageMemoryBarrier` jest `vk::ImageBarrier` z nazwanymi polami:
 
@@ -200,7 +218,7 @@ Bufory: `vk::memoryBarrier(cmd, srcStage, srcAccess, dstStage, dstAccess)`.
 
 ---
 
-## 6. Push descriptors
+## 7. Push descriptors
 
 W Vulkanie 1.4 deskryptory można podać **wprost w buforze komend**, bez puli i
 setów na każdą klatkę:
@@ -222,7 +240,7 @@ ani `vkCmdBindDescriptorSets` na obiekt.
 
 ---
 
-## 7. Bindless
+## 8. Bindless
 
 Set 0 jest wspólny dla wszystkich shaderów:
 
@@ -240,7 +258,7 @@ używa `queueDescriptorWrite` (per klatka), a stare obrazy trafiają do
 
 ---
 
-## 8. `GraphicsPipelineBuilder`
+## 9. `GraphicsPipelineBuilder`
 
 Ręczne wypełnianie `VkGraphicsPipelineCreateInfo` to ~120 linii. Builder podaje
 sensowne domyślne wartości:
@@ -282,7 +300,7 @@ lokalnych bez `depthClamp` i słońca z `depthClamp`).
 
 ---
 
-## 9. Kopiowanie z CPU (hostImageCopy)
+## 10. Kopiowanie z CPU (hostImageCopy)
 
 Zamiast staging + `vkCmdCopyBufferToImage` + `vkQueueWaitIdle`:
 
@@ -298,7 +316,7 @@ w locie.
 
 ---
 
-## 10. Walidacja i debugowanie
+## 11. Walidacja i debugowanie
 
 * W Release walidacja jest **wyłączona** (zjadała ~90% czasu klatki na CPU).
 * Po zmianach w rendererze uruchom:
@@ -313,7 +331,7 @@ ENGINE_VALIDATION=1 ./bin/06_terrain_example
 
 ---
 
-## 11. Pułapki
+## 12. Pułapki
 
 * **Zły `oldLayout`** — walidacja zgłasza błąd, a obraz może zawierać śmieci.
   Przy pierwszym użyciu w klatce używaj `UNDEFINED` tylko wtedy, gdy zawartość

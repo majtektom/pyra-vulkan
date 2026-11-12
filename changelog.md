@@ -2,6 +2,14 @@
 
 ## 0.8
 
+### Partie uploadów siatek przez kolejkę transferową
+
+- Jeśli GPU udostępnia odrębną rodzinę transferową, uploady statycznych siatek idą partiami na tę kolejkę i sygnalizują monotoniczną oś timeline.
+- Zgłoszenie grafiki czeka na upload i wykonuje acquire bariery Synchronization 2; bufory staging są zwalniane dopiero po ukończeniu zależnego zgłoszenia grafiki.
+- Urządzenia bez osobnej rodziny transferowej zachowują ścieżkę kolejki graficznej.
+- `MeshManager::uploadStats()` podaje wysłane partie i bajty oraz opóźnienie hosta od submitu do wykrycia ukończenia; nie jest to czysty pomiar czasu GPU.
+- Test GPU sprawdza partie uploadów wraz z walidacją synchronizacji.
+
 ### Obrazy GPU przez VMA i RAII
 
 - Dodany move-only `VulkanImage`, który posiada obraz, alokację VMA i utworzone widoki; `VulkanSampler` porządkuje własność samplerów tekstur.

@@ -54,9 +54,15 @@ public:
     VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     VkDevice device() const { return device_; }
     VkQueue graphicsQueue() const { return graphicsQueue_; }
+    VkQueue transferQueue() const { return dedicatedTransferQueue_ ? transferQueue_ : graphicsQueue_; }
+    uint32_t graphicsFamily() const { return graphicsFamily_; }
+    uint32_t transferFamily() const { return dedicatedTransferQueue_ ? transferFamily_ : graphicsFamily_; }
+    bool hasDedicatedTransferQueue() const { return dedicatedTransferQueue_; }
+    VkCommandPool transferCommandPool() const { return dedicatedTransferQueue_ ? transferCommandPool_ : commandPool_; }
     uint32_t graphicsTimestampValidBits() const { return graphicsTimestampValidBits_; }
     // Wspólna oś uploadów i renderowania; wartości pozostają ważne przez całe życie urządzenia.
     vk::QueueTimeline& graphicsTimeline() const { return *graphicsTimeline_; }
+    vk::QueueTimeline* transferTimeline() const { return transferTimeline_.get(); }
     VkQueue presentQueue() const { return presentQueue_; }
     VkCommandPool commandPool() const { return commandPool_; }
     VmaAllocator allocator() const { return allocator_; }
@@ -71,6 +77,7 @@ private:
     void pickPhysicalDevice();
     void createLogicalDevice();
     void createCommandPool();
+    void createTransferCommandPool();
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -78,10 +85,16 @@ private:
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
+    VkQueue transferQueue_ = VK_NULL_HANDLE;
+    uint32_t graphicsFamily_ = 0;
+    uint32_t transferFamily_ = 0;
+    bool dedicatedTransferQueue_ = false;
     uint32_t graphicsTimestampValidBits_ = 0;
     std::unique_ptr<vk::QueueTimeline> graphicsTimeline_;
+    std::unique_ptr<vk::QueueTimeline> transferTimeline_;
     VkQueue presentQueue_ = VK_NULL_HANDLE;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
+    VkCommandPool transferCommandPool_ = VK_NULL_HANDLE;
     VmaAllocator allocator_ = VK_NULL_HANDLE;                  // Zarządza pamięcią (buforami, teksturami).
     bool validationLayersEnabled_ = true;
     bool synchronizationValidationEnabled_ = false;

@@ -50,6 +50,7 @@ public:
     }
 
     [[nodiscard]] uint64_t submittedValue() const { return submitted_; }
+    [[nodiscard]] VkSemaphore semaphore() const { return semaphore_; }
 
     void wait(uint64_t value) const {
         if (value == 0) return;
