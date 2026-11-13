@@ -87,10 +87,10 @@ int main() {
     };
 
     // Ładujemy 3 różne tekstury i tworzymy z nich 3 materiały.
-    // Silnik obsługuje formaty BMP, TGA oraz zaawansowany DirectDraw Surface (DDS).
+    // Przykład pokazuje tekstury BMP, TGA oraz KTX2.
     auto mat1 = createMaterial("metal", "metal_tex", "assets/textures/metal.bmp");
     auto mat2 = createMaterial("cactus", "cactus_tex", "assets/sprite/cactus.tga");
-    auto mat3 = createMaterial("wood", "wood_tex", "assets/textures/drewno.dds");
+    auto mat3 = createMaterial("wood", "wood_tex", "assets/textures/brick_large_01/brick_large_01b_diff.ktx2");
 
     // Funkcja pomocnicza lambda do tworzenia encji sześcianu o zadanych parametrach transformacji.
     auto makeCube = [&](const std::string& name, const Vec3& pos,

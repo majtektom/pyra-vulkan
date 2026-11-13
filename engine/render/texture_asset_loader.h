@@ -23,6 +23,7 @@ struct TextureUploadData {
     std::vector<std::uint8_t> pixelBytes;      // Surowe bajty danych tekstury
     std::vector<VkBufferImageCopy> copyRegions;// Regiony kopiowania dla Vulkana określające układ danych w pamięci bufora staging
     bool mirroredRepeat = false;               // Czy tekstura ma być powtarzana lustrzanie
+    bool generateMipmaps = true;                // KTX/DDS może dostarczyć komplet mipmap lub format skompresowany
 };
 
 /**
@@ -44,7 +45,8 @@ public:
      * @param path Ścieżka do pliku (.bmp, .tga, .dds).
      * @return TextureUploadData Struktura gotowych danych do wgrania na GPU.
      */
-    [[nodiscard]] static TextureUploadData load(const std::string& path);
+    [[nodiscard]] static TextureUploadData load(const std::string& path,
+                                                VkPhysicalDevice physicalDevice = VK_NULL_HANDLE);
 
     /**
      * @brief Tworzy strukturę transferu tekstury bezpośrednio z tablicy pikseli RGBA znajdującej się w pamięci CPU.

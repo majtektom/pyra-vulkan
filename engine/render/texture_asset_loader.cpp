@@ -6,12 +6,22 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "render/texture_asset_loader.h"
+
+#ifndef ENGINE3D_HAS_KTX
+#define ENGINE3D_HAS_KTX 0
+#endif
+
+#if ENGINE3D_HAS_KTX
+#include <ktx.h>
+#include <ktxvulkan.h>
+#endif
 
 namespace engine3d {
 namespace {
@@ -466,9 +476,76 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
     return extension;
 }
 
+#if ENGINE3D_HAS_KTX
+[[nodiscard]] TextureUploadData loadKtx2Texture(const std::string& path, VkPhysicalDevice physicalDevice) {
+    if (!physicalDevice) throw std::runtime_error("wczytanie KTX2 wymaga aktywnego urządzenia Vulkan: " + path);
+
+    ktxTexture* baseTexture = nullptr;
+    const KTX_error_code loadResult = ktxTexture_CreateFromNamedFile(
+        path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &baseTexture);
+    if (loadResult != KTX_SUCCESS || !baseTexture)
+        throw std::runtime_error("libktx nie może wczytać tekstury: " + path + " (kod " + std::to_string(loadResult) + ")");
+    const auto destroyTexture = [](ktxTexture* texture) { ktxTexture_Destroy(texture); };
+    std::unique_ptr<ktxTexture, decltype(destroyTexture)> owner(baseTexture, destroyTexture);
+    if (baseTexture->classId != ktxTexture2_c)
+        throw std::runtime_error("oczekiwano pliku KTX2: " + path);
+
+    auto* texture = reinterpret_cast<ktxTexture2*>(baseTexture);
+    if (texture->baseWidth == 0 || texture->baseHeight == 0 || texture->baseDepth > 1 ||
+        texture->numDimensions > 2 || texture->numLayers != 1 || texture->numFaces != 1) {
+        throw std::runtime_error("obsługiwane są tylko tekstury KTX2 2D bez tablic i cubemap: " + path);
+    }
+
+    if (ktxTexture2_NeedsTranscoding(texture)) {
+        VkPhysicalDeviceFeatures features{};
+        vkGetPhysicalDeviceFeatures(physicalDevice, &features);
+        auto target = KTX_TTF_RGBA32;
+        if (features.textureCompressionBC) target = KTX_TTF_BC7_RGBA;
+        else if (features.textureCompressionETC2) target = KTX_TTF_ETC2_RGBA;
+        const KTX_error_code transcodeResult = ktxTexture2_TranscodeBasis(texture, target, 0);
+        if (transcodeResult != KTX_SUCCESS)
+            throw std::runtime_error("libktx nie może ztranskodować Basis do formatu GPU: " + path + " (kod " +
+                                     std::to_string(transcodeResult) + ")");
+    }
+
+    TextureUploadData upload{};
+    upload.width = texture->baseWidth;
+    upload.height = texture->baseHeight;
+    upload.mipLevels = std::max(1u, texture->numLevels);
+    upload.format = ktxTexture2_GetVkFormat(texture);
+    upload.generateMipmaps = false; // KTX zawiera własne poziomy; skompresowanych mipów nie generujemy blitami.
+    if (upload.format == VK_FORMAT_UNDEFINED)
+        throw std::runtime_error("KTX2 nie zawiera formatu Vulkan obsługiwanego przez libktx: " + path);
+
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice, upload.format, &formatProperties);
+    if ((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0)
+        throw std::runtime_error("GPU nie obsługuje formatu KTX2 jako tekstury: " + path);
+
+    if (!texture->pData || texture->dataSize == 0)
+        throw std::runtime_error("KTX2 nie zawiera danych obrazu: " + path);
+    upload.pixelBytes.assign(texture->pData, texture->pData + texture->dataSize);
+    upload.copyRegions.reserve(upload.mipLevels);
+    for (uint32_t mip = 0; mip < upload.mipLevels; ++mip) {
+        ktx_size_t offset = 0;
+        const KTX_error_code offsetResult = ktxTexture_GetImageOffset(baseTexture, mip, 0, 0, &offset);
+        if (offsetResult != KTX_SUCCESS || offset >= texture->dataSize)
+            throw std::runtime_error("nieprawidłowy offset mipmapy w KTX2: " + path);
+        VkBufferImageCopy region{};
+        region.bufferOffset = offset;
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel = mip;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent = {std::max(1u, upload.width >> mip), std::max(1u, upload.height >> mip), 1};
+        upload.copyRegions.push_back(region);
+    }
+    return upload;
+}
+#endif
+
 }  // namespace
 
-TextureUploadData TextureAssetLoader::load(const std::string& path) {
+TextureUploadData TextureAssetLoader::load(const std::string& path, VkPhysicalDevice physicalDevice) {
     const std::string extension = lowercaseExtension(path);
     if (extension == ".bmp") {
         return loadBmpTexture(path);
@@ -478,6 +555,13 @@ TextureUploadData TextureAssetLoader::load(const std::string& path) {
     }
     if (extension == ".dds") {
         return loadDdsTexture(path);
+    }
+    if (extension == ".ktx2") {
+#if ENGINE3D_HAS_KTX
+        return loadKtx2Texture(path, physicalDevice);
+#else
+        throw std::runtime_error("obsługa KTX2 wymaga libktx (KTX-Software); zainstaluj bibliotekę i przebuduj silnik: " + path);
+#endif
     }
     throw std::runtime_error("nieobsługiwane rozszerzenie tekstury: " + path);
 }

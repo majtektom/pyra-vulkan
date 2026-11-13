@@ -116,15 +116,6 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - Lepsze cienie lokalne (cube mapy), global illumination w przyszłości.
 - Edytor sceny oparty o GUI silnika (hierarchia, inspektor, gizmos).
 - Skryptowanie logiki gry bez rekompilacji.
-
-
-
-
-Po sprawdzeniu kodu proponuję taką kolejność. To moja ocena potrzeb tego silnika na podstawie dokumentacji.
-
-5. Cache potoków graficznych.
+- Cache potoków graficznych.
    W pipeline_builder.cpp (engine/render/pipeline_builder.cpp:219) tworzymy potoki bez VkPipelineCache. Warto dodać cache zapisywany między uruchomieniami i przygotowywanie potrzebnych wariantów podczas ładowania. Potencjalna korzyść: mniej przycięć związanych z tworzeniem potoków.
-6. Asynchroniczne ładowanie zasobów.
-   Kopiowanie siatek nadal idzie kolejką graficzną. Następnym etapem może być kolejka transferowa, partie uploadów i zależności timeline. Tutorial opisuje taki kierunek, ale korzyść trzeba zmierzyć na docelowych kartach — osobna kolejka nie gwarantuje przyspieszenia.
-7. Ujednolicenie shaderów w Slang.
-   Tutorial używa Slang jako głównego języka. Nasz build już wykrywa slangc, więc można stopniowo ujednolicić shadery i wspólne definicje materiałów. To przede wszystkim poprawa utrzymania kodu; sama zmiana języka nie zapewni większej liczby FPS.
+

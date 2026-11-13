@@ -51,6 +51,33 @@ set(ENGINE3D_HAS_TTF 1)
 # SDL3_image - wczytywanie obrazów (mapy wysokości, tekstury glTF; Fedora: SDL3_image-devel, Ubuntu: libsdl3-image-dev)
 pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image)
 
+# KTX-Software / libktx is optional so existing builds work without the external package.
+set(ENGINE3D_HAS_KTX 0)
+set(ENGINE3D_KTX_BUNDLED 0)
+set(ENGINE3D_KTX_ROOT "${CMAKE_SOURCE_DIR}/third_party/KTX-Software-5.0.0-rc2-Linux-x86_64")
+if(EXISTS "${ENGINE3D_KTX_ROOT}/lib/cmake/ktx/KtxConfig.cmake")
+    set(Ktx_DIR "${ENGINE3D_KTX_ROOT}/lib/cmake/ktx")
+    set(ENGINE3D_KTX_BUNDLED 1)
+endif()
+find_package(Ktx CONFIG QUIET)
+if(TARGET KTX::ktx)
+    set(ENGINE3D_HAS_KTX 1)
+    set(ENGINE3D_KTX_TARGET KTX::ktx)
+else()
+    find_path(ENGINE3D_KTX_INCLUDE_DIR NAMES ktx.h)
+    find_library(ENGINE3D_KTX_LIBRARY NAMES ktx)
+    if(ENGINE3D_KTX_INCLUDE_DIR AND ENGINE3D_KTX_LIBRARY)
+        set(ENGINE3D_HAS_KTX 1)
+        add_library(engine3d_ktx UNKNOWN IMPORTED)
+        set_target_properties(engine3d_ktx PROPERTIES
+            IMPORTED_LOCATION "${ENGINE3D_KTX_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${ENGINE3D_KTX_INCLUDE_DIR}")
+        set(ENGINE3D_KTX_TARGET engine3d_ktx)
+    else()
+        message(STATUS "KTX-Software not found; .ktx2 textures will report an install hint")
+    endif()
+endif()
+
 # Binarki szukają libengine3d.so we własnym katalogu ($ORIGIN) - katalog bin/ można przenieść w dowolne miejsce.
 # ENGINE3D_PORTABLE=ON (paczka dla innych, tools/build_release.sh): libstdc++ i libgcc wkompilowane statycznie,
 # więc u odbiorcy nie jest potrzebna ta sama wersja kompilatora C++. Biblioteka C (glibc) zostaje dynamiczna -

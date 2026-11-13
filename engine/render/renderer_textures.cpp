@@ -4,7 +4,7 @@
 namespace engine3d {
 
 TextureHandle Renderer::RendererImpl::loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat, bool disableAlpha) {
-    TextureUploadData uploadData = TextureAssetLoader::load(path);
+    TextureUploadData uploadData = TextureAssetLoader::load(path, vulkanContext_->physicalDevice());
     return uploadTexture(name, uploadData, mirroredRepeat, disableAlpha);
 }
 
@@ -38,7 +38,7 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
                                                     bool mirroredRepeat, bool disableAlpha) {
     VkDevice device = vulkanContext_->device();
     // Plik bez gotowych mipmap (PNG, BMP, dane z pamięci) - pełny łańcuch liczymy na GPU.
-    const bool needsMipmapGen = (uploadData.mipLevels <= 1);
+    const bool needsMipmapGen = uploadData.generateMipmaps && (uploadData.mipLevels <= 1);
     if (needsMipmapGen) {
         uint32_t maxDim = std::max(uploadData.width, uploadData.height);
         uploadData.mipLevels = 1;

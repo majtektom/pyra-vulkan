@@ -198,7 +198,22 @@ add_shader_bundle(
 )
 
 target_compile_definitions(engine3d PUBLIC ENGINE3D_HAS_TTF=${ENGINE3D_HAS_TTF})
+target_compile_definitions(engine3d PRIVATE ENGINE3D_HAS_KTX=${ENGINE3D_HAS_KTX})
 target_link_libraries(engine3d PRIVATE PkgConfig::SDL3_TTF PkgConfig::SDL3_IMAGE)
+if(ENGINE3D_HAS_KTX)
+    target_link_libraries(engine3d PRIVATE ${ENGINE3D_KTX_TARGET})
+    if(ENGINE3D_KTX_BUNDLED)
+        # KTX release bundle ships libktx as a shared object. Place its SONAME beside
+        # engine3d so programs launched from bin/ resolve it through the existing $ORIGIN RPATH.
+        add_custom_command(TARGET engine3d POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${ENGINE3D_KTX_TARGET}>"
+                "${PROJECT_OUTPUT_DIR}/libktx.so.5"
+            COMMENT "Copying bundled libktx runtime to ${PROJECT_OUTPUT_DIR}"
+            VERBATIM
+        )
+    endif()
+endif()
 
 # Shadery ładowane są względnie: bin/assets/shaders/... (od katalogu, z którego uruchamia się grę).
 
