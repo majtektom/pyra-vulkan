@@ -68,11 +68,25 @@ feature'ów i logiki w `onUpdate`.
 ### 03 — modele
 
 `03_flyaround` jest podzielony na funkcje-kroki (`setupLightingAndSky`,
-`createFloorAndCubes`, `add3dsModels`, `addGoblins`, `addToyCar`,
-`addSkinnedRobot`, ...). Modele glTF dostają tekstury przez
+`createFloorAndCubes`, `add3dsModels`, `addGoblins`, `addStaticGltf`,
+`addAnimatedGltf`, ...). Modele glTF dostają tekstury przez
 `GltfTextureRef::load` (pola `baseColorTexture`, `normalTexture`, `ormTexture`,
 `occlusionTexture`, `emissiveTexture`) — także osadzone w GLB, bez plików
-tymczasowych. Czytaj `main()` od góry — każdy krok buduje kolejny element sceny.
+tymczasowych. CesiumMan jest wczytany w trzech wariantach zapisu: `.gltf` z osobnymi
+`.bin`/JPG, `.glb` oraz `.gltf` z osadzonymi buforami i teksturami (data URI).
+Robot.glb (Quaternius, CC0) pokazuje model, w którym tylko ręce mają skinning, a reszta
+części jest sztywno przypięta do węzłów-kości — loader przypisuje je do najbliższej kości.
+Goblin (`assets/models/gLTF/goblin/goblin.glb`, CC0, AutoSprite) to klasyczny
+pojedynczy mesh ze skinningiem (22 kości) i 13 animacjami (`idle`, `jog_fwd_loop`,
+`sword_attack`); jego tekstury są w WebP (`EXT_texture_webp`), dekodowane przez
+SDL3_image. Hooded Blade (`assets/models/gLTF/hooded-blade/hooded-blade.glb`,
+CC0, AutoSprite) ma 22 kości i 6 animacji (`idle`, `jog_fwd_loop`, `kick`,
+`punch_jab`, `sprint_loop`, `walk_loop`). Każdy animowany model odtwarza po kolei
+wszystkie swoje klipy (`ClipPlaylist` w przykładzie), a nie tylko jeden wybrany.
+`SheenWoodLeatherSofa.glb` (CC BY 4.0) to statyczny model PBR
+z `KHR_texture_transform` (transformacja UV jest wpiekana w siatkę) i materiałem
+`Fringe` w trybie `alphaMode = BLEND`.
+Czytaj `main()` od góry — każdy krok buduje kolejny element sceny.
 Sterowanie: WASD + mysz, spacja/Ctrl, L — światło i cienie, Esc — wyjście.
 
 ### 06 — teren
@@ -143,7 +157,7 @@ Dopisz `add_subdirectory(11_moja_gra)` w `examples/CMakeLists.txt`.
 ```cpp
 Engine engine;
 if (!engine.initialize("Moja gra", 1440, 900)) return 1;
-engine.loadFont("times", "assets/fonts/times.ttf", 28);
+engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
 engine.setLightingEnabled(true);
 engine.setShadowsEnabled(true);
 engine.configureDirectionalShadow(1200.0f);

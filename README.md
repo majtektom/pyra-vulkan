@@ -57,7 +57,14 @@ Najważniejsze punkty wejścia:
 * [znane ograniczenia i plan](doc/26_ograniczenia_i_plan.md)
 * [rozwiązywanie problemów](doc/24_rozwiazywanie_problemow.md)
 
-## Licencja zasobów
+## Licencja
 
-Muzyka i efekty w `10_settlers` są na licencji CC0 — szczegóły:
+Kod silnika i przykładów jest dostępny za darmo na licencji **MIT** —
+szczegóły w [LICENSE](LICENSE).
+
+Biblioteki firm trzecich, czcionki, modele 3D, tekstury, muzyka i efekty
+dźwiękowe mają własne licencje. Pełny wykaz, autorzy i lista zasobów bez
+udokumentowanej licencji znajdują się w
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Muzyka i efekty w
+`10_settlers` są na licencji CC0 — szczegóły:
 `assets/sound/settlers/CREDITS.md`.

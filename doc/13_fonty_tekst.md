@@ -75,15 +75,15 @@ do `wantedCodepoints_`, a `ensureGlyphs()` przebudowuje atlas, gdy brakuje glifu
 ## 2. `FontManager`
 
 ```cpp
-engine.getFontManager()->add("times", "assets/fonts/times.ttf", 32);
-const FontAsset* a = engine.getFontManager()->get("times");
+engine.getFontManager()->add("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
+const FontAsset* a = engine.getFontManager()->get("ui");
 ```
 
 `FontManager` to rejestr `nazwa → FontAsset{name, path, pixelHeight, glyphsUtf8}`.
 Nie ładuje GPU — tylko opisuje czcionkę. Ładowanie robi `Engine::loadFont`.
 
 ```cpp
-engine.loadFont("times", "assets/fonts/times.ttf", 32);
+engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
 ```
 
 `TextOverlayRenderer` ma **jeden aktywny atlas** — `loadFont` podmienia atlas
@@ -126,7 +126,7 @@ Od strony GPU:
 W praktyce używasz `Engine`:
 
 ```cpp
-engine.setTextLabel("FPS: 60", "times", 20, 40, 1.0f, {1, 1, 1, 1});
+engine.setTextLabel("FPS: 60", "ui", 20, 40, 1.0f, {1, 1, 1, 1});
 float w = engine.measureText("FPS: 60", 1.0f);
 ```
 
@@ -143,7 +143,7 @@ Do wyrównania w GUI służy `TextHorizontalAlign` oraz `GuiMgr::setTextMeasureF
 w UTF-8:
 
 ```cpp
-engine.setTextLabel("Zażółć gęślą jaźń", "times", 20, 40);
+engine.setTextLabel("Zażółć gęślą jaźń", "ui", 20, 40);
 ```
 
 Dekoder obsługuje sekwencje 1–4 bajtowe. Jeśli glifu nie ma w atlasie,
@@ -176,12 +176,12 @@ więc cały HUD to jeden draw call (o ile używa tej samej czcionki).
 ## 6. Przykład: licznik FPS
 
 ```cpp
-engine.loadFont("times", "assets/fonts/times.ttf", 28);
+engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
 
 engine.onUpdate = [](float, Engine& e) {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "FPS: %.0f", e.getCurrentFPS());
-    e.setTextLabel(buf, "times", 16, 32, 1.0f, {0.9f, 1.0f, 0.9f, 1.0f});
+    e.setTextLabel(buf, "ui", 16, 32, 1.0f, {0.9f, 1.0f, 0.9f, 1.0f});
 };
 ```
 
@@ -196,7 +196,7 @@ engine.onUpdate = [](float, Engine& e) {
 ```cpp
 gui->setTextDrawFn([&engine](const std::string& t, float x, float y, float s,
                             std::array<float,4> c, float z) {
-    engine.setTextLabel(t, "times", x, y, s, c, z);
+    engine.setTextLabel(t, "ui", x, y, s, c, z);
 });
 gui->setTextMeasureFn([&engine](const std::string& t, float s) {
     return engine.measureText(t, s);

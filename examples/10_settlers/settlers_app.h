@@ -87,7 +87,7 @@ using namespace engine3d;
 // Stałe interfejsu
 // ======================================================================================
 
-inline constexpr const char* kFont = "times";      // jedyna czcionka używana przez HUD
+inline constexpr const char* kFont = "ui";      // jedyna czcionka używana przez HUD
 inline constexpr float kHudDepth = 0.93f;          // głębokość napisów HUD (okna GUI leżą w 0.1..0.9)
 inline constexpr float kTopBarH = 34.0f;           // wysokość górnego paska surowców (px)
 inline constexpr const char* kSoundDir = "assets/sound/settlers/";

@@ -11,6 +11,7 @@
 #include "platform/image_loader.h"
 #include "render/vulkan_util.h"
 #include <algorithm>
+#include <cmath>
 
 
 // Obrazy (tekstury w plikach glTF) dekoduje SDL3_image - tiny_gltf bez wbudowanego stb_image.
@@ -81,8 +82,18 @@ GltfTextureRef textureSource(const tinygltf::Model& model, int texIdx, const std
     GltfTextureRef out;
     if (texIdx < 0 || texIdx >= (int)model.textures.size()) return out;
     const auto& tex = model.textures[texIdx];
-    if (tex.source < 0 || tex.source >= (int)model.images.size()) return out;
-    const auto& img = model.images[tex.source];
+
+    // Tekstury WebP są zapisane w rozszerzeniu EXT_texture_webp, a nie w polu `source`.
+    int imageIndex = tex.source;
+    if (imageIndex < 0) {
+        const auto it = tex.extensions.find("EXT_texture_webp");
+        if (it != tex.extensions.end() && it->second.IsObject() && it->second.Has("source")) {
+            const auto& src = it->second.Get("source");
+            if (src.IsNumber()) imageIndex = src.GetNumberAsInt();
+        }
+    }
+    if (imageIndex < 0 || imageIndex >= (int)model.images.size()) return out;
+    const auto& img = model.images[imageIndex];
 
     // Tekstura z pliku zewnętrznego: ścieżka względna wobec katalogu modelu.
     if (!img.uri.empty()) {
@@ -137,9 +148,14 @@ Matrix4 staticNodeWorldMatrix(const tinygltf::Model& model, int nodeIdx) {
     if (node.matrix.size() == 16) {
         for (int i = 0; i < 16; ++i) local.values[i] = (float)node.matrix[i];
     } else {
-        if (!node.rotation.empty()) local = multiply(local, rotationMatrix(node.rotation));
+        // Kolejność jak w glTF: T * R * S. Skala musi być uwzględniona - modele
+        // (np. Robot.glb) mają części sztywno przypięte do kości ze skalą węzła.
+        if (!node.rotation.empty()) local = rotationMatrix(node.rotation);
+        if (!node.scale.empty()) {
+            local = multiply(local, scale((float)node.scale[0], (float)node.scale[1], (float)node.scale[2]));
+        }
         if (!node.translation.empty()) {
-            local = multiply(local, translation((float)node.translation[0], (float)node.translation[1], (float)node.translation[2]));
+            local = multiply(translation((float)node.translation[0], (float)node.translation[1], (float)node.translation[2]), local);
         }
     }
     const int parent = parentOf(model, nodeIdx);
@@ -161,6 +177,28 @@ Matrix4 localTRS(const tinygltf::Node& node) {
     return local;
 }
 
+// KHR_texture_transform z TextureInfo (offset/scale/rotation). Współrzędne UV wpiekamy w siatkę,
+// bo silnik ma jeden zestaw UV na materiał, a nie osobne transformacje per tekstura.
+GltfUvTransform readUvTransform(const tinygltf::TextureInfo& info) {
+    GltfUvTransform transform;
+    const auto it = info.extensions.find("KHR_texture_transform");
+    if (it == info.extensions.end() || !it->second.IsObject()) return transform;
+    const auto& ext = it->second;
+    auto readPair = [&](const char* name, float& a, float& b) {
+        const auto& value = ext.Get(name);
+        if (!value.IsArray() || value.ArrayLen() < 2) return;
+        const auto& first = value.Get(0);
+        const auto& second = value.Get(1);
+        if (first.IsNumber()) a = static_cast<float>(first.GetNumberAsDouble());
+        if (second.IsNumber()) b = static_cast<float>(second.GetNumberAsDouble());
+    };
+    readPair("scale", transform.scaleU, transform.scaleV);
+    readPair("offset", transform.offsetU, transform.offsetV);
+    const auto& rotation = ext.Get("rotation");
+    if (rotation.IsNumber()) transform.rotation = static_cast<float>(rotation.GetNumberAsDouble());
+    return transform;
+}
+
 // Materiał siatki: kolor bazowy i źródła tekstur PBR (ścieżka albo dane osadzone w pliku).
 void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primitive& prim, const std::string& baseDir,
                            GltfPrimitive& out) {
@@ -171,6 +209,10 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
     out.materialName = mat.name;
     out.baseColor = {(float)pbr.baseColorFactor[0], (float)pbr.baseColorFactor[1], (float)pbr.baseColorFactor[2],
                      (float)pbr.baseColorFactor[3]};
+    out.metallicFactor = (float)pbr.metallicFactor;
+    out.roughnessFactor = (float)pbr.roughnessFactor;
+    out.baseColorUv = readUvTransform(pbr.baseColorTexture);
+    out.alphaMode = mat.alphaMode.empty() ? "OPAQUE" : mat.alphaMode;
     auto source = [&](int textureIndex) {
         return textureIndex >= 0 ? textureSource(model, textureIndex, baseDir) : GltfTextureRef{};
     };
@@ -185,7 +227,7 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
 // robią macierze kości na GPU (przemnożenie tu przez worldMat rozrzuciłoby części modelu). Siatkom statycznym
 // wliczamy przekształcenie węzła od razu w wierzchołki.
 void readPrimitiveVertices(const tinygltf::Model& model, const tinygltf::Primitive& prim, const Matrix4& worldMat,
-                           int vertexCount, MeshData& mesh) {
+                           const GltfUvTransform& uvTransform, int vertexCount, MeshData& mesh) {
     const float* positions = accessorData<float>(model, attributeAccessor(prim, "POSITION"));
     const float* normals = accessorData<float>(model, attributeAccessor(prim, "NORMAL"));
     const float* uvs = accessorData<float>(model, attributeAccessor(prim, "TEXCOORD_0"));
@@ -215,8 +257,22 @@ void readPrimitiveVertices(const tinygltf::Model& model, const tinygltf::Primiti
         }
         v.color = colors ? std::array<float, 3>{colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]}
                          : std::array<float, 3>{1, 1, 1};
-        // glTF ma początek UV w lewym górnym rogu, silnik w lewym dolnym - odwracamy V.
-        v.texCoord = uvs ? std::array<float, 2>{uvs[i * 2], 1.0f - uvs[i * 2 + 1]} : std::array<float, 2>{0, 0};
+        // Tekstury w silniku są przechowywane od góry (SDL/BMP/TGA/DDS), tak jak glTF,
+        // więc współrzędne UV z pliku używamy bez odwracania V. Transformacja
+        // KHR_texture_transform (scale/offset/rotation) jest wpiekana w UV.
+        float u = uvs ? uvs[i * 2] : 0.0f;
+        float uv = uvs ? uvs[i * 2 + 1] : 0.0f;
+        u *= uvTransform.scaleU;
+        uv *= uvTransform.scaleV;
+        if (uvTransform.rotation != 0.0f) {
+            const float c = std::cos(uvTransform.rotation);
+            const float s = std::sin(uvTransform.rotation);
+            const float rotatedU = c * u - s * uv;
+            const float rotatedV = s * u + c * uv;
+            u = rotatedU;
+            uv = rotatedV;
+        }
+        v.texCoord = {u + uvTransform.offsetU, uv + uvTransform.offsetV};
     }
 }
 
@@ -266,8 +322,9 @@ void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, Gl
             if (vertexCount == 0) continue;
 
             GltfPrimitive out;
+            out.nodeIndex = ni;
             readPrimitiveMaterial(model, prim, baseDir, out);
-            readPrimitiveVertices(model, prim, worldMat, vertexCount, out.mesh);
+            readPrimitiveVertices(model, prim, worldMat, out.baseColorUv, vertexCount, out.mesh);
             readPrimitiveSkinning(model, prim, vertexCount, out);
 
             out.mesh.indices = readIndices<unsigned char>(model, prim.indices);
@@ -330,6 +387,39 @@ void readSkins(const tinygltf::Model& model, GltfModel& result) {
     }
 }
 
+// Część modeli (np. Robot.glb) ma siatki sztywno podpięte pod węzły-kości bez JOINTS_0/WEIGHTS_0.
+// Przypisujemy taką siatkę do najbliższej kości przodka z wagą 1. Wierzchołki są już w układzie
+// modelu (readPrimitiveVertices wypiekł worldMat dla siatek nieanimowanych), a inverseBindMatrix
+// kości cofa je do pozy spoczynkowej - dalej działa zwykły skinning na GPU.
+void attachRigidPrimitivesToJoints(GltfModel& result) {
+    if (result.skins.empty()) return;
+    const auto& skin = result.skins.front();
+    std::vector<int> jointIndexByNode(result.nodeParents.size(), -1);
+    for (size_t j = 0; j < skin.joints.size(); ++j) {
+        const int node = skin.joints[j];
+        if (node >= 0 && node < static_cast<int>(jointIndexByNode.size())) {
+            jointIndexByNode[node] = static_cast<int>(j);
+        }
+    }
+
+    size_t attached = 0;
+    for (auto& prim : result.primitives) {
+        if (!prim.joints.empty() || prim.nodeIndex < 0) continue;
+        int node = prim.nodeIndex;
+        int joint = -1;
+        while (node >= 0 && node < static_cast<int>(result.nodeParents.size())) {
+            joint = jointIndexByNode[node];
+            if (joint >= 0) break;
+            node = result.nodeParents[node];
+        }
+        if (joint < 0 || joint > 255) continue;
+        prim.joints.assign(prim.mesh.vertices.size(), {static_cast<uint8_t>(joint), 0, 0, 0});
+        prim.weights.assign(prim.mesh.vertices.size(), {1.0f, 0.0f, 0.0f, 0.0f});
+        ++attached;
+    }
+    if (attached > 0) LOG_INFO("glTF: {} sztywnych siatek przypięto do kości", attached);
+}
+
 // Animacje: dla każdego kanału (węzeł + przesunięcie/obrót/skala) czasy klatek kluczowych i wartości.
 void readAnimations(const tinygltf::Model& model, GltfModel& result) {
     for (const auto& anim : model.animations) {
@@ -383,6 +473,7 @@ GltfModel loadGltfModel(const std::string& path) {
     readNodeHierarchy(model, result);
     readSkins(model, result);
     readAnimations(model, result);
+    attachRigidPrimitivesToJoints(result);
     return result;
 }
 
@@ -530,11 +621,23 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
         Material mat;
         mat.name = path + "_prim_" + std::to_string(i) + "_mat";
         mat.color = prim.baseColor;
+        mat.metallicFactor = prim.metallicFactor;
+        mat.roughnessFactor = prim.roughnessFactor;
         mat.cullMode = CullMode::Disabled;
-
-        if (!prim.baseColorTexture.empty()) {
-            mat.textureHandle = prim.baseColorTexture.load(*renderer, texName);
+        if (prim.alphaMode == "BLEND") {
+            mat.blendMode = BlendMode::Alpha;
+            mat.depthWrite = false;
         }
+
+        auto loadTexture = [&](const GltfTextureRef& source, const char* suffix) {
+            return source.empty() ? TextureHandle{} : source.load(*renderer, texName + suffix);
+        };
+        mat.textureHandle = loadTexture(prim.baseColorTexture, "");
+        mat.normalMapHandle = loadTexture(prim.normalTexture, "_n");
+        if (mat.normalMapHandle.isValid()) mat.bumpIntensity = 1.0f;
+        mat.metallicRoughnessTextureHandle = loadTexture(prim.ormTexture, "_orm");
+        mat.occlusionTextureHandle = loadTexture(prim.occlusionTexture, "_occ");
+        mat.emissiveTextureHandle = loadTexture(prim.emissiveTexture, "_em");
 
         MaterialHandle handle = materialManager->add(mat);
 

@@ -91,7 +91,7 @@ public:
         auto* renderer = engine_.getRenderer();
         renderer->setClearColor(0.01f, 0.02f, 0.04f, 1.0f);
 
-        engine_.loadFont("times", "assets/fonts/times.ttf", 32);
+        engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
         engine_.setLightingEnabled(true);
         engine_.setShadowsEnabled(true);
         engine_.configureDirectionalShadow(1200.0f);
@@ -203,7 +203,7 @@ private:
     bool setupGui() {
         guiMgr_ = std::make_shared<GuiMgr>();
         guiMgr_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-            engine_.setTextLabel(text, "times", x, y, scale, color, z);
+            engine_.setTextLabel(text, "ui", x, y, scale, color, z);
         });
         renderer_->addFeature(guiMgr_);
 
@@ -784,17 +784,17 @@ private:
         guiMgr_->renderGui();
 
         if (statusMessageTimer_ > 0.0f) {
-            e.setTextLabel(statusMessage_, "times", 12.0f, static_cast<float>(e.getRenderer()->height() - 40), 0.6f, {0.2f, 1.0f, 0.2f, 1.0f});
+            e.setTextLabel(statusMessage_, "ui", 12.0f, static_cast<float>(e.getRenderer()->height() - 40), 0.6f, {0.2f, 1.0f, 0.2f, 1.0f});
         }
 
         std::ostringstream fps;
         fps << "FPS: " << static_cast<int>(e.getCurrentFPS());
-        e.setTextLabel(fps.str(), "times", 12.0f, 20.0f, 0.6f, {1.0f, 0.95f, 0.3f, 1.0f});
+        e.setTextLabel(fps.str(), "ui", 12.0f, 20.0f, 0.6f, {1.0f, 0.95f, 0.3f, 1.0f});
 
         if (uiMode_ == UiMode::Game) {
-            e.setTextLabel("ESC: menu", "times", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
+            e.setTextLabel("ESC: menu", "ui", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
         } else {
-            e.setTextLabel("ESC: wyjscie", "times", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
+            e.setTextLabel("ESC: wyjscie", "ui", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
         }
 
         // Wyświetlanie godziny ze skydome oraz czasu do zachodu/wschodu
@@ -822,10 +822,10 @@ private:
         } else {
             hudTime << "Czas gry: --:--";
         }
-        e.setTextLabel(hudTime.str(), "times", 12.0f, 72.0f, 0.52f, {0.3f, 1.0f, 0.3f, 1.0f});
+        e.setTextLabel(hudTime.str(), "ui", 12.0f, 72.0f, 0.52f, {0.3f, 1.0f, 0.3f, 1.0f});
 
         if (!debugOverlayEnabled_) {
-            e.setTextLabel("F2: debug", "times", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
+            e.setTextLabel("F2: debug", "ui", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
             return;
         }
 
@@ -839,14 +839,14 @@ private:
         const std::size_t activeEntities = active ? active->getEntities().size() : 0;
         const std::size_t gameEntities = gameScene_ ? gameScene_->getEntities().size() : 0;
 
-        e.setTextLabel("F2: debug ON", "times", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
+        e.setTextLabel("F2: debug ON", "ui", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
 
         std::ostringstream line1;
         line1 << "mode=" << modeText
               << " scene=" << (active ? "active" : "none")
               << " scene_entities=" << activeEntities
               << " game_entities=" << gameEntities;
-        e.setTextLabel(line1.str(), "times", 12.0f, 120.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+        e.setTextLabel(line1.str(), "ui", 12.0f, 120.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
 
         std::ostringstream line2;
         line2 << "terrain=" << (gameTerrain_ ? "yes" : "no");
@@ -855,7 +855,7 @@ private:
         }
         line2 << " skydome=" << (skydome_ ? "yes" : "no")
               << " ocean=" << (ocean_ ? "yes" : "no");
-        e.setTextLabel(line2.str(), "times", 12.0f, 142.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+        e.setTextLabel(line2.str(), "ui", 12.0f, 142.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
 
         if(gameTerrain_) {
             // Obliczamy liczbę węzłów na każdym poziomie LOD
@@ -871,7 +871,7 @@ private:
                     << " (LOD0:" << lodCounts[0] << " LOD1:" << lodCounts[1]
                     << " LOD2:" << lodCounts[2] << " LOD3:" << lodCounts[3]
                     << " LOD4:" << lodCounts[4] << ")";
-            e.setTextLabel(mode.str(), "times", 10, 180, 0.45f, {0.7f, 0.7f, 1.0f, 1.0f});
+            e.setTextLabel(mode.str(), "ui", 10, 180, 0.45f, {0.7f, 0.7f, 1.0f, 1.0f});
         }
 
         if (gameCamera_) {
@@ -882,7 +882,7 @@ private:
                 const float h = gameTerrain_->getHeight(pos.x, pos.z);
                 line3 << " terrain_h=" << static_cast<int>(h);
             }
-            e.setTextLabel(line3.str(), "times", 12.0f, 164.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+            e.setTextLabel(line3.str(), "ui", 12.0f, 164.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
         }
 
     }

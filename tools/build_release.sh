@@ -53,6 +53,8 @@ for d in fonts textures woda skydome; do cp -r "$ROOT/assets/$d" "$PKG/assets/";
 mkdir -p "$PKG/assets/teren"
 cp -r "$ROOT/assets/teren/wyspa" "$PKG/assets/teren/"
 cp -r "$ROOT/assets/sound/settlers" "$PKG/assets/sound/"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$PKG/"
+cp -r "$ROOT/LICENSES" "$PKG/"
 
 cat > "$PKG/uruchom.sh" <<'EOS'
 #!/bin/sh
@@ -72,6 +74,9 @@ Wymagania: Linux x86_64, karta graficzna ze sterownikiem Vulkan 1.3, biblioteki 
 
 Uruchomienie:  ./uruchom.sh
 Pomoc w grze:  F1
+
+Licencja: kod gry i silnika na MIT (LICENSE); biblioteki, czcionki, grafika
+i dźwięki mają własne licencje - wykaz w THIRD_PARTY_NOTICES.md.
 EOS
 
 tar -C "$DIST" -czf "$DIST/osadnicy-linux-x86_64.tar.gz" osadnicy

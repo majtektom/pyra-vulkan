@@ -2,7 +2,10 @@
  * 03_flyaround - swobodny lot kamerą po scenie z modelami w różnych formatach.
  *
  * Pokazuje kolejno: niebo (skybox), proste siatki z kodu (podłoga, kostki), modele 3DS, model MD2
- * z animacją klatkową na CPU, model glTF z materiałami PBR i model glTF z animacją szkieletową na GPU.
+ * z animacją klatkową na CPU, model glTF z materiałami PBR i modele glTF z animacją szkieletową na GPU
+ * (CesiumMan w trzech wariantach zapisu: .gltf + .bin, .glb i .gltf z osadzonymi danymi,
+ * Robot.glb, w którym część siatek jest sztywno przypięta do kości, goblin.glb z 13 animacjami,
+ * hooded-blade.glb z 6 animacjami oraz statyczna sofa SheenWoodLeatherSofa.glb z teksturami PBR).
  * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, L - światło i cienie, Esc - wyjście.
  *
  * Każdy krok budowy sceny to osobna funkcja wołana z main() - można je czytać po kolei.
@@ -271,7 +274,7 @@ void addGoblins(SceneContext& ctx, Md2Character& goblin) {
     // Model MD2 jest "położony" (oś Z w górę) - obrót o -90 stopni wokół X stawia go pionowo.
     const Vec3 scale{0.4f, 0.4f, 0.4f};
     const Vec3 upright{-90.0f, 0.0f, 0.0f};
-    addMeshEntity(ctx.scene, "goblin_bump", "goblin_md2", ctx.materials->add(bump), {-50.0f, 7.0f, -5.0f}, scale, upright);
+    addMeshEntity(ctx.scene, "goblin_bump", "goblin_md2", ctx.materials->add(bump), {-70.0f, 7.0f, -20.0f}, scale, upright);
     addMeshEntity(ctx.scene, "goblin_flat", "goblin_md2", ctx.materials->add(flat), {-50.0f, 7.0f, -20.0f}, scale, upright);
 }
 
@@ -285,21 +288,26 @@ void updateGoblin(MeshManager* meshes, Md2Character& goblin, float dt) {
 
 // --- KROK 5: model glTF z materiałami PBR ----------------------------------------------------------------
 
-void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
-    GltfModel toyCar = loadGltfModel("assets/models/gLTF/toycar/bin/ToyCar.glb");
-    LOG_INFO("Wczytano ToyCar.glb: {} siatek", toyCar.primitives.size());
+// Statyczny model glTF: każdy primityw to osobna encja z materiałem PBR.
+void addStaticGltf(SceneContext& ctx, const std::string& path, const std::string& prefix,
+                   const Vec3& position, const Vec3& scale, TextureHandle fallbackTexture = {}) {
+    GltfModel model = loadGltfModel(path);
+    LOG_INFO("Wczytano {}: {} siatek", path, model.primitives.size());
 
-    for (size_t i = 0; i < toyCar.primitives.size(); ++i) {
-        const auto& prim = toyCar.primitives[i];
-        const std::string name = "toycar_" + std::to_string(i);
+    for (size_t i = 0; i < model.primitives.size(); ++i) {
+        const auto& prim = model.primitives[i];
+        const std::string name = prefix + "_" + std::to_string(i);
         ctx.meshes->loadMesh(name, prim.mesh);
 
-        // PBR: oprócz koloru mapa normalnych, ORM (occlusion, roughness, metallic) i świecenie (emissive).
+        // PBR: kolor, normalne, ORM (occlusion/roughness/metallic) i emissive.
         auto load = [&](const GltfTextureRef& source, const char* suffix) {
             return source.empty() ? TextureHandle{} : source.load(*ctx.renderer, name + suffix);
         };
         Material mat;
         mat.name = name;
+        mat.color = prim.baseColor;
+        mat.metallicFactor = prim.ormTexture.empty() ? 0.0f : prim.metallicFactor;
+        mat.roughnessFactor = prim.roughnessFactor;
         mat.textureHandle = prim.baseColorTexture.empty() ? fallbackTexture : load(prim.baseColorTexture, "_tex");
         mat.normalMapHandle = load(prim.normalTexture, "_n");
         if (mat.normalMapHandle.isValid()) mat.bumpIntensity = 1.0f;
@@ -307,10 +315,24 @@ void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
         mat.occlusionTextureHandle = load(prim.occlusionTexture, "_occ");
         mat.emissiveTextureHandle = load(prim.emissiveTexture, "_em");
         mat.cullMode = CullMode::Disabled;
-        mat.roughnessFactor = 0.5f;
-
-        addMeshEntity(ctx.scene, name, name, ctx.materials->add(mat), {-190.0f, 30.0f, 20.0f}, {0.2f, 0.2f, 0.2f});
+        if (prim.alphaMode == "BLEND") {
+            mat.blendMode = BlendMode::Alpha;
+            mat.depthWrite = false;
+        }
+        addMeshEntity(ctx.scene, name, name, ctx.materials->add(mat), position, scale);
     }
+}
+
+void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
+    // ToyCar.glb ma węzły w milimetrach (scale 0.0001), więc skalujemy go w scenie do ~15 jednostek.
+    addStaticGltf(ctx, "assets/models/gLTF/toycar/bin/ToyCar.glb", "toycar",
+                  {-190.0f, 3.25f, 20.0f}, {600.0f, 600.0f, 600.0f}, fallbackTexture);
+}
+
+void addSofa(SceneContext& ctx) {
+    // SheenWoodLeatherSofa.glb: statyczny model PBR z KHR_texture_transform i teksturami WebP.
+    addStaticGltf(ctx, "assets/models/gLTF/SheenWoodLeatherSofa.glb", "sofa",
+                  {-20.0f, 2.3f, -20.0f}, {5.0f, 5.0f, 5.0f});
 }
 
 // --- KROK 6: glTF z animacją szkieletową -----------------------------------------------------------------
@@ -319,20 +341,78 @@ void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
 // indeksy kości (joints) i wagi (weights) i są przekształcane na GPU w vertex shaderze.
 // GltfSkinnedModel ładuje siatki, materiały i bufory wag/indeksów kości (dane wspólne), a GltfSkinnedInstance
 // trzyma macierze kości jednej instancji i tworzy jej encje.
-bool addSkinnedRobot(SceneContext& ctx, GltfSkinnedModel& model, GltfSkinnedInstance& instance) {
-    if (!model.load(ctx.renderer, ctx.meshes, ctx.materials, ctx.engine.getAssetRegistry(), "assets/models/gLTF/BrainStem.glb") ||
+//
+// Ten sam model można wczytać z trzech wariantów zapisu glTF:
+//  - .gltf + osobne .bin i tekstury (ścieżki względne),
+//  - .glb - wszystko w jednym pliku binarnym,
+//  - .gltf z osadzonymi buforami i teksturami (data URI) - jeden plik, ale tekstowy.
+bool addAnimatedGltf(SceneContext& ctx, GltfSkinnedModel& model, GltfSkinnedInstance& instance,
+                     const std::string& name, const std::string& path, const Vec3& position, const Vec3& scale) {
+    if (!model.load(ctx.renderer, ctx.meshes, ctx.materials, ctx.engine.getAssetRegistry(), path) ||
         !instance.initialize(ctx.renderer, model)) {
+        LOG_ERROR("{}: nie udało się wczytać {}", name, path);
         return false;
     }
     const auto& data = model.getModel();
-    LOG_INFO("Wczytano BrainStem: {} siatek, {} animacji, {} szkieletów", data.primitives.size(),
+    LOG_INFO("Wczytano {} ({}): {} siatek, {} animacji, {} szkieletów", name, path, data.primitives.size(),
              data.animations.size(), data.skins.size());
 
-    Entity* root = instance.instantiate(ctx.scene, "brain");
-    root->transform().position = {-40.0f, 0.0f, 20.0f};
-    root->transform().scale = {10.0f, 10.0f, 10.0f};
+    Entity* root = instance.instantiate(ctx.scene, name);
+    root->transform().position = position;
+    root->transform().scale = scale;
     return true;
 }
+
+// Odtwarza po kolei wszystkie klipy animacji danego modelu. GltfSkinnedInstance pozwala
+// ustawić czas i wybrać klip, więc przykład sam pilnuje długości i przełącza animacje.
+struct ClipPlaylist {
+    GltfSkinnedInstance* instance = nullptr;
+    const GltfModel* model = nullptr;
+    int clip = 0;
+    float time = 0.0f;
+    float speed = 1.0f;
+
+    void nextClip(int count) {
+        for (int i = 0; i < count; ++i) {
+            clip = (clip + 1) % count;
+            if (getAnimationDuration(*model, clip) > 0.0001f) {
+                time = 0.0f;
+                return;
+            }
+        }
+        time = 0.0f;
+    }
+
+    void update(float dt) {
+        if (!instance || !model || model->animations.empty()) return;
+        const int count = static_cast<int>(model->animations.size());
+        if (clip < 0 || clip >= count) { clip = 0; time = 0.0f; }
+
+        float duration = getAnimationDuration(*model, clip);
+        if (duration <= 0.0001f) {
+            // T-pose i inne jednoklatkowe akcje mają zerową długość - pomijamy je.
+            nextClip(count);
+            duration = getAnimationDuration(*model, clip);
+            if (duration <= 0.0001f) return;
+        }
+
+        time += dt * speed;
+        while (time >= duration) {
+            time -= duration;
+            const int previous = clip;
+            nextClip(count);
+            duration = getAnimationDuration(*model, clip);
+            if (duration <= 0.0001f) return;
+            if (clip == previous) {   // tylko jeden sensowny klip - zapętlamy go
+                time = 0.0f;
+                break;
+            }
+        }
+
+        instance->setAnimationTime(time);
+        instance->update(0.0f, clip, 1.0f);
+    }
+};
 
 // --- KROK 7: kamera i sterowanie -------------------------------------------------------------------------
 
@@ -361,10 +441,10 @@ void drawHud(Engine& e) {
     const std::array<float, 4> red{1.0f, 0.3f, 0.3f, 1.0f};
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
 
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "times",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, yellow);
     const bool lit = e.isLightingEnabled();
-    e.setTextLabel(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), "times", 10.0f, 90.0f, 0.7f,
+    e.setTextLabel(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), "ui", 10.0f, 90.0f, 0.7f,
                    lit ? green : red);
 
     Scene* scene = e.getSceneManager()->activeScene();
@@ -375,8 +455,8 @@ void drawHud(Engine& e) {
     std::ostringstream pos, look;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z;
     look << "dir: " << std::fixed << std::setprecision(2) << dir.x << " " << dir.y << " " << dir.z;
-    e.setTextLabel(pos.str(), "times", 10.0f, 30.0f, 0.7f, lightBlue);
-    e.setTextLabel(look.str(), "times", 10.0f, 60.0f, 0.7f, lightBlue);
+    e.setTextLabel(pos.str(), "ui", 10.0f, 30.0f, 0.7f, lightBlue);
+    e.setTextLabel(look.str(), "ui", 10.0f, 60.0f, 0.7f, lightBlue);
 }
 
 } // namespace
@@ -388,7 +468,7 @@ int main() {
     if (!scene) return 1;
 
     configureBindings(engine);
-    engine.loadFont("times", "assets/fonts/times.ttf", 48);
+    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
 
     SceneContext ctx{engine, engine.getRenderer(), engine.getMaterialManager(), engine.getMeshManager(), scene};
     setupLightingAndSky(ctx);
@@ -398,12 +478,54 @@ int main() {
     Md2Character goblin;
     addGoblins(ctx, goblin);
     addToyCar(ctx, metal);
+    addSofa(ctx);
 
-    // Model i instancja animowanego robota są zadeklarowane po silniku, więc zostaną zniszczone przed nim
+    // Modele i instancje animowanych glTF-ów są zadeklarowane po silniku, więc zostaną zniszczone przed nim
     // (po engine.run(), który kończy się czekaniem na GPU).
-    GltfSkinnedModel robotModel;
-    GltfSkinnedInstance robot;
-    const bool robotLoaded = addSkinnedRobot(ctx, robotModel, robot);
+    // CesiumMan w trzech wariantach zapisu: tekstowy .gltf + .bin + JPG, binarny .glb i .gltf z danymi w środku.
+    const std::string cesiumDir = "assets/models/gLTF/CesiumMan";
+    GltfSkinnedModel cesiumGltfModel;
+    GltfSkinnedInstance cesiumGltf;
+    addAnimatedGltf(ctx, cesiumGltfModel, cesiumGltf, "cesium_gltf",
+        cesiumDir + "/glTF/CesiumMan.gltf", {-45.0f, 0.0f, -5.0f}, {8.0f, 8.0f, 8.0f});
+
+    GltfSkinnedModel cesiumGlbModel;
+    GltfSkinnedInstance cesiumGlb;
+    addAnimatedGltf(ctx, cesiumGlbModel, cesiumGlb, "cesium_glb",
+        cesiumDir + "/glTF-Binary/CesiumMan.glb", {-57.0f, 0.0f, 0.0f}, {8.0f, 8.0f, 8.0f});
+
+    GltfSkinnedModel cesiumEmbeddedModel;
+    GltfSkinnedInstance cesiumEmbedded;
+    addAnimatedGltf(ctx, cesiumEmbeddedModel, cesiumEmbedded, "cesium_embedded",
+        cesiumDir + "/glTF-Embedded/CesiumMan.gltf", {-69.0f, 0.0f, 5.0f}, {8.0f, 8.0f, 8.0f});
+
+    // Robot.glb (Quaternius, CC0): ręce mają JOINTS_0/WEIGHTS_0, a reszta części jest sztywno
+    // przypięta do węzłów-kości - loader przypisuje je do najbliższej kości, więc animuje się całe ciało.
+    GltfSkinnedModel quaterniusRobotModel;
+    GltfSkinnedInstance quaterniusRobot;
+    addAnimatedGltf(ctx, quaterniusRobotModel, quaterniusRobot, "quaternius_robot",
+        "assets/models/gLTF/animated-robot/Robot.glb", {-30.0f, 0.0f, 40.0f}, {3.0f, 3.0f, 3.0f});
+
+    // Goblin.glb: klasyczny skinning (22 kości, 13 animacji), tekstury WebP (baseColor + ORM).
+    // Model ma środek w połowie wysokości, więc Y podnosi go tak, aby stopy były na podłodze.
+    GltfSkinnedModel goblinGlbModel;
+    GltfSkinnedInstance goblinGlb;
+    addAnimatedGltf(ctx, goblinGlbModel, goblinGlb, "goblin_glb",
+        "assets/models/gLTF/goblin/goblin.glb", {-20.0f, 3.8f, 10.0f}, {8.0f, 8.0f, 8.0f});
+
+    // Hooded Blade (AutoSprite, CC0): 22 kości, 6 animacji (idle, jog, kick, punch, sprint, walk).
+    GltfSkinnedModel hoodedBladeModel;
+    GltfSkinnedInstance hoodedBlade;
+    addAnimatedGltf(ctx, hoodedBladeModel, hoodedBlade, "hooded_blade",
+        "assets/models/gLTF/hooded-blade/hooded-blade.glb", {-32.0f, 0.0f, 10.0f}, {8.0f, 8.0f, 8.0f});
+
+    // Każdy model odtwarza wszystkie swoje klipy po kolei.
+    ClipPlaylist cesiumGltfPlaylist{&cesiumGltf, &cesiumGltfModel.getModel(), 0, 0.0f, 0.8f};
+    ClipPlaylist cesiumGlbPlaylist{&cesiumGlb, &cesiumGlbModel.getModel(), 0, 0.0f, 1.0f};
+    ClipPlaylist cesiumEmbeddedPlaylist{&cesiumEmbedded, &cesiumEmbeddedModel.getModel(), 0, 0.0f, 1.2f};
+    ClipPlaylist quaterniusRobotPlaylist{&quaterniusRobot, &quaterniusRobotModel.getModel(), 0, 0.0f, 1.0f};
+    ClipPlaylist goblinGlbPlaylist{&goblinGlb, &goblinGlbModel.getModel(), 0, 0.0f, 1.0f};
+    ClipPlaylist hoodedBladePlaylist{&hoodedBlade, &hoodedBladeModel.getModel(), 0, 0.0f, 1.0f};
 
     setupCamera(ctx);
 
@@ -411,8 +533,13 @@ int main() {
     engine.onUpdate = [&](float dt, Engine& e) {
         if (e.keyPressed(SDL_SCANCODE_ESCAPE)) e.requestQuit();
 
-        // Robot: macierze kości dla bieżącego czasu animacji liczone na CPU, zapisane do bufora na GPU.
-        if (robotLoaded) robot.update(dt);
+        // Animacja szkieletowa: każdy model odtwarza wszystkie swoje klipy po kolei.
+        cesiumGltfPlaylist.update(dt);
+        cesiumGlbPlaylist.update(dt);
+        cesiumEmbeddedPlaylist.update(dt);
+        quaterniusRobotPlaylist.update(dt);
+        goblinGlbPlaylist.update(dt);
+        hoodedBladePlaylist.update(dt);
         updateGoblin(e.getMeshManager(), goblin, dt);
         toggleLighting(e);
         FlyCamera::update(e, dt, 15.0f);

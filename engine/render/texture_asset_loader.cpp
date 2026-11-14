@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "render/texture_asset_loader.h"
+#include "platform/image_loader.h"
 
 #ifndef ENGINE3D_HAS_KTX
 #define ENGINE3D_HAS_KTX 0
@@ -555,6 +556,10 @@ TextureUploadData TextureAssetLoader::load(const std::string& path, VkPhysicalDe
     }
     if (extension == ".dds") {
         return loadDdsTexture(path);
+    }
+    if (extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".webp") {
+        ImageRgba image = loadImageRgba(path, "tekstura");
+        return TextureAssetLoader::fromRgbaPixels(image.width, image.height, std::move(image.pixels));
     }
     if (extension == ".ktx2") {
 #if ENGINE3D_HAS_KTX

@@ -228,8 +228,8 @@ samej klatce w `TransformSystem` i renderze.
 ## 6. Tekst HUD i czcionki
 
 ```cpp
-engine.loadFont("times", "assets/fonts/times.ttf", 32);
-engine.setTextLabel("Witaj!", "times", 20, 40, 1.0f, {1, 1, 1, 1});
+engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
+engine.setTextLabel("Witaj!", "ui", 20, 40, 1.0f, {1, 1, 1, 1});
 float w = engine.measureText("Witaj!", 1.0f);
 ```
 

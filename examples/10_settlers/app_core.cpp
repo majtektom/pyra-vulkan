@@ -20,7 +20,7 @@ bool SettlersApp::initialize() {
     setupInput();
     renderer_ = engine_.getRenderer();
     renderer_->setClearColor(0.5f, 0.65f, 0.85f, 1.0f);
-    engine_.loadFont(kFont, "assets/fonts/times.ttf", 28);
+    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 28);
 
     engine_.setLightingEnabled(true);
     engine_.setShadowsEnabled(true);

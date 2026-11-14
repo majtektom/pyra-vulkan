@@ -70,14 +70,14 @@ auto gui = std::make_shared<GuiMgr>();
 // Tekst: silnik rysuje go atlasem glifów.
 gui->setTextDrawFn([&engine](const std::string& t, float x, float y, float s,
                             std::array<float,4> c, float z) {
-    engine.setTextLabel(t, "times", x, y, s, c, z);
+    engine.setTextLabel(t, "ui", x, y, s, c, z);
 });
 gui->setTextMeasureFn([&engine](const std::string& t, float s) {
     return engine.measureText(t, s);
 });
 
 engine.getRenderer()->addFeature(gui);
-engine.loadFont("times", "assets/fonts/times.ttf", 28);
+engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
 ```
 
 Bez `setTextDrawFn` GUI nie jest aktywne (`isActive()` zwraca `false`).

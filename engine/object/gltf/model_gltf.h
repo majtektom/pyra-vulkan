@@ -32,8 +32,17 @@ struct GltfTextureRef {
     [[nodiscard]] TextureHandle load(Renderer& renderer, const std::string& name, bool mirroredRepeat = false) const;
 };
 
+struct GltfUvTransform {
+    float scaleU = 1.0f;
+    float scaleV = 1.0f;
+    float offsetU = 0.0f;
+    float offsetV = 0.0f;
+    float rotation = 0.0f;
+};
+
 struct GltfPrimitive {
     MeshData mesh;
+    int nodeIndex = -1;          // węzeł, z którego przyszła siatka (do przypięcia sztywnych części do kości)
     int materialIndex = -1;
     std::string materialName;
     GltfTextureRef baseColorTexture;
@@ -41,7 +50,11 @@ struct GltfPrimitive {
     GltfTextureRef ormTexture;
     GltfTextureRef emissiveTexture;
     GltfTextureRef occlusionTexture;
+    GltfUvTransform baseColorUv;   // KHR_texture_transform (wpiekane w UV siatki)
+    std::string alphaMode = "OPAQUE";
     std::array<float, 4> baseColor{1,1,1,1};
+    float metallicFactor = 1.0f;
+    float roughnessFactor = 1.0f;
     std::vector<std::array<uint8_t, 4>> joints;
     std::vector<std::array<float, 4>> weights;
 };

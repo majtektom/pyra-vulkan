@@ -8,7 +8,10 @@
 - Bufory przechodzą na `VulkanBuffer` (RAII + VMA): `createDeviceLocal`, `upload`, `uploadAt`; usunięte ręczne `findMemoryType`/`createBuffer`/`createDeviceLocalBufferWithStaging`.
 - Wspólne `render/descriptor_layouts.*` dla setu 0, kości (push descriptor) i samplerów nakładki — koniec z dwiema kopiami układu deskryptorów.
 - Unieważnione potoki materiałów czekają w kolejce `resource_retirement` i są zwalniane przez `collectGarbage`, bez `vkDeviceWaitIdle`.
-- Tekstury `.ktx2` przez opcjonalny libktx; PNG/JPG dekoduje SDL3_image (`platform/image_loader`), także dla tekstur osadzonych w glTF (bez plików tymczasowych).
+- Tekstury `.ktx2` przez opcjonalny libktx; PNG/JPG dekoduje SDL3_image (`platform/image_loader`) - także zewnętrzne pliki glTF i tekstury osadzone w GLB (bez plików tymczasowych).
+- glTF: obsługa tekstur WebP (`EXT_texture_webp`), pełne mapy PBR (normal/ORM/emissive) dla modeli szkieletowych oraz UV bez odwracania V — tekstury w silniku są przechowywane od góry, tak jak w glTF.
+- glTF: `KHR_texture_transform` (scale/offset/rotation) jest wpiekany w UV siatki; materiały z `alphaMode = BLEND` idą do przezroczystości.
+- `03_flyaround`: dodano statyczną sofę `SheenWoodLeatherSofa.glb` (CC BY 4.0) i animowany model `hooded-blade.glb` (CC0); usunięto `BrainStem` (licencja Poser EULA).
 - `TimeDelta` ma precyzję `double` w milisekundach, a `kFramesInFlight` jest wspólnym źródłem liczby klatek w locie.
 - Mgła wolumetryczna używa buforów lokalnych wolumenów per klatka i push descriptorów; doszło `setWaterLevel` oraz wybór mgły w mapie (`fog.volumetric`).
 

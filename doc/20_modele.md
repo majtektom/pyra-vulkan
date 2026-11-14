@@ -184,14 +184,14 @@ bez zapisywania tymczasowych BMP do `/tmp`.
 ```cpp
 GltfSkinnedModel model;
 model.load(&renderer, &meshes, &materials, &assets,
-           "assets/models/gLTF/BrainStem.glb");
+           "assets/models/gLTF/goblin/goblin.glb");
 
 GltfSkinnedInstance inst;
 inst.initialize(&renderer, model);
-Entity* root = inst.instantiate(scene, "robot");
+Entity* root = inst.instantiate(scene, "goblin");
 
 engine.onUpdate = [&](float dt, Engine&) {
-    inst.update(dt, /*animIdx*/ 0, /*speed*/ 1.0f);
+    inst.update(dt, /*animIdx*/ 1 /* jog_fwd_loop */, /*speed*/ 1.0f);
 };
 ```
 

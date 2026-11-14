@@ -193,12 +193,12 @@ void setupCamera(Engine& engine, Scene* scene) {
 
 void drawHud(Engine& e, particles::ParticleSystem& particles) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "times",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
                    e.getRenderer()->width() - 200.0f, 30.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
     // Liczba żywych cząsteczek każdego emitera.
     for (int i = 0; i < particles.emitterCount(); i++) {
         const std::string info = particles.infoParticles(i);
-        if (!info.empty()) e.setTextLabel(info, "times", 10.0f, 95.0f + i * 25.0f, 0.7f, {0.2f, 1.0f, 0.2f, 1.0f});
+        if (!info.empty()) e.setTextLabel(info, "ui", 10.0f, 95.0f + i * 25.0f, 0.7f, {0.2f, 1.0f, 0.2f, 1.0f});
     }
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
@@ -208,8 +208,8 @@ void drawHud(Engine& e, particles::ParticleSystem& particles) {
     std::ostringstream pos, look;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z;
     look << "dir: " << std::fixed << std::setprecision(2) << dir.x << " " << dir.y << " " << dir.z;
-    e.setTextLabel(pos.str(), "times", 10.0f, 30.0f, 0.7f, lightBlue);
-    e.setTextLabel(look.str(), "times", 10.0f, 55.0f, 0.7f, lightBlue);
+    e.setTextLabel(pos.str(), "ui", 10.0f, 30.0f, 0.7f, lightBlue);
+    e.setTextLabel(look.str(), "ui", 10.0f, 55.0f, 0.7f, lightBlue);
 }
 
 } // namespace
@@ -222,7 +222,7 @@ int main() {
     if (!scene) return 1;
 
     engine.getRenderer()->setClearColor(0.05f, 0.05f, 0.1f, 1.0f);
-    engine.loadFont("times", "assets/fonts/times.ttf", 48);
+    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
     createFloor(engine, scene);

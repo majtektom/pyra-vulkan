@@ -293,8 +293,8 @@ void handleTessellationKeys(Engine& e) {
 
 void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "times", 10, 20, 0.7f, {1, 1, 0.3f, 1});
-    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie | B - debug | T - teselacja | +/- - poziom", "times", 10, 50,
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
+    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie | B - debug | T - teselacja | +/- - poziom", "ui", 10, 50,
                    0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
 
     if (showDebug) {
@@ -312,7 +312,7 @@ void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool
             info << (e.isTessellationEnabled() ? "WŁ" : "WYŁ") << " (poziom " << std::fixed << std::setprecision(1)
                  << e.getTessellationLevel() << ")";
         }
-        e.setTextLabel(info.str(), "times", 10, 72, 0.45f, lightBlue);
+        e.setTextLabel(info.str(), "ui", 10, 72, 0.45f, lightBlue);
     }
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
@@ -321,7 +321,7 @@ void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool
     std::ostringstream pos;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z << "  h: "
         << std::setprecision(1) << terrain.getHeight(p.x, p.z);
-    e.setTextLabel(pos.str(), "times", 10, 95, 0.5f, lightBlue);
+    e.setTextLabel(pos.str(), "ui", 10, 95, 0.5f, lightBlue);
 }
 
 } // namespace
@@ -336,7 +336,7 @@ int main() {
     engine.setWireframeEnabled(false);
     engine.setTessellationEnabled(true);
     engine.setTessellationLevel(2.0f);
-    engine.loadFont("times", "assets/fonts/times.ttf", 28);
+    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
     engine.getRenderer()->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
     // Systemy terenu: siatki węzłów LOD i przyklejanie obiektów do powierzchni.

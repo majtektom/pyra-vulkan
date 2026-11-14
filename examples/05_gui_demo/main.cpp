@@ -60,11 +60,11 @@ CameraComponent* createBackgroundScene(Engine& engine, Scene* scene) {
     return camera;
 }
 
-// GuiMgr dostaje od silnika funkcje rysowania i mierzenia tekstu (czcionka "times").
+// GuiMgr dostaje od silnika funkcje rysowania i mierzenia tekstu (czcionka "ui").
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine.setTextLabel(text, "times", x, y, scale, color, z);
+        engine.setTextLabel(text, "ui", x, y, scale, color, z);
     });
     // Pomiar szerokości napisów (wyśrodkowanie tekstu, rozmiar kart informacji na pasku narzędzi).
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
@@ -233,7 +233,7 @@ int main() {
     if (!scene) return 1;
 
     engine.getRenderer()->setClearColor(0.05f, 0.05f, 0.1f, 1.0f);
-    engine.loadFont("times", "assets/fonts/times.ttf", 28);
+    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
     CameraComponent* camera = createBackgroundScene(engine, scene);
@@ -288,7 +288,7 @@ int main() {
         gui->addOverlayLine(sw * 0.5f - 100.0f, 52.0f, sw * 0.5f + 100.0f, 52.0f, 2.0f, {1.0f, 0.8f, 0.3f, 0.9f});
 
         if (widgets.showFps) {
-            e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "times", 10, 20, 0.6f, {1, 1, 0.3f, 1});
+            e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.6f, {1, 1, 0.3f, 1});
         }
         gui->renderGui();
     };

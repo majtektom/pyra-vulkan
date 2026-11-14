@@ -203,12 +203,12 @@ void handleToggleKeys(Engine& e, SceneLights& lights) {
 void drawHud(Engine& e, const SceneLights& lights) {
     using Color = std::array<float, 4>;
     const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.35f, 0.35f, 0.35f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "times",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
 
     float y = 30.0f;
     auto line = [&](const std::string& text, const Color& color) {
-        e.setTextLabel(text, "times", 10.0f, y, 0.6f, color);
+        e.setTextLabel(text, "ui", 10.0f, y, 0.6f, color);
         y += 23.0f;
     };
     const bool lit = e.isLightingEnabled();
@@ -243,7 +243,7 @@ int main() {
     engine.setLightingEnabled(true);
     engine.setAmbientStrength(0.12f);           // słabe światło otoczenia - klimat ciemności
     engine.setAmbientColor(0.25f, 0.25f, 0.35f);
-    engine.loadFont("times", "assets/fonts/times.ttf", 48);
+    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
     loadMeshes(engine.getMeshManager());
