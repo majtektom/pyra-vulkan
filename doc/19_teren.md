@@ -3,8 +3,9 @@
 Dlaczego potrzebne są LOD i zszywanie oraz jak powstaje T-junction i wachlarz
 trójkątów: [29_algorytmy_silnika.md](29_algorytmy_silnika.md).
 
-Pliki: `engine/object/terrain/*`, `assets/shaders/terrain/*`,
-`assets/shaders/shared/terrain_height.hlsl`, `assets/teren/*/terrain.json`.
+Pliki: `engine/object/terrain/*`, `engine/platform/image_loader.*`,
+`assets/shaders/terrain/*`, `assets/shaders/shared/terrain_height.hlsl`,
+`assets/teren/*/terrain.json`.
 
 Teren to heightfield (mapa wysokości) podzielony **drzewem czwórkowym**.
 Węzły liści mają siatkę `17×17` wierzchołków (`gridRes_ = 16` komórek) i są
@@ -19,12 +20,14 @@ są zszywane, żeby nie było szczelin.
 |---|---|---|
 | `Terrain` | Heightfield + quadtree | Ładowanie, LOD, paczki, `getHeight`, `raycast` |
 | `Terrain::Node` | Węzeł quadtree | Obszar, wysokości, dzieci, sąsiedzi, LOD |
+| `Terrain::heightmapVersion()` | Licznik zmian wysokości/skali | Odświeżanie zależnych danych tylko po zmianie |
 | `TerrainLayer` | Warstwa tekstur | Tekstura + maska (splatting) |
 | `TerrainSurface` | Wspólne dane powierzchni | Warstwy/maski/wysokość dla paczek |
 | `TerrainIndexGenerator` | Generator indeksów | LOD + 16 konfiguracji zszywania |
 | `TerrainHeightmapGenerator` | Generatory proceduralne | Plasma, Fault, Deposition |
 | `TerrainComponent` | Komponent terenu | `shared_ptr<Terrain>` + warstwy |
 | `TerrainSystem` | System ECS | Aktualizacja LOD/widoczności |
+| `TerrainPlacementComponent` | Komponent „przyklejenia” do terenu | `yOffset` + zapamiętana pozycja/wersja |
 | `TerrainPlacementSystem` | System ECS | Dopasowanie Y obiektów do terenu |
 
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
@@ -45,6 +48,9 @@ terrain.loadFromImage("assets/teren/wyspa/height.bmp",
 terrain.buildMesh();
 terrain.uploadTo(*engine.getMeshManager());
 ```
+
+Obraz (PNG/JPG/BMP/TGA) dekoduje `loadImageRgba` z SDL3_image; wysokość to
+jasność piksela.
 
 ### Z JSON
 
@@ -79,9 +85,9 @@ if (terrain.loadFromJson("assets/teren/demo/terrain.json")) {
 ```cpp
 terrain.generatePlasma(256, /*roughness*/ 1.2f);
 terrain.smoothEdges();       // krawędzie opadają do 0 (płynne przejście w wodę)
+terrain.setScale(5.0f, 2.0f, 20.0f, 6);   // przed buildMesh - skala trafia do wierzchołków
 terrain.buildMesh();
 terrain.uploadTo(*engine.getMeshManager());
-terrain.setScale(5.0f, 2.0f, 20.0f, 6);
 ```
 
 Generatory (statyczne metody `TerrainHeightmapGenerator`):
@@ -92,7 +98,8 @@ Generatory (statyczne metody `TerrainHeightmapGenerator`):
 | `generateFault(size, iterations, maxDelta, minDelta, itersPerFilter, filter)` | uskoki tektoniczne |
 | `generateDeposition(size, jumps, peakWalk, minPart, maxPart, caldera)` | wulkany tarczowe, pola lawy |
 
-Wszystkie są deterministyczne przy tym samym ziarnie (seed).
+Generatory korzystają ze wspólnego `randomEngine()` (`core/random.h`);
+`seedRandom(seed)` daje powtarzalny teren.
 
 ---
 
@@ -121,7 +128,9 @@ stop
 
 * każdy węzeł ma `cx, cz`, `sizeXZ`, `minY/maxY` (do frustum cullingu),
 * liście mają `meshId`, indeksy LOD i są rysowane,
-* sąsiedzi (`neighbor[4]`) służą do zszywania.
+* sąsiedzi (`neighbor[4]`) służą do zszywania,
+* korzeń i dzieci to `std::unique_ptr<Node>` (`root_`, `children[4]`) — przebudowa
+  drzewa zwalnia stare węzły automatycznie, bez ręcznego `deleteTree`.
 
 ### LOD
 
@@ -148,11 +157,13 @@ dodatkowe trójkąty („wachlarz” na krawędź). Bez tego powstałyby szczeli
 
 `TerrainIndexGenerator` generuje bufory indeksów dla:
 
-* 5 poziomów LOD (0–4),
+* poziomy LOD `0..maxLodLevels-1` (domyślnie 6; dla siatki 16×16 poziomy
+  powyżej 4 mają już tę samą gęstość),
 * 16 konfiguracji zszywania (bitmaska: lewa/prawa/dolna/górna).
 
-To 80 współdzielonych buforów indeksów dla wszystkich liści. Wierzchołki są
-osobne dla węzła (każdy liść ma własny bufor), indeksy — wspólne.
+To 16 × `maxLodLevels` współdzielonych buforów indeksów dla wszystkich liści
+(domyślnie 96). Wierzchołki są osobne dla węzła (każdy liść ma własny bufor),
+indeksy — wspólne.
 
 ---
 
@@ -164,7 +175,8 @@ osobne dla węzła (każdy liść ma własny bufor), indeksy — wspólne.
 2. liczy konfigurację zszywania z sąsiadów,
 3. wybiera bufor indeksów (LOD + stitching),
 4. tworzy `RenderPacket` z `terrain` = `shared_ptr<TerrainSurface>`,
-5. ustawia `gbufferMaterialPass = true` (materiał `terrain` zapisuje G-Buffer),
+5. `prepareRenderPacket` ustawia `gbufferMaterialPass = true`, bo materiał
+   `terrain` pisze G-Buffer (`MaterialCompiler::writesGBuffer`),
 6. `tessellationFactor` zależny od LOD.
 
 Węzły poza kadrem, ale blisko kamery, trafiają do `shadowNodes_` — rzucają cień
@@ -198,7 +210,8 @@ struct TerrainSurface {
     TextureHandle heightmapTextureHandle;
     bool heightmapEnabled;
     float scaleY;
-    // indeksy bindless uzupełnia renderer
+    // indeksy bindless uzupełnia renderer (layerTextureIndices, layerMaskIndices,
+    // heightmapTextureIndex)
 };
 ```
 
@@ -251,6 +264,8 @@ terrain.uploadTo(meshes);
 ```
 
 Po `setHeightmap` trzeba przebudować siatkę (`buildMesh`) i wysłać do GPU.
+Zmiana wysokości lub skali zwiększa `heightmapVersion()`; `TerrainPlacementSystem`
+odświeża pozycje dopiero po zmianie wersji albo pozycji XZ obiektu.
 
 ---
 
@@ -277,7 +292,10 @@ for (uint32_t i = 0; i < tc->layerCount; ++i) {
 
 `TerrainSystem` co klatkę woła `terrain->update(camera, ...)` (LOD, widoczność).
 `TerrainPlacementSystem` ustawia Y encji z `TerrainPlacementComponent` na
-wysokość terenu (+ offset) — używane przez modele i roślinność.
+wysokość terenu (+ `yOffset`) — używane przez modele i roślinność. Komponent
+pamięta ostatnią pozycję i wersję heightmapy (`placedX`, `placedZ`,
+`placedVersion`, `placed`), więc zapytanie o wysokość powtarza się tylko po
+przesunięciu obiektu albo zmianie terenu (`heightmapVersion()`).
 
 ---
 

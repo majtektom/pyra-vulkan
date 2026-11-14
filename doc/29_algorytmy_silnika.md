@@ -16,6 +16,13 @@ Przebiegi czytają przygotowaną reprezentację zamiast świata gry. To oddziele
 modelu sceny od danych potrzebnych do rysowania, nie trwała kopia całego świata:
 paczki nadal odwołują się do zasobów o określonym czasie życia.
 
+Zasoby GPU mają właścicieli RAII: bufory to `VulkanBuffer`, a obrazy i samplery
+`VulkanImage`/`VulkanSampler`. Potoki materiałów unieważnia
+`MaterialSystem::invalidatePipelinesForShader`, a `collectGarbage` niszczy je
+dopiero po potwierdzeniu wartości timeline. Dlatego kod nie używa już ręcznego
+`vk::findMemoryType`/`createBuffer` ani `vkDeviceWaitIdle` w pętli — stara
+wersja zasobu żyje do zakończenia klatek w locie (`kFramesInFlight = 3`).
+
 Transformacja lokalna opisuje obiekt względem rodzica. Transformacja świata
 powstaje jako `parentWorld × local`. Dlatego transformacje trzeba obliczyć
 przed ekstrakcją, a hierarchia musi być bez cykli. Przestawienie kolejności

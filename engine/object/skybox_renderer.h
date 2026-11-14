@@ -2,11 +2,13 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
 
 #include "core/types.h"
+#include "render/backend/vulkan_resources.h"
 #include "render/render_feature.h"
 
 namespace engine3d {
@@ -87,10 +89,8 @@ private:
  
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkBuffer vertexBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory vertexBufferMemory_ = VK_NULL_HANDLE;
-    VkBuffer indexBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory indexBufferMemory_ = VK_NULL_HANDLE;
+    std::unique_ptr<VulkanBuffer> vertexBuffer_;
+    std::unique_ptr<VulkanBuffer> indexBuffer_;
     uint32_t indexCount_ = 0;
  
     // Struktura stałych wypychanych (Push Constants) przesyłanych bezpośrednio i bardzo szybko na GPU przed rysowaniem:

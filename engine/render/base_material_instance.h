@@ -8,15 +8,8 @@ namespace engine3d {
 
 class BaseMaterialInstance : public MaterialInstance {
 public:
-    BaseMaterialInstance(const Material& data, MaterialCompiler* compiler, VkDescriptorSet descriptorSet)
-        : data_(data), compiler_(compiler), descriptorSet_(descriptorSet) {}
-
-    void bind(VkCommandBuffer commandBuffer, uint32_t currentFrame) override {
-        if (descriptorSet_ != VK_NULL_HANDLE) {
-            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                    getPipeline().layout, 0, 1, &descriptorSet_, 0, nullptr);
-        }
-    }
+    BaseMaterialInstance(const Material& data, MaterialCompiler* compiler)
+        : data_(data), compiler_(compiler) {}
 
     const VulkanPipeline& getPipeline() const override {
         return compiler_->getOrCreatePipeline(data_);
@@ -81,7 +74,6 @@ public:
 private:
     Material data_;
     MaterialCompiler* compiler_;
-    VkDescriptorSet descriptorSet_;
 };
 
 } // namespace engine3d

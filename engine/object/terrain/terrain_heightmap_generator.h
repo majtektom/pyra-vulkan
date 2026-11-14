@@ -66,9 +66,6 @@ public:
     static void generateDeposition(int size, int jumps, int peakWalk,
                                    int minPart, int maxPart, float caldera,
                                    std::vector<float>& outHeightmap, int& outSize);
-
-private:
-    static float rangedRandom(float v1, float v2);
 };
 
 } // namespace engine3d

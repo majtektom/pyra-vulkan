@@ -3,6 +3,7 @@
 #include "feature/particle/particle.h"
 #include "core/asset_registry.h"
 #include "core/entity.h"
+#include "core/mesh_builder.h"
 #include "core/mesh_component.h"
 #include "core/mesh_manager.h"
 #include "render/material_manager.h"
@@ -11,6 +12,7 @@
 #include "scene/scene.h"
 #include "core/types.h"
 #include "core/logger.h"
+#include "core/container_utils.h"
 #include "core/job_system.h"
 #include <cctype>
 #include <cmath>
@@ -20,12 +22,6 @@
 #include <thread>
 
 namespace engine3d::particles {
-
-template<class T>
-static void deleteAll(T& t) {
-    for (auto i = t.begin(); i != t.end(); ++i) delete (*i);
-    t.clear();
-}
 
 static std::string stripLineComments(std::string line) {
     size_t start = line.find("/*");
@@ -177,7 +173,7 @@ ParticleSystem::ParticleSystem() {}
 ParticleSystem::~ParticleSystem() { destroy(); }
 
 bool ParticleSystem::destroy() {
-    deleteAll(emitters_);
+    deleteAllPointers(emitters_);
     emittersBegin_ = emitters_.begin();
     emittersEnd_ = emitters_.end();
     return true;
@@ -404,14 +400,7 @@ void ParticleSystem::initialize(Scene& scene,
         const auto materialHandle = materialManager_->add(mat);
         auto matInst = materialSystem_->getOrCreateMaterialInstance(mat);
 
-        MeshData quadMesh;
-        quadMesh.vertices = {
-            {{{-0.5f, -0.5f, 0.0f}}, {{0,0,1}}, {{1,1,1}}, {{0,0}}},
-            {{{ 0.5f, -0.5f, 0.0f}}, {{0,0,1}}, {{1,1,1}}, {{1,0}}},
-            {{{ 0.5f,  0.5f, 0.0f}}, {{0,0,1}}, {{1,1,1}}, {{1,1}}},
-            {{{-0.5f,  0.5f, 0.0f}}, {{0,0,1}}, {{1,1,1}}, {{0,1}}},
-        };
-        quadMesh.indices = {0, 1, 2, 2, 3, 0};
+        MeshData quadMesh = MeshBuilder::makeQuad(true);
         meshManager_->loadMesh(meshName, quadMesh);
 
         VkDeviceSize instBufSize = static_cast<VkDeviceSize>(numP) * sizeof(ParticleInstanceData);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -51,10 +53,10 @@ public:
         int numOfVerts = 0;
         int numOfFaces = 0;
         int numTexVertex = 0;
-        Vec3* pVerts = nullptr;
-        Vec3* pNormals = nullptr;
-        std::array<float, 2>* pTexVerts = nullptr;
-        tFace* pFaces = nullptr;
+        std::vector<Vec3> pVerts;
+        std::vector<Vec3> pNormals;
+        std::vector<std::array<float, 2>> pTexVerts;
+        std::vector<tFace> pFaces;
         unsigned short m_NodeID = 65535;
         t3DObject* m_ParentNode = nullptr;
         bool m_GroupToggle = false;
@@ -64,7 +66,6 @@ public:
         TYP_OBJECT_3DS typ = MESH;
 
         t3DObject() = default;
-        ~t3DObject();
         t3DObject(const t3DObject&) = delete;
         t3DObject& operator=(const t3DObject&) = delete;
     };
@@ -78,8 +79,8 @@ public:
     float masterScale = 0.0f;
     float ray = 1.0f;
 
-    std::vector<tMaterialInfo*> materialList;
-    std::vector<t3DObject*> objectList;
+    std::vector<std::unique_ptr<tMaterialInfo>> materialList;
+    std::vector<std::unique_ptr<t3DObject>> objectList;
 
     Model3ds();
     ~Model3ds();
@@ -90,6 +91,8 @@ public:
 private:
     int getString(char* buffer);
     void readChunk(tChunk* chunk);
+    void readChunkBytes(tChunk* chunk, void* data, size_t size);
+    void readChunkString(tChunk* chunk, char* buffer);
     void processNextChunk(tChunk* previousChunk);
     void processNextObjectChunk(t3DObject* object, tChunk* previousChunk);
     void processNextMaterialChunk(tChunk* previousChunk);
@@ -114,6 +117,7 @@ private:
 
     FILE* filePointer = nullptr;
     tChunk* currentChunk = nullptr;
+    std::unique_ptr<tChunk> tempChunkOwner_;
     tChunk* tempChunk = nullptr;
     t3DObject* currentObject = nullptr;
     unsigned short keyNodeID = 65535;

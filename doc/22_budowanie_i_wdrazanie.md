@@ -13,7 +13,8 @@ engine/                 — biblioteka libengine3d.so
 examples/NN_nazwa/      — aplikacje (każda linkuje engine3d)
 cmake/                  — ProjectSettings.cmake, ShaderBundles.cmake
 assets/                 — shadery, tekstury, modele, dźwięki, mapy
-tests/                  — testy sceny i reguł gospodarki (scene_hierarchy_tests, settlers_economy_tests)
+tests/                  — testy sceny, reguł gospodarki i ustawień (scene_hierarchy_tests,
+                          settlers_economy_tests, settlers_repair_tests, game_settings_tests)
 tools/build_release.sh  — paczka dla innych (kontener Ubuntu)
 bin/                    — wynik: libengine3d.so, przykłady, assets/shaders
 ```
@@ -58,6 +59,17 @@ bin/assets/shaders/<bundle>/*.spv
 
 Zmiana pliku z `assets/shaders/shared/*.hlsl` lub `*_common.hlsl` przebudowuje
 wszystkie shadery (CMake śledzi include jawnie, bo nie analizuje `#include`).
+
+### Tekstury
+
+Obrazy PNG/JPG (mapy wysokości i tekstury glTF) dekoduje `platform/image_loader`
+przez SDL3_image; tekstury glTF trafiają potem do `Renderer::loadTextureFromRgba8`.
+Pliki ładowane bezpośrednio przez `Renderer::loadTexture` obsługuje
+`TextureAssetLoader`: BMP, TGA, DDS oraz `.ktx2` (wymaga **libktx**).
+libktx jest opcjonalny: CMake szuka `KTX::ktx`, biblioteki systemowej albo pakietu
+w `third_party/KTX-Software-*`. Bez niego plik `.ktx2` kończy się czytelnym błędem
+z podpowiedzią instalacji. DDS/KTX2 mogą nieść gotowe mipmapy; skompresowanych
+formatów BC bez mipmap silnik nie uzupełnia i używa tylko poziomu 0 (ostrzeżenie w logu).
 
 ### Nowy przykład
 
@@ -108,6 +120,10 @@ sudo apt install libsdl3-0 libsdl3-ttf0 libsdl3-image0 libvulkan1 mesa-vulkan-dr
 sudo dnf install SDL3 SDL3_ttf SDL3_image vulkan-loader mesa-vulkan-drivers
 ```
 
+`libktx` nie jest wymagany do zbudowania silnika ani do uruchomienia gry, która
+nie używa `.ktx2`. Jest potrzebny tylko przy budowaniu z obsługą KTX2 (nagłówek
+`ktx.h` i biblioteka `ktx`; alternatywnie pakiet z `third_party/`).
+
 Zawartość paczki:
 
 ```text
@@ -129,7 +145,7 @@ bo ścieżki `assets/` są względne).
 ```bash
 ctest --test-dir build --output-on-failure
 # albo:
-./build/tests/scene_hierarchy_tests
+./bin/scene_hierarchy_tests
 ```
 
 `tests/scene_hierarchy_tests.cpp` sprawdza m.in.:
@@ -138,12 +154,14 @@ ctest --test-dir build --output-on-failure
 * polityki usuwania,
 * sanityzację lokalnych wolumenów mgły.
 
-Pozostałe testy bez okna: `queue_timeline_tests` (oś timeline i zawijanie
-licznika), `resource_retirement_tests` (odroczone zwalnianie), `vulkan_image_tests`
-(własność obrazu, widoków i alokacji VMA), `validation_config_tests` (wybór
-walidacji) oraz `gpu_profiler_tests` (niezależne zakresy zapytań i opóźniony
-odczyt). Test okna `synchronization_validation_gpu_tests` jest budowany zawsze,
-ale rejestruje się w CTest dopiero z opcją:
+Pozostałe testy bez okna: `game_settings_tests` (zapis/odczyt ustawień, w tym
+`linearFog`), `settlers_repair_tests` (reguły naprawy), `queue_timeline_tests`
+(oś timeline i zawijanie licznika), `resource_retirement_tests` (odroczone
+zwalnianie), `vulkan_image_tests` (własność obrazu, widoków i alokacji VMA),
+`validation_config_tests` (wybór walidacji) oraz `gpu_profiler_tests`
+(niezależne zakresy zapytań i opóźniony odczyt). Test okna
+`synchronization_validation_gpu_tests` jest budowany zawsze, ale rejestruje się
+w CTest dopiero z opcją:
 
 ```bash
 cmake -S . -B build -DENGINE3D_ENABLE_GPU_TESTS=ON

@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "render/descriptor_layouts.h"
 #include <cstdlib>
 
 namespace engine3d {
@@ -24,12 +25,17 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         defaultEmissiveIndex_ = getTextureIndex("default_black");
         defaultMaskIndex_ = getTextureIndex("default_black");
 
-        passes_.push_back(std::make_unique<OpaquePass>());
-        passes_.push_back(std::make_unique<TransparentDepthPrepass>());
-        passes_.push_back(std::make_unique<TransparentPass>());
+        opaquePass_ = std::make_unique<OpaquePass>();
+        transparentDepthPrepass_ = std::make_unique<TransparentDepthPrepass>();
+        transparentPass_ = std::make_unique<TransparentPass>();
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(vulkanContext_->physicalDevice(), &properties);
+        if (properties.limits.maxPushConstantsSize < sizeof(MaterialPushConstants)) {
+            LOG_CRITICAL("karta obsługuje push constants do {} B, materiały wymagają {} B",
+                         properties.limits.maxPushConstantsSize, sizeof(MaterialPushConstants));
+            return false;
+        }
         gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
             vulkanContext_->graphicsTimestampValidBits(), kMaxFrames,
             vk::GpuProfiler::requested(std::getenv("ENGINE_GPU_PROFILE"), std::getenv("ENGINE_PROFILE")));
@@ -176,7 +182,9 @@ void Renderer::RendererImpl::cleanup() {
     pendingDescriptorWrites_.clear();
 
     features_.clear();
-    passes_.clear();
+    opaquePass_.reset();
+    transparentDepthPrepass_.reset();
+    transparentPass_.reset();
 
     destroySceneColorResources();
     cleanupGBuffer();
@@ -184,7 +192,7 @@ void Renderer::RendererImpl::cleanup() {
     shadowMapLayerViews_.clear();
     shadowMapView_ = VK_NULL_HANDLE;
     shadowMapImage_.reset();
-    if (shadowSampler_) { vkDestroySampler(device, shadowSampler_, nullptr); shadowSampler_ = VK_NULL_HANDLE; }
+    shadowSampler_.reset();
     if (shadowPipeline_) { vkDestroyPipeline(device, shadowPipeline_, nullptr); shadowPipeline_ = VK_NULL_HANDLE; }
     if (shadowSunPipeline_) { vkDestroyPipeline(device, shadowSunPipeline_, nullptr); shadowSunPipeline_ = VK_NULL_HANDLE; }
     if (terrainShadowPipeline_) { vkDestroyPipeline(device, terrainShadowPipeline_, nullptr); terrainShadowPipeline_ = VK_NULL_HANDLE; }
@@ -199,28 +207,16 @@ void Renderer::RendererImpl::cleanup() {
     destroyPresentSemaphores();
     for (int i = 0; i < kMaxFrames; i++) {
         if (imageAvailableSemaphores_[i]) { vkDestroySemaphore(device, imageAvailableSemaphores_[i], nullptr); imageAvailableSemaphores_[i] = VK_NULL_HANDLE; }
-        if (uniformBuffersMapped_[i]) { vkUnmapMemory(device, uniformBuffersMemory_[i]); uniformBuffersMapped_[i] = nullptr; }
-        if (uniformBuffers_[i]) { vkDestroyBuffer(device, uniformBuffers_[i], nullptr); uniformBuffers_[i] = VK_NULL_HANDLE;
-            vkFreeMemory(device, uniformBuffersMemory_[i], nullptr); uniformBuffersMemory_[i] = VK_NULL_HANDLE; }
     }
+    uniformBuffers_.clear();
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
     if (descriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, descriptorSetLayout_, nullptr); descriptorSetLayout_ = VK_NULL_HANDLE; }
     if (boneDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, boneDescriptorSetLayout_, nullptr); boneDescriptorSetLayout_ = VK_NULL_HANDLE; }
-    if (pipelineLayout_) { vkDestroyPipelineLayout(device, pipelineLayout_, nullptr); pipelineLayout_ = VK_NULL_HANDLE; }
     
     destroySolidTexture(defaultTex_);
     destroySolidTexture(defaultNormalTex_);
     destroySolidTexture(defaultOrmTex_);
     destroySolidTexture(defaultBlackTex_);
-
-    if (shadowPipeline_) { vkDestroyPipeline(device, shadowPipeline_, nullptr); shadowPipeline_ = VK_NULL_HANDLE; }
-    if (shadowSunPipeline_) { vkDestroyPipeline(device, shadowSunPipeline_, nullptr); shadowSunPipeline_ = VK_NULL_HANDLE; }
-    if (terrainShadowPipeline_) { vkDestroyPipeline(device, terrainShadowPipeline_, nullptr); terrainShadowPipeline_ = VK_NULL_HANDLE; }
-    if (terrainShadowSunPipeline_) { vkDestroyPipeline(device, terrainShadowSunPipeline_, nullptr); terrainShadowSunPipeline_ = VK_NULL_HANDLE; }
-    if (terrainShadowPipelineLayout_) { vkDestroyPipelineLayout(device, terrainShadowPipelineLayout_, nullptr); terrainShadowPipelineLayout_ = VK_NULL_HANDLE; }
-    if (shadowSkinnedSunPipeline_) { vkDestroyPipeline(device, shadowSkinnedSunPipeline_, nullptr); shadowSkinnedSunPipeline_ = VK_NULL_HANDLE; }
-    if (shadowPipelineLayout_) { vkDestroyPipelineLayout(device, shadowPipelineLayout_, nullptr); shadowPipelineLayout_ = VK_NULL_HANDLE; }
-    if (shadowSampler_) { vkDestroySampler(device, shadowSampler_, nullptr); shadowSampler_ = VK_NULL_HANDLE; }
 
     cleanedUp_ = true;
 }
@@ -229,8 +225,7 @@ void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
     if (presentMode_ == mode) return;
     presentMode_ = mode;
     if (swapchain_ && vulkanContext_) {
-        VkDevice device = vulkanContext_->device();
-        vkDeviceWaitIdle(device);
+        // recreateSwapChain() sam czeka na GPU przed zniszczeniem zasobów.
         swapchain_->setPresentMode(mode == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                    mode == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
                                    VK_PRESENT_MODE_FIFO_KHR);
@@ -330,18 +325,12 @@ void Renderer::RendererImpl::removeFeature(const std::string& name) {
 }
 
 void Renderer::RendererImpl::createUniformBuffers() {
-    VkDevice device = vulkanContext_->device();
-    VkPhysicalDevice physicalDevice = vulkanContext_->physicalDevice();
-    VkDeviceSize bufferSize = sizeof(GlobalUBO);
+    const VkDeviceSize bufferSize = sizeof(GlobalUBO);
     uniformBuffers_.resize(kMaxFrames);
-    uniformBuffersMemory_.resize(kMaxFrames);
-    uniformBuffersMapped_.resize(kMaxFrames);
     for (int i = 0; i < kMaxFrames; i++) {
-        vk::createBuffer(device, physicalDevice, bufferSize,
-                         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                         uniformBuffers_[i], uniformBuffersMemory_[i]);
-        vkMapMemory(device, uniformBuffersMemory_[i], 0, bufferSize, 0, &uniformBuffersMapped_[i]);
+        uniformBuffers_[i] = std::make_unique<VulkanBuffer>(
+            vulkanContext_, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
 }
 
@@ -454,7 +443,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     }
 
     std::memcpy(ubo.lights, storedLights_, sizeof(storedLights_));
-    std::memcpy(uniformBuffersMapped_[currentFrame_], &ubo, sizeof(ubo));
+    uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
 }
 
 void Renderer::RendererImpl::createDescriptorResources() {
@@ -474,75 +463,9 @@ void Renderer::RendererImpl::createDescriptorResources() {
         throw std::runtime_error("nie udało się utworzyć puli deskryptorów");
     }
 
-    VkDescriptorSetLayoutBinding bindings[3] = {};
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
-                              VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-    
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    bindings[1].descriptorCount = kMaxBindlessTextures;
-    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-
-    bindings[2].binding = 2;
-    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    // UWAGA: MaterialCompiler tworzy własną kopię tego layoutu — flagi muszą być identyczne,
-    // inaczej set 0 nie jest zgodny z potokami materiałów.
-    // UPDATE_UNUSED_WHILE_PENDING: nowe tekstury są dopisywane do setów, których używają klatki
-    // w locie — wolno to robić tylko dla elementów tablicy, których te klatki nie czytają.
-    VkDescriptorBindingFlags bindingFlags[3] = {0,
-        VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
-            VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-        0};
-    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
-    flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flagsInfo.bindingCount = 3;
-    flagsInfo.pBindingFlags = bindingFlags;
-
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.pNext = &flagsInfo;
-    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = 3;
-    layoutInfo.pBindings = bindings;
-    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć układu zestawu deskryptorów");
-    }
-
-    // Układ deskryptorów kości (set 1) - taki sam jak w MaterialCompiler
-    VkDescriptorSetLayoutBinding boneBinding{};
-    boneBinding.binding = 0;
-    boneBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    boneBinding.descriptorCount = 1;
-    boneBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-    VkDescriptorSetLayoutCreateInfo boneLayoutInfo{};
-    boneLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    boneLayoutInfo.bindingCount = 1;
-    boneLayoutInfo.pBindings = &boneBinding;
-    if (vkCreateDescriptorSetLayout(device, &boneLayoutInfo, nullptr, &boneDescriptorSetLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć układu deskryptorów kości");
-    }
-
-    VkPushConstantRange pushRange{};
-    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    pushRange.offset = 0;
-    pushRange.size = 128; // Standard size for push constants
-
-    VkPipelineLayoutCreateInfo plInfo{};
-    plInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    VkDescriptorSetLayout setLayouts[2] = {descriptorSetLayout_, boneDescriptorSetLayout_};
-    plInfo.setLayoutCount = 2;
-    plInfo.pSetLayouts = setLayouts;
-    plInfo.pushConstantRangeCount = 1;
-    plInfo.pPushConstantRanges = &pushRange;
-    if (vkCreatePipelineLayout(device, &plInfo, nullptr, &pipelineLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć układu potoku");
-    }
+    // Set 0 i set 1 tworzymy wspólnymi funkcjami - ten sam układ obowiązuje w MaterialCompiler.
+    descriptorSetLayout_ = createFrameDescriptorSetLayout(device, kMaxBindlessTextures);
+    boneDescriptorSetLayout_ = createBoneDescriptorSetLayout(device);
 
     descriptorSets_.resize(kMaxFrames);
     std::vector<VkDescriptorSetLayout> layouts(kMaxFrames, descriptorSetLayout_);
@@ -557,7 +480,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
 
     for (int i = 0; i < kMaxFrames; i++) {
         VkDescriptorBufferInfo bufferInfo{};
-        bufferInfo.buffer = uniformBuffers_[i];
+        bufferInfo.buffer = uniformBuffers_[i]->handle();
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(GlobalUBO);
 
@@ -671,6 +594,7 @@ VkFormat Renderer::colorFormat() const { return impl_->colorFormat(); }
 VkFormat Renderer::depthFormat() const { return impl_->depthFormat(); }
 TextureHandle Renderer::loadTexture(const std::string& n, const std::string& p, bool m, bool disableAlpha) { return impl_->loadTexture(n, p, m, disableAlpha); }
 TextureHandle Renderer::loadTextureFromMemory(const std::string& n, const std::vector<float>& d, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromMemory(n, d, w, h, m); }
+TextureHandle Renderer::loadTextureFromRgba8(const std::string& n, std::vector<uint8_t> pixels, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromRgba8(n, std::move(pixels), w, h, m); }
 uint32_t Renderer::getTextureIndex(TextureHandle handle) const {
     return impl_->getTextureIndex(handle);
 }

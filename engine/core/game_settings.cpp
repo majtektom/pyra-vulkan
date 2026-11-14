@@ -31,6 +31,7 @@ bool GameSettings::load(const std::string& path) {
         s.presentMode = std::clamp(j.value("presentMode", s.presentMode), 0, 2);
         s.fpsLimit = std::clamp(j.value("fpsLimit", s.fpsLimit), 0, 1000);
         s.shadows = j.value("shadows", s.shadows);
+        s.linearFog = j.value("linearFog", s.linearFog);
         *this = s;
         LOG_INFO("Wczytano ustawienia z {}", path);
         return true;
@@ -45,7 +46,7 @@ bool GameSettings::save(const std::string& path) const {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
-        {"fpsLimit", fpsLimit},     {"shadows", shadows},
+        {"fpsLimit", fpsLimit},     {"shadows", shadows}, {"linearFog", linearFog},
     };
     std::error_code ec;
     const auto dir = std::filesystem::path(path).parent_path();

@@ -6,6 +6,7 @@
 
 #include "render/backend/vulkan_context.h"
 #include "render/render_types.h"
+#include "render/backend/resource_retirement.h"
 
 namespace engine3d {
 
@@ -71,6 +72,8 @@ public:
     void setWireframe(bool enabled);
     bool isWireframe() const { return wireframe_; }
     void invalidateAllPipelines();
+    // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy klatki, które mogły ich używać.
+    void collectGarbage();
     
     void setTessellationEnabled(bool enabled) {
         if (tessellationEnabled_ != enabled) {
@@ -116,15 +119,7 @@ private:
         }
     };
 
-    /**
-     * @brief Tworzy układ zestawu deskryptorów dla standardowych danych (kamery, oświetlenia i tekstur).
-     */
-    void createDescriptorSetLayout();
-
-    /**
-     * @brief Tworzy układ zestawu deskryptorów dla macierzy kości (animacja szkieletowa).
-     */
-    VkDescriptorSetLayout createBoneDescriptorSetLayout();
+    void retirePipeline(VulkanPipeline pipeline);
 
     std::shared_ptr<VulkanContext> context_; // Kontekst renderowania
     VkFormat colorFormat_;                  // Format renderowania koloru
@@ -132,10 +127,15 @@ private:
 
     // Cache przechowujący powiązanie klucza stanu potoku z gotowym obiektem VulkanPipeline
     std::unordered_map<PipelineKey, VulkanPipeline, PipelineKeyHasher> pipelineCache_;
+    struct RetiredPipeline {
+        VulkanPipeline pipeline;
+        vk::ResourceRetirement retirement;
+    };
+    std::vector<RetiredPipeline> retiredPipelines_;
 
     // Układy deskryptorów (Descriptor Set Layouts) określające zasoby przekazywane do shaderów
     VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;     // Set 0: UBO + Bindless Samplers + Shadow Map
-    VkDescriptorSetLayout boneDescriptorSetLayout_ = VK_NULL_HANDLE; // Set 1: Bone Matrices UBO (opcjonalny)
+    VkDescriptorSetLayout boneDescriptorSetLayout_ = VK_NULL_HANDLE; // Set 1: macierze kości (push descriptor)
     bool wireframe_ = false;
     bool tessellationEnabled_ = true;
 };

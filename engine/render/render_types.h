@@ -22,7 +22,6 @@ struct VulkanPipeline {
 class MaterialInstance {
 public:
     virtual ~MaterialInstance() = default;
-    virtual void bind(VkCommandBuffer commandBuffer, uint32_t currentFrame) = 0;
     virtual const VulkanPipeline& getPipeline() const = 0;
     virtual bool isTransparent() const = 0;
     virtual TextureHandle getDiffuseHandle() const = 0;
@@ -92,7 +91,9 @@ struct RenderPacket {
     float roughnessFactor = 1.0f;
     std::array<float,4> materialColor{1,1,1,1};
     float tessellationFactor = 1.0f;           // teren: teselacja węzła (zależna od jego LOD)
-    VkDescriptorSet boneDescriptorSet = VK_NULL_HANDLE;
+    VkBuffer boneBuffer = VK_NULL_HANDLE;      // animacja szkieletowa: UBO z macierzami kości (push descriptor)
+    VkDeviceSize boneOffset = 0;
+    VkDeviceSize boneRange = 0;
     float distanceToCamera = 0.0f;
     int renderPriority = 0;
     float windTime = 0.0f;

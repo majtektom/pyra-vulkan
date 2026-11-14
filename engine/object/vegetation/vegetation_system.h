@@ -65,6 +65,10 @@ public:
     static MeshData createBushMesh(float radius, float height);
 
 private:
+    static float slopeDegrees(const std::function<float(float, float)>& height, float x, float z);
+    static void placeEntity(Scene& scene, const VegetationSpecies& species, const std::string& name,
+                            const Vec3& position, float scale, float rotationY);
+
     struct SpeciesInstance {
         VegetationSpecies species;
         std::vector<Vec3> positions;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <vulkan/vulkan.h>
 #include "render/backend/vulkan_context.h"
 
@@ -16,6 +17,11 @@ public:
     VulkanBuffer(const VulkanBuffer&) = delete;
     VulkanBuffer& operator=(const VulkanBuffer&) = delete;
 
+    // Bufor DEVICE_LOCAL wypełniony danymi z CPU: tworzy bufor staging, kopiuje i czeka na wykonanie
+    // (tylko przy tworzeniu zasobów, poza pętlą klatki).
+    [[nodiscard]] static std::unique_ptr<VulkanBuffer> createDeviceLocal(
+        std::shared_ptr<VulkanContext> context, const void* data, VkDeviceSize size, VkBufferUsageFlags usage);
+
     VkBuffer handle() const { return buffer_; }
     VkDeviceSize size() const { return size_; }
     VkBufferUsageFlags usage() const { return usage_; }
@@ -24,6 +30,8 @@ public:
     void* map();
     void unmap();
     void upload(const void* data, VkDeviceSize size);
+    // Zapis fragmentu pamięci (np. slot kości w buforze UBO). offset i size muszą mieścić się w buforze.
+    void uploadAt(VkDeviceSize offset, const void* data, VkDeviceSize size);
 
 private:
     std::shared_ptr<VulkanContext> context_;

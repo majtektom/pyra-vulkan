@@ -19,7 +19,7 @@ std::shared_ptr<MaterialInstance> MaterialSystem::getOrCreateMaterialInstance(co
     // Sprawdzamy w cache'u, czy instancja materiału o danej nazwie została już skompilowana.
     // Jeśli nie – tworzymy nową instancję klasy BaseMaterialInstance powiązaną z kompilatorem.
     return materialCache_.load(materialData.name, [&]() {
-        return std::make_shared<BaseMaterialInstance>(materialData, compiler_.get(), VK_NULL_HANDLE);
+        return std::make_shared<BaseMaterialInstance>(materialData, compiler_.get());
     });
 }
 
@@ -30,6 +30,10 @@ void MaterialSystem::invalidatePipelinesForShader(const std::string& shaderName)
     }
     // Czyścimy pamięć podręczną instancji materiałów, aby wymusić ich ponowną kompilację w kolejnej klatce.
     materialCache_.clear();
+}
+
+void MaterialSystem::collectGarbage() {
+    if (compiler_) compiler_->collectGarbage();
 }
 
 void MaterialSystem::setWireframe(bool enabled) {

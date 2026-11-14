@@ -243,6 +243,13 @@ void SettlersApp::setupSettingsWindow() {
         engine_.setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
     });
 
+    checkLinearFog_ = new GuiCheckBox(w, "linear_fog", 12, 452);
+    checkLinearFog_->setText("Mgła liniowa");
+    checkLinearFog_->setOnToggle([this](bool on) {
+        settings_.linearFog = on;
+        engine_.setFogEnabled(on);
+    });
+
     makeButton(w, "defaults", 12, 548, 200, 36, "Domyślne", [this]() {
         settings_ = Settings{};
         applySettings(false);
@@ -265,6 +272,7 @@ void SettlersApp::syncSettingsWidgets() {
     lblMasterVol_->setText("Głośność ogólna: " + std::to_string(settings_.masterVolume) + "%");
     checkFullscreen_->setChecked(engine_.isFullscreen());
     checkShadows_->setChecked(settings_.shadows);
+    checkLinearFog_->setChecked(settings_.linearFog);
     comboPresent_->setSelected(settings_.presentMode);
     static const int limits[] = {0, 30, 60, 120, 144};
     for (int i = 0; i < 5; ++i) {
@@ -319,6 +327,7 @@ void SettlersApp::applyPresentMode() {
 void SettlersApp::applySettings(bool startup) {
     applyAudioSettings();
     settings_.applyDisplay(engine_, startup);
+    engine_.setFogEnabled(settings_.linearFog);
 }
 
 // Testy automatyczne startują zawsze na ustawieniach domyślnych (niezależnie od pliku gracza).

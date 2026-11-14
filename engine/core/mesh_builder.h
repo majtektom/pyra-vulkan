@@ -69,6 +69,9 @@ public:
     // Pomocnicze gotowe siatki
     static MeshData makeBox(const Vec3& size, const Vec3& color);
     static MeshData makeRing(float innerRadius, float outerRadius, int segments, const Vec3& color);
+    // Kwadrat 1x1 w płaszczyźnie XY (środek w 0,0, normalna +Z). flipV odwraca pion UV
+    // (sprite'y i cząsteczki mają różną konwencję początku tekstury).
+    static MeshData makeQuad(bool flipV = false);
 
 private:
     // Trójkąt z płaską normalną skierowaną od insidePoint.

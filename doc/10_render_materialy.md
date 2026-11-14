@@ -2,13 +2,13 @@
 
 Pliki: `engine/core/types.h` (`Material`), `engine/render/material_manager.*`,
 `material_system.*`, `material_compiler.*`, `base_material_instance.*`,
-`shader_hot_reload.*`, `assets/shaders/`.
+`descriptor_layouts.*`, `packet_draw.*`, `shader_hot_reload.*`, `assets/shaders/`.
 
 Materiał opisuje **jak powierzchnia wygląda i jak reaguje na światło**.
 W silniku są dwie warstwy:
 
 * `Material` — dane (kolor, tekstury, blending, głębokość...),
-* `MaterialInstance` — gotowy potok Vulkan + sposób bindowania.
+* `MaterialInstance` — dostęp do potoku Vulkan i parametrów materiału (bez własnego `bind`).
 
 ---
 
@@ -18,9 +18,9 @@ W silniku są dwie warstwy:
 |---|---|---|
 | `Material` | Dane materiału (PBR, mapy, blending, głębokość) | Opis wyglądu powierzchni |
 | `MaterialManager` | Rejestr `Material` | `add`, `get`, `require`, `handle` |
-| `MaterialInstance` | Interfejs instancji | `bind`, `getPipeline`, gettery tekstur |
-| `BaseMaterialInstance` | Konkretna instancja | Trzyma dane i pyta kompilator o potok |
-| `MaterialSystem` | Cache instancji | `getOrCreateMaterialInstance`, unieważnianie |
+| `MaterialInstance` | Interfejs instancji | `getPipeline`, `isTransparent`, gettery tekstur, `getDepthPrepassPipeline` |
+| `BaseMaterialInstance` | Konkretna instancja | Trzyma dane i pyta kompilator o potok; nie ma `VkDescriptorSet` ani `bind` |
+| `MaterialSystem` | Cache instancji | `getOrCreateMaterialInstance`, unieważnianie, `collectGarbage` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline` |
 | `GraphicsPipelineBuilder` | Helper tworzenia `VkPipeline` | Podajesz tylko różnice od domyślnych ustawień |
 | `MaterialPushConstants` | 240 B danych obiektu | Macierz, kolory, PBR, indeksy tekstur |
@@ -43,7 +43,7 @@ struct Material {
     TextureHandle occlusionTextureHandle;
     TextureHandle emissiveTextureHandle;
 
-    BlendMode blendMode = BlendMode::Disabled; // Opaque
+    BlendMode blendMode = BlendMode::Disabled; // nieprzezroczysty (G-Buffer)
     bool depthTest = true;
     bool depthWrite = true;
     bool colorWrite = true;
@@ -162,25 +162,37 @@ shaderName + blendMode + depthTest + depthWrite + cullMode + colorWrite
 Dwa materiały o tych samych ustawieniach **współdzielą** `VkPipeline` — oszczędność
 pamięci i czasu sterownika. Zmiana jednego pola = nowy potok.
 
+`MaterialCompiler` tworzy set 0 i set 1 przez wspólne funkcje z
+`engine/render/descriptor_layouts.h` (`createFrameDescriptorSetLayout`,
+`createBoneDescriptorSetLayout`) — te same, których używa `Renderer`. Dzięki temu
+bindingi i flagi są identyczne we wszystkich potokach. Unieważnione potoki nie
+są niszczone od razu: `retirePipeline` odkłada je na oś `graphicsTimeline()`, a
+`MaterialSystem::collectGarbage()` (wołane z `Engine::update`) zwalnia je po
+zakończeniu klatek, które mogły ich używać — bez `vkDeviceWaitIdle`.
+
 `MaterialSystem`:
 
 * `getOrCreateMaterialInstance(material)` — tworzy `BaseMaterialInstance`,
 * `invalidatePipelinesForShader(name)` — hot reload,
+* `collectGarbage` — zwalnia potoki gotowe do zniszczenia,
 * `setWireframe`, `setTessellationEnabled` — globalne przełączniki (unieważniają cache).
 
 `BaseMaterialInstance`:
 
-* `bind` — bindowanie setu 0 (UBO + bindless),
 * `getPipeline` — pobiera potok z kompilatora,
 * `isTransparent` — `blendMode != Disabled`,
-* `getDepthPrepassPipeline` — wariant „tylko głębokość”.
+* `getDepthPrepassPipeline` — wariant „tylko głębokość”,
+* nie przechowuje deskryptorów i nie ma `bind` — set 0 (UBO + bindless) binduje
+  `DrawBindCache` w `drawRenderPacket` (`packet_draw.cpp`), a kości i sampler GUI
+  są push descriptorami.
 
 ---
 
 ## 4. Shadery HLSL i SPIR-V
 
 Shadery są w `assets/shaders/<bundle>/`, kompilowane do
-`bin/assets/shaders/<bundle>/*.spv` przez `glslangValidator` lub `dxc`.
+`bin/assets/shaders/<bundle>/*.spv` przez `dxc`, gdy jest w `PATH`, a w
+przeciwnym razie przez `glslangValidator` (build projektu).
 
 | Bundle | Wejścia |
 |---|---|
@@ -227,7 +239,8 @@ engine.enableShaderHotReload(true);
 `ShaderHotReload`:
 
 1. `inotify` obserwuje `assets/shaders/`,
-2. po zapisie `.hlsl` woła `dxc` (preferowany) albo `glslangValidator`,
+2. po zapisie `.hlsl` woła najpierw `glslangValidator`, a gdy się nie powiedzie —
+   `dxc` (fallback),
 3. wynik zapisuje do `bin/assets/shaders/<bundle>/`,
 4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`.
 
@@ -251,12 +264,14 @@ Zalety:
 
 * jeden descriptor set na całą scenę,
 * brak rebindowania tekstur per obiekt,
-* limit 1024 tekstur (`kMaxBindlessTextures`).
+* limit 1024 tekstur (`kBindlessTextureCount` w `descriptor_layouts.h`).
 
 Wady:
 
 * trzeba pilnować indeksów (0 = tekstura domyślna),
-* brak typowego „slot = materiał” — wszystko jest globalne.
+* brak typowego „slot = materiał” — wszystko jest globalne,
+* po przekroczeniu limitu `ensureBindlessIndex` rzuca wyjątek, a indeksy nie są
+  odzyskiwane.
 
 ---
 

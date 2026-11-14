@@ -12,7 +12,7 @@ void Entity::initialize() {
     }
 }
 
-void Entity::update(std::chrono::milliseconds deltaTime) {
+void Entity::update(TimeDelta deltaTime) {
     for (auto& component : components_) {
         if (component->isActive()) {
             component->update(deltaTime);

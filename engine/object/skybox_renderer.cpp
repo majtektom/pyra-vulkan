@@ -35,9 +35,6 @@ void SkyboxRenderer::init(Renderer* renderer) {
     }
 
     VkDevice device = renderer_->device();
-    VkPhysicalDevice physicalDevice = renderer_->physicalDevice();
-    VkCommandPool commandPool = renderer_->commandPool();
-    VkQueue graphicsQueue = renderer_->graphicsQueue();
     VkDescriptorSetLayout descriptorSetLayout = renderer_->descriptorSetLayout();
     VkFormat colorFormat = renderer_->colorFormat();
     VkFormat depthFormat = renderer_->depthFormat();
@@ -115,42 +112,17 @@ void SkyboxRenderer::init(Renderer* renderer) {
         17, 16, 18, 19,
     };
 
-    VkDeviceSize vbSize = sizeof(Vertex) * vertices.size();
-    vk::createDeviceLocalBufferWithStaging(
-        device, physicalDevice, commandPool, graphicsQueue,
-        vertices.data(), vbSize,
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        vertexBuffer_, vertexBufferMemory_
-    );
-
-    VkDeviceSize ibSize = sizeof(uint32_t) * indices.size();
-    vk::createDeviceLocalBufferWithStaging(
-        device, physicalDevice, commandPool, graphicsQueue,
-        indices.data(), ibSize,
-        VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-        indexBuffer_, indexBufferMemory_
-    );
+    vertexBuffer_ = VulkanBuffer::createDeviceLocal(renderer_->context(), vertices.data(),
+        sizeof(Vertex) * vertices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    indexBuffer_ = VulkanBuffer::createDeviceLocal(renderer_->context(), indices.data(),
+        sizeof(uint32_t) * indices.size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 
     ready_ = true;
 }
 
 void SkyboxRenderer::cleanup(VkDevice device) {
-    if (vertexBuffer_ != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device, vertexBuffer_, nullptr);
-        vertexBuffer_ = VK_NULL_HANDLE;
-    }
-    if (vertexBufferMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device, vertexBufferMemory_, nullptr);
-        vertexBufferMemory_ = VK_NULL_HANDLE;
-    }
-    if (indexBuffer_ != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device, indexBuffer_, nullptr);
-        indexBuffer_ = VK_NULL_HANDLE;
-    }
-    if (indexBufferMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device, indexBufferMemory_, nullptr);
-        indexBufferMemory_ = VK_NULL_HANDLE;
-    }
+    vertexBuffer_.reset();
+    indexBuffer_.reset();
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;
@@ -199,10 +171,10 @@ void SkyboxRenderer::recordDrawCommands(
     push.cameraPosition[2] = cameraPosition.z;
     push.exposure = exposure_;
 
-    const VkBuffer vb[] = {vertexBuffer_};
+    const VkBuffer vb[] = {vertexBuffer_->handle()};
     const VkDeviceSize offset[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vb, offset);
-    vkCmdBindIndexBuffer(commandBuffer, indexBuffer_, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(commandBuffer, indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);
 
     for (int face = 0; face < 5; ++face) {
         const int texIdx = kFaceMap[face];

@@ -7,7 +7,7 @@ namespace engine3d {
 void Renderer::RendererImpl::createFogOfWarResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice phys = vulkanContext_->physicalDevice();
-    fowSampler_ = vk::createSampler(device, phys, 1, TextureFilter::Linear, AddressMode::ClampToEdge);
+    fowSampler_ = VulkanSampler(vulkanContext_, vk::createSampler(device, phys, 1, TextureFilter::Linear, AddressMode::ClampToEdge));
     for (int f = 0; f < kMaxFrames; ++f) {
         fowImage_[f] = VulkanImage::create2D(vulkanContext_, kFowSize, kFowSize, 1, VK_FORMAT_R8_UNORM,
             VK_IMAGE_USAGE_HOST_TRANSFER_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -16,7 +16,7 @@ void Renderer::RendererImpl::createFogOfWarResources() {
         vk::hostCopyToImage(device, fowImage_[f].handle(), fowData_.data(), kFowSize, kFowSize);   // start: wszystko widoczne
         fowUploaded_[f] = fowVersion_;
         const std::string name = "fog_of_war_" + std::to_string(f);
-        registerTextureInBindless(name, fowView_[f], fowSampler_, vk::hostCopyLayout());
+        registerTextureInBindless(name, fowView_[f], fowSampler_.handle(), vk::hostCopyLayout());
         fowBindless_[f] = getTextureIndex(name);
     }
 }
@@ -39,13 +39,11 @@ void Renderer::RendererImpl::setFogOfWar(bool enabled, float originX, float orig
 }
 
 void Renderer::RendererImpl::destroyFogOfWarResources() {
-    VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; ++f) {
         fowImage_[f].reset();
         fowView_[f] = VK_NULL_HANDLE;
     }
-    if (fowSampler_) vkDestroySampler(device, fowSampler_, nullptr);
-    fowSampler_ = VK_NULL_HANDLE;
+    fowSampler_.reset();
 }
 
 } // namespace engine3d

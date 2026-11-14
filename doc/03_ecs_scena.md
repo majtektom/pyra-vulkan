@@ -156,8 +156,10 @@ liczy dopiero `RenderFramePrepSystem`, już po ekstrakcji widoku.
 macierze świata.
 
 Przed systemami `Engine::update` woła `Scene::updateEntities`, czyli
-`Component::update(dt)` każdej encji. Tam trafia logika pojedynczych obiektów;
-systemy robią rzeczy masowe.
+`Entity::update(TimeDelta)` i `Component::update(TimeDelta)` każdej encji —
+czas jest tu w milisekundach (`TimeDelta`, nie `std::chrono::milliseconds`).
+Tam trafia logika pojedynczych obiektów; systemy `ISceneSystem::update(Scene&,
+float)` dostają `float` w sekundach i robią rzeczy masowe.
 
 ---
 

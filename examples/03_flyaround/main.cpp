@@ -295,17 +295,17 @@ void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
         ctx.meshes->loadMesh(name, prim.mesh);
 
         // PBR: oprócz koloru mapa normalnych, ORM (occlusion, roughness, metallic) i świecenie (emissive).
-        auto load = [&](const std::string& path, const char* suffix) {
-            return path.empty() ? TextureHandle{} : ctx.renderer->loadTexture(name + suffix, path);
+        auto load = [&](const GltfTextureRef& source, const char* suffix) {
+            return source.empty() ? TextureHandle{} : source.load(*ctx.renderer, name + suffix);
         };
         Material mat;
         mat.name = name;
-        mat.textureHandle = prim.texturePath.empty() ? fallbackTexture : load(prim.texturePath, "_tex");
-        mat.normalMapHandle = load(prim.normalMapPath, "_n");
+        mat.textureHandle = prim.baseColorTexture.empty() ? fallbackTexture : load(prim.baseColorTexture, "_tex");
+        mat.normalMapHandle = load(prim.normalTexture, "_n");
         if (mat.normalMapHandle.isValid()) mat.bumpIntensity = 1.0f;
-        mat.metallicRoughnessTextureHandle = load(prim.ormPath, "_orm");
-        mat.occlusionTextureHandle = load(prim.occlusionPath, "_occ");
-        mat.emissiveTextureHandle = load(prim.emissivePath, "_em");
+        mat.metallicRoughnessTextureHandle = load(prim.ormTexture, "_orm");
+        mat.occlusionTextureHandle = load(prim.occlusionTexture, "_occ");
+        mat.emissiveTextureHandle = load(prim.emissiveTexture, "_em");
         mat.cullMode = CullMode::Disabled;
         mat.roughnessFactor = 0.5f;
 

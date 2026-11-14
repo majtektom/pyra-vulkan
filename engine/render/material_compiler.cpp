@@ -1,9 +1,10 @@
 #include "render/material_compiler.h"
 
+#include "render/descriptor_layouts.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
 
-#include <array>
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -13,9 +14,9 @@ namespace engine3d {
 
 MaterialCompiler::MaterialCompiler(std::shared_ptr<VulkanContext> context, VkFormat colorFormat, VkFormat depthFormat)
     : context_(std::move(context)), colorFormat_(colorFormat), depthFormat_(depthFormat) {
-    // Przygotowanie układów zestawów deskryptorów, które definiują interfejs danych wejściowych shaderów
-    createDescriptorSetLayout();
-    boneDescriptorSetLayout_ = createBoneDescriptorSetLayout();
+    // Set 0 i set 1 pochodzą ze wspólnych funkcji - te same układy tworzy renderer.
+    descriptorSetLayout_ = createFrameDescriptorSetLayout(context_->device(), kBindlessTextureCount);
+    boneDescriptorSetLayout_ = createBoneDescriptorSetLayout(context_->device());
 }
 
 MaterialCompiler::~MaterialCompiler() {
@@ -25,6 +26,10 @@ MaterialCompiler::~MaterialCompiler() {
         vkDestroyPipeline(device, pair.second.pipeline, nullptr);
         vkDestroyPipelineLayout(device, pair.second.layout, nullptr);
     }
+    for (auto& retired : retiredPipelines_) {
+        vkDestroyPipeline(device, retired.pipeline.pipeline, nullptr);
+        vkDestroyPipelineLayout(device, retired.pipeline.layout, nullptr);
+    }
     // Zwolnienie układów deskryptorów
     if (descriptorSetLayout_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(device, descriptorSetLayout_, nullptr);
@@ -32,80 +37,6 @@ MaterialCompiler::~MaterialCompiler() {
     if (boneDescriptorSetLayout_ != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(device, boneDescriptorSetLayout_, nullptr);
     }
-}
-
-void MaterialCompiler::createDescriptorSetLayout() {
-    // Binding 0: Globalny bufor jednolity (UBO) zawierający macierze kamery, mgłę itp.
-    // Dostępny zarówno w shaderze wierzchołków, jak i pikseli.
-    VkDescriptorSetLayoutBinding uboLayoutBinding{};
-    uboLayoutBinding.binding = 0;
-    uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    uboLayoutBinding.descriptorCount = 1;
-    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
-                                  VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-
-    // Binding 1: Tablica samplerów tekstur (tzw. "Bindless Texturing").
-    // Alokujemy dużą tablicę deskryptorów (1024), co pozwala na indeksowanie tekstur bezpośrednio 
-    // z poziomu kodu shadera za pomocą identyfikatorów przekazywanych np. w Push Constants.
-    VkDescriptorSetLayoutBinding samplerLayoutBinding{};
-    samplerLayoutBinding.binding = 1;
-    samplerLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerLayoutBinding.descriptorCount = 1024;
-    samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-
-    // Binding 2: Tekstura mapy cieni (Shadow Map) z samplerem porównującym.
-    VkDescriptorSetLayoutBinding shadowLayoutBinding{};
-    shadowLayoutBinding.binding = 2;
-    shadowLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    shadowLayoutBinding.descriptorCount = 1;
-    shadowLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    std::array<VkDescriptorSetLayoutBinding, 3> bindings = {uboLayoutBinding, samplerLayoutBinding, shadowLayoutBinding};
-
-    // Konfiguracja flag dla Bindless Texturing:
-    // - VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT: Pozwala, aby nie wszystkie 1024 sloty były zajęte (zbindowane).
-    // - VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT: Pozwala na modyfikację deskryptorów w locie, po ich przypisaniu do Command Buffera.
-    // - VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT: Pozwala dopisywać nowe tekstury, gdy klatki są w locie.
-    // Flagi muszą być identyczne jak w layoucie set 0 renderera (renderer_core.cpp), inaczej layouty są niezgodne.
-    VkDescriptorBindingFlags bindingFlags[3] = {0,
-        VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
-            VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-        0};
-    
-    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
-    flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flagsInfo.bindingCount = 3;
-    flagsInfo.pBindingFlags = bindingFlags;
-
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.pNext = &flagsInfo;
-    // Flaga wymagana, aby móc aktualizować deskryptory po ich powiązaniu
-    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = 3;
-    layoutInfo.pBindings = bindings.data();
-
-    if (vkCreateDescriptorSetLayout(context_->device(), &layoutInfo, nullptr, &descriptorSetLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć układu zestawu deskryptorów");
-    }
-}
-
-VkDescriptorSetLayout MaterialCompiler::createBoneDescriptorSetLayout() {
-    // Układ deskryptorów zestawu 1: przechowuje bufor z macierzami transformacji kości dla animacji szkieletowej.
-    VkDescriptorSetLayoutBinding boneBinding{};
-    boneBinding.binding = 0;
-    boneBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    boneBinding.descriptorCount = 1;
-    boneBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT; // Dane kości są potrzebne tylko w shaderze wierzchołków
-
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &boneBinding;
-
-    VkDescriptorSetLayout boneLayout;
-    vkCreateDescriptorSetLayout(context_->device(), &layoutInfo, nullptr, &boneLayout);
-    return boneLayout;
 }
 
 const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& materialData) {
@@ -226,15 +157,17 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
     return pipelineCache_[key];
 }
 
+void MaterialCompiler::retirePipeline(VulkanPipeline pipeline) {
+    retiredPipelines_.push_back({pipeline,
+        vk::ResourceRetirement(context_->graphicsTimeline().submittedValue())});
+}
+
 void MaterialCompiler::invalidatePipelinesForShader(const std::string& shaderName) {
-    VkDevice device = context_->device();
-    vkDeviceWaitIdle(device); // czekamy, aż GPU przestanie używać starych potoków
     auto it = pipelineCache_.begin();
     while (it != pipelineCache_.end()) {
         // Jeśli nazwa shadera zgadza się ze zmienioną, usuwamy go z cache, zmuszając do rekompilacji przy następnym rysowaniu
         if (it->first.shaderName == shaderName || (shaderName.empty() && it->first.shaderName.empty())) {
-            vkDestroyPipeline(device, it->second.pipeline, nullptr);
-            vkDestroyPipelineLayout(device, it->second.layout, nullptr);
+            retirePipeline(it->second);
             it = pipelineCache_.erase(it);
         } else {
             ++it;
@@ -250,13 +183,19 @@ void MaterialCompiler::setWireframe(bool enabled) {
 }
 
 void MaterialCompiler::invalidateAllPipelines() {
-    VkDevice device = context_->device();
-    vkDeviceWaitIdle(device); // czekamy, aż GPU przestanie używać starych potoków
-    for (auto& pair : pipelineCache_) {
-        vkDestroyPipeline(device, pair.second.pipeline, nullptr);
-        vkDestroyPipelineLayout(device, pair.second.layout, nullptr);
-    }
+    for (auto& pair : pipelineCache_) retirePipeline(pair.second);
     pipelineCache_.clear();
+}
+
+void MaterialCompiler::collectGarbage() {
+    const uint64_t completed = context_->graphicsTimeline().completedValue();
+    VkDevice device = context_->device();
+    std::erase_if(retiredPipelines_, [&](const RetiredPipeline& retired) {
+        if (!retired.retirement.ready(completed)) return false;
+        vkDestroyPipeline(device, retired.pipeline.pipeline, nullptr);
+        vkDestroyPipelineLayout(device, retired.pipeline.layout, nullptr);
+        return true;
+    });
 }
 
 } // namespace engine3d

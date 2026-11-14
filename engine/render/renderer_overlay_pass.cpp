@@ -39,11 +39,7 @@ void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const Re
 
     executeFeatures(cmd, view, IRenderFeature::Stage::AfterTransparent);
 
-    for (auto& pass : passes_) {
-        if (pass->getName() == "TransparentPass") {
-            pass->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
-        }
-    }
+    if (transparentPass_) transparentPass_->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
 
     vkCmdEndRendering(cmd);
 }

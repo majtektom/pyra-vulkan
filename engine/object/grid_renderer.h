@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vulkan/vulkan.h>
 
 #include "core/types.h"
+#include "render/backend/vulkan_resources.h"
 #include "render/render_feature.h"
 
 namespace engine3d {
@@ -75,8 +77,7 @@ private:
  
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkBuffer vertexBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory vertexBufferMemory_ = VK_NULL_HANDLE;
+    std::unique_ptr<VulkanBuffer> vertexBuffer_;
     uint32_t vertexCount_ = 0; // Liczba wierzchołków tworzących linie siatki.
 };
  

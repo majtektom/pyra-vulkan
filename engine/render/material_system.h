@@ -39,6 +39,8 @@ public:
      * @brief Unieważnia cache dla danego shadera (wymagane przy hot-reloadingu kodu shaderów w locie).
      */
     void invalidatePipelinesForShader(const std::string& shaderName);
+    // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy ich używać.
+    void collectGarbage();
     void setWireframe(bool enabled);
     bool isWireframe() const;
     void setTessellationEnabled(bool enabled);

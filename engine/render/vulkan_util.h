@@ -54,60 +54,6 @@ template <typename Container>
 }
 
 /**
- * @brief Wyszukuje indeks typu pamięci fizycznej karty graficznej, który spełnia wymagania sprzętowe i logiczne.
- * 
- * GPU posiada różne rodzaje pamięci (np. Device Local - szybka pamięć VRAM, Host Visible - pamięć dostępna dla CPU).
- * Funkcja ta dopasowuje typ pamięci zgłoszony przez bufor/obraz (typeFilter) z żądanymi flagami właściwości (properties).
- */
-[[nodiscard]] uint32_t findMemoryType(
-    VkPhysicalDevice physicalDevice,
-    uint32_t typeFilter,
-    VkMemoryPropertyFlags properties
-);
-
-/**
- * @brief Tworzy zasób bufora Vulkan (VkBuffer) i alokuje dla niego pamięć GPU.
- * @param device Urządzenie logiczne.
- * @param physicalDevice Urządzenie fizyczne (karta graficzna).
- * @param size Rozmiar bufora w bajtach.
- * @param usage Przeznaczenie bufora (np. bufor wierzchołków, indeksów, uniform itp.).
- * @param properties Flagi właściwości pamięci (np. HOST_VISIBLE_BIT dla buforów modyfikowalnych przez CPU).
- * @param buffer Referencja na uchwyt tworzonego bufora.
- * @param bufferMemory Referencja na uchwyt zaalokowanej pamięci powiązanej z buforem.
- */
-void createBuffer(
-    VkDevice device,
-    VkPhysicalDevice physicalDevice,
-    VkDeviceSize size,
-    VkBufferUsageFlags usage,
-    VkMemoryPropertyFlags properties,
-    VkBuffer& buffer,
-    VkDeviceMemory& bufferMemory
-);
-
-/**
- * @brief Tworzy optymalny bufor w pamięci lokalnej karty (Device Local) i przesyła do niego dane z CPU.
- * 
- * Najszybsza pamięć GPU (DEVICE_LOCAL_BIT) nie jest bezpośrednio mapowalna (widoczna) dla procesora CPU.
- * Aby wgrać do niej dane (np. geometrię modelu):
- * 1. Tworzy się tymczasowy bufor stagingowy (widoczny dla CPU i spójny).
- * 2. Kopiuje się do niego dane za pomocą memcpy.
- * 3. Tworzy się docelowy bufor oznaczony jako DEVICE_LOCAL_BIT.
- * 4. Zleca się karcie graficznej szybkie skopiowanie danych z bufora staging do bufora lokalnego (Transfer).
- */
-void createDeviceLocalBufferWithStaging(
-    VkDevice device,
-    VkPhysicalDevice physicalDevice,
-    VkCommandPool commandPool,
-    VkQueue graphicsQueue,
-    const void* sourceData,
-    VkDeviceSize bufferSize,
-    VkBufferUsageFlags usage,
-    VkBuffer& buffer,
-    VkDeviceMemory& bufferMemory
-);
-
-/**
  * @brief Bariera obrazu w stylu synchronizacji 2 (Vulkan 1.3): każdy obraz ma własne etapy i dostępy.
  *
  * Bariera mówi GPU: "zanim etapy dst zaczną dostęp dstAccess do obrazu, muszą skończyć się zapisy srcAccess

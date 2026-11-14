@@ -1,7 +1,7 @@
 # Backend Vulkan 1.4
 
 Pliki: `engine/render/backend/*`, `engine/render/vulkan_util.*`,
-`engine/render/pipeline_builder.*`.
+`engine/render/pipeline_builder.*`, `engine/render/descriptor_layouts.*`.
 
 Silnik wymaga **Vulkan 1.4** i używa jego funkcji wprost — nie ma ścieżek
 zapasowych dla 1.3. To świadoma decyzja edukacyjna: jeden nowoczesny sposób,
@@ -20,8 +20,8 @@ i organizacji backendu w tym repozytorium.
 |---|---|---|
 | `VulkanContext` | Właściciel instancji, karty, urządzenia, kolejek i VMA | Wybiera GPU, tworzy surface/device, udostępnia uchwyty |
 | `VulkanSwapchain` | Zestaw obrazów koloru + głębi | `acquireNextImage`/`present`, przebudowa po resize |
-| `VulkanBuffer` | Bufor + alokacja VMA (RAII) | `upload` dla host-visible, staging dla `DEVICE_LOCAL` |
-| `VulkanImage` / `VulkanSampler` | RAII na obraz (VMA + widoki) i sampler | Sprzątanie po potwierdzeniu użycia przez timeline |
+| `VulkanBuffer` | Bufor + alokacja VMA (RAII) | `createDeviceLocal` (staging), `upload`/`uploadAt`, `handle` |
+| `VulkanImage` / `VulkanSampler` | RAII na obraz (VMA + widoki) i sampler | `create2D`/`create3D`, `createView`; sprzątanie po potwierdzeniu użycia przez timeline |
 | `QueueTimeline` | Rosnący licznik zgłoszeń kolejki | Wartości zgłoszeń, czekanie CPU bez fences, osobna oś transferu |
 | `GpuProfiler` | Timestamp queries na sloty klatek | Czasy GPU (`ENGINE_GPU_PROFILE=1`), odczyt po timeline |
 | `ValidationConfig` / `ValidationDiagnostics` | Wybór walidacji i licznik błędów | `validate_sync`, raport po `cleanup()` |
@@ -29,7 +29,7 @@ i organizacji backendu w tym repozytorium.
 | `TextureUploadData` | Zdekodowane piksele, format, regiony kopiowania | Wynik loadera tekstur, wejście uploadu |
 | `GraphicsPipelineBuilder` | Helper tworzący `VkPipeline` | Podajesz tylko różnice od domyślnych ustawień |
 | `ShaderModule` | RAII na moduł SPIR-V | Ładuje `.spv` i zwalnia go po zbudowaniu potoku |
-| `VulkanPipeline` | Para `VkPipeline` + `VkPipelineLayout` | Gotowy potok, który binduje `MaterialInstance` |
+| `VulkanPipeline` | Para `VkPipeline` + `VkPipelineLayout` | Gotowy potok; set 0 binduje `DrawBindCache` w `packet_draw.cpp` |
 
 ### `GraphicsPipelineBuilder` — co to właściwie jest
 
@@ -61,7 +61,9 @@ stany/formaty ┘                                              (pipeline + layou
                                                                     │
                                                           MaterialCompiler (cache)
                                                                     │
-                                                          MaterialInstance (bind)
+                                                          MaterialInstance (getPipeline)
+                                                                    │
+                                                          packet_draw (DrawBindCache)
 ```
 
 ---
@@ -103,7 +105,7 @@ crash em.
 | `synchronization2` | bariery `vkCmdPipelineBarrier2`, czytelne etapy/dostępy |
 | `timelineSemaphore` | synchronizacja GPU-CPU i zakończenie uploadów |
 | `descriptorIndexing` | tablica tekstur bindless (1024 sloty) |
-| `pushDescriptor` | deskryptory podawane w buforze komend (G-Buffer, GUI) |
+| `pushDescriptor` | deskryptory podawane w buforze komend (G-Buffer, kości, GUI) |
 | `hostImageCopy` | kopiowanie pikseli z CPU prosto do obrazu (mgła wojny, minimapa) |
 | teselacja | teren (opcjonalna, sprawdzana) |
 | `depthClamp` | kaskady słońca (opcjonalny) |
@@ -113,7 +115,8 @@ crash em.
 ## 2. Swapchain i klatki w locie
 
 `VulkanSwapchain` trzyma obrazy koloru i osobne obrazy głębokości (jeden na
-obraz swapchaina). `Renderer` ma `kMaxFrames = 3` klatki w locie.
+obraz swapchaina). `Renderer` ma `kMaxFrames = 3` klatki w locie — wartość
+pochodzi z `kFramesInFlight` w `engine/core/types.h` (`Renderer::kMaxFrames = kFramesInFlight`).
 
 ```text
 CPU przygotowuje klatkę N+2, GPU rysuje N, prezentacja pokazuje N-1
@@ -133,7 +136,8 @@ obrazy zależne (G-Buffer, kopia sceny). Nie rób tego w trakcie nagrywania kome
 Synchronizacja GPU-CPU zawsze korzysta z `vk::QueueTimeline` i `vkQueueSubmit2`.
 Jedna oś kolejki graficznej ma rosnący licznik uploadów i renderowania. Każdy slot klatki zapamiętuje
 swoją wartość, a CPU czeka na nią przez `vkWaitSemaphores` przed ponownym użyciem
-zasobów. Upload siatek odpytuje tę samą oś bez blokowania CPU.
+zasobów. Upload siatek odpytuje oś swojej kolejki (osobny `transferTimeline()`, a bez
+niej tę samą `graphicsTimeline()`) bez blokowania CPU — szczegóły w §5.
 
 * `imageAvailableSemaphores_[frame]` — binarny semafor acquire, wymagany przez WSI,
 * `presentReadySemaphores_[imageIndex]` — binarny semafor prezentacji, per obraz,
@@ -146,12 +150,23 @@ Nie ma trybów Standard/Off ani fences. V-Sync ustawia `PresentMode`.
 ## 4. Pamięć — VMA i właściciele RAII
 
 Silnik używa **Vulkan Memory Allocator (VMA)** dla buforów i obrazów.
-`VulkanBuffer`:
+`VulkanBuffer` (`render/backend/vulkan_resources.h`):
 
 ```cpp
+// Bufor widoczny dla CPU (np. UBO, siatka zmieniana co klatkę):
 VulkanBuffer buf(context, size, usage, properties);
-buf.upload(dane, size);   // tylko dla host-visible
+buf.upload(dane, size);
+buf.uploadAt(offset, dane, size);   // zapis fragmentu (np. slot kości)
+
+// Bufor DEVICE_LOCAL wypełniony z CPU: staging + jednorazowe polecenie + bariera.
+auto gpu = VulkanBuffer::createDeviceLocal(context, dane, size, usage);
+VkBuffer handle = gpu->handle();
 ```
+
+Nie ma już ręcznego `vk::findMemoryType`/`vk::createBuffer` ani
+`createDeviceLocalBufferWithStaging` — typ pamięci dobiera VMA, a wypełnianie
+bufora urządzenia robi `VulkanBuffer::createDeviceLocal` (albo partia stagingu
+`MeshManager`). `handle()` zwraca `VkBuffer` do barier i rysowania.
 
 * `DEVICE_LOCAL` — pamięć lokalna urządzenia. Statyczne siatki silnika są
   wypełniane przez staging. Sam ten bit nie wyklucza `HOST_VISIBLE` na sprzęcie,
@@ -161,7 +176,9 @@ buf.upload(dane, size);   // tylko dla host-visible
 
 `VmaAllocator` dobiera typ pamięci i dzieli duże bloki dla zasobów używających
 VMA. `VulkanImage` posiada `VkImage`, jego alokację VMA i wszystkie utworzone
-widoki. Niszczy najpierw widoki, a potem obraz i alokację. Dotyczy to tekstur,
+widoki. Tworzenie upraszczają `VulkanImage::create2D`/`create3D`, a widoki —
+`createView(aspect, viewType = VK_IMAGE_VIEW_TYPE_2D, ...)`. Obraz niszczy
+najpierw widoki, a potem obraz i alokację. Dotyczy to tekstur,
 G-Buffera, głębi, cieni, kopii sceny oraz obrazów GUI, fontów i mgły.
 Obrazy koloru dostarczone przez swapchain nie należą do VMA; ich widoki są objęte
 RAII, a osobne obrazy głębi swapchaina tworzy VMA. `VulkanImage` nie czeka na
@@ -236,12 +253,16 @@ vkCmdDraw(cmd, 3, 1, 0, 0);
 
 Stosowane w:
 
-* przebiegu deferred — 4 tekstury G-Buffera + mapa cieni,
-* GUI — biała tekstura 1×1 / obrazek.
+* przebiegu deferred — 4 tekstury G-Buffera + mapa cieni (set 1),
+* animacji szkieletowej — macierze kości (set 1, `pushBoneMatrices`),
+* GUI i tekście — sampler obrazu (`createPushSamplerSetLayout`).
 
-Layout potoku musi mieć flagę
-`VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT`. Nie ma `vkUpdateDescriptorSets`
-ani `vkCmdBindDescriptorSets` na obiekt.
+Layouty push descriptorów tworzą wspólne funkcje z
+`engine/render/descriptor_layouts.*` (`createBoneDescriptorSetLayout`,
+`createPushSamplerSetLayout`); renderer i `MaterialCompiler` nie mają już
+własnych kopii layoutu set 0. Layout potoku musi mieć flagę
+`VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT`. Dla tych setów nie ma
+`vkUpdateDescriptorSets` ani `vkCmdBindDescriptorSets`.
 
 ---
 
@@ -251,15 +272,22 @@ Set 0 jest wspólny dla wszystkich shaderów:
 
 * `b0` — UBO klatki (`GlobalUBO` z `renderer_impl.h`),
 * `s1`/`t1` — sampler + tablica tekstur (`textures[]`),
-* binding 2 — tablica map cieni (forward, tekstura i sampler porównujący).
+* binding 2 — mapa cieni (tekstura + sampler porównujący).
 
-Materiał przekazuje **indeksy** do `textures[]` w push constants. Dzięki temu
-jeden set obsługuje wszystkie tekstury i nie trzeba rebindować deskryptorów
-między obiektami. Limit: `kMaxBindlessTextures = 1024`.
+Layout setu 0 tworzy `createFrameDescriptorSetLayout(device, count)` z
+`engine/render/descriptor_layouts.h` — tej samej funkcji używa `Renderer` i
+`MaterialCompiler`. Materiał przekazuje **indeksy** do `textures[]` w push
+constants. Dzięki temu jeden set obsługuje wszystkie tekstury i nie trzeba
+rebindować deskryptorów między obiektami. Limit:
+`kBindlessTextureCount = 1024` (`kMaxBindlessTextures` to ta sama wartość w
+`renderer_impl.h`).
 
-Tekstury dołączane są w `Renderer::registerTextureInBindless`; podmiana w locie
-używa `queueDescriptorWrite` (per klatka), a stare obrazy trafiają do
-`retireTexture` (zwalniane po zakończeniu zgłoszeń i podmianie deskryptorów wszystkich slotów).
+Tekstury dołączane są w `Renderer::registerTextureInBindless` (niżej:
+`ensureBindlessIndex` i `writeBindlessImage`); podmiana w locie używa
+`queueDescriptorWrite(index, view, sampler, layout)` (per klatka), a stare obrazy
+trafiają do `retireTexture` (zwalniane po zakończeniu zgłoszeń i podmianie
+deskryptorów wszystkich slotów). Po przekroczeniu 1024 tekstur
+`ensureBindlessIndex` rzuca `std::runtime_error` z nazwą tekstury.
 
 ---
 
@@ -352,7 +380,8 @@ ENGINE_VALIDATION=1 ./bin/06_terrain_example
 * **Brak udostępnienia wcześniejszego zapisu** — przy zależności zapis → odczyt
   dobierz `srcAccess` i `dstAccess`. Pusta maska bywa poprawna dla samej
   zależności wykonania albo braku poprzedniego użycia; zobacz [27](27_vulkan_od_podstaw.md).
-* **Niszczenie zasobów w trakcie klatki** — zawsze `waitIdle` albo kolejka emerytów.
+* **Niszczenie zasobów w trakcie klatki** — planuj przez `resource_retirement`
+  na osi `graphicsTimeline()`; nie wołaj `vkDeviceWaitIdle` w pętli klatki.
 * **Włączenie `depthClamp` na mapach cieni świateł lokalnych** — psuje
   obcinanie w tym wariancie perspektywicznym; używamy go tylko dla kaskad słońca.
 * **Teselacja bez sprawdzenia wsparcia** — pytaj `isTessellationSupported()`;

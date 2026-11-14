@@ -47,13 +47,20 @@ struct Sprite {
 
     bool isSequence = false;
     std::vector<TextureHandle> frameTextureHandles;
+    std::vector<std::shared_ptr<MaterialInstance>> frameMaterials;
+
+    float uvOffsetU = 0.0f, uvOffsetV = 0.0f;
+    float uvScaleU = 1.0f, uvScaleV = 1.0f;
 
     int framesX = 1, framesY = 1;
     float timePerFrame = 0.1f;
+    float elapsed = 0.0f;
+    int currentFrame = 0;
     int startFrame = 0, endFrame = -1;
     bool playing = true, loop = true;
-    int currentFrame = 0;
-    float elapsed = 0.0f;
+
+    std::string entityName;
+    std::string meshName;
 };
 ```
 
@@ -121,9 +128,10 @@ s.timePerFrame = 0.1f;
 s.loop = false;
 ```
 
-Dla sekwencji system tworzy osobną encję/siatkę na klatkę (albo podmienia
-materiał). Jest mniej wydajna niż sheet, ale wygodna, gdy klatki są osobnymi
-plikami.
+Dla sekwencji system tworzy jedną encję i siatkę quada oraz osobny materiał
+(`frameMaterials`) na każdą klatkę; podmienia `materialInstance` aktywnej klatki.
+Jest mniej wydajna niż sheet (wiele tekstur/materiałów), ale wygodna, gdy klatki
+są osobnymi plikami. Sequence używa blendingu Additive, sheet — Alpha.
 
 ---
 
@@ -131,8 +139,8 @@ plikami.
 
 `TextureGroup` grupuje sprite'y o tej samej teksturze. Dla grupy:
 
-* jedna siatka (quad),
-* jeden bufor instancji (`ParticleInstanceData`-podobny format),
+* jedna siatka (quad z `MeshBuilder::makeQuad()`),
+* jeden bufor instancji (`SpriteInstanceData` z `core/types.h`),
 * jeden draw call.
 
 To kluczowe przy setkach sprite'ów. Jeśli każdy sprite ma inną teksturę,

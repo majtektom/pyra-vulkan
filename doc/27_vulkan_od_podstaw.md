@@ -37,7 +37,7 @@ czeka na wyświetlenie. Sposób oczekiwania zależy od trybu prezentacji.
 
 W [`VulkanSwapchain::createSwapchain`](../engine/render/backend/vulkan_swapchain.cpp)
 silnik wybiera format (preferuje BGRA8 sRGB), rozmiar dopuszczony przez
-powierzchnię i liczbę obrazów: żąda co najmniej `kMaxFrames`, z uwzględnieniem
+powierzchnię i liczbę obrazów: żąda co najmniej `kFramesInFlight` (`Renderer::kMaxFrames`), z uwzględnieniem
 `minImageCount` i `maxImageCount`. Faktyczną liczbę odczytuje z Vulkan API.
 Osobno tworzy widoki i obrazy głębokości. **Głębia nie jest obrazem dostarczanym
 przez swapchain** — to dodatkowy zasób zarządzany przez naszą klasę.
@@ -83,15 +83,19 @@ pozyskanego obrazu i zasygnalizowanego semafora tak, jakby acquire się nie odby
 
 ## 3. Monotoniczna oś pracy GPU
 
-Uploady siatek i renderer używają wspólnej osi `VulkanContext::graphicsTimeline()` (`vk::QueueTimeline`). Każdy udany `vkQueueSubmit2`
-sygnalizuje kolejną wartość 64-bitowego licznika. Slot klatki zapamiętuje wartość
-swojego zgłoszenia; `vkWaitSemaphores` czeka na nią przed ponownym nagraniem
-command buffera i zmianą deskryptorów lub UBO. Nie ma resetowania licznika ani fences.
+Renderer używa osi `VulkanContext::graphicsTimeline()`, a uploady siatek — osi
+`transferTimeline()`, gdy karta ma osobną rodzinę transferową (`vk::QueueTimeline`).
+Każdy udany `vkQueueSubmit2` sygnalizuje kolejną wartość 64-bitowego licznika. Slot
+klatki zapamiętuje wartość swojego zgłoszenia; `vkWaitSemaphores` czeka na nią przed
+ponownym nagraniem command buffera i zmianą deskryptorów lub UBO. Nie ma
+resetowania licznika ani fences.
 
-Upload siatek sygnalizuje tę samą oś co renderowanie. Bufory staging i command buffery są zwalniane
-po osiągnięciu wartości danego zgłoszenia (`vkGetSemaphoreCounterValue`).
-Jednorazowe transfery również używają `vkQueueSubmit2` i czekają na swoją wartość
-przez `vkWaitSemaphores`, zamiast zatrzymywać kolejkę przez `vkQueueWaitIdle`.
+Bez osobnej rodziny transferowej upload siatek idzie na `graphicsTimeline()`.
+Zgłoszenie grafiki czeka na wartość transferu i wykonuje bariery acquire rodzin
+kolejek, a bufory staging i command buffery zwalniane są po osiągnięciu wartości
+zgłoszenia grafiki (`vkGetSemaphoreCounterValue`). Jednorazowe transfery również używają
+`vkQueueSubmit2` i czekają na swoją wartość przez `vkWaitSemaphores`, zamiast
+zatrzymywać kolejkę przez `vkQueueWaitIdle`.
 
 Binarne semafory pozostają wyłącznie na granicy WSI: acquire sygnalizuje semafor
 slotu klatki, submit czeka na `COLOR_ATTACHMENT_OUTPUT`; po wykonaniu całego
@@ -213,10 +217,13 @@ textures[indeks] w HLSL
 `registerTextureInBindless` w
 [`renderer_textures.cpp`](../engine/render/renderer_textures.cpp).
 
-Globalny set 0 ma binding 0 = UBO klatki, binding 1 = tablica 1024
-`COMBINED_IMAGE_SAMPLER`, binding 2 = mapa cieni. Jego kopia istnieje dla
-każdego slotu klatki. HLSL deklaruje `Texture2D textures[]` i sampler w
-[`globals.hlsl`](../assets/shaders/shared/globals.hlsl).
+Globalny set 0 ma binding 0 = UBO klatki, binding 1 = tablica
+`kBindlessTextureCount = 1024` `COMBINED_IMAGE_SAMPLER`, binding 2 = mapa cieni.
+Layout tworzy `createFrameDescriptorSetLayout` z
+[`descriptor_layouts.h`](../engine/render/descriptor_layouts.h); tej samej
+funkcji używa `MaterialCompiler`, więc nie ma dwóch kopii układu. Kopia setu
+istnieje dla każdego slotu klatki. HLSL deklaruje `Texture2D textures[]` i sampler
+w [`globals.hlsl`](../assets/shaders/shared/globals.hlsl).
 
 Flagi bindingu tekstur wyjaśniają zasady aktualizacji:
 
@@ -236,8 +243,9 @@ są niszczone dopiero po zakończeniu zgłoszenia i usunięciu wszystkich staryc
 Każda generacja tekstury ma osobną maskę; kolejne przeładowanie nie resetuje starszej.
 
 Koszt rozwiązania: deskryptory na każdy slot, obsługa czasu życia i stały limit
-tablicy. Aktualny kod nie sprawdza `nextTextureIndex_` względem 1024 i nie
-odzyskuje indeksów. Przekroczenie nie ma bezpiecznej obsługi błędu.
+tablicy. `ensureBindlessIndex` sprawdza `nextTextureIndex_` względem
+`kBindlessTextureCount` i po przekroczeniu rzuca `std::runtime_error` z nazwą
+tekstury. Indeksy nadal nie są odzyskiwane.
 
 ## 6. Push constants, UBO i push descriptors
 
@@ -252,9 +260,11 @@ Bindless jest sposobem organizacji zasobów, a nie zamiennikiem każdego z tych
 mechanizmów. Wszystkie występują w tym rendererze równocześnie.
 
 Układ C++ i HLSL musi zgadzać się bajt w bajt: kolejność pól, wyrównanie,
-rozmiar i interpretacja macierzy. `MaterialPushConstants` ma 240 B; layouty
+rozmiar i interpretacja macierzy. `MaterialPushConstants` ma 240 B, a layouty
 materiałów rezerwują 256 B. `static_assert` sprawdza rozmiar C++, a nie całą
-zgodność ze shaderem ani limit fizycznego urządzenia.
+zgodność ze shaderem. Limit fizycznego urządzenia
+(`maxPushConstantsSize`) sprawdza `Renderer::initialize` i przerywa start, gdy
+jest mniejszy niż `sizeof(MaterialPushConstants)`.
 
 ## 7. Dynamic rendering, staging, VMA i host image copy
 
@@ -271,11 +281,14 @@ wynik shaderowi lub pobieraniu wierzchołków. Bufora pośredniego nie można
 usunąć przed zakończeniem kopiowania. `DEVICE_LOCAL` i `HOST_VISIBLE` to
 różne właściwości, które na części sprzętu mogą występować razem; sam napis
 `DEVICE_LOCAL` nie dowodzi, że pamięć jest niemapowalna. Siatki statyczne tego
-silnika są przesyłane przez staging.
+silnika są przesyłane przez staging. Bufory są RAII (`VulkanBuffer`):
+`VulkanBuffer::createDeviceLocal(context, data, size, usage)` wykonuje staging,
+jednorazowe polecenie i barierę; `upload`/`uploadAt` obsługują pamięć hosta, a
+`handle()` zwraca `VkBuffer`.
 
 **VMA** dobiera i poddziela alokacje pamięci dla buforów i obrazów. `VulkanImage`
-jest właścicielem obrazu, alokacji VMA i wszystkich widoków; zwalnia widoki
-przed obrazem. Nie steruje kolejnością pracy GPU ani życiem deskryptorów, więc
+jest właścicielem obrazu, alokacji VMA i wszystkich widoków; tworzenie upraszczają
+`create2D`/`create3D` oraz `createView`, a zwalnianie idzie od widoków do obrazu. Nie steruje kolejnością pracy GPU ani życiem deskryptorów, więc
 zasoby używane przez renderer nadal wymagają odroczonego zwolnienia po wartości
 timeline. Obrazy swapchaina dostarcza Vulkan, dlatego VMA ich nie alokuje;
 silnik obejmuje RAII tylko ich widoki.
@@ -296,7 +309,8 @@ tylko bezpieczny slot.
    opisuje inne zasoby i zależność GPU, a slot UBO chroni timeline.
 3. Czy `UNDEFINED` jest sposobem na zachowanie poprzedniego koloru? Nie,
    pozwala odrzucić poprzednią zawartość.
-4. Dlaczego po dodaniu bindless nadal są `vkCmdBindDescriptorSets`? Shader
-   potrzebuje dostępu do globalnej tablicy, a inne zestawy obsługują np. kości.
+4. Dlaczego po dodaniu bindless nadal jest `vkCmdBindDescriptorSets`? Wiąże set 0
+   (UBO klatki + globalna tablica tekstur); kości, G-Buffer w deferred i sampler
+   GUI idą push descriptorami.
 5. Co trzeba sprawdzić przy nowym przebiegu? Jego wejścia i wyjścia, czas życia,
    formaty, layouty oraz zależności wobec wcześniejszych i późniejszych użyć.

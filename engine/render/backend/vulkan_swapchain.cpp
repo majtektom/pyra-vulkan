@@ -135,26 +135,9 @@ void VulkanSwapchain::createDepthResources() {
     depthImages_.resize(n);
     depthImageViews_.resize(n);
     for (size_t i = 0; i < n; ++i) {
-        VkImageCreateInfo ci{};
-        ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        ci.imageType = VK_IMAGE_TYPE_2D;
-        ci.extent = {extent_.width, extent_.height, 1};
-        ci.mipLevels = 1; ci.arrayLayers = 1;
-        ci.format = depthFormat_;
-        ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ci.samples = VK_SAMPLE_COUNT_1_BIT;
-        depthImages_[i] = VulkanImage(context_, ci);
-
-        VkImageViewCreateInfo vi{};
-        vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vi.image = depthImages_[i].handle();
-        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = depthFormat_;
-        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        vi.subresourceRange.levelCount = 1;
-        vi.subresourceRange.layerCount = 1;
-        depthImageViews_[i] = depthImages_[i].createView(vi);
+        depthImages_[i] = VulkanImage::create2D(context_, extent_.width, extent_.height, 1, depthFormat_,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        depthImageViews_[i] = depthImages_[i].createView(VK_IMAGE_ASPECT_DEPTH_BIT);
     }
 }
 

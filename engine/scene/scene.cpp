@@ -434,7 +434,7 @@ void Scene::updateSystems(float deltaTime) {
     }
 }
 
-void Scene::updateEntities(std::chrono::milliseconds deltaTime) {
+void Scene::updateEntities(TimeDelta deltaTime) {
     // Aktualizujemy logikę każdego pojedynczego obiektu na scenie.
     for (auto& entity : entities_) {
         entity->update(deltaTime);

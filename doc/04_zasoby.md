@@ -2,8 +2,8 @@
 
 Pliki: `engine/core/asset_registry.*`, `engine/core/resource_manager.h`,
 `engine/core/mesh_manager.*`, `engine/core/mesh_builder.*`,
-`engine/render/material_manager.*`, `engine/render/texture_manager.*`,
-`engine/feature/font/font_manager.*`.
+`engine/render/material_manager.*`, `engine/render/texture_asset_loader.*`,
+`engine/render/renderer.h`, `engine/feature/font/font_manager.*`.
 
 Ten dokument opisuje **wspólny model zasobów**. Szczegóły potoków i tekstur GPU:
 [09_render_potoki.md](09_render_potoki.md), [10_render_materialy.md](10_render_materialy.md),
@@ -20,7 +20,7 @@ Ten dokument opisuje **wspólny model zasobów**. Szczegóły potoków i tekstur
 | `AssetRegistry` | Mapa nazwa ↔ uchwyt | Wspólny słownik zasobów |
 | `Material` | Dane materiału | Opis powierzchni dla `MaterialSystem` |
 | `MaterialManager` | Rejestr materiałów | `add`, `get`, `require`, `handle` |
-| `TextureManager` | Rejestr opisów tekstur | Nazwa → ścieżka/parametry |
+| `Renderer` (tekstury) | Ładowanie tekstur GPU | `loadTexture`, `loadTextureFromMemory`, `loadTextureFromRgba8` |
 | `MeshData` | Wierzchołki + indeksy w RAM | Wejście `MeshManager::loadMesh` |
 | `GpuMesh` | Bufory GPU + liczniki + granice | Gotowa siatka do rysowania |
 | `MeshManager` | Właściciel siatek GPU | Ładowanie, aktualizacja, zwalnianie, instancje |
@@ -77,7 +77,6 @@ title Od nazwy do zasobu GPU
 
 package "Dane opisowe (CPU)" {
   [MaterialManager\nnazwa -> Material]
-  [TextureManager\nnazwa -> ścieżka/parametry]
   [FontManager\nnazwa -> plik TTF]
 }
 
@@ -86,17 +85,16 @@ package "Identyfikacja" {
 }
 
 package "Zasoby GPU" {
-  [Renderer\nnazwa/uchwyt -> indeks bindless]
+  [Renderer\ntekstury: nazwa/uchwyt -> indeks bindless]
   [MeshManager\nnazwa -> GpuMesh]
   [MaterialSystem\nMaterial -> MaterialInstance/potok]
   [ResourceManager\ncache shared_ptr/weak_ptr]
 }
 
 [MaterialManager] --> [AssetRegistry]
-[TextureManager] --> [AssetRegistry]
 [MaterialSystem] --> [MaterialManager]
 [MeshManager] --> [AssetRegistry]
-[Renderer] --> [TextureManager]
+[Renderer] --> [AssetRegistry]
 @enduml
 ```
 
@@ -115,7 +113,10 @@ tworzy go raz i współdzieli. Używany m.in. przez `MaterialSystem`.
 `MeshData` to wektory wierzchołków i indeksów w pamięci CPU:
 
 ```cpp
-struct Vertex { float position[3], normal[3], color[3], texCoord[2]; };
+struct Vertex {
+    std::array<float, 3> position, normal, color;
+    std::array<float, 2> texCoord;
+};
 struct MeshData { std::vector<Vertex> vertices; std::vector<uint32_t> indices; };
 ```
 
@@ -166,7 +167,7 @@ meshes->removeMeshesWithPrefix("swiat_");
 ```
 
 Bufory nie są niszczone od razu — GPU może jeszcze czytać poprzednie klatki
-(`kMaxFrames`). `MeshManager` odkłada je do `retired_` z wartością ostatniego
+(`kFramesInFlight`; `Renderer::kMaxFrames` to alias). `MeshManager` odkłada je do `retired_` z wartością ostatniego
 zgłoszenia wspólnej osi `VulkanContext::graphicsTimeline()`. `beginFrame` odpytuje
 GPU bez blokowania. Bufory DEVICE_LOCAL są niszczone po zakończeniu użycia;
 gotowe bufory hosta mogą wrócić do puli ponownego użycia (maks. 64 MiB / 128 buforów).
@@ -224,6 +225,7 @@ Dostępne bryły:
 | `ring(...)`, `disk(...)` | płaskie znaczniki w XZ |
 | `polygon(points, insidePoint, color)` | dowolny wypukły wielokąt |
 | `append(mesh)` | doklejenie istniejącej siatki |
+| `makeQuad(flipV = false)` (statyczna) | kwadrat 1×1 w XY ze środkiem w (0,0); `flipV` odwraca pion UV (sprite'y/cząsteczki) |
 
 Cechy:
 
@@ -258,19 +260,29 @@ MaterialHandle h = engine.getMaterialManager()->add(m);
 
 ---
 
-## 6. `TextureManager`, `FontManager`
+## 6. Tekstury i `FontManager`
 
-`TextureManager` przechowuje **opis** tekstury: nazwę, ścieżkę, `mirroredRepeat`.
-Samo ładowanie do GPU robi `Renderer::loadTexture` (i rejestruje w tablicy
-bindless).
+Nie ma osobnego `TextureManager`. Tekstury ładuje bezpośrednio `Renderer`:
+`loadTexture` (plik BMP/TGA/DDS, opcjonalnie KTX2 — dekodowanie w
+`TextureAssetLoader`), `loadTextureFromMemory` (tablica `float` 0..255, np.
+mapa wysokości — zapis `R16_UNORM`) i `loadTextureFromRgba8` (gotowe piksele
+RGBA8, np. z `ImageRgba`/`decodeImageRgba`). Każda z metod tworzy obraz i
+sampler, wpisuje teksturę do tablicy bindless i zwraca `TextureHandle`
+zarejestrowany w `AssetRegistry`.
 
 ```cpp
-engine.getTextureManager()->add("trawa", "assets/textures/trawa.dds", true);
-auto* asset = engine.getTextureManager()->get("trawa");
+TextureHandle trawa = engine.getRenderer()->loadTexture(
+    "trawa", "assets/textures/trawa.dds", /*mirroredRepeat*/ true);
+TextureHandle logo = engine.getRenderer()->loadTextureFromRgba8(
+    "logo", std::move(pixels), 256, 256);
 ```
 
-`FontManager` robi to samo dla czcionek TTF (`name → ścieżka + pixelHeight`).
-`Engine::loadFont` łączy rejestrację z zbudowaniem atlasu glifów.
+`FontManager` przechowuje czcionki TTF (`name → ścieżka + pixelHeight`).
+`Engine::loadFont` dodaje wpis do menedżera i buduje atlas glifów w
+`TextOverlayRenderer`.
+
+Shadery nie mają menedżera: `vk::ShaderModule` (RAII) wczytuje plik `.spv`
+w `MaterialCompiler` i rendererze.
 
 ---
 

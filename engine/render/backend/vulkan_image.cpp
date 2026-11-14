@@ -46,6 +46,21 @@ VulkanImage VulkanImage::create2D(std::shared_ptr<VulkanContext> context, uint32
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     return VulkanImage(std::move(context), info);
 }
+VulkanImage VulkanImage::create3D(std::shared_ptr<VulkanContext> context, uint32_t width, uint32_t height, uint32_t depth,
+    uint32_t mipLevels, VkFormat format, VkImageUsageFlags usage) {
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_3D;
+    info.format = format;
+    info.extent = {width, height, depth};
+    info.mipLevels = mipLevels;
+    info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return VulkanImage(std::move(context), info);
+}
 VulkanImage::VulkanImage(VulkanImage&& other) noexcept { *this = std::move(other); }
 VulkanImage& VulkanImage::operator=(VulkanImage&& other) noexcept {
     if (this == &other) return *this;

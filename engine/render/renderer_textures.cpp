@@ -3,6 +3,26 @@
 
 namespace engine3d {
 
+namespace {
+
+bool isBlockCompressedFormat(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_BC1_RGB_UNORM_BLOCK: case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+        case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK:
+        case VK_FORMAT_BC4_UNORM_BLOCK: case VK_FORMAT_BC4_SNORM_BLOCK:
+        case VK_FORMAT_BC5_UNORM_BLOCK: case VK_FORMAT_BC5_SNORM_BLOCK:
+        case VK_FORMAT_BC6H_UFLOAT_BLOCK: case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+        case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK:
+            return true;
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
 TextureHandle Renderer::RendererImpl::loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat, bool disableAlpha) {
     TextureUploadData uploadData = TextureAssetLoader::load(path, vulkanContext_->physicalDevice());
     return uploadTexture(name, uploadData, mirroredRepeat, disableAlpha);
@@ -32,13 +52,25 @@ TextureHandle Renderer::RendererImpl::loadTextureFromMemory(const std::string& n
     return uploadTexture(name, uploadData, mirroredRepeat, false);
 }
 
+TextureHandle Renderer::RendererImpl::loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
+                                                          uint32_t width, uint32_t height, bool mirroredRepeat) {
+    TextureUploadData uploadData = TextureAssetLoader::fromRgbaPixels(width, height, std::move(pixels));
+    return uploadTexture(name, uploadData, mirroredRepeat, false);
+}
+
 // Wspólna część wczytywania tekstur (z pliku i z pamięci): obraz GPU, wgranie pikseli przez bufor pośredni,
 // mipmapy (gotowe z pliku DDS albo generowane blitami), widok, sampler i miejsce w tablicy bindless.
 TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, TextureUploadData& uploadData,
                                                     bool mirroredRepeat, bool disableAlpha) {
     VkDevice device = vulkanContext_->device();
     // Plik bez gotowych mipmap (PNG, BMP, dane z pamięci) - pełny łańcuch liczymy na GPU.
-    const bool needsMipmapGen = uploadData.generateMipmaps && (uploadData.mipLevels <= 1);
+    bool needsMipmapGen = uploadData.generateMipmaps && (uploadData.mipLevels <= 1);
+    if (needsMipmapGen && isBlockCompressedFormat(uploadData.format)) {
+        // vkCmdBlitImage nie obsługuje formatów skompresowanych - zostajemy przy poziomie 0.
+        LOG_WARN("Tekstura {}: brak mipmap dla skompresowanego formatu - używam tylko poziomu 0", name);
+        uploadData.mipLevels = 1;
+        needsMipmapGen = false;
+    }
     if (needsMipmapGen) {
         uint32_t maxDim = std::max(uploadData.width, uploadData.height);
         uploadData.mipLevels = 1;
@@ -119,16 +151,8 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
 
 void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, VkImageView imageView, VkSampler sampler,
                                                       VkImageLayout layout) {
-    VkDevice device = vulkanContext_->device();
-    uint32_t index = 0;
-    auto it = textureNameToIndex_.find(name);
-    const bool reused = it != textureNameToIndex_.end();
-    if (!reused) {
-        index = nextTextureIndex_++;
-        textureNameToIndex_[name] = index;
-    } else {
-        index = it->second;
-    }
+    const bool reused = textureNameToIndex_.find(name) != textureNameToIndex_.end();
+    const uint32_t index = ensureBindlessIndex(name);
 
     if (assetRegistry_) {
         const auto handle = assetRegistry_->registerTexture(name);
@@ -142,26 +166,43 @@ void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, 
 
     if (reused) {
         // Ten element tablicy mogą czytać klatki w locie - podmiana w secie klatki dopiero, gdy ta klatka skończy.
-        queueDescriptorWrite(index, imageView, sampler);
+        queueDescriptorWrite(index, imageView, sampler, layout);
         return;
     }
     // Nowy element: żadna klatka w locie go nie czyta (UPDATE_UNUSED_WHILE_PENDING) - zapis od razu.
+    for (int i = 0; i < kMaxFrames; i++) {
+        writeBindlessImage(static_cast<uint32_t>(i), index, imageView, sampler, layout);
+    }
+}
+
+uint32_t Renderer::RendererImpl::ensureBindlessIndex(const std::string& name) {
+    auto it = textureNameToIndex_.find(name);
+    if (it != textureNameToIndex_.end()) return it->second;
+    if (nextTextureIndex_ >= static_cast<uint32_t>(kMaxBindlessTextures)) {
+        throw std::runtime_error("przekroczono limit tekstur bindless (" +
+                                 std::to_string(kMaxBindlessTextures) + "): " + name);
+    }
+    const uint32_t index = nextTextureIndex_++;
+    textureNameToIndex_[name] = index;
+    return index;
+}
+
+void Renderer::RendererImpl::writeBindlessImage(uint32_t frameIndex, uint32_t index, VkImageView view, VkSampler sampler,
+                                                VkImageLayout layout, uint32_t binding) {
     VkDescriptorImageInfo imageInfo{};
     imageInfo.imageLayout = layout;
-    imageInfo.imageView = imageView;
+    imageInfo.imageView = view;
     imageInfo.sampler = sampler;
 
-    for (int i = 0; i < kMaxFrames; i++) {
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = descriptorSets_[i];
-        write.dstBinding = 1;
-        write.dstArrayElement = index;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.descriptorCount = 1;
-        write.pImageInfo = &imageInfo;
-        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-    }
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = descriptorSets_[frameIndex];
+    write.dstBinding = binding;
+    write.dstArrayElement = index;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.descriptorCount = 1;
+    write.pImageInfo = &imageInfo;
+    vkUpdateDescriptorSets(vulkanContext_->device(), 1, &write, 0, nullptr);
 }
 
 void Renderer::RendererImpl::setTextureFilter(TextureFilter filter) {
@@ -188,16 +229,18 @@ void Renderer::RendererImpl::retireTexture(uint32_t descriptorIndex, VulkanImage
 }
 
 // Podmiana elementu tablicy bindless: w secie każdej klatki osobno, na początku jej nagrywania (applyDescriptorWrites).
-void Renderer::RendererImpl::queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler) {
+void Renderer::RendererImpl::queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler,
+                                                  VkImageLayout layout) {
     for (auto& p : pendingDescriptorWrites_) {
         if (p.index == index) {   // nowsza podmiana tego samego elementu zastępuje starszą
             p.view = view;
             p.sampler = sampler;
+            p.layout = layout;
             p.done.fill(false);
             return;
         }
     }
-    pendingDescriptorWrites_.push_back({index, view, sampler, {}});
+    pendingDescriptorWrites_.push_back({index, view, sampler, layout, {}});
 }
 
 // Podmieniamy wszystkie wolne sety, również gdy okno jest zminimalizowane.
@@ -211,7 +254,7 @@ void Renderer::RendererImpl::applyDescriptorWrites() {
         for (uint32_t slot = 0; slot < kMaxFrames; ++slot) {
             if (p.done[slot] || timelineCounters_[slot] > completed) continue;
             VkDescriptorImageInfo imageInfo{};
-            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            imageInfo.imageLayout = p.layout;
             imageInfo.imageView = p.view;
             imageInfo.sampler = p.sampler;
             VkWriteDescriptorSet write{};
@@ -270,9 +313,10 @@ void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
         }
     }
 
-    packet.diffuseTextureIndex = packet.diffuseTextureHandle.isValid()
-        ? getTextureIndex(packet.diffuseTextureHandle)
-        : defaultDiffuseIndex_;
+    auto indexOr = [this](TextureHandle handle, uint32_t fallback) {
+        return handle.isValid() ? getTextureIndex(handle) : fallback;
+    };
+    packet.diffuseTextureIndex = indexOr(packet.diffuseTextureHandle, defaultDiffuseIndex_);
 
     if (packet.normalTextureHandle.isValid()) {
         packet.normalTextureIndex = getTextureIndex(packet.normalTextureHandle);
@@ -281,17 +325,9 @@ void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
         packet.bumpIntensity = 0.0f;
     }
 
-    packet.metallicRoughnessTextureIndex = packet.metallicRoughnessTextureHandle.isValid()
-        ? getTextureIndex(packet.metallicRoughnessTextureHandle)
-        : defaultOrmIndex_;
-
-    packet.occlusionTextureIndex = packet.occlusionTextureHandle.isValid()
-        ? getTextureIndex(packet.occlusionTextureHandle)
-        : defaultDiffuseIndex_;
-
-    packet.emissiveTextureIndex = packet.emissiveTextureHandle.isValid()
-        ? getTextureIndex(packet.emissiveTextureHandle)
-        : defaultEmissiveIndex_;
+    packet.metallicRoughnessTextureIndex = indexOr(packet.metallicRoughnessTextureHandle, defaultOrmIndex_);
+    packet.occlusionTextureIndex = indexOr(packet.occlusionTextureHandle, defaultDiffuseIndex_);
+    packet.emissiveTextureIndex = indexOr(packet.emissiveTextureHandle, defaultEmissiveIndex_);
 
     packet.windTime = windTime_;
     packet.windStrength = windStrength_;

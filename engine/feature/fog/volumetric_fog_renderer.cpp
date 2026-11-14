@@ -47,7 +47,7 @@ void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes)
         volume.edgeFade = std::clamp(volume.edgeFade, 0.01f, 1.0f);
     }
     localVolumes_ = std::move(volumes);
-    localVolumesDirty_ = true;
+    ++localVolumesVersion_;
 }
 
 void VolumetricFogRenderer::init(Renderer* renderer) {
@@ -55,10 +55,9 @@ void VolumetricFogRenderer::init(Renderer* renderer) {
     if (!enabled_) { ready_ = false; return; }
 
     VkDevice device = renderer_->device();
-    VkPhysicalDevice physicalDevice = renderer_->physicalDevice();
 
-    createVolumeTexture(device, physicalDevice);
-    createLocalVolumeBuffer(device, physicalDevice);
+    createVolumeTexture(device);
+    createLocalVolumeBuffers();
     createComputePipeline(device);
     createCompositePipeline(device);
     writeDescriptorSets(device);
@@ -78,51 +77,24 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
 
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
 
-    if (volumeSampler_) { vkDestroySampler(device, volumeSampler_, nullptr); volumeSampler_ = VK_NULL_HANDLE; }
+    volumeSampler_.reset();
     volumeImage_.reset();
     volumeImageView_ = VK_NULL_HANDLE;
-    if (localVolumeBufferMapped_) {
-        vkUnmapMemory(device, localVolumeBufferMemory_);
-        localVolumeBufferMapped_ = nullptr;
-    }
-    if (localVolumeBuffer_) { vkDestroyBuffer(device, localVolumeBuffer_, nullptr); localVolumeBuffer_ = VK_NULL_HANDLE; }
-    if (localVolumeBufferMemory_) { vkFreeMemory(device, localVolumeBufferMemory_, nullptr); localVolumeBufferMemory_ = VK_NULL_HANDLE; }
+    for (auto& buffer : localVolumeBuffers_) buffer.reset();
 
     ready_ = false;
 }
 
 
-void VolumetricFogRenderer::createVolumeTexture(VkDevice device, VkPhysicalDevice physicalDevice) {
+void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
     // Musi odpowiadać formatowi storage image w fog_volume.hlsl (RWTexture3D<float4> -> Rgba32f).
-    VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    const VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    volumeImage_ = VulkanImage::create3D(renderer_->context(), kFroxelX, kFroxelY, kFroxelZ, 1, format,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
-    VkImageCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ci.imageType = VK_IMAGE_TYPE_3D;
-    ci.format = format;
-    ci.extent = {kFroxelX, kFroxelY, kFroxelZ};
-    ci.mipLevels = 1;
-    ci.arrayLayers = 1;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
-    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    volumeImageView_ = volumeImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
 
-    volumeImage_ = VulkanImage(renderer_->context(), ci);
-
-    VkImageViewCreateInfo iv{};
-    iv.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    iv.image = volumeImage_.handle();
-    iv.viewType = VK_IMAGE_VIEW_TYPE_3D;
-    iv.format = format;
-    iv.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    iv.subresourceRange.baseMipLevel = 0;
-    iv.subresourceRange.levelCount = 1;
-    iv.subresourceRange.baseArrayLayer = 0;
-    iv.subresourceRange.layerCount = 1;
-    volumeImageView_ = volumeImage_.createView(iv);
-
-    volumeSampler_ = vk::createClampSampler(device);
+    volumeSampler_ = VulkanSampler(renderer_->context(), vk::createClampSampler(device));
 
     // Obraz od razu w układzie do odczytu w shaderze.
     vk::transitionImageLayout(device, renderer_->commandPool(), renderer_->graphicsQueue(), volumeImage_.handle(),
@@ -130,18 +102,12 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device, VkPhysicalDevic
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
 }
 
-void VolumetricFogRenderer::createLocalVolumeBuffer(VkDevice device, VkPhysicalDevice physicalDevice) {
+void VolumetricFogRenderer::createLocalVolumeBuffers() {
     const VkDeviceSize size = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
-    vk::createBuffer(
-        device,
-        physicalDevice,
-        size,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        localVolumeBuffer_,
-        localVolumeBufferMemory_);
-    if (vkMapMemory(device, localVolumeBufferMemory_, 0, size, 0, &localVolumeBufferMapped_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się zmapować bufora lokalnych obszarów mgły");
+    for (auto& buffer : localVolumeBuffers_) {
+        buffer = std::make_unique<VulkanBuffer>(
+            renderer_->context(), size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
 }
 
@@ -161,6 +127,7 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     const std::array bindings = {storageBinding, volumeBufferBinding};
     VkDescriptorSetLayoutCreateInfo storageLayoutInfo{};
     storageLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    storageLayoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
     storageLayoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
     storageLayoutInfo.pBindings = bindings.data();
     if (vkCreateDescriptorSetLayout(device, &storageLayoutInfo, nullptr, &computeDescriptorSetLayout_) != VK_SUCCESS) {
@@ -204,7 +171,7 @@ void VolumetricFogRenderer::createCompositePipeline(VkDevice device) {
     const vk::ShaderModule frag(device, shaderDir_ + "/fog_composite.frag.spv");
 
     compositePipelineLayout_ = vk::createPipelineLayout(
-        device, {renderer_->descriptorSetLayout(), compositeDescriptorSetLayout_}, 8,
+        device, {renderer_->descriptorSetLayout(), compositeDescriptorSetLayout_}, 16,
         VK_SHADER_STAGE_FRAGMENT_BIT, "fog_composite");
     compositePipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)
@@ -216,19 +183,15 @@ void VolumetricFogRenderer::createCompositePipeline(VkDevice device) {
 }
 
 void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
-    VkDescriptorPoolSize poolSizes[3] = {};
-    poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    VkDescriptorPoolSize poolSizes[1] = {};
+    poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     poolSizes[0].descriptorCount = 1;
-    poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSizes[1].descriptorCount = 1;
-    poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[2].descriptorCount = 1;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 3;
+    poolInfo.poolSizeCount = 1;
     poolInfo.pPoolSizes = poolSizes;
-    poolInfo.maxSets = 2;
+    poolInfo.maxSets = 1;
 
     if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool_) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć puli deskryptorów mgły");
@@ -238,39 +201,6 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocInfo.descriptorPool = descriptorPool_;
     allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &computeDescriptorSetLayout_;
-    if (vkAllocateDescriptorSets(device, &allocInfo, &computeDescriptorSet_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się przydzielić deskryptorów obliczeń mgły");
-    }
-
-    VkDescriptorImageInfo storageInfo{};
-    storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    storageInfo.imageView = volumeImageView_;
-    storageInfo.sampler = VK_NULL_HANDLE;
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = computeDescriptorSet_;
-    write.dstBinding = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    write.descriptorCount = 1;
-    write.pImageInfo = &storageInfo;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-
-    VkDescriptorBufferInfo localVolumeInfo{};
-    localVolumeInfo.buffer = localVolumeBuffer_;
-    localVolumeInfo.offset = 0;
-    localVolumeInfo.range = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
-
-    VkWriteDescriptorSet localVolumeWrite{};
-    localVolumeWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    localVolumeWrite.dstSet = computeDescriptorSet_;
-    localVolumeWrite.dstBinding = 1;
-    localVolumeWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    localVolumeWrite.descriptorCount = 1;
-    localVolumeWrite.pBufferInfo = &localVolumeInfo;
-    vkUpdateDescriptorSets(device, 1, &localVolumeWrite, 0, nullptr);
-
     allocInfo.pSetLayouts = &compositeDescriptorSetLayout_;
     if (vkAllocateDescriptorSets(device, &allocInfo, &compositeDescriptorSet_) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się przydzielić deskryptorów nakładania mgły");
@@ -279,9 +209,9 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     VkDescriptorImageInfo sampledInfo{};
     sampledInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     sampledInfo.imageView = volumeImageView_;
-    sampledInfo.sampler = volumeSampler_;
+    sampledInfo.sampler = volumeSampler_.handle();
 
-    write = {};
+    VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = compositeDescriptorSet_;
     write.dstBinding = 0;
@@ -294,10 +224,8 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
 void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
 
-    // Bufor wolumenów jest jeden i czytany przez klatki w locie — nadpisujemy go tylko po
-    // zmianie danych (rzadko), po upewnieniu się, że GPU skończyło poprzednie klatki.
-    if (localVolumesDirty_) {
-        vkDeviceWaitIdle(renderer_->device());
+    // Każda klatka ma własny bufor wolumenów - zapis nie wymaga czekania na GPU.
+    if (localVolumesUploaded_[frameIndex] != localVolumesVersion_) {
         std::array<GpuLocalFogVolume, kMaxLocalVolumes> gpuVolumes{};
         for (size_t i = 0; i < localVolumes_.size(); ++i) {
             const auto& source = localVolumes_[i];
@@ -311,8 +239,8 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
             destination.halfExtentsEdgeFade[2] = source.halfExtents.z;
             destination.halfExtentsEdgeFade[3] = source.edgeFade;
         }
-        std::memcpy(localVolumeBufferMapped_, gpuVolumes.data(), sizeof(gpuVolumes));
-        localVolumesDirty_ = false;
+        localVolumeBuffers_[frameIndex]->upload(gpuVolumes.data(), sizeof(gpuVolumes));
+        localVolumesUploaded_[frameIndex] = localVolumesVersion_;
     }
 
     // Wolumen mgły: z odczytu w shaderze (poprzednia klatka) na zapis w compute shaderze.
@@ -323,8 +251,25 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
                            .mipCount = 1, .layerCount = 1});
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_,
-                            0, 1, &computeDescriptorSet_, 0, nullptr);
+
+    VkDescriptorImageInfo storageInfo{};
+    storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    storageInfo.imageView = volumeImageView_;
+    VkDescriptorBufferInfo localVolumeInfo{};
+    localVolumeInfo.buffer = localVolumeBuffers_[frameIndex]->handle();
+    localVolumeInfo.range = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
+    VkWriteDescriptorSet computeWrites[2] = {};
+    computeWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    computeWrites[0].dstBinding = 0;
+    computeWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    computeWrites[0].descriptorCount = 1;
+    computeWrites[0].pImageInfo = &storageInfo;
+    computeWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    computeWrites[1].dstBinding = 1;
+    computeWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    computeWrites[1].descriptorCount = 1;
+    computeWrites[1].pBufferInfo = &localVolumeInfo;
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 2, computeWrites);
 
     struct FogPush {
         Matrix4 invViewProj;
@@ -377,9 +322,11 @@ void VolumetricFogRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, con
                             0, 2, descSets, 0, nullptr);
 
     // Głębia sceny zamiast pozycji z G-buffera — obejmuje też obiekty rysowane forwardem (np. teren).
-    struct { uint32_t sceneDepthIdx; float fogRadius; } compositePush = {};
+    struct { uint32_t sceneDepthIdx; float fogRadius; float waterLevel; uint32_t hasWater; } compositePush = {};
     compositePush.sceneDepthIdx = renderer_->getTextureIndex("ocean_scene_depth");
     compositePush.fogRadius = fogRadius_;
+    compositePush.waterLevel = waterLevel_;
+    compositePush.hasWater = hasWater_ ? 1u : 0u;
     vkCmdPushConstants(cmd, compositePipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(compositePush), &compositePush);
 

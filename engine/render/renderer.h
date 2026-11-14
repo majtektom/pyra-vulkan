@@ -16,8 +16,6 @@ namespace engine3d {
 class Entity;
 class CameraComponent;
 class MaterialManager;
-class ShaderManager;
-class TextureManager;
 class Platform;
 class MeshComponent;
 class VulkanContext;
@@ -39,7 +37,7 @@ class AssetRegistry;
  */
 class Renderer {
 public:
-    static constexpr uint32_t kMaxFrames = 3;
+    static constexpr uint32_t kMaxFrames = kFramesInFlight;
 
     Renderer(
         Platform* platform,
@@ -96,6 +94,9 @@ public:
      */
     TextureHandle loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat = false, bool disableAlpha = false);
     TextureHandle loadTextureFromMemory(const std::string& name, const std::vector<float>& data, uint32_t width, uint32_t height, bool mirroredRepeat = false);
+    // Tekstura z gotowych pikseli RGBA8 (np. obraz osadzony w pliku glTF) - bez pliku pośredniego.
+    TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
+                                       uint32_t width, uint32_t height, bool mirroredRepeat = false);
     
     // Konfiguracja koloru tła (czyszczenia ekranu).
     void setClearColor(float r, float g, float b, float a);

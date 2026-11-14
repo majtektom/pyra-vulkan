@@ -1,14 +1,9 @@
 #include "object/terrain/terrain_heightmap_generator.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <ctime>
+#include "core/random.h"
 
 namespace engine3d {
-
-float TerrainHeightmapGenerator::rangedRandom(float v1, float v2) {
-    return v1 + (v2 - v1) * ((float)rand() / (float)RAND_MAX);
-}
 
 void TerrainHeightmapGenerator::generateFault(
     int size, int iterations, int maxDelta, int minDelta,
@@ -17,12 +12,11 @@ void TerrainHeightmapGenerator::generateFault(
 {
     outSize = size;
     outHeightmap.assign(size * size, 10.0f);
-    srand((unsigned)time(nullptr));
 
     for (int i = 0; i < iterations; ++i) {
         int dHeight = maxDelta - ((maxDelta - minDelta) * i) / iterations;
-        int x1 = rand() % size, y1 = rand() % size, x2, y2;
-        do { x2 = rand() % size; y2 = rand() % size; } while (x2 == x1 && y2 == y1);
+        int x1 = randomInt(0, size - 1), y1 = randomInt(0, size - 1), x2, y2;
+        do { x2 = randomInt(0, size - 1); y2 = randomInt(0, size - 1); } while (x2 == x1 && y2 == y1);
         int dx1 = x2 - x1, dy1 = y2 - y1;
 
         for (int y = 0; y < size; ++y)
@@ -61,7 +55,6 @@ void TerrainHeightmapGenerator::generatePlasma(
 {
     outSize = size;
     outHeightmap.assign(size * size, 0.0f);
-    srand((unsigned)time(nullptr));
 
     int rectSize = size;
     float dh = (float)rectSize / 2.0f;
@@ -78,7 +71,7 @@ void TerrainHeightmapGenerator::generatePlasma(
                 outHeightmap[mi + mj * size] =
                     (outHeightmap[i + j * size] + outHeightmap[ni + j * size] +
                      outHeightmap[i + nj * size] + outHeightmap[ni + nj * size]) / 4
-                    + rangedRandom(-dh / 2, dh / 2) * r;
+                    + randomFloat(-dh / 2, dh / 2) * r;
             }
 
         // Square step
@@ -93,11 +86,11 @@ void TerrainHeightmapGenerator::generatePlasma(
                 outHeightmap[mi + j * size] =
                     (outHeightmap[i + j * size] + outHeightmap[ni + j * size] +
                      outHeightmap[mi + mj * size] + outHeightmap[mi + pmj * size]) / 4
-                    + rangedRandom(-dh / 2, dh / 2) * r;
+                    + randomFloat(-dh / 2, dh / 2) * r;
                 outHeightmap[i + mj * size] =
                     (outHeightmap[i + j * size] + outHeightmap[i + nj * size] +
                      outHeightmap[mi + mj * size] + outHeightmap[pmi + mj * size]) / 4
-                    + rangedRandom(-dh / 2, dh / 2) * r;
+                    + randomFloat(-dh / 2, dh / 2) * r;
             }
 
         rectSize /= 2;
@@ -112,21 +105,20 @@ void TerrainHeightmapGenerator::generateDeposition(
 {
     outSize = size;
     outHeightmap.assign(size * size, 0.0f);
-    srand((unsigned)time(nullptr));
 
     for (int i = 0; i < jumps; ++i) {
-        int px = rand() % size, pz = rand() % size;
-        int particles = minPart + rand() % (maxPart - minPart + 1);
+        int px = randomInt(0, size - 1), pz = randomInt(0, size - 1);
+        int particles = minPart + randomInt(0, maxPart - minPart);
 
         for (int j = 0; j < particles; ++j) {
-            if (rand() % 2) px = (px + 1) % size; else px = (px - 1 + size) % size;
-            if (rand() % 2) pz = (pz + 1) % size; else pz = (pz - 1 + size) % size;
+            if (randomInt(0, 1)) px = (px + 1) % size; else px = (px - 1 + size) % size;
+            if (randomInt(0, 1)) pz = (pz + 1) % size; else pz = (pz - 1 + size) % size;
             outHeightmap[px + pz * size] += 1.0f;
 
             for (int w = 0; w < peakWalk; ++w) {
                 int nx = px, nz = pz;
-                if (rand() % 2) nx = (nx + 1) % size; else nx = (nx - 1 + size) % size;
-                if (rand() % 2) nz = (nz + 1) % size; else nz = (nz - 1 + size) % size;
+                if (randomInt(0, 1)) nx = (nx + 1) % size; else nx = (nx - 1 + size) % size;
+                if (randomInt(0, 1)) nz = (nz + 1) % size; else nz = (nz - 1 + size) % size;
                 if (outHeightmap[nx + nz * size] < outHeightmap[px + pz * size]) {
                     px = nx; pz = nz;
                 }

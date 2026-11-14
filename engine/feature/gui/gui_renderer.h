@@ -3,20 +3,19 @@
 #include <vulkan/vulkan.h>
 #include <array>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "render/renderer.h"
 #include "render/backend/vulkan_image.h"
+#include "render/backend/vulkan_resources.h"
+#include "render/overlay_vertex.h"
 
 namespace engine3d {
 
 // Wierzchołek GUI: pozycja w NDC (x, y z zakresu -1..1, z = głębokość warstwy okna), UV i kolor.
-struct GuiVertex {
-    float pos[3], texCoord[2], color[4];
-    static VkVertexInputBindingDescription bindingDescription();
-    static std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions();
-};
+using GuiVertex = OverlayVertex;
 
 static constexpr uint32_t kGuiMaxFrames = Renderer::kMaxFrames;
 
@@ -63,18 +62,16 @@ private:
     bool ready_ = false;
     std::shared_ptr<VulkanContext> context_;
     VkDevice device_ = VK_NULL_HANDLE;
-    VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
 
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout textureSetLayout_ = VK_NULL_HANDLE;   // set 0: jedna tekstura (push descriptor)
-    VkSampler sampler_ = VK_NULL_HANDLE;
+    VulkanSampler sampler_;
     VulkanImage whiteImage_;
     VkImageView whiteView_ = VK_NULL_HANDLE;
 
     // Bufor wierzchołków osobno dla każdej klatki w locie (pamięć hosta, przepisywany co klatkę).
-    std::array<VkBuffer, kGuiMaxFrames> vertexBuffer_{};
-    std::array<VkDeviceMemory, kGuiMaxFrames> vertexMemory_{};
+    std::array<std::unique_ptr<VulkanBuffer>, kGuiMaxFrames> vertexBuffer_{};
     std::array<VkDeviceSize, kGuiMaxFrames> vertexCapacity_{};   // rozmiar bufora w bajtach
     uint32_t vertexCount_ = 0;     // wszystkie wierzchołki klatki
     uint32_t rectVertexCount_ = 0; // z tego prostokąty i tekst (leżą przed obrazkami)

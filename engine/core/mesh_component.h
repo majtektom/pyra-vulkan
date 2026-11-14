@@ -30,7 +30,9 @@ public:
 
     std::shared_ptr<MaterialInstance> materialInstance;
     VkBuffer skinVertexBuffer = VK_NULL_HANDLE;
-    VkDescriptorSet boneDescriptorSet = VK_NULL_HANDLE;
+    VkBuffer boneBuffer = VK_NULL_HANDLE;
+    VkDeviceSize boneOffset = 0;
+    VkDeviceSize boneRange = 0;
 
 private:
     std::shared_ptr<TerrainSurface> surface_;   // warstwy tekstur dla paczek (gdy layerBlendEnabled)

@@ -9,7 +9,8 @@ kamerę, GUI, dźwięk, nawigację i zapis stanu.
 ## Szybki start
 
 Wymagania: GCC 13+, CMake 3.20+, Vulkan 1.4, SDL3 + SDL3_ttf + SDL3_image,
-`glslangValidator`, `nlohmann/json.hpp`.
+`glslangValidator`, `nlohmann/json.hpp`. Obsługa tekstur `.ktx2` jest opcjonalna
+i wymaga libktx (KTX-Software); bez niego silnik używa BMP/TGA/DDS oraz PNG/JPG.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -34,6 +35,9 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 
 W Osadnikach zamek zapewnia 30 miejsc dla ludności, a każdy ukończony dom
 zwiększa limit o 15 (maksymalnie 500 osób na stronę).
+W Osadnikach mgła wolumetryczna jest wyłączona na stałe. Mgłę liniową można przełączać
+w **Ustawienia → Grafika → Mgła liniowa** (także podczas pauzy).
+Domyślnie jest włączona; wybór jest zapisywany. Mgła wojny działa niezależnie.
 
 ## Dokumentacja
 

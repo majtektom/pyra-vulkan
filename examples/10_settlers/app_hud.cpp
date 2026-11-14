@@ -614,7 +614,7 @@ void SettlersApp::drawHelp() {
             }
         }
     }
-    text("F1 - zamknij pomoc   |   Menu (ESC) -> Sterowanie / Ustawienia", x + 18.0f, y + h - 12.0f, 0.44f,
+    text("F1 - zamknij pomoc   |   ESC -> Ustawienia -> Grafika: mgła liniowa", x + 18.0f, y + h - 12.0f, 0.44f,
          {0.7f, 0.7f, 0.7f, 1.0f}, 0.93f);
 }
 

@@ -1,5 +1,6 @@
 #define VMA_IMPLEMENTATION
 #include "render/backend/vulkan_resources.h"
+#include "render/vulkan_util.h"
 #include "core/logger.h"
 #include <cstring>
 #include <stdexcept>
@@ -46,6 +47,24 @@ VulkanBuffer::~VulkanBuffer() {
     vmaDestroyBuffer(context_->allocator(), buffer_, allocation_);
 }
 
+std::unique_ptr<VulkanBuffer> VulkanBuffer::createDeviceLocal(
+    std::shared_ptr<VulkanContext> context, const void* data, VkDeviceSize size, VkBufferUsageFlags usage) {
+    auto buffer = std::make_unique<VulkanBuffer>(context, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VulkanBuffer staging(context, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    staging.upload(data, size);
+
+    VkCommandBuffer cmd = vk::beginOneTimeCommands(context->device(), context->commandPool());
+    const VkBufferCopy region{0, 0, size};
+    vkCmdCopyBuffer(cmd, staging.handle(), buffer->handle(), 1, &region);
+    vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
+                      VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
+    vk::endOneTimeCommands(context->device(), context->commandPool(), context->graphicsQueue(), cmd);
+    return buffer;
+}
+
 void* VulkanBuffer::map() {
     VmaAllocationInfo info;
     vmaGetAllocationInfo(context_->allocator(), allocation_, &info);
@@ -64,22 +83,26 @@ void VulkanBuffer::unmap() {
 }
 
 void VulkanBuffer::upload(const void* data, VkDeviceSize size) {
+    uploadAt(0, data, size);
+}
+
+void VulkanBuffer::uploadAt(VkDeviceSize offset, const void* data, VkDeviceSize size) {
     if (!hostVisible_) {
         LOG_ERROR("[VulkanBuffer] upload() do bufora DEVICE_LOCAL - użyj kopii z bufora pośredniego");
         return;
     }
-    if (size > size_) {
-        LOG_ERROR("[VulkanBuffer] dane do wysłania ({} B) są większe niż bufor ({} B)", size, size_);
+    if (offset > size_ || size > size_ - offset) {
+        LOG_ERROR("[VulkanBuffer] zapis poza buforem (offset {} + {} B > {} B)", offset, size, size_);
         return;
     }
     VmaAllocationInfo info;
     vmaGetAllocationInfo(context_->allocator(), allocation_, &info);
     if (info.pMappedData) {
-        std::memcpy(info.pMappedData, data, static_cast<size_t>(size));
+        std::memcpy(static_cast<uint8_t*>(info.pMappedData) + offset, data, static_cast<size_t>(size));
     } else {
         void* mapped = map();
         if (mapped) {
-            std::memcpy(mapped, data, static_cast<size_t>(size));
+            std::memcpy(static_cast<uint8_t*>(mapped) + offset, data, static_cast<size_t>(size));
             unmap();
         }
     }

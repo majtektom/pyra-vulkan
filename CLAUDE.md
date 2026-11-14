@@ -10,7 +10,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 ./bin/10_settlers_example         # uruchamiać z katalogu głównego repo (ścieżki assets/ są względne)
 ```
 
-- Binarki trafiają do `bin/`, shadery HLSL kompiluje **glslangValidator** (dxc nie jest zainstalowany) do `bin/assets/shaders/`.
+- Binarki trafiają do `bin/`, shadery HLSL kompiluje **glslangValidator** (dxc jest opcjonalny; CMake wybiera dxc, gdy jest w `PATH`) do `bin/assets/shaders/`.
+- Tekstury: BMP/TGA/DDS przez `TextureAssetLoader`, `.ktx2` przez opcjonalny libktx (KTX::ktx, biblioteka systemowa albo
+  `third_party/KTX-Software-*`), PNG/JPG przez SDL3_image (`platform/image_loader`). Bez libktx `.ktx2` zgłasza błąd z podpowiedzią.
 - `cmake/ShaderBundles.cmake` śledzi też `shared/*.hlsl` i `*_common.hlsl` — zmiana include przebudowuje shadery.
 - Nowy przykład: katalog w `examples/NN_nazwa/` + `add_subdirectory` w `examples/CMakeLists.txt`,
   `target_link_libraries(... PRIVATE engine3d)`. Nowy plik .cpp przykładu trzeba dopisać do jego `CMakeLists.txt`.
@@ -30,10 +32,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   Obrazy aktualizowane z CPU (mgła wojny, obrazki GUI): `VK_IMAGE_USAGE_HOST_TRANSFER_BIT` + `vk::hostCopyToImage`
   po potwierdzeniu wartości timeline klatki, układ `vk::hostCopyLayout()` (także w deskryptorze). Jednorazowe obrazy
   (tekstury 1x1, atlas czcionki) też z CPU: `hostTransitionToCopyLayout` + `hostCopyToImage`, bez bufora pośredniego.
-- Obrazy i samplery: `VulkanImage`/`VulkanSampler` (`render/backend/vulkan_image.h`, RAII + VMA) - nie tworzyć
-  `VkImage`/`VkSampler` ręcznie. Stara generacja tekstury idzie do `retireTexture` i żyje do wartości timeline oraz
-  podmiany deskryptorów wszystkich slotów. Zwalnianie buforów siatek i zasobów GPU: kolejka retirement
-  (`resource_retirement.h`) na wspólnej osi `graphicsTimeline()`, bez `vkDeviceWaitIdle`.
+- Obrazy, samplery i bufory: `VulkanImage`/`VulkanSampler`/`VulkanBuffer` (`render/backend/vulkan_*.h`, RAII + VMA) -
+  nie tworzyć `VkImage`/`VkSampler`/`VkBuffer`/`VkDeviceMemory` ręcznie. Bufory hosta: konstruktor + `upload`/`uploadAt`,
+  dane stałe do VRAM: `VulkanBuffer::createDeviceLocal(context, data, size, usage)`. Stara generacja tekstury idzie do
+  `retireTexture` i żyje do wartości timeline oraz podmiany deskryptorów wszystkich slotów. Zwalnianie buforów siatek
+  i zasobów GPU: kolejka retirement (`resource_retirement.h`) na wspólnej osi `graphicsTimeline()`, bez `vkDeviceWaitIdle`.
+- Układy deskryptorów: tylko `render/descriptor_layouts.*` (`createFrameDescriptorSetLayout`, `createBoneDescriptorSetLayout`,
+  `createPushSamplerSetLayout`) - nie kopiować bindingów do renderera i `MaterialCompiler`. Limit bindless to
+  `kBindlessTextureCount = 1024`, a `ensureBindlessIndex` rzuca wyjątek po przekroczeniu.
 - Uploady siatek: `MeshManager::flushUploads` wysyła partie na osobną kolejkę transferową, jeśli karta ją ma;
   grafika czeka na `transferTimeline()` i robi acquire. Diagnostyka `MeshManager::uploadStats()`, a
   `ENGINE_DISABLE_TRANSFER_QUEUE=1` wymusza ścieżkę graficzną.
@@ -59,13 +65,13 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 
 | Katalog | Zawartość |
 |---|---|
-| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent`, `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach), `math.h` (Vec3: `add/subtract/multiply/normalize/dot/cross/lerp`, dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (`ValueNoise`: value noise + fbm), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
+| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent`, `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach, m.in. `makeQuad`), `math.h` (Vec3: `add/subtract/multiply/normalize/dot/cross/lerp`, dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (`ValueNoise`: value noise + fbm), `random.h` (`randomEngine/seedRandom/randomFloat/randomInt`, `thread_local` mt19937), `container_utils.h` (`deleteAllPointers`), `types.h` (`TimeDelta` w ms jako `double`, `kFramesInFlight=3`), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie/mgła liniowa, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
 | `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
 | `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
 | `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`), ocean, skydome, roślinność, modele 3ds/md2/gltf |
-| `platform/` | SDL3: okno, zdarzenia, rozmiar ekranu |
+| `platform/` | SDL3: okno, zdarzenia, rozmiar ekranu, `image_loader` (`ImageRgba`, `loadImageRgba`/`decodeImageRgba` przez SDL3_image) |
 
 Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.md`. Historia zmian: `changelog.md`.
 
@@ -100,6 +106,12 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
   (rozmiar `threadCount() + 1`), nie `currentWorkerIndex()`.
 - Podmiana tekstury / samplera, który mogą czytać klatki w locie: `retireTexture` + `queueDescriptorWrite`
   (renderer_textures.cpp), nie `vkDeviceWaitIdle`. Feature czytający kopię koloru sceny: `needsSceneColor() = true`.
+- Tekstury osadzone w glTF/GLB są trzymane w pamięci (`GltfTextureRef`) i ładowane przez `loadTextureFromRgba8`;
+  nie zapisywać tymczasowych BMP. Nowe pole tekstury w glTF = `GltfTextureRef` + `source(...)` w `model_gltf.cpp`.
+- Bufory GPU: nie tworzyć `VkBuffer`/`VkDeviceMemory` ręcznie - `VulkanBuffer` (host: `upload`/`uploadAt`, VRAM:
+  `createDeviceLocal`). Bufory per klatka (GUI, napisy, kości, lokalne wolumeny mgły) mają własny slot na klatkę.
+- `TerrainPlacementComponent` odświeża Y po zmianie pozycji XZ albo `Terrain::heightmapVersion()`; po `setHeightmap`
+  trzeba przebudować siatkę terenu (`buildMesh`), nie tylko ustawić dane.
 - Nie zakładaj kolejności GPU bez wartości timeline: upload siatek może iść osobną kolejką transferową
   (`transferTimeline()`), a grafika robi acquire dopiero po jej wartości. Zwalnianie buforów obrazów i siatek
   planuj przez `resource_retirement` na `graphicsTimeline()`, nie przez odliczanie klatek CPU.

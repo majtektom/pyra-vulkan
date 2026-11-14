@@ -43,7 +43,9 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
         packet.roughnessFactor = materialInstance->getRoughnessFactor();
     }
     packet.skinVertexBuffer = skinVertexBuffer;
-    packet.boneDescriptorSet = boneDescriptorSet;
+    packet.boneBuffer = boneBuffer;
+    packet.boneOffset = boneOffset;
+    packet.boneRange = boneRange;
     packet.instanceBuffer = gpuMesh->instanceBuffer ? gpuMesh->instanceBuffer->handle() : VK_NULL_HANDLE;
     packet.instanceCount = gpuMesh->instanceCount;
     if (layerBlendEnabled) {

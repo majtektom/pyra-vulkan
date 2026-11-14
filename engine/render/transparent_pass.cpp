@@ -9,10 +9,10 @@ TransparentPass::TransparentPass() : name_("TransparentPass") {}
 void TransparentPass::execute(VkCommandBuffer commandBuffer, uint32_t currentFrame, const RenderScene& scene,
                               VkDescriptorSet globalDescriptorSet) {
     const auto& packets = scene.getTransparentPackets();
-    std::vector<const RenderPacket*> sortedPackets;
-    sortedPackets.reserve(packets.size());
+    sortedPackets_.clear();
+    sortedPackets_.reserve(packets.size());
     for (const auto& packet : packets) {
-        sortedPackets.push_back(&packet);
+        sortedPackets_.push_back(&packet);
     }
     
     // Sortowanie obiektów przezroczystych:
@@ -24,14 +24,14 @@ void TransparentPass::execute(VkCommandBuffer commandBuffer, uint32_t currentFra
     // Aby poprawnie wymieszać kolor nowego piksela z tłem, obiekty leżące z tyłu muszą już być narysowane.
     // Gdybyśmy narysowali najpierw obiekt bliższy z włączonym testem głębokości, zablokowałby on (zasłonił) obiekty za nim, 
     // a wyłączenie testu głębokości spowodowałoby błędne nakładanie warstw.
-    std::stable_sort(sortedPackets.begin(), sortedPackets.end(), [](const RenderPacket* a, const RenderPacket* b) {
+    std::stable_sort(sortedPackets_.begin(), sortedPackets_.end(), [](const RenderPacket* a, const RenderPacket* b) {
         if (a->renderPriority != b->renderPriority) return a->renderPriority < b->renderPriority;
         return a->distanceToCamera > b->distanceToCamera;
     });
 
     // Rysowanie każdej półprzezroczystej paczki geometrii:
     DrawBindCache bound;
-    for (const auto* packetPtr : sortedPackets) {
+    for (const auto* packetPtr : sortedPackets_) {
         const auto& packet = *packetPtr;
         if (!packet.material || packet.vertexBuffer == VK_NULL_HANDLE) continue;
 

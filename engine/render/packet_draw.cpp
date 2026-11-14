@@ -1,5 +1,6 @@
 #include "render/packet_draw.h"
 #include "render/push_constants.h"
+#include "render/vulkan_util.h"
 
 #include <array>
 
@@ -14,15 +15,8 @@ void DrawBindCache::bindPipeline(VkCommandBuffer cmd, VkPipeline p) {
 void DrawBindCache::bindGlobalSet(VkCommandBuffer cmd, VkPipelineLayout l, VkDescriptorSet set) {
     if (l == layout && set == set0) { ++skipped; return; }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l, 0, 1, &set, 0, nullptr);
-    if (l != layout) set1 = VK_NULL_HANDLE;   // inny layout - nie zakładamy, że set 1 przetrwał
     layout = l;
     set0 = set;
-}
-
-void DrawBindCache::bindSet1(VkCommandBuffer cmd, VkPipelineLayout l, VkDescriptorSet set) {
-    if (l == layout && set == set1) { ++skipped; return; }
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l, 1, 1, &set, 0, nullptr);
-    set1 = set;
 }
 
 void DrawBindCache::bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer) {
@@ -38,6 +32,18 @@ void DrawBindCache::bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer) {
     index = buffer;
 }
 
+void pushBoneMatrices(VkCommandBuffer cmd, VkPipelineLayout layout, const RenderPacket& packet) {
+    if (packet.boneBuffer == VK_NULL_HANDLE || packet.boneRange == 0) return;
+    VkDescriptorBufferInfo boneInfo{packet.boneBuffer, packet.boneOffset, packet.boneRange};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstBinding = 0;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    write.descriptorCount = 1;
+    write.pBufferInfo = &boneInfo;
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &write);
+}
+
 void drawRenderPacket(VkCommandBuffer commandBuffer, const RenderPacket& packet, const VulkanPipeline& pipeline,
                       VkDescriptorSet globalDescriptorSet, DrawBindCache& bound) {
     VkPipelineLayout matLayout = pipeline.layout;
@@ -49,9 +55,8 @@ void drawRenderPacket(VkCommandBuffer commandBuffer, const RenderPacket& packet,
     // Krok 1: Potok graficzny (Pipeline) materiału - ustawienia shaderów, blendingu, depth testu.
     bound.bindPipeline(commandBuffer, pipeline.pipeline);
 
-    // Krok 2: Descriptor set kości (obiekt animowany szkieletowo, set 1).
-    if (packet.boneDescriptorSet != VK_NULL_HANDLE)
-        bound.bindSet1(commandBuffer, matLayout, packet.boneDescriptorSet);
+    // Krok 2: Macierze kości (obiekt animowany szkieletowo, set 1 jako push descriptor).
+    pushBoneMatrices(commandBuffer, matLayout, packet);
 
     // Krok 3: Bufor wierzchołków (slot 0) - kolejne paczki tej samej siatki używają go bez ponownego bindowania.
     bound.bindVertexBuffer(commandBuffer, 0, packet.vertexBuffer);

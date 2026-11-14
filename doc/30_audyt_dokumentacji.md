@@ -1,6 +1,6 @@
 # Audyt dokumentacji i ścieżka nauki
 
-Stan przeglądu: **2026-11-12**, według kodu w bieżącym drzewie roboczym.
+Stan przeglądu: **2026-11-13**, według kodu w bieżącym drzewie roboczym.
 To przegląd dokumentacji, nie raport z uruchomienia silnika ani pomiarów GPU.
 
 ## 1. Ocena i zakres
@@ -19,6 +19,12 @@ Pojęcia Vulkan porównano z dokumentacją Khronos podlinkowaną w rozdziale 27.
 Osobno sprawdzono zmiany z 2026-11-12: timeline zamiast fences, odroczone
 zwalnianie zasobów, VMA/RAII obrazów i samplerów, partie uploadów na kolejce
 transferowej, GPU profiler oraz tryb Synchronization Validation.
+
+Przegląd z 2026-11-13 objął kolejny refaktoring: usunięcie menedżerów shaderów
+i tekstur oraz typów pomocniczych, RAII buforów (`VulkanBuffer`), wspólne layouty
+deskryptorów, sprawdzanie limitu bindless, obsługę KTX2 przez opcjonalny libktx,
+`TimeDelta` o zmiennoprzecinkowej precyzji, `kFramesInFlight` oraz zmiany mgły
+i modeli szkieletowych w Osadnikach.
 
 Wynikiem są trzy lekcje: [27](27_vulkan_od_podstaw.md),
 [28](28_settlers_algorytmy.md), [29](29_algorytmy_silnika.md), uzupełniony
@@ -69,7 +75,7 @@ odróżnić poznanie nazwy API od zrozumienia algorytmu.
 | UBO renderera to `GlobalUniformBufferObject` | rzeczywisty rozbudowany blok to `GlobalUBO` z `renderer_impl.h` |
 | każda alokacja jest przez VMA | obrazy swapchaina dostarcza Vulkan, ale ich widoki oraz osobne obrazy głębi swapchaina są objęte RAII i VMA |
 | pusta maska `srcAccess` zawsze jest błędem | jest poprawna w części zależności; trzeba określić konkretnego producenta i konsumenta |
-| limit bindless bezpiecznie ignoruje nadmiar | brak sprawdzenia granicy 1024 i odzyskiwania indeksów |
+| limit bindless bezpiecznie ignoruje nadmiar | przekroczenie 1024 zgłasza wyjątek; indeksy nadal nie są zwalniane |
 | deferred ma koszt niezależny od liczby świateł | shader wykonuje pętlę po światłach |
 | `NavGrid::findPath` nie alokuje | ponownie używa tablic, ale kolejka i wynik mogą alokować |
 | UITEST/autoplay to testy bez okna | uruchamiają aplikację z oknem i Vulkanem |
@@ -79,6 +85,14 @@ odróżnić poznanie nazwy API od zrozumienia algorytmu.
 | sampler mgły wojny jest zawsze clamp | helper sprawdza zakres UV, używa przekazanego samplera |
 | Vulkan gwarantuje tylko 128 B push constants | wymagany Vulkan 1.4 gwarantuje co najmniej 256 B |
 | słupki, proste animacje i kolejki koszar to dopiero plan | te elementy już są w kodzie przykładu |
+| `ShaderManager`/`TextureManager` i typy `ShaderProgram`, `ShaderManifest`, `MeshAsset`, `TextureAsset`, `RotationSpeed`, `Transform` | usunięte; shadery przez `vk::ShaderModule` (RAII), tekstury przez `Renderer::loadTexture`/`loadTextureFromMemory`/`loadTextureFromRgba8` |
+| bufory przez `vk::findMemoryType`/`createBuffer`/`createDeviceLocalBufferWithStaging` | bufory przez `VulkanBuffer` (RAII), obrazy/samplery przez `VulkanImage`/`VulkanSampler`; potoki unieważnia `MaterialSystem::invalidatePipelinesForShader` + `collectGarbage`, bez `vkDeviceWaitIdle` |
+| każdy potok tworzy własny layout setów | wspólne `render/descriptor_layouts.*` dla setu 0 (UBO, bindless, cienie), setu 1 (kości) i setu z push samplerem |
+| DDS/BC bez mipmap dostaje mipmapy z GPU | skompresowane BC bez mipmap zostają na poziomie 0 z ostrzeżeniem; nieskompresowane generują mipmapy na GPU |
+| tekstury tylko BMP/TGA/DDS | `Renderer::loadTexture` obsługuje BMP/TGA/DDS i `.ktx2`; PNG/JPG (glTF, mapy wysokości) dekoduje SDL3_image (`platform/image_loader`) |
+| delta time w całkowitych milisekundach zaokrągla się do 0 | `TimeDelta = std::chrono::duration<double, std::milli>`; `kFramesInFlight = 3`, a `Renderer::kMaxFrames` to alias |
+| mapa glTF trzyma jeden model szkieletowy | `currentBrainModels_` trzyma wszystkie modele z mapy, instancje wskazują właściwy |
+|
 
 ## 4. Granice kompletności
 

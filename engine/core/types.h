@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,13 @@ class SceneManager;
 
 // Stabilny identyfikator encji wykorzystywany przez Scene i systemy ECS.
 using EntityId = uint64_t;
+
+// Liczba klatek przygotowywanych równolegle (triple buffering). Zmiana wpływa na sloty zasobów
+// per klatka (UBO, mgła wojny, kości animacji).
+inline constexpr uint32_t kFramesInFlight = 3;
+
+// Czas między klatkami w milisekundach zmiennoprzecinkowych - przy >1000 FPS nie zaokrągla się do zera.
+using TimeDelta = std::chrono::duration<double, std::milli>;
 
 /**
  * @brief Struktura reprezentująca pojedynczy wierzchołek w przestrzeni 3D (Vertex).
@@ -127,51 +135,7 @@ struct SpriteInstanceData {
     float uvOffsetU, uvOffsetV, uvScaleU, uvScaleV; // Parametry wycinania klatki z atlasu tekstur.
 };
 
-// Definicja programu shaderowego (ścieżki do plików SPIR-V lub kodu źródłowego).
-struct ShaderProgram {
-    std::string vertexPath;
-    std::string fragmentPath;
-    std::string vertexEntryPoint = "main";
-    std::string fragmentEntryPoint = "main";
-};
-
-// Wpis w manifeście shaderów.
-struct ShaderManifestEntry {
-    std::string name;
-    ShaderProgram program;
-};
-
-// Rejestr wszystkich shaderów wykorzystywanych przez silnik.
-struct ShaderManifest {
-    std::vector<ShaderManifestEntry> entries;
-};
-
-// Parametry pomocnicze prędkości rotacji.
-struct RotationSpeed {
-    float x = 0.0f;
-    float y = 1.0f;
-    float z = 0.0f;
-};
-
-// Lokalna transformacja obiektu 3D w przestrzeni (TRS: Translation, Rotation, Scale).
-struct Transform {
-    Vec3 translation{};
-    Vec3 rotation{};
-    Vec3 scale{1.0f, 1.0f, 1.0f};
-};
-
 // Struktury reprezentujące zasoby ładowane przez menedżery zasobów (Asset Registry):
-struct MeshAsset {
-    std::string name;
-    MeshData mesh;
-};
-
-struct TextureAsset {
-    std::string name;
-    std::string path;
-    bool mirroredRepeat = false;
-};
-
 struct FontAsset {
     std::string name;
     std::string path;

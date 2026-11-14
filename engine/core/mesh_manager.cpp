@@ -6,6 +6,26 @@
 
 namespace engine3d {
 
+namespace {
+
+VkBufferMemoryBarrier2 makeTransferBarrier(VkBuffer buffer, VkDeviceSize size,
+                                           VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                                           VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
+                                           uint32_t srcQueueFamily, uint32_t dstQueueFamily) {
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask = srcStage;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstStageMask = dstStage;
+    barrier.dstAccessMask = dstAccess;
+    barrier.srcQueueFamilyIndex = srcQueueFamily;
+    barrier.dstQueueFamilyIndex = dstQueueFamily;
+    barrier.buffer = buffer;
+    barrier.size = size;
+    return barrier;
+}
+
+}  // namespace
+
 MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(std::move(context)) {
     uploadStats_.dedicatedTransferQueue = context_->hasDedicatedTransferQueue();
 }
@@ -67,16 +87,10 @@ void MeshManager::flushUploads() {
         std::vector<VkBufferMemoryBarrier2> releases;
         releases.reserve(batch.acquires.size());
         for (const auto& acquire : batch.acquires) {
-            VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-            barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
-            barrier.dstAccessMask = VK_ACCESS_2_NONE;
-            barrier.srcQueueFamilyIndex = context_->transferFamily();
-            barrier.dstQueueFamilyIndex = context_->graphicsFamily();
-            barrier.buffer = acquire.buffer;
-            barrier.size = acquire.size;
-            releases.push_back(barrier);
+            releases.push_back(makeTransferBarrier(acquire.buffer, acquire.size,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                context_->transferFamily(), context_->graphicsFamily()));
         }
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(releases.size());
@@ -102,17 +116,12 @@ void MeshManager::flushUploads() {
         std::vector<VkBufferMemoryBarrier2> acquires;
         acquires.reserve(batch.acquires.size());
         for (const auto& acquire : batch.acquires) {
-            VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-            barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-            barrier.srcAccessMask = VK_ACCESS_2_NONE;
-            barrier.dstStageMask = (acquire.destinationAccess & VK_ACCESS_2_INDEX_READ_BIT)
+            const VkPipelineStageFlags2 dstStage = (acquire.destinationAccess & VK_ACCESS_2_INDEX_READ_BIT)
                 ? VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT : VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT;
-            barrier.dstAccessMask = acquire.destinationAccess;
-            barrier.srcQueueFamilyIndex = context_->transferFamily();
-            barrier.dstQueueFamilyIndex = context_->graphicsFamily();
-            barrier.buffer = acquire.buffer;
-            barrier.size = acquire.size;
-            acquires.push_back(barrier);
+            acquires.push_back(makeTransferBarrier(acquire.buffer, acquire.size,
+                VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                dstStage, acquire.destinationAccess,
+                context_->transferFamily(), context_->graphicsFamily()));
         }
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(acquires.size());

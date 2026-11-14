@@ -2,6 +2,16 @@
 
 ## 0.8
 
+### Zasoby GPU przez RAII, wspólne layouty i KTX2
+
+- Usunięte `ShaderManager`, `TextureManager` oraz typy `ShaderProgram`, `ShaderManifest`, `MeshAsset`, `TextureAsset`, `RotationSpeed`, `Transform`; tekstury ładuje `Renderer::loadTexture`/`loadTextureFromMemory`/`loadTextureFromRgba8`, a shadery `vk::ShaderModule`.
+- Bufory przechodzą na `VulkanBuffer` (RAII + VMA): `createDeviceLocal`, `upload`, `uploadAt`; usunięte ręczne `findMemoryType`/`createBuffer`/`createDeviceLocalBufferWithStaging`.
+- Wspólne `render/descriptor_layouts.*` dla setu 0, kości (push descriptor) i samplerów nakładki — koniec z dwiema kopiami układu deskryptorów.
+- Unieważnione potoki materiałów czekają w kolejce `resource_retirement` i są zwalniane przez `collectGarbage`, bez `vkDeviceWaitIdle`.
+- Tekstury `.ktx2` przez opcjonalny libktx; PNG/JPG dekoduje SDL3_image (`platform/image_loader`), także dla tekstur osadzonych w glTF (bez plików tymczasowych).
+- `TimeDelta` ma precyzję `double` w milisekundach, a `kFramesInFlight` jest wspólnym źródłem liczby klatek w locie.
+- Mgła wolumetryczna używa buforów lokalnych wolumenów per klatka i push descriptorów; doszło `setWaterLevel` oraz wybór mgły w mapie (`fog.volumetric`).
+
 ### Partie uploadów siatek przez kolejkę transferową
 
 - Jeśli GPU udostępnia odrębną rodzinę transferową, uploady statycznych siatek idą partiami na tę kolejkę i sygnalizują monotoniczną oś timeline.

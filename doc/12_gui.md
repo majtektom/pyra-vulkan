@@ -18,7 +18,7 @@ Rysowanie idzie jednym potokiem 2D w nakładce (`Stage::Overlay`).
 | `GuiButton`, `GuiCheckBox`, `GuiComboBox`, `GuiListBox`, `GuiMemo`, `GuiScrollBar`, `GuiStaticText`, `GuiTrackBar`, `GuiInputText` | Konkretne widgety | Callbacki i rysowanie w oknie |
 | `GuiMsg` | Komunikat z okna | `CLICK/STRING/BOOL/REAL` |
 | `GuiRenderer` | Renderer 2D | Prostokąty, tekst, obrazki w jednym potoku |
-| `GuiVertex` | Wierzchołek GUI | Pozycja NDC, UV, kolor |
+| `GuiVertex` | `using GuiVertex = OverlayVertex` (`render/overlay_vertex.h`) | Pozycja NDC, UV, kolor; wspólny format z tekstem |
 | `GuiToolbar` / `GuiCard` | Pasek ikon i karta informacji | Pasek budowy, tooltipy, skróty |
 | `PixelIcon` | Ikona pixel-art z tekstu | Rysowana prostokątami HUD |
 
@@ -188,8 +188,9 @@ gui->updateImage(mapId, rgba);                 // gdy treść się zmieni
 gui->addOverlayImage(mapId, x, y, 200, 200, 0.95f);
 ```
 
-Jedna tekstura zamiast tysięcy prostokątów. Działa przez hostImageCopy
-(osobna kopia na każdą klatkę w locie).
+Jedna tekstura zamiast tysięcy prostokątów. Działa przez hostImageCopy:
+każda klatka w locie ma własny obraz, a `GuiRenderer::uploadImages` (wołane
+w `preRender`) kopiuje dane z CPU dopiero po zmianie wersji obrazu.
 
 ---
 
@@ -271,10 +272,14 @@ włącz normalny kursor i wyłącz przechwytywanie.
 
 `GuiRenderer`:
 
-* jeden potok 2D (pozycje w NDC, UV, kolor),
-* prostokąty i tekst używają białej tekstury 1×1,
-* obrazki mają własne tekstury (push descriptor),
-* wierzchołki idą do bufora per klatka (`kMaxFrames`),
+* jeden potok 2D; wierzchołek to wspólny `OverlayVertex` (`render/overlay_vertex.h`:
+  `pos[3]`, `texCoord[2]`, `color[4]`), a `GuiVertex` jest jego aliasem,
+* prostokąty i tekst używają białej tekstury 1×1 (`VulkanImage`),
+* sampler to RAII `VulkanSampler` (`vk::createClampSampler`), tekstury idą przez
+  push descriptor (set 0 ma jedną teksturę podawaną przy rysowaniu),
+* wierzchołki idą do buforów per klatka: `std::array<std::unique_ptr<VulkanBuffer>,
+  kGuiMaxFrames>`, gdzie `kGuiMaxFrames = Renderer::kMaxFrames` (3 klatki w locie);
+  bufor rośnie tylko wtedy, gdy trzeba,
 * `build(frame)` zbiera, `recordDrawCommands` nagrywa.
 
 Kolejność w nakładce: najpierw HUD (`addOverlay*`), potem okna, potem karta

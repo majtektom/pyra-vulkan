@@ -98,7 +98,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         if (packet.gbufferMaterialPass && !packet.material) continue;
         GBufferDraw d;
         d.packet = &packet;
-        d.group = packet.gbufferMaterialPass ? 2 : (packet.boneDescriptorSet != VK_NULL_HANDLE ? 1 : 0);
+        d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
         d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline : VK_NULL_HANDLE;
         // distanceToCamera to kwadrat odległości.
         d.ring = static_cast<int>(std::sqrt(std::max(packet.distanceToCamera, 0.0f)) / kGBufferRing);
@@ -121,12 +121,12 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
         return;
     }
 
-    // Zwykłe i animowane siatki (animowane: set 1 z macierzami kości i drugi bufor wierzchołków).
-    const bool skinned = packet.boneDescriptorSet != VK_NULL_HANDLE;
+    // Zwykłe i animowane siatki (animowane: set 1 z macierzami kości - push descriptor - i drugi bufor wierzchołków).
+    const bool skinned = packet.boneBuffer != VK_NULL_HANDLE;
     const VkPipelineLayout layout = skinned ? gbufferSkinnedPipelineLayout_ : gbufferPipelineLayout_;
     bound.bindGlobalSet(cmd, layout, globalSet);
     bound.bindPipeline(cmd, skinned ? gbufferSkinnedPipeline_ : gbufferPipeline_);
-    if (skinned) bound.bindSet1(cmd, layout, packet.boneDescriptorSet);
+    if (skinned) pushBoneMatrices(cmd, layout, packet);
 
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
     if (packet.skinVertexBuffer != VK_NULL_HANDLE) bound.bindVertexBuffer(cmd, 1, packet.skinVertexBuffer);
@@ -146,7 +146,7 @@ void Renderer::RendererImpl::cleanupGBuffer() {
             gbufferViews_[a][f] = VK_NULL_HANDLE;
         }
     }
-    if (gbufferSampler_) { vkDestroySampler(device, gbufferSampler_, nullptr); gbufferSampler_ = VK_NULL_HANDLE; }
+    gbufferSampler_.reset();
     if (gbufferPipeline_) { vkDestroyPipeline(device, gbufferPipeline_, nullptr); gbufferPipeline_ = VK_NULL_HANDLE; }
     if (gbufferPipelineLayout_) { vkDestroyPipelineLayout(device, gbufferPipelineLayout_, nullptr); gbufferPipelineLayout_ = VK_NULL_HANDLE; }
     if (gbufferSkinnedPipeline_) { vkDestroyPipeline(device, gbufferSkinnedPipeline_, nullptr); gbufferSkinnedPipeline_ = VK_NULL_HANDLE; }
@@ -158,34 +158,15 @@ void Renderer::RendererImpl::cleanupGBuffer() {
 
 void Renderer::RendererImpl::createGBufferResources() {
     VkDevice device = vulkanContext_->device();
-    VkPhysicalDevice pd = vulkanContext_->physicalDevice();
     VkExtent2D ext = swapchain_->extent();
 
-    gbufferSampler_ = vk::createClampSampler(device, VK_FILTER_NEAREST);   // piksel G-Buffera 1:1, bez mieszania
+    gbufferSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_NEAREST));   // piksel G-Buffera 1:1, bez mieszania
 
     for (int f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
-            VkImageCreateInfo ci{};
-            ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            ci.imageType = VK_IMAGE_TYPE_2D;
-            ci.extent = {ext.width, ext.height, 1};
-            ci.mipLevels = 1; ci.arrayLayers = 1;
-            ci.format = gbufferAttachmentFormat(a);
-            ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-            ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            ci.samples = VK_SAMPLE_COUNT_1_BIT;
-            ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            gbufferImages_[a][f] = VulkanImage(vulkanContext_, ci);
-
-            VkImageViewCreateInfo vi{};
-            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            vi.image = gbufferImages_[a][f].handle();
-            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            vi.format = gbufferAttachmentFormat(a);
-            vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            vi.subresourceRange.levelCount = 1;
-            vi.subresourceRange.layerCount = 1;
-            gbufferViews_[a][f] = gbufferImages_[a][f].createView(vi);
+            gbufferImages_[a][f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1,
+                gbufferAttachmentFormat(a), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            gbufferViews_[a][f] = gbufferImages_[a][f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
 
             vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
                                       gbufferImages_[a][f].handle(), gbufferAttachmentFormat(a),

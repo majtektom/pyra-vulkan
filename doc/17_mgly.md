@@ -33,7 +33,9 @@ color = lerp(fogColor.rgb, color, fogFactor);
 
 * `fogStart` — od tej odległości mgła zaczyna się pojawiać,
 * `fogEnd` — tu pochłania scenę całkowicie,
-* `fogDensity` jest używane przez mgłę wolumetryczną (nie przez tę prostą).
+* `fogDensity` (pole UBO) nie wpływa na tę prostą mgłę — gęstość mgły
+  wolumetrycznej ustawia `VolumetricFogRenderer::setFogDensity` (mapa:
+  `fog.volumetricDensity`).
 
 Zaleta: bardzo tanie. Wada: nie rozprasza światła, nie ma „smug” słońca.
 Do tego służy mgła wolumetryczna.
@@ -63,6 +65,13 @@ stop
 @enduml
 ```
 
+Obraz 3D froxeli powstaje przez `VulkanImage::create3D`, a widok przez
+`createView(..., VK_IMAGE_VIEW_TYPE_3D)`; sampler jest RAII (`VulkanSampler`).
+Deskryptory compute (storage image + bufor wolumenów) są podawane push
+descriptorem (`VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT`,
+`vk::pushDescriptorSet`) — bez osobnego `VkDescriptorSet`. Composite ma push
+constants 16 B: `sceneDepthIdx`, `fogRadius`, `waterLevel`, `hasWater`.
+
 ### Konfiguracja
 
 ```cpp
@@ -75,12 +84,25 @@ fog->setSeaLevel(0.0f);
 fog->setFogRadius(1500.0f);
 fog->setFogColor({0.575f, 0.68f, 0.88f});
 fog->setSunDirection({0.32f, -0.77f, 0.56f});
+fog->setWaterLevel(20.0f);   // gdy scena ma ocean/taflę
 
 engine.getRenderer()->addFeature(fog);
 ```
 
 `setSunDirection` ma sens, gdy jest słońce (kierunkowe światło). `Engine` robi to
 automatycznie w `renderFrame`, jeśli mgła jest dodana.
+
+`setWaterLevel` ustawia taflę wody dla composite: promień mgły kończy się na
+wodzie, ale głębia dna zostaje nietknięta (potrzebna oceanowi). Mapa JSON robi to
+automatycznie: przy `ocean.enabled` przekazuje `ocean.waterLevel`.
+
+Mapa JSON (`loadMapVolumetricFog`):
+
+* `fog.volumetric` (domyślnie `true`) wybiera mgłę wolumetryczną zamiast liniowej,
+* gdy wolumetryczna jest włączona, `loadMapVolumetricFog` woła `setFogEnabled(false)`
+  — liniowa mgła atmosfery nie nakłada się na wolumetryczną,
+* gęstość bierze z `volumetricDensity`, zasięg z `radius`, wysokość z `seaLevel`,
+  lokalne wolumeny z tablicy `volumes`.
 
 ### Lokalne wolumeny
 
@@ -98,6 +120,12 @@ fog->setLocalVolumes(doliny);
 * maks. `kMaxLocalVolumes = 32`,
 * gęstość ujemna jest przycinana do 0, wymiary do dodatnich, `edgeFade` do [0,1],
 * miękkie przejście na krawędziach (`edgeFade`).
+
+Dane wolumenów są w buforach per klatka
+(`std::array<std::unique_ptr<VulkanBuffer>, kFramesInFlight>`) i mają wersje:
+`setLocalVolumes` zwiększa `localVolumesVersion_`, a `preRender` dogrywa bufor
+klatki, gdy `localVolumesUploaded_[frame]` jest starsze. Dzięki temu zapis nie
+wymaga czekania na GPU (`vkDeviceWaitIdle`).
 
 Przykład `06_terrain` szuka najniższych punktów terenu i tworzy w nich 3 wolumeny
 mgły — daje to efekt mgły w dolinach.
@@ -184,8 +212,9 @@ i mgła wojny działają spójnie na wszystkich powierzchniach.
 
 ## 5. Pułapki
 
-* **Mylenie `fogDensity` z mgłą odległościową** — `setFogDensity` należy do mgły
-  wolumetrycznej; prosta mgła używa `start/end`.
+* **Mylenie `fogDensity` z mgłą odległościową** — prosta mgła używa `start/end`;
+  gęstość mgły wolumetrycznej ustawia `VolumetricFogRenderer::setFogDensity`
+  (w mapie `volumetricDensity`), a nie `Engine::setFogDensity`.
 * **Mgła wojny bez `fogOfWar.hlsl`** — ręczne liczenie UV bez clampowania daje
   „drugą mapę” poza obszarem.
 * **Aktualizacja fow co klatkę** — niepotrzebne kopie; rób to przy zmianie.

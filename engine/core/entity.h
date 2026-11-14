@@ -46,7 +46,7 @@ public:
     const TransformComponent& transform() const { return *transform_; }
 
     void initialize();
-    void update(std::chrono::milliseconds deltaTime);
+    void update(TimeDelta deltaTime);
     void render();
 
     /**

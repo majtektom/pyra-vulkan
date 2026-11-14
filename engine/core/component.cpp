@@ -6,7 +6,7 @@ Component::Component(const std::string& componentName) : name(componentName) {}
 
 void Component::initialize() {}
 
-void Component::update(std::chrono::milliseconds /*deltaTime*/) {}
+void Component::update(TimeDelta /*deltaTime*/) {}
 
 void Component::render() {}
 

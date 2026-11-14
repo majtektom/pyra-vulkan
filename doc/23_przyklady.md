@@ -68,8 +68,11 @@ feature'ów i logiki w `onUpdate`.
 ### 03 — modele
 
 `03_flyaround` jest podzielony na funkcje-kroki (`setupLightingAndSky`,
-`createFloorAndCubes`, `add3dsModel`, `addMd2Model`, `addGltfModel`, ...).
-Czytaj `main()` od góry — każdy krok buduje kolejny element sceny.
+`createFloorAndCubes`, `add3dsModels`, `addGoblins`, `addToyCar`,
+`addSkinnedRobot`, ...). Modele glTF dostają tekstury przez
+`GltfTextureRef::load` (pola `baseColorTexture`, `normalTexture`, `ormTexture`,
+`occlusionTexture`, `emissiveTexture`) — także osadzone w GLB, bez plików
+tymczasowych. Czytaj `main()` od góry — każdy krok buduje kolejny element sceny.
 Sterowanie: WASD + mysz, spacja/Ctrl, L — światło i cienie, Esc — wyjście.
 
 ### 06 — teren
@@ -95,6 +98,11 @@ renderer przydziela im mapy cieni.
 Pełny przykład integracji: menu główne, pauza, ustawienia, kilka map, ECS,
 modele, teren, ocean, GUI, dźwięk. To dobry punkt wyjścia dla własnej gry
 „sandbox”.
+
+Mapy wczytuje `Engine::loadMap` (sekcje `static_models_3ds`, `characters_md2`,
+`gltf_models`, `gltf_skinned_models`); każdy wpis `gltf_skinned_models` tworzy
+własny model. W `fog` klucz `volumetric` wybiera mgłę wolumetryczną (`true`)
+albo liniową (`false`).
 
 ### 10 — Osadnicy
 
@@ -157,6 +165,7 @@ RtsCameraController rts;   // albo CameraController / FlyCamera
 auto terrain = std::make_shared<Terrain>();
 terrain->generatePlasma(256, 1.2f);
 terrain->smoothEdges();
+terrain->setScale(5.0f, 2.0f, 20.0f, 6);   // przed buildMesh
 terrain->buildMesh();
 terrain->uploadTo(*engine.getMeshManager());
 scene->addSystem(std::make_unique<TerrainSystem>(...));

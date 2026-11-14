@@ -24,10 +24,14 @@ Legenda:
 | `InputActionMap` | Mapa nazwa akcji → lista scancodów | Gra pyta o intencję (`move.forward`), a nie o konkretny klawisz | `core/input_actions.h` |
 | `GameSettings` | Ustawienia gracza (dźwięk, okno, VSync, FPS, cienie) | Zapis/odczyt JSON i zastosowanie do `Engine`/`AudioSystem` | `core/game_settings.h` |
 | `JobSystem` | Pula wątków roboczych | `parallelFor` dzieli pracę (ekstrakcja paczek, animacje, cząsteczki); `currentSlot()` daje indeks bufora „na wątek” | `core/job_system.h` |
+| `TimeDelta` | Czas między klatkami w milisekundach (`std::chrono::duration<double, std::milli>`) | Nie zaokrągla się do zera przy >1000 FPS; `Engine::TimeDelta` to alias, a `Component::update`, `Entity::update` i `Scene::updateEntities` przyjmują ten typ | `core/types.h` |
 | `Profiler` / `ProfileScope` | Licznik czasu sekcji klatki | `ENGINE_PROFILE=1` pokazuje, gdzie idzie czas CPU | `core/profiler.h` |
 | `GpuProfiler` / `GpuProfileSnapshot` | Zapytania timestamp GPU na sloty klatek | `ENGINE_GPU_PROFILE=1` daje `[profil GPU]`; `Renderer::gpuProfile()` zwraca ostatnią próbkę | `render/backend/gpu_profiler.h` |
 | `Logger` / `LogLevel` | System logowania z backendem | Komunikaty `INFO/WARN/ERROR`; ostatnie wpisy trafiają do raportu awarii | `core/logger.h` |
 | `ValueNoise` | Szum wartości 2D + fbm | Proceduralny teren, rozmieszczanie lasów, chmury; ten sam seed = ten sam wynik | `core/noise.h` |
+| `randomEngine`, `seedRandom`, `randomFloat`, `randomInt` | Wspólny generator losowy (`thread_local std::mt19937`) | Powtarzalne testy przez `seedRandom`; losowanie w grach i systemach cząstek bez globalnego `srand/rand` | `core/random.h` |
+| `deleteAllPointers` | Usuwa wszystkie wskaźniki z kontenera i czyści go | Sprzątanie kontenerów surowych wskaźników w starszych loaderach | `core/container_utils.h` |
+| `ImageRgba`, `loadImageRgba`, `decodeImageRgba` | Zdekodowany obraz RGBA8 (SDL3_image) | Wczytywanie PNG/JPG/BMP/TGA z pliku lub pamięci (teren, glTF, GUI) | `platform/image_loader.h` |
 | `Vec3`, `Quaternion`, `Matrix4` | Podstawowa matematyka 3D | Pozycje, obroty, macierze widoku/projekcji; `Matrix4` w układzie kolumnowym | `core/math.h` |
 
 ---
@@ -51,7 +55,7 @@ Legenda:
 | `SceneManager` | Rejestr scen | Tworzy/usuwa sceny i wskazuje aktywną; tylko aktywna jest aktualizowana i rysowana | `scene/scene_manager.h` |
 | `SceneLight` | Spłaszczone światło dla GPU | Kopia danych z `LightComponent`; pozycja i typ w formacie zrozumiałym dla shaderów | `core/types.h` |
 | `RenderView` | Macierze i baza kamery na klatkę | `view`, `projection`, `cameraPosition`, `cameraRight`, `cameraUp` — wejście renderera | `render/render_types.h` |
-| `Transform`, `CameraConfig`, `SkyboxConfig`, `SkydomeConfig`, `OceanConfig`, `GridConfig` | Struktury konfiguracyjne | Wygodne zestawy parametrów przekazywane do loaderów/sub-rendererów | `core/types.h` |
+| `CameraConfig`, `SkyboxConfig`, `SkydomeConfig`, `OceanConfig`, `GridConfig` | Struktury konfiguracyjne | Wygodne zestawy parametrów przekazywane do loaderów/sub-rendererów | `core/types.h` |
 
 ### Systemy wbudowane
 
@@ -77,8 +81,8 @@ Legenda:
 | `AssetRegistry` | Słownik nazwa ↔ uchwyt | Rejestruje i wyszukuje zasoby; bezpieczny wątkowo (`shared_mutex`) | `core/asset_registry.h` |
 | `Material` | Dane materiału (kolor, mapy, blending, głębokość) | Opis wyglądu powierzchni; `MaterialSystem` zamienia go na potok | `core/types.h` |
 | `MaterialManager` | Rejestr materiałów | `add`, `get`, `require`, `handle`; przechowuje `Material` po nazwie i uchwycie | `render/material_manager.h` |
-| `TextureManager` | Rejestr opisów tekstur | Nazwa → ścieżka/parametry; GPU ładuje `Renderer` | `render/texture_manager.h` |
-| `FontManager` | Rejestr czcionek | Nazwa → `FontAsset` (ścieżka, wysokość, glify) | `feature/font/font_manager.h` |
+| `Renderer` (tekstury) | Ładowanie tekstur GPU bez osobnego menedżera | `loadTexture`, `loadTextureFromMemory`, `loadTextureFromRgba8`; tworzy obraz/sampler, rejestruje `TextureHandle` i miejsce bindless | `render/renderer.h` |
+| `FontManager` | Rejestr czcionek | Nazwa → `FontAsset` (ścieżka, wysokość) | `feature/font/font_manager.h` |
 | `ResourceManager<T>` | Cache `shared_ptr` z `weak_ptr` | Współdzielenie zasobów; `load(name, loader)` tworzy raz | `core/resource_manager.h` |
 | `MeshData` | Wektory `Vertex` i indeksów w RAM | Wynik loaderów/`MeshBuilder`; wejście `MeshManager::loadMesh` | `core/types.h` |
 | `Vertex` | Pozycja, normalna, kolor, UV | Format wierzchołka siatek statycznych (binding 0) | `core/types.h` |
@@ -96,6 +100,7 @@ Legenda:
 |---|---|---|---|
 | `Renderer` | Fasada renderera (Pimpl) | Publiczne API: `render`, tekstury, światła, cienie, mgła, feature'y | `render/renderer.h` |
 | `RendererImpl` | Wewnętrzna implementacja Vulkana | Stan zasobów i przebiegi klatki; podzielona na `renderer_*.cpp` | `render/renderer_impl.h` (prywatny) |
+| `kFramesInFlight` | Liczba klatek przygotowywanych równolegle (triple buffering) | Rozmiar tablic zasobów per klatka (UBO, mgła wojny, kości); `Renderer::kMaxFrames` to alias | `core/types.h` |
 | `RenderScene` | Paczki jednej klatki | Listy opaque/transparent/shadowOnly + referencje do casterów cienia | `render/render_pass.h` |
 | `RenderPacket` | Spłaszczona paczka rysowania | Bufory, macierz, materiał, indeksy tekstur, dystans, flagi przebiegu | `render/render_types.h` |
 | `TerrainSurface` | Wspólne dane powierzchni terenu | Warstwy/maski/wysokość; jedna na teren, współdzielona przez paczki (`shared_ptr`) | `render/render_types.h` |
@@ -210,13 +215,14 @@ klasy, które je realizują.
 | `GuiButton`, `GuiCheckBox`, `GuiComboBox`, `GuiListBox`, `GuiMemo`, `GuiScrollBar`, `GuiStaticText`, `GuiTrackBar`, `GuiInputText` | Konkretne widgety | Callbacki `setOnClick/setOnToggle/setOnSelect/setOnChange` | `feature/gui/gui_*.h` |
 | `GuiMsg` | Komunikat z okna | `CLICK/STRING/BOOL/REAL` + tekst/wartość; alternatywa dla callbacków | `feature/gui/gui.h` |
 | `GuiRenderer` | Renderer 2D GUI | Prostokąty, tekst, obrazki; jeden potok, bufor na klatkę | `feature/gui/gui_renderer.h` |
-| `GuiVertex` | Wierzchołek GUI | Pozycja NDC, UV, kolor | `feature/gui/gui_renderer.h` |
+| `OverlayVertex` | Wspólny wierzchołek nakładki 2D | Pozycja NDC, UV, kolor; używany przez GUI i tekst | `render/overlay_vertex.h` |
+| `GuiVertex` | `using GuiVertex = OverlayVertex` | Alias zgodności dla kodu GUI | `feature/gui/gui_renderer.h` |
 | `GuiToolbar` | Pasek ikon | Grupy przycisków, skróty, karty po najechaniu, `enabled/active` | `feature/gui/gui_toolbar.h` |
 | `GuiCard` | Karta informacji | Tytuł, opis, żetony kosztu, ostrzeżenie, stopka | `feature/gui/gui_toolbar.h` |
 | `PixelIcon` | Ikona pixel-art z tekstu | Znaki → kolorowe piksele rysowane prostokątami HUD | `feature/gui/gui_pixel_icon.h` |
 | `FontAtlasData` / `FontAtlasGlyph` | Atlas glifów i metryki | Tekstura R8 + UV/advance/bearing dla każdego znaku | `feature/font/font_atlas_loader.h` |
-| `TextOverlayRenderer` | Renderer tekstu 2D | Nakładka `Overlay`; jeden bufor wierzchołków na klatkę | `feature/font/text_overlay_renderer.h` |
-| `TextVertex` | Wierzchołek tekstu | Pozycja, UV, kolor | `feature/font/text_overlay_renderer.h` |
+| `TextOverlayRenderer` | Renderer tekstu 2D | Nakładka `Overlay`; bufor wierzchołków na klatkę | `feature/font/text_overlay_renderer.h` |
+| `TextVertex` | `using TextVertex = OverlayVertex` | Alias zgodności dla kodu tekstu | `feature/font/text_overlay_renderer.h` |
 
 ---
 
@@ -319,18 +325,16 @@ klasy, które je realizują.
 
 | Typ | Co oznacza i gdzie go szukać |
 |---|---|
-| `ShaderProgram` | ścieżki vertex/fragment SPIR-V i nazwy punktów wejścia; `core/types.h` |
-| `ShaderManifestEntry`, `ShaderManifest` | nazwa programu i lista programów do rejestracji |
-| `ShaderManager` | rejestr `nazwa → ShaderProgram`; `get` zwraca wskaźnik lub null, `require` rzuca przy braku; sam nie kompiluje HLSL ani nie tworzy `VkPipeline` |
 | `MaterialTag`, `TextureTag`, `MeshTag` | znaczniki typów dla `AssetHandle`; zapobiegają pomyleniu kategorii, nie są zasobami GPU |
-| `MeshAsset`, `TextureAsset`, `FontAsset` | opisy zasobów CPU: nazwa i odpowiednio siatka, ścieżka tekstury albo parametry czcionki; `core/types.h` |
-| `RotationSpeed` | pomocnicze prędkości obrotu X/Y/Z w `core/types.h`; nie jest systemem aktualizacji rotacji |
+| `FontAsset` | opis czcionki CPU: nazwa, ścieżka TTF i wysokość w pikselach; `core/types.h` |
 | `InputState` | pomocnicza struktura klawiszy i myszy z `core/types.h`; aktualne wejście aplikacji opisuje `InputSnapshot` w rozdziale 06 |
 | `LogBackend` | interfejs miejsca zapisu komunikatu; `core/logger.h`, przestrzeń `engine::core` |
 | `ConsoleBackend`, `FileBackend`, `MultiBackend` | wyjście na konsolę, do pliku albo do kilku backendów; `Logger` steruje poziomem i formatowaniem |
 | `Md2FrameData`, `Md2Triangle` | pozycje/normalne jednej klatki i osobne indeksy wierzchołków/UV trójkąta; `object/model_md2.h` |
 | `SkydomePushConstants` | wewnętrzny pakiet parametrów nieba: kamera, czas, chmury, słońce i kolory; `object/skydome_renderer.h` |
 | `particles::RealNumber`, `IntNumber`, `Vec3Number`, `Vec4Number` | zakresy min/max parametrów cząstek, a nie generatory liczb losowych; `feature/particle/types.h` |
+
+Nie ma już `ShaderManager` ani `TextureManager`. Tekstury ładuje `Renderer::loadTexture`/`loadTextureFromMemory`/`loadTextureFromRgba8`, a shadery wczytuje `vk::ShaderModule` (RAII na `.spv`) używany przez `MaterialCompiler` i renderer.
 
 ## 17. Algorytmy przykładu Osadników
 

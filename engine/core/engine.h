@@ -14,8 +14,6 @@
 #include "render/material_manager.h"
 #include "platform/platform.h"
 #include "scene/scene_manager.h"
-#include "render/shader_manager.h"
-#include "render/texture_manager.h"
 #include "render/backend/vulkan_context.h"
 #include "render/material_system.h"
 #include "render/render_pass.h"
@@ -64,7 +62,7 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    using TimeDelta = std::chrono::milliseconds;
+    using TimeDelta = engine3d::TimeDelta;
 
     /**
      * @brief Inicjalizuje okno, kontekst graficzny i menedżery zasobów.
@@ -193,8 +191,6 @@ private:
     // Pula wątków roboczych (Job System) - jeden na cały silnik, żyje do końca aplikacji.
     // Inicjalizowana z liczbą rdzeni logicznych - 1 (main thread + worker threads).
     JobSystem jobSystem_;
-    std::unique_ptr<ShaderManager> shaderManager;
-    std::unique_ptr<TextureManager> textureManager;
     std::unique_ptr<FontManager> fontManager;
     MaterialManager materialManager;
     SceneManager sceneManager;
@@ -204,7 +200,7 @@ private:
     bool running = false;
 
     TimeDelta deltaTimeMs{0};
-    uint64_t lastFrameTimeMs = 0;
+    std::chrono::steady_clock::time_point lastFrameTime_{};
 
     uint64_t frameCount = 0;
     float fpsUpdateTimer = 0.0f;
@@ -244,7 +240,7 @@ private:
     std::shared_ptr<OceanRenderer> currentOcean_;
     std::shared_ptr<Md2ModelData> currentMd2Model_;
     std::shared_ptr<Md2AnimationState> currentMd2Anim_;
-    std::unique_ptr<GltfSkinnedModel> currentBrainModel_;
+    std::vector<std::unique_ptr<GltfSkinnedModel>> currentBrainModels_;
     std::vector<std::unique_ptr<GltfSkinnedInstance>> currentBrainInstances_;
 
     struct Md2Instance {

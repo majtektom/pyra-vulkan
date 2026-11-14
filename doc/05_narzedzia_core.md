@@ -1,6 +1,7 @@
 # Narzędzia core: matematyka, szum, wątki, logi, profil, awarie
 
-Pliki: `engine/core/math.h`, `engine/core/noise.h`, `engine/core/job_system.h`,
+Pliki: `engine/core/math.h`, `engine/core/noise.h`, `engine/core/random.h`,
+`engine/core/container_utils.h`, `engine/core/job_system.h`,
 `engine/core/logger.*`, `engine/core/profiler.*`, `engine/core/crash_handler.*`.
 
 Te elementy nie należą do żadnego „dużego” modułu, ale są używane wszędzie.
@@ -15,6 +16,8 @@ Motywacja podziału pracy na kawałki, licznik atomowy i bufory na wątek:
 |---|---|---|
 | `Vec3`, `Quaternion`, `Matrix4` | Matematyka 3D | Pozycje, obroty, macierze |
 | `ValueNoise` | Szum 2D + fbm | Teren proceduralny, rozmieszczanie |
+| `randomEngine`, `seedRandom`, `randomFloat`, `randomInt` | Wspólny generator losowy | Losowanie bez globalnego `srand/rand`; `seedRandom` dla powtarzalnych testów |
+| `deleteAllPointers` | Sprzątanie kontenera wskaźników | Usuwa wszystkie elementy i czyści kontener |
 | `JobSystem` | Pula wątków | `submit`, `parallelFor`, `currentSlot` |
 | `Logger` / `LogLevel` | Logowanie | Komunikaty i ostatnie wpisy dla raportu awarii |
 | `Profiler` / `ProfileScope` | Pomiar czasu | Sekcje klatki (`ENGINE_PROFILE=1`) |
@@ -30,6 +33,8 @@ title Zależności narzędzi core
 package "core" {
   [math.h]
   [noise.h]
+  [random.h]
+  [container_utils.h]
   [job_system.h]
   [logger.*]
   [profiler.*]
@@ -113,11 +118,29 @@ wzgórza i drobne nierówności naraz.
 
 Zastosowania: proceduralny teren, rozmieszczanie lasów, chmury, wariacje kolorów.
 
+### Losowość i drobne helpery
+
+`core/random.h` daje wspólny generator (`std::mt19937` w `thread_local`, więc
+każdy wątek ma własny stan i nie ma globalnego `srand/rand`):
+
+```cpp
+engine3d::seedRandom(12345);                       // powtarzalna mapa/test
+float x = engine3d::randomFloat(-1.0f, 1.0f);
+int   i = engine3d::randomInt(0, 3);               // zakres domknięty
+```
+
+`core/container_utils.h` zawiera `deleteAllPointers(container)` — usuwa każdy
+surowy wskaźnik i czyści kontener. Używane w starszych loaderach zamiast
+ręcznych pętli `for (auto* p : v) delete p;`.
+
 ---
 
 ## 3. `JobSystem` — pula wątków
 
 Plik: `engine/core/job_system.h`. Jedna pula na cały silnik (`Engine::getJobSystem()`).
+Konstruktor przyjmuje `0` = auto (liczba rdzeni − 1) i sam pilnuje minimum
+jednego wątku roboczego, także gdy `std::thread::hardware_concurrency()` zwróci
+`0` — nie ma już ryzyka utworzenia ogromnej puli.
 
 ### `submit` — pojedyncze zadanie
 

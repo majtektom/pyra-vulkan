@@ -61,24 +61,7 @@ FontAtlasData FontAtlasLoader::load(const FontAsset& fontAsset, const std::vecto
     rasterizedGlyphs.reserve(requestedGlyphs.size());
 
     for (std::uint32_t codepoint : requestedGlyphs) {
-        char utf8[5] = {};
-        if (codepoint < 0x80) {
-            utf8[0] = static_cast<char>(codepoint);
-        } else if (codepoint < 0x800) {
-            utf8[0] = static_cast<char>(0xC0 | (codepoint >> 6));
-            utf8[1] = static_cast<char>(0x80 | (codepoint & 0x3F));
-        } else if (codepoint < 0x10000) {
-            utf8[0] = static_cast<char>(0xE0 | (codepoint >> 12));
-            utf8[1] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-            utf8[2] = static_cast<char>(0x80 | (codepoint & 0x3F));
-        } else {
-            utf8[0] = static_cast<char>(0xF0 | (codepoint >> 18));
-            utf8[1] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F));
-            utf8[2] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
-            utf8[3] = static_cast<char>(0x80 | (codepoint & 0x3F));
-        }
-
-        SDL_Surface* glyphSurf = TTF_RenderText_Blended(font, utf8, 0, SDL_Color{255, 255, 255, 255});
+        SDL_Surface* glyphSurf = TTF_RenderGlyph_Blended(font, codepoint, SDL_Color{255, 255, 255, 255});
         if (!glyphSurf) continue;
 
         int minX, maxX, minY, maxY, advance;

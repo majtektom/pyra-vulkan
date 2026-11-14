@@ -71,13 +71,10 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         meshManager = std::make_unique<MeshManager>(vulkanContext);
 
         renderer = std::make_unique<Renderer>(platform.get(), &materialManager, vulkanContext, assetRegistry.get());
-        shaderManager = std::make_unique<ShaderManager>();
-        textureManager = std::make_unique<TextureManager>();
         fontManager = std::make_unique<FontManager>();
 
         materialManager.setAssetRegistry(assetRegistry.get());
         meshManager->setAssetRegistry(assetRegistry.get());
-        textureManager->setAssetRegistry(assetRegistry.get());
 
         if (!renderer->initialize(appName, enableValidationLayers)) {
             LOG_ERROR("nie udało się zainicjalizować renderera");
@@ -123,8 +120,7 @@ void Engine::run() {
     previousInput_ = currentInput_;
     platform->grabPointer(true);
     running = true;
-    lastFrameTimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    lastFrameTime_ = std::chrono::steady_clock::now();
 
     // Główna pętla gry (Main Game Loop)
     // Jest to serce każdego silnika. Jej zadaniem jest synchronizacja 
@@ -217,8 +213,9 @@ void Engine::configureScene(Scene& scene) {
 void Engine::update(TimeDelta deltaTime) {
     float dtSeconds = std::chrono::duration<float>(deltaTime).count();
 
-    // Odzyskiwanie zastąpionych buforów po zakończeniu używających ich zgłoszeń GPU.
+    // Odzyskiwanie zastąpionych buforów i potoków po zakończeniu używających ich zgłoszeń GPU.
     if (meshManager) meshManager->beginFrame();
+    if (materialSystem) materialSystem->collectGarbage();
 
     // Proporcje kamery zgodne z oknem (przed onUpdate, aby picking myszą liczył się poprawnie).
     if (renderer && renderer->height() > 0) {
@@ -340,10 +337,9 @@ void Engine::renderFrame() {
 }
 
 Engine::TimeDelta Engine::calculateDeltaTimeMs() {
-    auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    deltaTimeMs = TimeDelta(static_cast<int64_t>(now - lastFrameTimeMs));
-    lastFrameTimeMs = now;
+    const auto now = std::chrono::steady_clock::now();
+    deltaTimeMs = std::chrono::duration<double, std::milli>(now - lastFrameTime_);
+    lastFrameTime_ = now;
     frameCount++;
 
     float dtSec = static_cast<float>(deltaTimeMs.count()) / 1000.0f;
@@ -453,13 +449,8 @@ bool Engine::shadowsEnabled() const {
 }
 
 void Engine::setWireframeEnabled(bool enabled) {
-    if (renderer) {
-        renderer->waitIdle();
-        renderer->setWireframeEnabled(enabled);
-    }
-    if (materialSystem) {
-        materialSystem->setWireframe(enabled);
-    }
+    if (renderer) renderer->setWireframeEnabled(enabled);
+    if (materialSystem) materialSystem->setWireframe(enabled);
     reloadShader("");
 }
 
@@ -468,13 +459,8 @@ bool Engine::isWireframeEnabled() const {
 }
 
 void Engine::setTessellationEnabled(bool enabled) {
-    if (renderer) {
-        renderer->waitIdle();
-        renderer->setTessellationEnabled(enabled);
-    }
-    if (materialSystem) {
-        materialSystem->setTessellationEnabled(enabled);
-    }
+    if (renderer) renderer->setTessellationEnabled(enabled);
+    if (materialSystem) materialSystem->setTessellationEnabled(enabled);
     reloadShader("");
 }
 
@@ -498,10 +484,7 @@ float Engine::getTessellationLevel() const {
 }
 
 void Engine::setTextureFilter(TextureFilter filter) {
-    if (renderer) {
-        renderer->waitIdle();
-        renderer->setTextureFilter(filter);
-    }
+    if (renderer) renderer->setTextureFilter(filter);
 }
 
 TextureFilter Engine::getTextureFilter() const {

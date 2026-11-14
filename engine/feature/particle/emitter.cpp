@@ -1,24 +1,13 @@
 #include "feature/particle/emitter.h"
 #include "feature/particle/particle_event.h"
 #include "feature/particle/particle.h"
+#include "core/job_system.h"
+#include "core/container_utils.h"
+#include "core/random.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <cstdlib>
-#include "core/job_system.h"
 
 namespace engine3d::particles {
-
-template<class T>
-static void deleteAll(T& t) {
-    for (auto i = t.begin(); i != t.end(); ++i) delete (*i);
-    t.clear();
-}
-
-static float randFloat(float min, float max) {
-    if (min >= max) return min;
-    return min + static_cast<float>(std::rand()) / RAND_MAX * (max - min);
-}
 
 struct EventCompare {
     bool operator()(const ParticleEvent* lhs, const ParticleEvent* rhs) const {
@@ -47,7 +36,7 @@ bool ParticleEmitter::createParticles() {
 bool ParticleEmitter::destroy() {
     delete particles_;
     particles_ = nullptr;
-    deleteAll(events_);
+    deleteAllPointers(events_);
     return true;
 }
 
@@ -136,32 +125,32 @@ void ParticleEmitter::spawn(float time) {
 
         par->age = par->ageEvent = 0.0f;
         par->iter_event = beginEvents_;
-        par->lifeTime = randFloat(minLife_, maxLife_);
+        par->lifeTime = randomFloat(minLife_, maxLife_);
 
-        par->pos.x = randFloat(minPos_.x, maxPos_.x);
-        par->pos.y = randFloat(minPos_.y, maxPos_.y);
-        par->pos.z = randFloat(minPos_.z, maxPos_.z);
+        par->pos.x = randomFloat(minPos_.x, maxPos_.x);
+        par->pos.y = randomFloat(minPos_.y, maxPos_.y);
+        par->pos.z = randomFloat(minPos_.z, maxPos_.z);
         par->pos_step = {0, 0, 0};
         par->pos_time = 0.0f;
 
-        par->velocity.x = randFloat(minVel_.x, maxVel_.x);
-        par->velocity.y = randFloat(minVel_.y, maxVel_.y);
-        par->velocity.z = randFloat(minVel_.z, maxVel_.z);
+        par->velocity.x = randomFloat(minVel_.x, maxVel_.x);
+        par->velocity.y = randomFloat(minVel_.y, maxVel_.y);
+        par->velocity.z = randomFloat(minVel_.z, maxVel_.z);
         par->velocity_step = {0, 0, 0};
         par->velocity_time = 0.0f;
 
-        par->mass = randFloat(minMass_, maxMass_);
+        par->mass = randomFloat(minMass_, maxMass_);
         par->mass_step = 0.0f;
         par->mass_time = 0.0f;
 
-        par->size = randFloat(minSize_, maxSize_);
+        par->size = randomFloat(minSize_, maxSize_);
         par->size_step = 0.0f;
         par->size_time = 0.0f;
 
-        par->color[0] = randFloat(minColor_[0], maxColor_[0]);
-        par->color[1] = randFloat(minColor_[1], maxColor_[1]);
-        par->color[2] = randFloat(minColor_[2], maxColor_[2]);
-        par->color[3] = randFloat(minColor_[3], maxColor_[3]);
+        par->color[0] = randomFloat(minColor_[0], maxColor_[0]);
+        par->color[1] = randomFloat(minColor_[1], maxColor_[1]);
+        par->color[2] = randomFloat(minColor_[2], maxColor_[2]);
+        par->color[3] = randomFloat(minColor_[3], maxColor_[3]);
         par->color_step = {0, 0, 0, 0};
         par->color_time = 0.0f;
     }

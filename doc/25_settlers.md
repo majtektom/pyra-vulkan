@@ -164,9 +164,9 @@ Budowanie: dolny pasek z ikonami budynków pogrupowanymi tematycznie. Po
 najechaniu pojawia się karta z opisem i kosztem.
 
 Menu główne i pauza mają okna **Ustawienia** (muzyka/efekty, głośności,
-rozdzielczość, pełny ekran, VSync, synchronizacja GPU-CPU, limit FPS, cienie —
-zapis w `save/settlers_settings.json`) oraz **Sterowanie** z pełną listą
-klawiszy.
+rozdzielczość, pełny ekran, VSync, synchronizacja GPU-CPU, limit FPS, cienie,
+mgła liniowa — zapis w `save/settlers_settings.json`) oraz **Sterowanie** z pełną
+listą klawiszy.
 
 ---
 

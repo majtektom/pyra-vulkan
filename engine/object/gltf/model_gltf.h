@@ -3,7 +3,9 @@
 #include "core/types.h"
 #include "core/math.h"
 #include "core/asset_registry.h"
+#include "render/backend/vulkan_resources.h"
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -19,15 +21,26 @@ class Scene;
 class Entity;
 
 
+struct GltfTextureRef {
+    std::string path;             // tekstura z pliku (URI w glTF)
+    std::vector<uint8_t> rgba;    // tekstura osadzona w pliku - zdekodowane piksele RGBA8
+    uint32_t width = 0;
+    uint32_t height = 0;
+
+    bool empty() const { return path.empty() && rgba.empty(); }
+    // Ładuje teksturę do renderera: z pliku albo wprost z pamięci (bez plików tymczasowych).
+    [[nodiscard]] TextureHandle load(Renderer& renderer, const std::string& name, bool mirroredRepeat = false) const;
+};
+
 struct GltfPrimitive {
     MeshData mesh;
     int materialIndex = -1;
     std::string materialName;
-    std::string texturePath;
-    std::string normalMapPath;
-    std::string ormPath;
-    std::string emissivePath;
-    std::string occlusionPath;
+    GltfTextureRef baseColorTexture;
+    GltfTextureRef normalTexture;
+    GltfTextureRef ormTexture;
+    GltfTextureRef emissiveTexture;
+    GltfTextureRef occlusionTexture;
     std::array<float, 4> baseColor{1,1,1,1};
     std::vector<std::array<uint8_t, 4>> joints;
     std::vector<std::array<float, 4>> weights;
@@ -68,8 +81,7 @@ float getAnimationDuration(const GltfModel& model, int animIdx);
 struct GltfPrimitiveInstanceInfo {
     std::string meshName;
     MaterialHandle materialHandle;
-    VkBuffer skinVertexBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory skinVertexMemory = VK_NULL_HANDLE;
+    std::unique_ptr<VulkanBuffer> skinVertexBuffer;   // wagi i indeksy kości (host-visible, stałe)
 };
 
 class GltfSkinnedModel {
@@ -89,7 +101,6 @@ public:
 private:
     GltfModel model_;
     std::vector<GltfPrimitiveInstanceInfo> primitives_;
-    VkDevice device_ = VK_NULL_HANDLE;
 };
 
 class GltfSkinnedInstance {
@@ -112,17 +123,13 @@ public:
 
     // Liczba slotów macierzy kości: GPU może jeszcze czytać kMaxFrames poprzednich klatek,
     // więc zapis idzie do slotu, którego żadna klatka w locie nie używa.
-    static constexpr uint32_t kBoneSlots = 4; // Renderer::kMaxFrames + 1
+    static constexpr uint32_t kBoneSlots = kFramesInFlight + 1;
+    static constexpr VkDeviceSize kSlotSize = 64 * sizeof(Matrix4);
 
 private:
     Renderer* renderer_ = nullptr;
     const GltfSkinnedModel* model_ = nullptr;
-    VkBuffer boneBuffer_ = VK_NULL_HANDLE;          // kBoneSlots slotów po 64 macierze
-    VkDeviceMemory boneMemory_ = VK_NULL_HANDLE;
-    void* boneMapped_ = nullptr;                    // trwale zmapowana pamięć bufora kości
-    VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;
-    VkDescriptorSet boneDescriptorSets_[kBoneSlots] = {};
+    std::unique_ptr<VulkanBuffer> boneBuffer_;       // kBoneSlots slotów po 64 macierze
     uint32_t boneSlot_ = 0;
 
     Entity* rootEntity_ = nullptr;

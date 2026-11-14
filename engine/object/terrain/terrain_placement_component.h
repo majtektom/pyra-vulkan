@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include "core/component.h"
 
 namespace engine3d {
@@ -12,6 +13,12 @@ public:
     explicit TerrainPlacementComponent(float offset) : Component("TerrainPlacement"), yOffset(offset) {}
 
     float yOffset = 0.0f;
+
+    // Ostatnio użyta pozycja XZ - system nie liczy wysokości terenu ponownie, gdy obiekt się nie przesunął.
+    float placedX = 0.0f;
+    float placedZ = 0.0f;
+    uint64_t placedVersion = 0;
+    bool placed = false;
 };
 
 } // namespace engine3d

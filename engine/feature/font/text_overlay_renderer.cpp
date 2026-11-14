@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <stdexcept>
 #include "feature/font/text_overlay_renderer.h"
+#include "render/descriptor_layouts.h"
 #include "render/renderer.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
@@ -16,28 +16,17 @@ TextOverlayRenderer::~TextOverlayRenderer() { cleanup(); }
 void TextOverlayRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     VkDevice device = renderer_->device();
-    VkPhysicalDevice physicalDevice = renderer_->physicalDevice();
     VkFormat colorFormat = renderer_->colorFormat();
     VkFormat depthFormat = renderer_->depthFormat();
 
     device_ = device;
-    physicalDevice_ = physicalDevice;
 
     std::string shaderDir = "bin/assets/shaders/text_overlay/";
     const vk::ShaderModule vert(device, shaderDir + "text.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "text.frag.spv");
 
-    // Set 0: atlas znaków (jeden sampler obrazu).
-    VkDescriptorSetLayoutBinding samplerBinding{};
-    samplerBinding.binding = 0;
-    samplerBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerBinding.descriptorCount = 1;
-    samplerBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo setLayoutInfo{};
-    setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    setLayoutInfo.bindingCount = 1;
-    setLayoutInfo.pBindings = &samplerBinding;
-    vkCreateDescriptorSetLayout(device, &setLayoutInfo, nullptr, &descriptorSetLayout_);
+    // Set 0: atlas znaków (jeden sampler obrazu), podawany push descriptorem przy rysowaniu.
+    descriptorSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT);
 
     // Napisy: przezroczystość alfa, bez cullingu, głębokość LEQUAL (etykiety w świecie chowają się za obiektami).
     pipelineLayout_ = vk::createPipelineLayout(device, {descriptorSetLayout_}, 0, 0, "text_overlay");
@@ -54,6 +43,7 @@ void TextOverlayRenderer::init(Renderer* renderer) {
 
 void TextOverlayRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView&) {
     if (!ready_ || !fontLoaded_) return;
+    collectRetiredFontResources();
     buildTexts(frameIndex);
     recordDrawCommands(cmd, frameIndex);
     clearTexts();
@@ -74,43 +64,11 @@ void TextOverlayRenderer::uploadFontAtlas() {
     vk::hostTransitionToCopyLayout(device_, fontImage_.handle());
     vk::hostCopyToImage(device_, fontImage_.handle(), fontAtlas_.pixelBytes.data(), fontAtlas_.atlasWidth, fontAtlas_.atlasHeight);
     fontImageView_ = fontImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
-    fontSampler_ = vk::createClampSampler(device_);
-
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
-    poolInfo.maxSets = 1;
-    vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descriptorPool_);
-
-    VkDescriptorSetAllocateInfo descAlloc{};
-    descAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    descAlloc.descriptorPool = descriptorPool_;
-    descAlloc.descriptorSetCount = 1;
-    descAlloc.pSetLayouts = &descriptorSetLayout_;
-    vkAllocateDescriptorSets(device_, &descAlloc, &descriptorSet_);
-
-    VkDescriptorImageInfo imageInfo{fontSampler_, fontImageView_, vk::hostCopyLayout()};
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSet_;
-    write.dstBinding = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    fontSampler_ = VulkanSampler(renderer_->context(), vk::createClampSampler(device_));
 }
 
 void TextOverlayRenderer::deleteVertexBuffer(uint32_t fi) {
-    if (vertexBuffer_[fi] != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device_, vertexBuffer_[fi], nullptr);
-        vertexBuffer_[fi] = VK_NULL_HANDLE;
-    }
-    if (vertexBufferMemory_[fi] != VK_NULL_HANDLE) {
-        vkFreeMemory(device_, vertexBufferMemory_[fi], nullptr);
-        vertexBufferMemory_[fi] = VK_NULL_HANDLE;
-    }
+    vertexBuffer_[fi].reset();
     vertexBufferCapacity_[fi] = 0;
 }
 
@@ -152,7 +110,7 @@ void TextOverlayRenderer::buildTexts(uint32_t fi) {
     ensureGlyphs();
     if (!fontLoaded_ || fontAtlas_.glyphs.empty()) { vertexCount_ = 0; return; }
 
-    std::vector<TextVertex> vertices;
+    vertices_.clear();
 
     for (const auto& label : labels_) {
         float cursorX = label.x;
@@ -192,31 +150,25 @@ void TextOverlayRenderer::buildTexts(uint32_t fi) {
                 v0.color[i] = v1.color[i] = v2.color[i] = v3.color[i] = label.color[i];
             }
 
-            vertices.push_back(v0); vertices.push_back(v1); vertices.push_back(v2);
-            vertices.push_back(v2); vertices.push_back(v3); vertices.push_back(v0);
+            vertices_.push_back(v0); vertices_.push_back(v1); vertices_.push_back(v2);
+            vertices_.push_back(v2); vertices_.push_back(v3); vertices_.push_back(v0);
 
             cursorX += g.advanceX * label.scale;
         }
     }
 
-    if (vertices.empty()) { vertexCount_ = 0; return; }
+    if (vertices_.empty()) { vertexCount_ = 0; return; }
 
-    vertexCount_ = static_cast<uint32_t>(vertices.size());
-    VkDeviceSize requiredSize = sizeof(TextVertex) * vertices.size();
+    vertexCount_ = static_cast<uint32_t>(vertices_.size());
+    VkDeviceSize requiredSize = sizeof(TextVertex) * vertices_.size();
 
-    if (vertexBuffer_[fi] == VK_NULL_HANDLE || requiredSize > vertexBufferCapacity_[fi]) {
-        deleteVertexBuffer(fi);
+    if (!vertexBuffer_[fi] || requiredSize > vertexBufferCapacity_[fi]) {
         vertexBufferCapacity_[fi] = requiredSize;
-        vk::createBuffer(device_, physicalDevice_, requiredSize,
-                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                         vertexBuffer_[fi], vertexBufferMemory_[fi]);
+        vertexBuffer_[fi] = std::make_unique<VulkanBuffer>(
+            renderer_->context(), requiredSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
-
-    void* mapped;
-    vkMapMemory(device_, vertexBufferMemory_[fi], 0, requiredSize, 0, &mapped);
-    std::memcpy(mapped, vertices.data(), static_cast<size_t>(requiredSize));
-    vkUnmapMemory(device_, vertexBufferMemory_[fi]);
+    vertexBuffer_[fi]->upload(vertices_.data(), requiredSize);
 }
 
 void TextOverlayRenderer::ensureGlyphs() {
@@ -228,10 +180,8 @@ void TextOverlayRenderer::ensureGlyphs() {
     }
     if (!needRebuild) return;
 
-    // Stary atlas i jego descriptor set mogą być używane przez klatki w locie.
-    // Przebudowa jest rzadka (tylko przy nowych znakach), więc proste czekanie na GPU wystarcza.
-    vkDeviceWaitIdle(device_);
-    releaseFontResources();
+    // Stary atlas zostaje w kolejce retirementu - zniknie, gdy GPU skończy klatki, które go czytają.
+    retireFontResources();
 
     std::vector<uint32_t> allGlyphs(wantedCodepoints_.begin(), wantedCodepoints_.end());
     fontAtlas_ = FontAtlasLoader::load(fontAsset_, allGlyphs);
@@ -240,22 +190,34 @@ void TextOverlayRenderer::ensureGlyphs() {
 }
 
 void TextOverlayRenderer::releaseFontResources() {
-    // Zniszczenie puli zwalnia jej sety (pula nie ma FREE_DESCRIPTOR_SET_BIT).
-    descriptorSet_ = VK_NULL_HANDLE;
-    if (descriptorPool_ != VK_NULL_HANDLE) { vkDestroyDescriptorPool(device_, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
-    if (fontSampler_ != VK_NULL_HANDLE) { vkDestroySampler(device_, fontSampler_, nullptr); fontSampler_ = VK_NULL_HANDLE; }
+    fontSampler_.reset();
     fontImage_.reset();
     fontImageView_ = VK_NULL_HANDLE;
+}
+
+void TextOverlayRenderer::retireFontResources() {
+    if (fontSampler_.handle() != VK_NULL_HANDLE || fontImage_) {
+        retiredFontResources_.push_back({std::move(fontImage_), std::move(fontSampler_),
+            vk::ResourceRetirement(renderer_->context()->graphicsTimeline().submittedValue())});
+    }
+    fontImageView_ = VK_NULL_HANDLE;
+}
+
+void TextOverlayRenderer::collectRetiredFontResources() {
+    const uint64_t completed = renderer_->context()->graphicsTimeline().completedValue();
+    std::erase_if(retiredFontResources_, [&](const RetiredFontResources& retired) {
+        return retired.retirement.ready(completed);
+    });
 }
 
 void TextOverlayRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, uint32_t fi) const {
     if (!ready_ || !fontLoaded_ || vertexCount_ == 0) return;
 
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            pipelineLayout_, 0, 1, &descriptorSet_, 0, nullptr);
+    const VkDescriptorImageInfo atlas{fontSampler_.handle(), fontImageView_, vk::hostCopyLayout()};
+    vk::pushImageSamplers(commandBuffer, pipelineLayout_, 0, &atlas, 1);
 
-    VkBuffer vb[] = {vertexBuffer_[fi]};
+    VkBuffer vb[] = {vertexBuffer_[fi]->handle()};
     VkDeviceSize offsets[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vb, offsets);
     vkCmdDraw(commandBuffer, vertexCount_, 1, 0, 0);
@@ -266,6 +228,7 @@ void TextOverlayRenderer::cleanup() {
         deleteVertexBuffer(i);
     }
     releaseFontResources();
+    retiredFontResources_.clear();
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;

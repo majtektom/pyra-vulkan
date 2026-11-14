@@ -73,21 +73,37 @@ MeshData VegetationSystem::createBushMesh(float radius, float height) {
     return mesh;
 }
 
+float VegetationSystem::slopeDegrees(const std::function<float(float, float)>& height, float x, float z) {
+    constexpr float eps = 1.0f;
+    const float hx = height(x + eps, z);
+    const float hz = height(x, z + eps);
+    const float dx = (hx - height(x, z)) / eps;
+    const float dz = (hz - height(x, z)) / eps;
+    return std::atan2(std::sqrt(dx * dx + dz * dz), 1.0f) * 180.0f / PI;
+}
+
+void VegetationSystem::placeEntity(Scene& scene, const VegetationSpecies& species, const std::string& name,
+                                   const Vec3& position, float scale, float rotationY) {
+    Entity* entity = scene.createEntity(name);
+    entity->transform().position = position;
+    entity->transform().scale = {scale, scale, scale};
+    entity->transform().rotation = {0.0f, rotationY, 0.0f};
+
+    auto* mesh = entity->addComponent<MeshComponent>(species.meshName);
+    mesh->materialHandle = species.materialHandle;
+    mesh->castShadows = true;
+
+    if (species.snapToTerrain) {
+        entity->addComponent<TerrainPlacementComponent>(0.0f);
+    }
+}
+
 void VegetationSystem::generate(Scene& scene, float worldSize, float terrainCenterX,
                                  float terrainCenterZ,
                                  std::function<float(float, float)> getHeightFunc) {
     std::uniform_real_distribution<float> posDist(-worldSize * 0.5f, worldSize * 0.5f);
     std::uniform_real_distribution<float> scaleDist(0.0f, 1.0f);
     std::uniform_real_distribution<float> rotDist(0.0f, 360.0f);
-
-    auto slopeAt = [&](float x, float z) -> float {
-        float eps = 1.0f;
-        float hx = getHeightFunc(x + eps, z);
-        float hz = getHeightFunc(x, z + eps);
-        float dx = (hx - getHeightFunc(x, z)) / eps;
-        float dz = (hz - getHeightFunc(x, z)) / eps;
-        return std::atan2(std::sqrt(dx * dx + dz * dz), 1.0f) * 180.0f / PI;
-    };
 
     int entityIndex = 0;
     for (auto& si : speciesInstances_) {
@@ -103,26 +119,15 @@ void VegetationSystem::generate(Scene& scene, float worldSize, float terrainCent
 
             if (y < si.species.minHeight || y > si.species.maxHeight) continue;
 
-            float slope = slopeAt(x, z);
+            const float slope = slopeDegrees(getHeightFunc, x, z);
             if (slope > si.species.slopeMax) continue;
 
             float s = scaleDist(rng_);
             float scale = si.species.minScale + s * (si.species.maxScale - si.species.minScale);
             float rotY = rotDist(rng_);
 
-            std::string entName = si.species.name + "_" + std::to_string(entityIndex++);
-            Entity* entity = scene.createEntity(entName);
-            entity->transform().position = {x, y, z};
-            entity->transform().scale = {scale, scale, scale};
-            entity->transform().rotation = {0.0f, rotY, 0.0f};
-
-            auto* mc = entity->addComponent<MeshComponent>(si.species.meshName);
-            mc->materialHandle = si.species.materialHandle;
-            mc->castShadows = true;
-
-            if (si.species.snapToTerrain) {
-                entity->addComponent<TerrainPlacementComponent>(0.0f);
-            }
+            placeEntity(scene, si.species, si.species.name + "_" + std::to_string(entityIndex++),
+                        {x, y, z}, scale, rotY);
         }
     }
 }
@@ -133,15 +138,6 @@ void VegetationSystem::generatePaired(Scene& scene, float worldSize, float terra
     std::uniform_real_distribution<float> posDist(-worldSize * 0.5f, worldSize * 0.5f);
     std::uniform_real_distribution<float> scaleDist(0.0f, 1.0f);
     std::uniform_real_distribution<float> rotDist(0.0f, 360.0f);
-
-    auto slopeAt = [&](float x, float z) -> float {
-        float eps = 1.0f;
-        float hx = getHeightFunc(x + eps, z);
-        float hz = getHeightFunc(x, z + eps);
-        float dx = (hx - getHeightFunc(x, z)) / eps;
-        float dz = (hz - getHeightFunc(x, z)) / eps;
-        return std::atan2(std::sqrt(dx * dx + dz * dz), 1.0f) * 180.0f / PI;
-    };
 
     int density = std::max(static_cast<int>(speciesA.density * worldSize * 0.08f), 1);
     int entityIndex = 0;
@@ -156,7 +152,7 @@ void VegetationSystem::generatePaired(Scene& scene, float worldSize, float terra
         if (y < speciesA.minHeight || y > speciesA.maxHeight) continue;
         if (y < speciesB.minHeight || y > speciesB.maxHeight) continue;
 
-        float slope = slopeAt(x, z);
+        const float slope = slopeDegrees(getHeightFunc, x, z);
         if (slope > speciesA.slopeMax) continue;
         if (slope > speciesB.slopeMax) continue;
 
@@ -165,25 +161,9 @@ void VegetationSystem::generatePaired(Scene& scene, float worldSize, float terra
         float crownScale = speciesB.minScale + s * (speciesB.maxScale - speciesB.minScale);
         float rotY = rotDist(rng_);
 
-        auto createEntity = [&](const VegetationSpecies& sp, float scale, const Vec3& pos) {
-            std::string entName = sp.name + "_" + std::to_string(entityIndex);
-            Entity* entity = scene.createEntity(entName);
-            entity->transform().position = pos;
-            entity->transform().scale = {scale, scale, scale};
-            entity->transform().rotation = {0.0f, rotY, 0.0f};
-
-            auto* mc = entity->addComponent<MeshComponent>(sp.meshName);
-            mc->materialHandle = sp.materialHandle;
-            mc->castShadows = true;
-
-            if (sp.snapToTerrain) {
-                entity->addComponent<TerrainPlacementComponent>(0.0f);
-            }
-        };
-
-        createEntity(speciesA, trunkScale, {x, y, z});
-        createEntity(speciesB, crownScale, {x, y + 10.0f * trunkScale, z});
-
+        const std::string name = std::to_string(entityIndex);
+        placeEntity(scene, speciesA, speciesA.name + "_" + name, {x, y, z}, trunkScale, rotY);
+        placeEntity(scene, speciesB, speciesB.name + "_" + name, {x, y + 10.0f * trunkScale, z}, crownScale, rotY);
         entityIndex++;
     }
 }

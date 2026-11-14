@@ -1,6 +1,19 @@
 # Platforma: SDL3, okno i wejście
 
-Pliki: `engine/platform/platform.h`, `platform.cpp`, `engine/core/input_actions.h`.
+Pliki: `engine/platform/platform.h`, `platform.cpp`, `image_loader.h/.cpp`,
+`engine/core/input_actions.h`.
+
+`engine/platform/image_loader.*` to jedyne miejsce dekodujące PNG/JPG/BMP/TGA przez
+SDL3_image. Zwraca `ImageRgba` (`width`, `height`, `pixels` w RGBA8):
+
+```cpp
+ImageRgba obraz = loadImageRgba("assets/teren/wysokosc.png", "mapa wysokości");
+ImageRgba osadzony = decodeImageRgba(bajty, rozmiar, "tekstura glTF");
+```
+
+Korzystają z niego teren (mapy wysokości), model glTF (tekstury osadzone w GLB)
+i inne miejsca, które potrzebują pikseli w RAM. Wynik można wysłać na GPU przez
+`Renderer::loadTextureFromRgba8`.
 
 `Platform` to cienka warstwa nad SDL3. Odpowiada za:
 

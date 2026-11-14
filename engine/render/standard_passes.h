@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 #include "render/render_pass.h"
 
 namespace engine3d {
@@ -12,6 +13,7 @@ public:
     const std::string& getName() const override { return name_; }
 private:
     std::string name_;
+    std::vector<const RenderPacket*> sortedPackets_;   // pamięć między klatkami - bez alokacji co klatkę
 };
 
 class TransparentPass : public IRenderPass {
@@ -22,6 +24,7 @@ public:
     const std::string& getName() const override { return name_; }
 private:
     std::string name_;
+    std::vector<const RenderPacket*> sortedPackets_;   // pamięć między klatkami - bez alokacji co klatkę
 };
 
 // Wstępny zapis głębokości dla przezroczystych materiałów z Material::depthPrepass

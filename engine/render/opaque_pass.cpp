@@ -10,10 +10,10 @@ OpaquePass::OpaquePass() : name_("OpaquePass") {}
 void OpaquePass::execute(VkCommandBuffer commandBuffer, uint32_t currentFrame, const RenderScene& scene,
                          VkDescriptorSet globalDescriptorSet) {
     const auto& packets = scene.getOpaquePackets();
-    std::vector<const RenderPacket*> sortedPackets;
-    sortedPackets.reserve(packets.size());
+    sortedPackets_.clear();
+    sortedPackets_.reserve(packets.size());
     for (const auto& packet : packets) {
-        sortedPackets.push_back(&packet);
+        sortedPackets_.push_back(&packet);
     }
     
     // Sortowanie od przodu do tyłu (front-to-back / najbliższe obiekty rysowane jako pierwsze).
@@ -22,13 +22,13 @@ void OpaquePass::execute(VkCommandBuffer commandBuffer, uint32_t currentFrame, c
     // zostaną automatycznie odrzucone przez test głębokości (Depth Test) na GPU,
     // co drastycznie zmniejsza kosztowny overdraw (nadpisywanie pikseli i zbędne uruchamianie Fragment Shaderów).
     // Sortujemy wskaźniki zamiast całych struktur RenderPacket, co zapobiega zbędnym kopiom i narzutom na ref-count shared_ptr.
-    std::sort(sortedPackets.begin(), sortedPackets.end(), [](const RenderPacket* a, const RenderPacket* b) {
+    std::sort(sortedPackets_.begin(), sortedPackets_.end(), [](const RenderPacket* a, const RenderPacket* b) {
         return a->distanceToCamera < b->distanceToCamera;
     });
     
     // Rysowanie każdej nieprzezroczystej paczki geometrii:
     DrawBindCache bound;
-    for (const auto* packetPtr : sortedPackets) {
+    for (const auto* packetPtr : sortedPackets_) {
         const auto& packet = *packetPtr;
         if (!packet.forwardOpaquePass) continue;
         if (!packet.material || packet.vertexBuffer == VK_NULL_HANDLE) continue;

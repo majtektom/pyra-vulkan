@@ -134,7 +134,7 @@ public:
     void updateSystems(float deltaTime);
 
     // Wywołuje metodę update na wszystkich komponentach wszystkich encji.
-    void updateEntities(std::chrono::milliseconds deltaTime);
+    void updateEntities(TimeDelta deltaTime);
 
     // Dostęp mutowalny dla systemow renderowania w celu zapisu paczek.
     std::vector<RenderPacket>& mutableRenderPackets() { return renderPackets_; }

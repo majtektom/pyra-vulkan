@@ -15,7 +15,7 @@ przeszkodami.
 | `NavGrid` | Siatka 2D XZ | A*, przeszkody, regiony dostępności |
 | `findPath` (metoda) | Wyszukiwanie ścieżki | Zwraca wygładzone punkty świata |
 | `addObstacle` / `removeObstacle` | Przeszkody dynamiczne | Licznik referencji dla nakładających się obiektów |
-| `computeRegions` / `regionAt` | Spójne obszary | Tanie sprawdzenie „czy da się dojść” |
+| `computeRegions` / `regionAt` / `sameRegion` | Spójne obszary | Tanie sprawdzenie „czy da się dojść” |
 
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
 
@@ -63,9 +63,12 @@ Wynik:
 * punkty świata, `y = 0` (wysokość ustala gra, np. `Terrain::getHeight`),
 * ścieżka **wygładzona**: zbędne punkty pośrednie są usuwane, jeśli linia prosta
   jest przechodnia,
+* start w zablokowanej komórce (np. jednostka wychodząca z budynku) jest
+  przesuwany do najbliższej przechodniej (`findNearestWalkable`, promień 6),
 * gdy cel jest zablokowany — ścieżka prowadzi do najbliższej przechodniej komórki
-  (`findNearestWalkable`),
-* gdy cel nieosiągalny i `allowPartial == false` — `false`.
+  (`findNearestWalkable`, promień 12),
+* gdy cel nieosiągalny i `allowPartial == false` — `false`; przy
+  `allowPartial == true` ścieżka prowadzi do najbliższego osiągniętego punktu.
 
 `lineWalkable(a, b)` sprawdza odcinek (bez ścinania narożników).
 
@@ -120,6 +123,7 @@ grid.computeRegions(/*includeObstacles*/ true);
 int r1 = grid.regionAt(a.x, a.z);
 int r2 = grid.regionAt(b.x, b.z);
 bool osiagalne = (r1 >= 0 && r1 == r2);
+bool tenSam = grid.sameRegion(a, b);   // to samo w jednym wywołaniu
 ```
 
 `computeRegions` robi BFS po przechodnich komórkach (4-sąsiedztwo, zgodnie z A*
@@ -155,8 +159,9 @@ if (grid.findPath(unit.pos, target, path)) {
 ```
 
 W `10_settlers` `NavGrid` jest w `World`, a jednostki dostają ścieżki i idą po
-nich, wygładzając ruch. Regiony służą do sprawdzania, czy nowy budynek nie
-odcina osady.
+nich, wygładzając ruch (`setPath` w `world_movement.cpp` wybiera linię prostą
+albo A*, `followPath` przesuwa jednostkę). Regiony służą do sprawdzania, czy
+nowy budynek nie odcina osady.
 
 ---
 

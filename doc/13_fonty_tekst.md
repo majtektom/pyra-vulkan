@@ -17,8 +17,8 @@ Tekst w silniku nie jest rysowany z pliku TTF w każdej klatce. Zamiast tego:
 | `FontManager` | Rejestr czcionek | `add`, `get`, `require` |
 | `FontAtlasData` | Atlas glifów + metryki | Tekstura R8, `lineHeight`, mapa kodepunktów |
 | `FontAtlasGlyph` | Metryki jednego znaku | `advanceX`, bearings, rozmiar, UV |
-| `TextOverlayRenderer` | Renderer tekstu 2D | `Overlay`, jeden bufor wierzchołków na klatkę |
-| `TextVertex` | Wierzchołek tekstu | Pozycja, UV, kolor |
+| `TextOverlayRenderer` | Renderer tekstu 2D | `Overlay`, bufory wierzchołków na klatkę |
+| `TextVertex` | `using TextVertex = OverlayVertex` (`render/overlay_vertex.h`) | Pozycja NDC, UV, kolor; wspólny format z GUI |
 | `TextLabel` | Etykieta HUD | Tekst, pozycja, skala, kolor, wyrównanie |
 
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
@@ -46,6 +46,7 @@ stop
 
 ```cpp
 struct FontAtlasData {
+    std::string name;
     uint32_t atlasWidth, atlasHeight, pixelHeight;
     float lineHeight;
     VkFormat format = VK_FORMAT_R8_UNORM;
@@ -63,10 +64,11 @@ Dzięki metrykom tekst można wyrównywać i mierzyć bez pytania SDL3_ttf co kl
 * wczytuje TTF przez SDL3_ttf,
 * rasteryzuje podany zestaw znaków,
 * pakuje bitmapy do jednej tekstury (R8),
-* zwraca dane gotowe do `vkCmdCopyBufferToImage`.
+* zwraca `pixelBytes` i metryki; `TextOverlayRenderer` kopiuje piksele prosto
+  do obrazu GPU przez `hostCopyToImage` (Vulkan 1.4), bez bufora pośredniego.
 
-Podstawowy zestaw to ASCII + polskie znaki. Nowe znaki można dodać, wołając
-`wantedCodepoints_` (w `TextOverlayRenderer::ensureGlyphs`).
+Podstawowy zestaw to ASCII + polskie znaki. Nowe znaki zbiera `buildTexts`
+do `wantedCodepoints_`, a `ensureGlyphs()` przebudowuje atlas, gdy brakuje glifu.
 
 ---
 
@@ -77,12 +79,16 @@ engine.getFontManager()->add("times", "assets/fonts/times.ttf", 32);
 const FontAsset* a = engine.getFontManager()->get("times");
 ```
 
-`FontManager` to rejestr `nazwa → FontAsset{path, pixelHeight, glyphs}`.
+`FontManager` to rejestr `nazwa → FontAsset{name, path, pixelHeight, glyphsUtf8}`.
 Nie ładuje GPU — tylko opisuje czcionkę. Ładowanie robi `Engine::loadFont`.
 
 ```cpp
 engine.loadFont("times", "assets/fonts/times.ttf", 32);
 ```
+
+`TextOverlayRenderer` ma **jeden aktywny atlas** — `loadFont` podmienia atlas
+(wcześniejsze zasoby idą do kolejki retirementu). Dlatego `fontName` przekazywany
+do `setTextLabel` jest obecnie ignorowany; rysuje się ostatnio wczytaną czcionką.
 
 `pixelHeight` decyduje o rozdzielczości atlasu: większy = ostrzejszy tekst, ale
 więcej VRAM i większe kwady.
@@ -100,6 +106,22 @@ txt->addText("Witaj", 20, 40, 1.0f, {1,1,1,1}, screenW, screenH, /*depth*/ 0.0f)
 txt->buildTexts(frameIndex);
 txt->recordDrawCommands(cmd, frameIndex);
 ```
+
+`TextOverlayRenderer::render` sam robi `collectRetiredFontResources()`,
+`buildTexts()`, `recordDrawCommands()` i `clearTexts()`.
+
+Od strony GPU:
+
+* wierzchołki trafiają do buforów per klatka
+  (`std::array<std::unique_ptr<VulkanBuffer>, kTxtMaxFrames>`,
+  `kTxtMaxFrames = Renderer::kMaxFrames`); bufor rośnie tylko, gdy potrzeba,
+* `vertices_` jest pamięcią wielokrotnego użytku — kolejne napisy nie alokują
+  nowego wektora na każdy z nich,
+* atlas to `VulkanImage` + RAII `VulkanSampler`, a deskryptor tekstury jest
+  podawany push descriptorem przy rysowaniu (bez puli i setów),
+* przy przebudowie atlasu stary obraz i sampler idą do
+  `retiredFontResources_` (`retireFontResources`), a `collectRetiredFontResources`
+  zwalnia je po osiągnięciu wartości timeline — bez `vkDeviceWaitIdle`.
 
 W praktyce używasz `Engine`:
 
@@ -135,8 +157,8 @@ z nowym znakiem może chwilę potrwać.
 Dla każdego znaku:
 
 ```text
-x += glyph.bearingX * scale
-y += glyph.bearingY * scale
+x = cursorX + glyph.bearingX * scale
+y = baselineY - glyph.bearingY * scale
 w  = glyph.width  * scale
 h  = glyph.height * scale
 quad: (x, y) .. (x+w, y+h)

@@ -19,6 +19,9 @@ public:
 
     virtual void init(Renderer* renderer) = 0;
     virtual void preRender(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
+    // Wstępny zapis głębi w części 1 klatki (gdy bufor głębi jest jeszcze zapisywalny).
+    // Efekty czytające głębię sceny do refrakcji muszą zachować w niej geometrię za powierzchnią.
+    virtual void depthPrepass(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
     virtual void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) = 0;
     virtual bool isActive() const = 0;
     virtual const std::string& getName() const = 0;

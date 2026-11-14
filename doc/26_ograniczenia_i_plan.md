@@ -11,28 +11,34 @@ wykonanych prac w [../changelog.md](../changelog.md).
 
 ### Mipmapy skompresowanych tekstur
 
-`vkCmdBlitImage` nie obsługuje formatów blokowych (DXT/BC). DDS **z gotowymi
-mipmapami** działa dobrze; DDS bez mipmap jest dekodowany do RGBA8 i mipmapy
-generuje GPU. Tekstura skompresowana bez mipmap może migotać w oddali.
+`vkCmdBlitImage` nie obsługuje formatów blokowych (DXT/BC). DDS/KTX2 **z gotowymi
+mipmapami** działają dobrze. Skompresowany DDS bez mipmap loader dekoduje do
+RGBA8, więc GPU może wygenerować pełny łańcuch. Jeśli skompresowana tekstura BC
+trafi do renderera bez mipmap (np. KTX2 z `generateMipmaps = false`), zostaje na
+poziomie 0 z ostrzeżeniem w logu i może migotać w oddali.
 
-**Obejście:** używaj DDS z mipmapami albo nieskompresowanych tekstur, dla
+**Obejście:** używaj DDS/KTX2 z mipmapami albo nieskompresowanych tekstur, dla
 których `vk::generateMipmaps` działa.
 
 ### Limit tekstur bindless
 
-Tablica bindless ma `kMaxBindlessTextures = 1024` slotów. `nextTextureIndex_`
-nie jest obecnie porównywany z limitem, a indeksy nie są zwalniane.
+Tablica bindless ma `kBindlessTextureCount = 1024` slotów (`kMaxBindlessTextures`
+to alias w `renderer_impl.h`). Przekroczenie limitu zgłasza wyjątek z nazwą
+tekstury. Indeksy nadal nie są zwalniane po usunięciu tekstury, więc licznik
+rośnie przez cały czas życia procesu.
 
-**Obejście:** trzymaj liczbę unikalnych tekstur poniżej ~1000; łącz klatki
+**Obejście:** trzymaj liczbę unikalnych tekstur poniżej 1024; łącz klatki
 animacji w atlasy.
 
-### Mgła: dwie warstwy naraz
+### Mgła: wybór jednej warstwy
 
-Włączenie w mapie `"fog": {"enabled": true}` uruchamia **liniową mgłę
-deferred** i **mgłę wolumetryczną** (jeśli jest dodana). Efekt może być zbyt
-gęsty.
+Mapa włącza jedną mgłę: `"fog": {"enabled": true}` domyślnie tworzy mgłę
+wolumetryczną, a `"volumetric": false` zostawia liniową. Obie naraz się nie
+nakładają. W Osadnikach mgła wolumetryczna jest wyłączona na stałe, a mgła
+liniowa ma przełącznik w ustawieniach grafiki (niezależny od mgły wojny).
 
-**Obejście:** wybierz jedną mgłę albo zmniejsz `density`/`fogEnd`.
+**Obejście:** nie włączaj obu warstw w tej samej scenie; w razie potrzeby
+zmniejsz `density`/`fogEnd`.
 
 ### Ocean a głębia
 
@@ -92,27 +98,28 @@ lasach to kosztowne.
 
 ## 2. Ograniczenia danych i logiki
 
-### Delta time w milisekundach
+### Precyzja czasu klatki
 
-`Engine::calculateDeltaTimeMs` liczy `dt` w milisekundach. Przy bardzo wysokim
-FPS może wyjść 0 (powyżej ~1000 FPS) albo szarpanie.
+`Engine::calculateDeltaTimeMs` zwraca `TimeDelta`, czyli
+`std::chrono::duration<double, std::milli>` (`core/types.h`). Dzięki typowi
+zmiennoprzecinkowemu przy ponad 1000 FPS delta nie zaokrągla się do zera.
+`Component::update`, `Entity::update` i `Scene::updateEntities` przyjmują ten
+sam typ. `onUpdate` gry nadal dostaje `float` w sekundach, a `World` Osadników
+przyjmuje `float dt`.
 
-**Obejście:** włącz VSync (`PresentMode::Fifo`) lub `setFrameRateLimit(240)`.
+**Obejście:** przy bardzo wysokim FPS nadal sensowny jest VSync
+(`PresentMode::Fifo`) albo `setFrameRateLimit(240)`.
 
 ### `loadMap` i modele szkieletowe
 
-`loadMap` trzyma jeden `currentBrainModel_` dla wszystkich wpisów
-`gltf_skinned_models` — drugi wpis nadpisuje pierwszy. Ponowne `loadMap` nie
-czyści starych encji.
+`loadMap` trzyma **wiele** modeli szkieletowych w `currentBrainModels_`
+(wektor), więc każdy wpis `gltf_skinned_models` ma własny model i instancje
+wskazują właściwy z nich. `clearMapFeatures` usuwa stare features i modele
+animowane, ale nie usuwa starych encji ze sceny — ponowne `loadMap` na tej samej
+scenie może zostawić poprzednie obiekty.
 
-**Obejście:** jeden model szkieletowy na mapę albo osobna scena na mapę.
-
-### `JobSystem` przy `hardware_concurrency() == 0`
-
-Konstruktor zakłada, że system poda co najmniej 1 rdzeń. Na egzotycznych
-platformach może utworzyć zbyt wiele wątków.
-
-**Obejście:** podaj `threadCount` jawnie.
+**Obejście:** używaj osobnej sceny na mapę albo wyczyść encje przed ponownym
+`loadMap`.
 
 ### Kolejność paczek
 
@@ -130,24 +137,36 @@ z innego katalogu kończy się brakiem plików.
 
 ### Tekstury osadzone w glTF
 
-Osadzone tekstury GLB są zapisywane do `/tmp/gltf_embed_*.bmp` i wczytywane
-z dysku. W systemach z read-only `/tmp` lub przy braku miejsca może to zawieść.
+Osadzone tekstury GLB są dekodowane w pamięci przez SDL3_image
+(`decodeImageRgba`) i nie wymagają plików tymczasowych. Duże tekstury są jednak
+ładowane w całości jako RGBA8, więc chwilowo zwiększają zużycie RAM.
 
 ### Ładowanie tekstur
 
-Każda tekstura to osobny jednorazowy submit i oczekiwanie na jego wartość
-timeline (`endOneTimeCommands`). Ładowanie wielu tekstur jest więc wolniejsze,
-niż mogłoby być.
+Każda tekstura to osobny jednorazowy submit (`beginSingleTimeCommands`/
+`endSingleTimeCommands`) i oczekiwanie na jego wartość timeline. Obraz i sampler
+są tworzone jako `VulkanImage`/`VulkanSampler` (RAII), a dane jadą przez
+`VulkanBuffer` (staging). Ładowanie wielu tekstur jest więc wolniejsze, niż
+mogłoby być.
 
-**Obejście:** ładuj raz, używaj DDS z mipmapami, unikaj setek małych plików.
+**Obejście:** ładuj raz, używaj DDS/KTX2 z mipmapami, unikaj setek małych plików.
 
-### `TerrainPlacementSystem` co klatkę
+### KTX2 wymaga libktx
 
-System liczy wysokość terenu dla wszystkich encji z
-`TerrainPlacementComponent`, także statycznych.
+`.ktx2` jest obsługiwany tylko, gdy przy budowaniu znaleziono libktx
+(`KTX::ktx` lub biblioteka systemowa/`third_party`). Bez biblioteki wczytanie
+takiego pliku kończy się błędem z podpowiedzią instalacji.
 
-**Obejście:** dla statycznych obiektów ustaw Y raz przy tworzeniu i usuń
-komponent.
+**Obejście:** dołóż libktx i przebuduj silnik albo użyj DDS/BMP/TGA lub obrazu
+osadzonego w glTF (PNG/JPG).
+
+### `TerrainPlacementSystem` i wersja heightmapy
+
+`TerrainPlacementComponent` pamięta ostatnią pozycję XZ i wersję heightmapy
+(`placedX`, `placedZ`, `placedVersion`, `placed`). System pyta teren o wysokość
+tylko po przesunięciu obiektu albo zmianie `heightmapVersion()`, więc statyczne
+obiekty nie kosztują zapytania co klatkę. Po zmianie wysokości terenu trzeba
+jednak przebudować jego siatkę (`buildMesh`), a nie tylko ustawić heightmapę.
 
 ### Ostrzeżenia kompilatora i sanitizery
 

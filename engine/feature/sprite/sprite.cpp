@@ -1,6 +1,7 @@
 #include "core/logger.h"
 #include "core/asset_registry.h"
 #include "core/entity.h"
+#include "core/mesh_builder.h"
 #include "core/mesh_component.h"
 #include "core/mesh_manager.h"
 #include "feature/sprite/sprite.h"
@@ -11,18 +12,6 @@
 namespace engine3d {
 
 namespace {
-
-MeshData createQuadMesh() {
-    MeshData quad;
-    quad.vertices = {
-        {{{-0.5f, -0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, 1}}},
-        {{{ 0.5f, -0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{1, 1}}},
-        {{{ 0.5f,  0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{1, 0}}},
-        {{{-0.5f,  0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, 0}}},
-    };
-    quad.indices = {0, 1, 2, 2, 3, 0};
-    return quad;
-}
 
 SpriteInstanceData buildInstanceData(const SpriteSystem::Sprite& s) {
     SpriteInstanceData inst;
@@ -149,7 +138,7 @@ void SpriteSystem::createSheetGroup(TextureHandle texHandle,
 
     auto matInst = materialSystem_->getOrCreateMaterialInstance(mat);
 
-    auto quadMesh = createQuadMesh();
+    auto quadMesh = MeshBuilder::makeQuad();
     meshManager_->loadMesh(group.meshName, quadMesh);
 
     VkDeviceSize instBufSize = static_cast<VkDeviceSize>(count) * sizeof(SpriteInstanceData);
@@ -188,7 +177,7 @@ void SpriteSystem::createSequenceEntity(int spriteId) {
         (void)materialHandle;
     }
 
-    auto quadMesh = createQuadMesh();
+    auto quadMesh = MeshBuilder::makeQuad();
     meshManager_->loadMesh(meshName, quadMesh);
 
     VkDeviceSize instBufSize = sizeof(SpriteInstanceData);

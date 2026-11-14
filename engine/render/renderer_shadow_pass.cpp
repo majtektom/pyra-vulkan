@@ -64,7 +64,7 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
         d.packet = p;
         if (p->heightmapEnabled() && terrainShadowPipeline_ && tessellationEnabled_ && p->indexBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::TessellatedTerrain;
-        } else if (p->boneDescriptorSet != VK_NULL_HANDLE) {
+        } else if (p->boneBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::Skinned;
         }
         if (p->hasBounds) {
@@ -164,14 +164,14 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         return;
     }
 
-    // Zwykłe i animowane siatki (animowane mają set 1 z macierzami kości i drugi bufor wierzchołków).
+    // Zwykłe i animowane siatki (animowane mają set 1 z macierzami kości - push descriptor - i drugi bufor wierzchołków).
     const bool skinned = draw.kind == ShadowDrawKind::Skinned;
     const VkPipelineLayout layout = skinned ? shadowSkinnedPipelineLayout_ : shadowPipelineLayout_;
     VkPipeline pipeline = skinned ? shadowSkinnedPipeline_ : shadowPipeline_;
     VkPipeline sunPipeline = skinned ? shadowSkinnedSunPipeline_ : shadowSunPipeline_;
     bound.bindGlobalSet(cmd, layout, globalSet);
     bound.bindPipeline(cmd, sun && sunPipeline ? sunPipeline : pipeline);
-    if (skinned) bound.bindSet1(cmd, layout, packet.boneDescriptorSet);
+    if (skinned) pushBoneMatrices(cmd, layout, packet);
 
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
     if (packet.skinVertexBuffer != VK_NULL_HANDLE) bound.bindVertexBuffer(cmd, 1, packet.skinVertexBuffer);
@@ -379,17 +379,7 @@ void Renderer::RendererImpl::createShadowResources() {
              kShadowCascades, kLocalShadowSlots, kShadowMapSize / 2);
     shadowMapLayerViews_.resize(kShadowLayerCount);
     for (uint32_t i = 0; i < kShadowLayerCount; i++) {
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = shadowMapImage_.handle();
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = VK_FORMAT_D32_SFLOAT;
-        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        viewInfo.subresourceRange.baseMipLevel = 0;
-        viewInfo.subresourceRange.levelCount = 1;
-        viewInfo.subresourceRange.baseArrayLayer = i;
-        viewInfo.subresourceRange.layerCount = 1;
-        shadowMapLayerViews_[i] = shadowMapImage_.createView(viewInfo);
+        shadowMapLayerViews_[i] = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D, i, 1);
     }
 
     VkSamplerCreateInfo samplerInfo{};
@@ -404,25 +394,16 @@ void Renderer::RendererImpl::createShadowResources() {
     samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     samplerInfo.maxLod = 1.0f;
-    vkCreateSampler(device, &samplerInfo, nullptr, &shadowSampler_);
+    VkSampler shadowSampler = VK_NULL_HANDLE;
+    vkCreateSampler(device, &samplerInfo, nullptr, &shadowSampler);
+    shadowSampler_ = VulkanSampler(vulkanContext_, shadowSampler);
 
-    registerTextureInBindless("shadow_map", shadowMapView_, shadowSampler_);
+    registerTextureInBindless("shadow_map", shadowMapView_, shadowSampler_.handle());
 
+    // Binding 2 setu 0: mapa cieni z samplerem porównującym (poza tablicą bindless).
     for (int i = 0; i < kMaxFrames; i++) {
-        VkDescriptorImageInfo shadowInfo{};
-        shadowInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        shadowInfo.imageView = shadowMapView_;
-        shadowInfo.sampler = shadowSampler_;
-
-        VkWriteDescriptorSet shadowWrite{};
-        shadowWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        shadowWrite.dstSet = descriptorSets_[i];
-        shadowWrite.dstBinding = 2;
-        shadowWrite.dstArrayElement = 0;
-        shadowWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        shadowWrite.descriptorCount = 1;
-        shadowWrite.pImageInfo = &shadowInfo;
-        vkUpdateDescriptorSets(device, 1, &shadowWrite, 0, nullptr);
+        writeBindlessImage(static_cast<uint32_t>(i), 0, shadowMapView_, shadowSampler_.handle(),
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 2);
     }
 
     transitionShadowMapLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

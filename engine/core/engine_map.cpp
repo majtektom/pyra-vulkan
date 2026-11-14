@@ -167,7 +167,7 @@ void Engine::clearMapFeatures() {
         renderer->removeFeature("VolumetricFogRenderer");
     }
     currentBrainInstances_.clear();
-    currentBrainModel_.reset();
+    currentBrainModels_.clear();
     currentMd2Anim_.reset();
     currentMd2Model_.reset();
     md2Instances_.clear();
@@ -239,11 +239,14 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root) {
 void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     if (!root.contains("fog") || !root["fog"].value("enabled", true)) return;
     const json& fog = root["fog"];
+    // Jedna mgła naraz: domyślnie wolumetryczna; "volumetric": false zostawia liniową z loadMapAtmosphere.
+    if (!fog.value("volumetric", true)) return;
     volumetricFogRenderer_ = std::make_shared<VolumetricFogRenderer>();
     volumetricFogRenderer_->configure("bin/assets/shaders/fog");
     volumetricFogRenderer_->setFogDensity(fog.value("volumetricDensity", 0.002f));
     volumetricFogRenderer_->setHeightFalloff(fog.value("heightFalloff", 0.004f));
     volumetricFogRenderer_->setSeaLevel(fog.value("seaLevel", 0.0f));
+    if (currentOcean_) volumetricFogRenderer_->setWaterLevel(root["ocean"].value("waterLevel", 20.0f));
     volumetricFogRenderer_->setFogRadius(fog.value("radius", 1500.0f));
     if (fog.contains("color")) {
         const Vec3 c = readColor(fog, "color", {0.575f, 0.68f, 0.88f});
@@ -265,6 +268,7 @@ void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     }
     volumetricFogRenderer_->setLocalVolumes(std::move(volumes));
     volumetricFogRenderer_->setEnabled(true);
+    setFogEnabled(false);   // liniowa mgła z loadMapAtmosphere nie nakłada się na wolumetryczną
     renderer->addFeature(volumetricFogRenderer_);
 }
 
@@ -421,18 +425,18 @@ void Engine::loadMapGltfModels(const nlohmann::json& root, Scene* scene) {
             material.name = materialName;
             material.cullMode = CullMode::Disabled;
             material.roughnessFactor = 0.5f;
-            // Tekstura z pliku (pusta ścieżka = brak tej tekstury w modelu).
-            auto texture = [&](const std::string& texturePath, const char* suffix) -> TextureHandle {
-                return texturePath.empty() ? TextureHandle{} : renderer->loadTexture(materialName + suffix, texturePath);
+            // Tekstura z pliku albo osadzona w glTF (pusta = brak tej tekstury w modelu).
+            auto texture = [&](const GltfTextureRef& source, const char* suffix) -> TextureHandle {
+                return source.empty() ? TextureHandle{} : source.load(*renderer, materialName + suffix);
             };
-            if (!primitive.texturePath.empty()) material.textureHandle = texture(primitive.texturePath, "_tex");
-            if (!primitive.normalMapPath.empty()) {
-                material.normalMapHandle = texture(primitive.normalMapPath, "_n");
+            if (!primitive.baseColorTexture.empty()) material.textureHandle = texture(primitive.baseColorTexture, "_tex");
+            if (!primitive.normalTexture.empty()) {
+                material.normalMapHandle = texture(primitive.normalTexture, "_n");
                 material.bumpIntensity = 1.0f;
             }
-            if (!primitive.ormPath.empty()) material.metallicRoughnessTextureHandle = texture(primitive.ormPath, "_orm");
-            if (!primitive.occlusionPath.empty()) material.occlusionTextureHandle = texture(primitive.occlusionPath, "_occ");
-            if (!primitive.emissivePath.empty()) material.emissiveTextureHandle = texture(primitive.emissivePath, "_em");
+            if (!primitive.ormTexture.empty()) material.metallicRoughnessTextureHandle = texture(primitive.ormTexture, "_orm");
+            if (!primitive.occlusionTexture.empty()) material.occlusionTextureHandle = texture(primitive.occlusionTexture, "_occ");
+            if (!primitive.emissiveTexture.empty()) material.emissiveTextureHandle = texture(primitive.emissiveTexture, "_em");
             subMeshes.push_back({meshName, materialManager.add(material)});
         }
 
@@ -451,20 +455,23 @@ void Engine::loadMapGltfModels(const nlohmann::json& root, Scene* scene) {
 // i przesunięty czas animacji (żeby nie ruszały się identycznie).
 void Engine::loadMapSkinnedModels(const nlohmann::json& root, Scene* scene) {
     if (!root.contains("gltf_skinned_models")) return;
-    currentBrainModel_ = std::make_unique<GltfSkinnedModel>();
     for (const json& item : root["gltf_skinned_models"]) {
         const std::string modelPath = item.value("model_path", "");
-        if (!currentBrainModel_->load(renderer.get(), meshManager.get(), &materialManager, assetRegistry.get(), modelPath)) {
+        auto model = std::make_unique<GltfSkinnedModel>();
+        if (!model->load(renderer.get(), meshManager.get(), &materialManager, assetRegistry.get(), modelPath)) {
             LOG_WARN("nie udało się wczytać animowanego glTF: {}", modelPath);
             continue;
         }
+        // Instancje trzymają wskaźnik do modelu - musi żyć do końca mapy.
+        GltfSkinnedModel* modelPtr = model.get();
+        currentBrainModels_.push_back(std::move(model));
 
         if (!item.contains("instances")) continue;
         const InstanceSettings settings = readInstanceSettings(item);
         int index = 0;
         for (const json& node : item["instances"]) {
             auto instance = std::make_unique<GltfSkinnedInstance>();
-            if (instance->initialize(renderer.get(), *currentBrainModel_)) {
+            if (instance->initialize(renderer.get(), *modelPtr)) {
                 Entity* rootEntity = instance->instantiate(scene, "map_skinned_" + std::to_string(index) + "_" + modelPath);
                 applyInstanceSettings(rootEntity, settings, readVec3(node, "position", {0.0f, 0.0f, 0.0f}),
                                       readVec3(node, "rotation", {0.0f, 0.0f, 0.0f}));

@@ -6,6 +6,11 @@ Pliki: `engine/object/skydome_renderer.*`, `skybox_renderer.*`,
 Te elementy są `IRenderFeature` albo `ISceneSystem`. Dodaje się je do renderera
 lub sceny i działają w określonym etapie klatki.
 
+Bufory wierzchołków/indeksów sub-rendererów to `std::unique_ptr<VulkanBuffer>`
+tworzone przez `VulkanBuffer::createDeviceLocal` (RAII, bez ręcznych `VkBuffer`
+i `VkDeviceMemory`). `OceanRenderer::recordDrawCommands` dostaje `VkPipeline`
+argumentem.
+
 ---
 
 ## 0. Najważniejsze struktury otoczenia
@@ -84,8 +89,8 @@ tekstur. Słońce jest liczbowo w shaderze, nie jako obiekt.
 
 ## 3. Skybox — panorama z tekstur
 
-Sześcian otaczający scenę z teksturami (DDS). Tańszy i prostszy niż skydome,
-ale statyczny.
+Sześcian otaczający scenę z teksturami (DDS; `.ktx2` przy silniku zbudowanym z
+libktx). Tańszy i prostszy niż skydome, ale statyczny.
 
 ```cpp
 const std::string dir = "assets/skybox/noc";
@@ -203,6 +208,8 @@ Cechy:
 
 * `density`, `minScale/maxScale`, `minHeight/maxHeight`, `slopeMax`,
 * `snapToTerrain` — Y z terenu,
+* `generate` i `generatePaired` korzystają ze wspólnych `slopeDegrees()` i
+  `placeEntity()` (filtr nachylenia i tworzenie encji w jednym miejscu),
 * dwa warianty (`generatePaired`) dla mieszanych lasów,
 * wiatr: `setWindTime`, `setWindStrength` (shader `vegetation.hlsl`),
 * gotowe siatki: `createGrassBladeMesh`, `createBushMesh`.

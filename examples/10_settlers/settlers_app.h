@@ -675,6 +675,7 @@ private:
     GuiCheckBox* checkSfx_ = nullptr;
     GuiCheckBox* checkFullscreen_ = nullptr;
     GuiCheckBox* checkShadows_ = nullptr;
+    GuiCheckBox* checkLinearFog_ = nullptr;
     GuiTrackBar* barMusicVol_ = nullptr;
     GuiTrackBar* barSfxVol_ = nullptr;
     GuiTrackBar* barMasterVol_ = nullptr;
@@ -700,6 +701,7 @@ private:
     int uiSitesBefore_ = 0;
     float uiDistBefore_ = 0.0f;
     bool uiMusicBefore_ = true;
+    bool uiFogOfWarBefore_ = false;
     int uiOrigW_ = 0, uiOrigH_ = 0, uiResIdx_ = 0;
     int uiSpeedBefore_ = 1;
     float uiTimeBefore_ = 0.0f;

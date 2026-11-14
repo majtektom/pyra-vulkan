@@ -224,4 +224,18 @@ MeshData MeshBuilder::makeRing(float innerRadius, float outerRadius, int segment
     return b.build();
 }
 
+MeshData MeshBuilder::makeQuad(bool flipV) {
+    const float bottomV = flipV ? 0.0f : 1.0f;
+    const float topV = flipV ? 1.0f : 0.0f;
+    MeshData quad;
+    quad.vertices = {
+        {{{-0.5f, -0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, bottomV}}},
+        {{{ 0.5f, -0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{1, bottomV}}},
+        {{{ 0.5f,  0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{1, topV}}},
+        {{{-0.5f,  0.5f, 0.0f}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, topV}}},
+    };
+    quad.indices = {0, 1, 2, 2, 3, 0};
+    return quad;
+}
+
 } // namespace engine3d

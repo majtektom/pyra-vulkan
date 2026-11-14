@@ -115,22 +115,23 @@ void ShaderHotReload::recompile(const std::string& shaderName) {
 
     // Funkcja lambda kompilująca shader za pomocą zewnętrznych programów systemowych:
     auto compile = [&](const std::string& stage, const std::string& entry, const std::string& out) -> bool {
+        std::string glslangStage = stage;
+        if (stage == "hull") glslangStage = "tesc";
+        else if (stage == "domain") glslangStage = "tese";
+
+        // Podejście 1: glslangValidator - tym samym kompilatorem, którego używa build projektu.
+        std::string cmd = "glslangValidator -V -D -e " + entry + " -S " + glslangStage +
+                          " \"" + src + "\" -o \"" + out + "\" 2>&1";
+        if (system(cmd.c_str()) == 0) return true;
+
         std::string dxcStage = stage;
         if (stage == "vert") dxcStage = "vs_6_0";
         else if (stage == "frag") dxcStage = "ps_6_0";
         else if (stage == "hull") dxcStage = "hs_6_0";
         else if (stage == "domain") dxcStage = "ds_6_0";
 
-        // Podejście 1: Używamy kompilatora dxc (DirectX Shader Compiler - standard dla HLSL) z generowaniem SPIR-V.
-        std::string cmd = "dxc -spirv -T " + dxcStage + " -E " + entry + " \"" + src + "\" -Fo \"" + out + "\" 2>&1";
-        if (system(cmd.c_str()) == 0) return true;
-
-        std::string glslangStage = stage;
-        if (stage == "hull") glslangStage = "tesc";
-        else if (stage == "domain") glslangStage = "tese";
-
-        // Podejście 2 (fallback): Używamy alternatywnego glslangValidator.
-        cmd = "glslangValidator -V -D -e " + entry + " -S " + glslangStage + " \"" + src + "\" -o \"" + out + "\" 2>&1";
+        // Podejście 2 (fallback): dxc, gdy jest zainstalowany.
+        cmd = "dxc -spirv -T " + dxcStage + " -E " + entry + " \"" + src + "\" -Fo \"" + out + "\" 2>&1";
         return system(cmd.c_str()) == 0;
     };
 

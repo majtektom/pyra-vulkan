@@ -1,11 +1,13 @@
 # Tekstury
 
-Pliki: `engine/render/texture_manager.*`, `texture_asset_loader.*`,
-`renderer_textures.cpp`, `engine/core/types.h` (`TextureHandle`, filtry).
+Pliki: `engine/render/texture_asset_loader.*`, `renderer_textures.cpp`,
+`engine/platform/image_loader.*` (SDL3_image), `engine/render/descriptor_layouts.*`,
+`engine/core/types.h` (`TextureHandle`, filtry).
 
 Tekstury przechodzą trzy etapy:
 
-1. **Dekodowanie** pliku (BMP/TGA/DDS) lub danych z pamięci → `TextureUploadData`,
+1. **Dekodowanie** pliku (BMP/TGA/DDS/KTX2) lub danych z pamięci → `TextureUploadData`
+   (PNG/JPG dekoduje SDL3_image przez `platform/image_loader`),
 2. **Utworzenie obrazu Vulkan** + kopiowanie danych + mipmapy,
 3. **Rejestracja w tablicy bindless** → `TextureHandle` / indeks w shaderze.
 
@@ -18,14 +20,18 @@ Tekstury przechodzą trzy etapy:
 | **BMP** | 24-bit, nieskompresowany | proste, bez alfa; wiersze od dołu, padding 4 B |
 | **TGA** | 24/32-bit, raw i RLE | kanał alfa, kompresja RLE |
 | **DDS** | DXT1/BC1, DXT3/BC2, DXT5/BC3 | gotowe mipmapy w pliku, bez dekompresji na CPU |
+| **KTX2** | przez opcjonalny libktx (`KTX::ktx`) | transkodowanie Basis do BC7/ETC2/RGBA; bez libktx jest wyjątek z podpowiedzią instalacji |
+| **PNG/JPG** | SDL3_image (`platform/image_loader`) | dekodowane do RGBA8 i wysyłane przez `loadTextureFromRgba8` (np. tekstury glTF) |
 
 DDS z mipmapami jest najszybszy: dane blokowe idą wprost do VRAM, GPU
 dekompresuje sprzętowo. DDS bez mipmap jest dekodowany do RGBA8 na CPU,
-a mipmapy generuje GPU (`vk::generateMipmaps`).
+a mipmapy generuje GPU (`vk::generateMipmaps`). Dla skompresowanych formatów BC
+bez mipmap (np. KTX2 z `generateMipmaps = false`) renderer **nie** generuje
+mipmap blitem — loguje ostrzeżenie i używa tylko poziomu 0.
 
-`TextureAssetLoader` jest napisany ręcznie (bez stb_image), żeby pokazać
-strukturę nagłówków. Obsługuje też `fromRgbaPixels(width, height, pixels)` dla
-danych generowanych w kodzie.
+`TextureAssetLoader` jest napisany ręcznie dla BMP/TGA/DDS (bez stb_image), żeby
+pokazać strukturę nagłówków; KTX2 deleguje do libktx. Obsługuje też
+`fromRgbaPixels(width, height, pixels)` dla danych generowanych w kodzie.
 
 ---
 
@@ -39,17 +45,24 @@ TextureHandle skala = r->loadTexture("skala", "assets/textures/skala.bmp");
 
 // z pamięci (np. heightmapa terenu):
 TextureHandle hm = r->loadTextureFromMemory("heightmap", dane, width, height);
+
+// gotowe piksele RGBA8 (np. obraz z PNG/JPG albo glTF):
+TextureHandle img = r->loadTextureFromRgba8("obraz", pikseleRgba, width, height, /*mirroredRepeat*/ false);
 ```
 
-`loadTexture`:
+`loadTexture` obsługuje `.bmp`, `.tga`, `.dds` i `.ktx2`:
 
-1. `TextureAssetLoader::load(path)`,
-2. `uploadTexture` → `VulkanImage` (obraz + alokacja VMA + widoki, RAII),
-   staging, `vkCmdCopyBufferToImage`,
-3. mipmapy (jeśli ich brak),
+1. `TextureAssetLoader::load(path, physicalDevice)`,
+2. `uploadTexture` → `VulkanImage::create2D` (obraz + alokacja VMA + widoki,
+   RAII), staging `VulkanBuffer`, `vkCmdCopyBufferToImage`,
+3. mipmapy (jeśli ich brak i format na to pozwala),
 4. `VulkanSampler` przejmuje własność samplera, a `registerTextureInBindless`
    dopisuje wpis w `textures[]`,
 5. zwraca `TextureHandle` (rejestruje w `AssetRegistry`).
+
+PNG/JPG nie przechodzą przez `TextureAssetLoader::load` — `platform/image_loader`
+dekoduje je SDL3_image do `ImageRgba`, a `loadTextureFromRgba8` wysyła piksele
+przez `TextureAssetLoader::fromRgbaPixels` i dalej przez `uploadTexture`.
 
 Obraz i sampler są właścicielami RAII. Po podmianie tekstury stara generacja
 trafia do `retireTexture` i jest zwalniana dopiero po potwierdzeniu przez
@@ -118,13 +131,13 @@ Wyjaśnienie deskryptorów, flag i czasu życia:
 title Podmiana tekstury bez vkDeviceWaitIdle
 start
 :nowa tekstura gotowa na GPU;
-:queueDescriptorWrite(index, view, sampler);
+:queueDescriptorWrite(index, view, sampler, layout);
 note right
   zapis trafi do setu klatki,
   gdy timeline potwierdzi zakończenie tej klatki
 end note
 :retireTexture(stary obraz);
-:po zakończeniu zgłoszeń i podmianie wszystkich setów\ndestroyRetired;
+:po zakończeniu zgłoszeń i podmianie wszystkich setów\napplyDescriptorWrites usuwa wpis z retiredTextures_;
 stop
 @enduml
 ```
@@ -145,8 +158,10 @@ Dla obrazów generowanych co klatkę (minimapa, mgła wojny) nie ma sensu stagin
 ani polecenia GPU:
 
 ```cpp
-VkImage img = ...;                     // usage: HOST_TRANSFER | SAMPLED
-vk::hostCopyToImage(device, img, pixels, width, height);
+VulkanImage img = VulkanImage::create2D(context, width, height, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+vk::hostTransitionToCopyLayout(device, img.handle());
+vk::hostCopyToImage(device, img.handle(), pixels, width, height);
 ```
 
 Wymagania:
@@ -169,7 +184,9 @@ której GPU właśnie nie czyta. GUI (minimapa) robi tak samo.
 * na końcu wszystkie poziomy są w `SHADER_READ_ONLY_OPTIMAL`.
 
 Mipmapy zmniejszają migotanie odległych tekstur i poprawiają wydajność cache.
-DDS z gotowymi mipmapami nie wymaga tego kroku.
+DDS z gotowymi mipmapami nie wymaga tego kroku. `vkCmdBlitImage` nie obsługuje
+formatów skompresowanych — dla BC bez mipmap renderer loguje ostrzeżenie
+(„używam tylko poziomu 0”) i nie wywołuje `generateMipmaps`.
 
 ---
 
@@ -181,7 +198,8 @@ DDS z gotowymi mipmapami nie wymaga tego kroku.
 * mgła wojny: `R8` aktualizowana z CPU.
 
 Tekstury materiałów są przekazywane jako indeksy bindless w push constants,
-a indeks mgły wojny jest w UBO. Obrazki GUI mają własną ścieżkę deskryptorów.
+a indeks mgły wojny jest w UBO. Obrazki GUI mają własny push descriptor
+(`createPushSamplerSetLayout`).
 Kod gry nie musi sam wiązać zestawów Vulkan dla każdego obiektu.
 
 ---
@@ -189,13 +207,15 @@ Kod gry nie musi sam wiązać zestawów Vulkan dla każdego obiektu.
 ## 9. Pułapki
 
 * **BMP 32-bit nie jest obsługiwany** — tylko 24-bit. Użyj TGA/DDS dla alfa.
-* **DDS z nieobsługiwaną kompresją** (np. BC7) — loader rzuci wyjątek. Wspierane
-  są DXT1/3/5.
+* **DDS z nieobsługiwaną kompresją** (np. BC7) — loader DDS rzuci wyjątek;
+  wspierane są DXT1/3/5. KTX2 może po transkodowaniu oddać BC7 — sprawdzany jest
+  format i wsparcie GPU.
 * **`mirroredRepeat` na GUI** — tekst wygląda dziwnie przy krawędziach; użyj
   `ClampToEdge`.
-* **Brak mipmap + minifikacja** — migotanie i aliasing. Włącz `generateMipmaps`.
+* **Brak mipmap + minifikacja** — migotanie i aliasing. Włącz `generateMipmaps`
+  (dla nieskompresowanych) albo dostarcz gotowe mipmapy; blity nie działają na BC.
 * **Aktualizacja tekstury w trakcie klatki** — poczekaj na wartość timeline lub użyj
   hostImageCopy z osobną kopią na klatkę.
-* **Zbyt wiele unikalnych tekstur** — limit 1024 w bindless; aktualny kod nie
-  sprawdza granicy i nie odzyskuje indeksów. Przekroczenie może dać nieprawidłowy
-  zapis deskryptora, nie bezpieczne odrzucenie tekstury.
+* **Zbyt wiele unikalnych tekstur** — limit `kBindlessTextureCount = 1024`
+  (`descriptor_layouts.h`). `ensureBindlessIndex` rzuca wyjątek po przekroczeniu,
+  a indeksy nie są odzyskiwane — zwolnij nieużywane tekstury świadomie.

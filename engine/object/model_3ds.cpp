@@ -315,30 +315,17 @@ enum M3D_ENUM {
     KEYFRAME_NODEID             = 0xB030
 };
 
-template<class T>
-static void deleteAll(T& t) {
-    for (auto i = t.begin(); i != t.end(); ++i) delete (*i);
-    t.clear();
-}
-
 static float roundFloat(float number) {
     if (number > 0 && number < 0.001f) number = 0;
     if (number < 0 && number > -0.001f) number = 0;
     return number;
 }
 
-Model3ds::t3DObject::~t3DObject() {
-    delete[] pVerts;
-    delete[] pNormals;
-    delete[] pTexVerts;
-    delete[] pFaces;
-}
-
 Model3ds::Model3ds() {
     ray = 1.0f;
     modelLoaded = false;
-    currentChunk = new tChunk;
-    tempChunk = new tChunk;
+    tempChunkOwner_ = std::make_unique<tChunk>();
+    tempChunk = tempChunkOwner_.get();
 }
 
 Model3ds::~Model3ds() {
@@ -347,8 +334,8 @@ Model3ds::~Model3ds() {
 
 bool Model3ds::unload() {
     if (modelLoaded) {
-        deleteAll(materialList);
-        deleteAll(objectList);
+        materialList.clear();
+        objectList.clear();
         modelLoaded = false;
     }
     return true;
@@ -376,6 +363,8 @@ bool Model3ds::load(const std::string& name) {
         return false;
     }
 
+    auto rootChunk = std::make_unique<tChunk>();
+    currentChunk = rootChunk.get();
     readChunk(currentChunk);
     if (currentChunk->ID != M3DMAGIC) {
         LOG_ERROR("[Model3ds] to nie jest poprawny plik 3DS: {}", name);
@@ -390,9 +379,9 @@ bool Model3ds::load(const std::string& name) {
 
     resolveTexturePaths(name);
 
-    for (auto* obj : objectList) {
+    for (auto& obj : objectList) {
         if (obj->numOfVerts > 0) {
-            buildMeshData(obj);
+            buildMeshData(obj.get());
         }
     }
 
@@ -410,7 +399,7 @@ void Model3ds::resolveTexturePaths(const std::string& modelPath) {
         return false;
     };
 
-    for (auto* mat : materialList) {
+    for (auto& mat : materialList) {
         if (mat->textureFile.empty()) continue;
 
         std::string resolved = dir + mat->textureFile;
@@ -447,13 +436,13 @@ void Model3ds::buildMeshData(t3DObject* object) {
         v.position[0] = object->pVerts[i].x;
         v.position[1] = object->pVerts[i].y;
         v.position[2] = object->pVerts[i].z;
-        if (object->pNormals) {
+        if (!object->pNormals.empty()) {
             v.normal[0] = object->pNormals[i].x;
             v.normal[1] = object->pNormals[i].y;
             v.normal[2] = object->pNormals[i].z;
         }
         v.color = {1.0f, 1.0f, 1.0f};
-        if (object->numTexVertex > 0 && object->pTexVerts) {
+        if (object->numTexVertex > 0 && !object->pTexVerts.empty()) {
             v.texCoord = object->pTexVerts[i];
         }
 
@@ -476,15 +465,22 @@ void Model3ds::cleanUp() {
         fclose(filePointer);
         filePointer = nullptr;
     }
-    delete currentChunk;
     currentChunk = nullptr;
-    delete tempChunk;
+    tempChunkOwner_.reset();
     tempChunk = nullptr;
 }
 
+void Model3ds::readChunkBytes(tChunk* chunk, void* data, size_t size) {
+    chunk->bytesRead += static_cast<unsigned int>(fread(data, 1, size, filePointer));
+}
+
+void Model3ds::readChunkString(tChunk* chunk, char* buffer) {
+    chunk->bytesRead += static_cast<unsigned int>(getString(buffer));
+}
+
 void Model3ds::readChunk(tChunk* chunk) {
-    chunk->bytesRead = fread(&chunk->ID, 1, 2, filePointer);
-    chunk->bytesRead += fread(&chunk->length, 1, 4, filePointer);
+    chunk->bytesRead = static_cast<unsigned int>(fread(&chunk->ID, 1, 2, filePointer));
+    readChunkBytes(chunk, &chunk->length, 4);
 }
 
 int Model3ds::getString(char* buffer) {
@@ -499,7 +495,7 @@ int Model3ds::getString(char* buffer) {
 void Model3ds::readColorChunk(std::array<float, 4>& color, tChunk* chunk) {
     readChunk(tempChunk);
     unsigned char c[3];
-    tempChunk->bytesRead += fread(c, 1, tempChunk->length - tempChunk->bytesRead, filePointer);
+    readChunkBytes(tempChunk, c, tempChunk->length - tempChunk->bytesRead);
     color[0] = c[0] / 255.0f;
     color[1] = c[1] / 255.0f;
     color[2] = c[2] / 255.0f;
@@ -513,87 +509,84 @@ void Model3ds::readPercentageChunk(float& value, tChunk* chunk) {
 
     if (tempChunk->ID == FLOAT_PERCENTAGE) {
         float percent = 0.0f;
-        tempChunk->bytesRead += fread(&percent, 1, sizeof(float), filePointer);
+        readChunkBytes(tempChunk, &percent, sizeof(float));
         value = 1.0f - percent;
     } else if (tempChunk->ID == INT_PERCENTAGE) {
         unsigned short percent = 0;
-        tempChunk->bytesRead += fread(&percent, 1, sizeof(unsigned short), filePointer);
+        readChunkBytes(tempChunk, &percent, sizeof(unsigned short));
         value = 1.0f - (static_cast<float>(percent) / 100.0f);
     } else {
-        tempChunk->bytesRead += fread(buffer, 1, tempChunk->length - tempChunk->bytesRead, filePointer);
+        readChunkBytes(tempChunk, buffer, tempChunk->length - tempChunk->bytesRead);
     }
 
     chunk->bytesRead += tempChunk->bytesRead;
 }
 
 void Model3ds::processNextChunk(tChunk* previousChunk) {
-    t3DObject* newObject = nullptr;
-    tMaterialInfo* newTexture = nullptr;
+    auto chunkStorage = std::make_unique<tChunk>();
     int version = 0;
     char buffer[50000] = {0};
-    currentChunk = new tChunk;
+    currentChunk = chunkStorage.get();
 
     while (previousChunk->bytesRead < previousChunk->length) {
         readChunk(currentChunk);
 
         switch (currentChunk->ID) {
         case VERSION:
-            currentChunk->bytesRead += fread(&version, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, &version, currentChunk->length - currentChunk->bytesRead);
             if (version > 0x03)
                 LOG_WARN("[Model3ds] wersja pliku > 3 (jest {}) - może wczytać się niepoprawnie", version);
             break;
 
         case OBJECTINFO:
             readChunk(tempChunk);
-            tempChunk->bytesRead += fread(&version, 1, tempChunk->length - tempChunk->bytesRead, filePointer);
+            readChunkBytes(tempChunk, &version, tempChunk->length - tempChunk->bytesRead);
             currentChunk->bytesRead += tempChunk->bytesRead;
             processNextChunk(currentChunk);
             break;
 
         case MATERIAL:
             numOfMaterials++;
-            newTexture = new tMaterialInfo();
-            materialList.push_back(newTexture);
+            materialList.push_back(std::make_unique<tMaterialInfo>());
             processNextMaterialChunk(currentChunk);
             break;
 
         case OBJECT:
             numOfObjects++;
-            newObject = new t3DObject();
-            objectList.push_back(newObject);
-            currentChunk->bytesRead += getString(buffer);
+            objectList.push_back(std::make_unique<t3DObject>());
+            readChunkString(currentChunk, buffer);
             objectList[numOfObjects - 1]->strName = buffer;
-            processNextObjectChunk(objectList[numOfObjects - 1], currentChunk);
-            computeNormals(objectList[numOfObjects - 1]);
+            processNextObjectChunk(objectList[numOfObjects - 1].get(), currentChunk);
+            computeNormals(objectList[numOfObjects - 1].get());
             break;
 
         case KEYFRAME:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         case MASTERSCALE:
-            currentChunk->bytesRead += fread(&masterScale, 1, 4, filePointer);
+            readChunkBytes(currentChunk, &masterScale, 4);
             break;
 
         case AMBIENT_LIGHT:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         default:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
         }
 
         previousChunk->bytesRead += currentChunk->bytesRead;
     }
 
-    delete currentChunk;
     currentChunk = previousChunk;
 }
 
 void Model3ds::processNextObjectChunk(t3DObject* object, tChunk* previousChunk) {
+    auto chunkStorage = std::make_unique<tChunk>();
     int buffer[50000] = {0};
-    currentChunk = new tChunk;
+    currentChunk = chunkStorage.get();
 
     while (previousChunk->bytesRead < previousChunk->length) {
         readChunk(currentChunk);
@@ -621,38 +614,38 @@ void Model3ds::processNextObjectChunk(t3DObject* object, tChunk* previousChunk) 
             break;
 
         case OBJECT_MATRIX:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         case OBJECT_CAMERA:
             object->typ = CAMERA;
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         case OBJECT_DIRECT_LIGHT:
             object->typ = LIGHT;
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         case OBJECT_SMOOTHGROUP:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         default:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
         }
 
         previousChunk->bytesRead += currentChunk->bytesRead;
     }
 
-    delete currentChunk;
     currentChunk = previousChunk;
 }
 
 void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
+    auto chunkStorage = std::make_unique<tChunk>();
     char buffer[50000] = {0};
-    currentChunk = new tChunk;
+    currentChunk = chunkStorage.get();
     std::array<float, 4> color{0, 0, 0, 1};
     char n[256];
 
@@ -662,26 +655,26 @@ void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
 
         switch (currentChunk->ID) {
         case MAT_NAME:
-            currentChunk->bytesRead += fread(n, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, n, currentChunk->length - currentChunk->bytesRead);
             materialList[numOfMaterials - 1]->name = n;
             break;
 
         case MAT_DIFFUSE: {
-            auto* mat = materialList[numOfMaterials - 1];
+            auto* mat = materialList[numOfMaterials - 1].get();
             readColorChunk(color, currentChunk);
             mat->diffuseColor = color;
             break;
         }
 
         case MAT_AMBIENT: {
-            auto* mat = materialList[numOfMaterials - 1];
+            auto* mat = materialList[numOfMaterials - 1].get();
             readColorChunk(color, currentChunk);
             mat->ambientColor = color;
             break;
         }
 
         case MAT_SPECULAR: {
-            auto* mat = materialList[numOfMaterials - 1];
+            auto* mat = materialList[numOfMaterials - 1].get();
             readColorChunk(color, currentChunk);
             mat->specularColor = color;
             break;
@@ -704,7 +697,7 @@ void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
         }
 
         case MAT_MAPFILE: {
-            currentChunk->bytesRead += fread(n, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, n, currentChunk->length - currentChunk->bytesRead);
             if (texMapType == 2) {
                 materialList[numOfMaterials - 1]->opacityMapPath = n;
             } else {
@@ -721,52 +714,48 @@ void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
 
         case MAT_SHININESS:
         case MAT_SHIN2PCT:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         case MAT_TRANSPARENCY: {
-            auto* mat = materialList[numOfMaterials - 1];
+            auto* mat = materialList[numOfMaterials - 1].get();
             readPercentageChunk(mat->transparency, currentChunk);
             break;
         }
 
         default:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
         }
 
         previousChunk->bytesRead += currentChunk->bytesRead;
     }
 
-    delete currentChunk;
     currentChunk = previousChunk;
 }
 
 void Model3ds::readVertices(t3DObject* object, tChunk* previousChunk) {
-    previousChunk->bytesRead += fread(&(object->numOfVerts), 1, 2, filePointer);
-    object->pVerts = new Vec3[object->numOfVerts];
-    memset(object->pVerts, 0, sizeof(Vec3) * object->numOfVerts);
+    readChunkBytes(previousChunk, &(object->numOfVerts), 2);
+    object->pVerts.assign(object->numOfVerts, Vec3{});
 
-    float* rawVerts = new float[object->numOfVerts * 3];
-    previousChunk->bytesRead += fread(rawVerts, 1, previousChunk->length - previousChunk->bytesRead, filePointer);
+    std::vector<float> rawVerts(static_cast<size_t>(object->numOfVerts) * 3);
+    readChunkBytes(previousChunk, rawVerts.data(), previousChunk->length - previousChunk->bytesRead);
 
     for (int i = 0; i < object->numOfVerts; i++) {
         object->pVerts[i].x = rawVerts[i * 3 + 0];
         object->pVerts[i].y = rawVerts[i * 3 + 2];
         object->pVerts[i].z = -rawVerts[i * 3 + 1];
     }
-    delete[] rawVerts;
 }
 
 void Model3ds::readVertexIndices(t3DObject* object, tChunk* previousChunk) {
     unsigned short index = 0;
-    previousChunk->bytesRead += fread(&object->numOfFaces, 1, 2, filePointer);
-    object->pFaces = new tFace[object->numOfFaces];
-    memset(object->pFaces, 0, sizeof(tFace) * object->numOfFaces);
+    readChunkBytes(previousChunk, &object->numOfFaces, 2);
+    object->pFaces.assign(object->numOfFaces, tFace{});
 
     for (int i = 0; i < object->numOfFaces; i++) {
         for (int j = 0; j < 4; j++) {
-            previousChunk->bytesRead += fread(&index, 1, sizeof(index), filePointer);
+            readChunkBytes(previousChunk, &index, sizeof(index));
             if (j < 3) {
                 object->pFaces[i].vertIndex[j] = index;
             }
@@ -775,24 +764,23 @@ void Model3ds::readVertexIndices(t3DObject* object, tChunk* previousChunk) {
 }
 
 void Model3ds::readUVCoordinates(t3DObject* object, tChunk* previousChunk) {
-    previousChunk->bytesRead += fread(&object->numTexVertex, 1, 2, filePointer);
-    object->pTexVerts = new std::array<float, 2>[object->numTexVertex];
+    readChunkBytes(previousChunk, &object->numTexVertex, 2);
+    object->pTexVerts.assign(object->numTexVertex, {});
 
-    float* rawUV = new float[object->numTexVertex * 2];
-    previousChunk->bytesRead += fread(rawUV, 1, previousChunk->length - previousChunk->bytesRead, filePointer);
+    std::vector<float> rawUV(static_cast<size_t>(object->numTexVertex) * 2);
+    readChunkBytes(previousChunk, rawUV.data(), previousChunk->length - previousChunk->bytesRead);
 
     for (int i = 0; i < object->numTexVertex; i++) {
         object->pTexVerts[i][0] = rawUV[i * 2 + 0];
         object->pTexVerts[i][1] = 1.0f - rawUV[i * 2 + 1];
     }
-    delete[] rawUV;
 }
 
 void Model3ds::readObjectMaterial(t3DObject* object, tChunk* previousChunk) {
     char strMaterial[255] = {0};
     int buffer[50000] = {0};
 
-    previousChunk->bytesRead += getString(strMaterial);
+    readChunkString(previousChunk, strMaterial);
 
     for (int i = 0; i < numOfMaterials; i++) {
         if (strcmp(strMaterial, materialList[i]->name.c_str()) == 0) {
@@ -800,30 +788,30 @@ void Model3ds::readObjectMaterial(t3DObject* object, tChunk* previousChunk) {
         }
     }
 
-    previousChunk->bytesRead += fread(buffer, 1, previousChunk->length - previousChunk->bytesRead, filePointer);
+    readChunkBytes(previousChunk, buffer, previousChunk->length - previousChunk->bytesRead);
 }
 
 void Model3ds::readKeyFramePositions(tChunk* previousChunk) {
     short frameNumber = 0, ignored = 0;
     long lunknown = 0;
 
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
 
-    previousChunk->bytesRead += fread(&(currentObject->positionFrames), 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &(currentObject->positionFrames), sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
 
     for (int i = 0; i <= (numberOfFrames + 1); i++) {
         currentObject->vPosition.push_back(Vec3());
         if (i < currentObject->positionFrames) {
-            previousChunk->bytesRead += fread(&frameNumber, 1, sizeof(short), filePointer);
-            previousChunk->bytesRead += fread(&lunknown, 1, sizeof(long), filePointer);
+            readChunkBytes(previousChunk, &frameNumber, sizeof(short));
+            readChunkBytes(previousChunk, &lunknown, sizeof(long));
 
             float pos[3];
-            previousChunk->bytesRead += fread(pos, 1, sizeof(float) * 3, filePointer);
+            readChunkBytes(previousChunk, pos, sizeof(float) * 3);
 
             Vec3 v;
             v.x = pos[0];
@@ -844,26 +832,26 @@ void Model3ds::readKeyFrameRotations(tChunk* previousChunk) {
     std::vector<float> vRotDegree;
     std::vector<Vec3> vRotation;
 
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
 
-    previousChunk->bytesRead += fread(&(currentObject->rotationFrames), 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignored, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &(currentObject->rotationFrames), sizeof(short));
+    readChunkBytes(previousChunk, &ignored, sizeof(short));
 
     for (int i = 0; i < currentObject->rotationFrames; i++) {
         vRotation.push_back(Vec3());
-        previousChunk->bytesRead += fread(&frameNumber, 1, sizeof(short), filePointer);
+        readChunkBytes(previousChunk, &frameNumber, sizeof(short));
         vFrameNumber.push_back(frameNumber);
-        previousChunk->bytesRead += fread(&lunknown, 1, sizeof(long), filePointer);
-        previousChunk->bytesRead += fread(&rotationDegree, 1, sizeof(float), filePointer);
+        readChunkBytes(previousChunk, &lunknown, sizeof(long));
+        readChunkBytes(previousChunk, &rotationDegree, sizeof(float));
         rotationDegree = rotationDegree * (180.0f / PI);
         vRotDegree.push_back(rotationDegree);
 
         float rot[3];
-        previousChunk->bytesRead += fread(rot, 1, sizeof(float) * 3, filePointer);
+        readChunkBytes(previousChunk, rot, sizeof(float) * 3);
 
         Vec3 v;
         v.x = roundFloat(rot[0]);
@@ -905,23 +893,23 @@ void Model3ds::readKeyFrameScales(tChunk* previousChunk) {
     short frameNumber = 0, ignore = 0;
     long lunknown = 0;
 
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
 
-    previousChunk->bytesRead += fread(&(currentObject->scaleFrames), 1, sizeof(short), filePointer);
-    previousChunk->bytesRead += fread(&ignore, 1, sizeof(short), filePointer);
+    readChunkBytes(previousChunk, &(currentObject->scaleFrames), sizeof(short));
+    readChunkBytes(previousChunk, &ignore, sizeof(short));
 
     for (int i = 0; i <= (numberOfFrames + 1); i++) {
         currentObject->vScale.push_back(Vec3());
         if (i < currentObject->scaleFrames) {
-            previousChunk->bytesRead += fread(&frameNumber, 1, sizeof(short), filePointer);
-            previousChunk->bytesRead += fread(&lunknown, 1, sizeof(long), filePointer);
+            readChunkBytes(previousChunk, &frameNumber, sizeof(short));
+            readChunkBytes(previousChunk, &lunknown, sizeof(long));
 
             float s[3];
-            previousChunk->bytesRead += fread(s, 1, sizeof(float) * 3, filePointer);
+            readChunkBytes(previousChunk, s, sizeof(float) * 3);
 
             Vec3 v;
             v.x = s[0];
@@ -935,10 +923,11 @@ void Model3ds::readKeyFrameScales(tChunk* previousChunk) {
 }
 
 void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
+    auto chunkStorage = std::make_unique<tChunk>();
     int buffer[50000] = {0};
     char strKeyFrameObject[50] = {0};
     char instanceName[50] = {0};
-    currentChunk = new tChunk;
+    currentChunk = chunkStorage.get();
 
     while (previousChunk->bytesRead < previousChunk->length) {
         readChunk(currentChunk);
@@ -946,12 +935,12 @@ void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
         switch (currentChunk->ID) {
         case KEYFRAME_HEADER: {
             short revisionLevel;
-            currentChunk->bytesRead += fread(&revisionLevel, 1, 2, filePointer);
+            readChunkBytes(currentChunk, &revisionLevel, 2);
             char _3dsFileName[13] = {0};
-            currentChunk->bytesRead += getString(_3dsFileName);
+            readChunkString(currentChunk, _3dsFileName);
             _3dsFileName[12] = '\0';
             long animationLength;
-            currentChunk->bytesRead += fread(&animationLength, 1, 4, filePointer);
+            readChunkBytes(currentChunk, &animationLength, 4);
             break;
         }
 
@@ -979,30 +968,30 @@ void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
             break;
 
         case KEYFRAME_NODEID:
-            currentChunk->bytesRead += fread(&keyNodeID, 1, 2, filePointer);
+            readChunkBytes(currentChunk, &keyNodeID, 2);
             break;
 
         case KEYFRAME_OBJECT_NAME: {
-            currentChunk->bytesRead += getString(strKeyFrameObject);
+            readChunkString(currentChunk, strKeyFrameObject);
             setCurrentObject(strKeyFrameObject);
-            currentChunk->bytesRead += fread(&buffer, 1, 2, filePointer);
-            currentChunk->bytesRead += fread(&buffer, 1, 2, filePointer);
-            currentChunk->bytesRead += fread(&parentIndex, 1, 2, filePointer);
+            readChunkBytes(currentChunk, &buffer, 2);
+            readChunkBytes(currentChunk, &buffer, 2);
+            readChunkBytes(currentChunk, &parentIndex, 2);
             break;
         }
 
         case KEYFRAME_INSTANCE_NAME:
-            currentChunk->bytesRead += getString(instanceName);
+            readChunkString(currentChunk, instanceName);
             createInstanceObject(instanceName);
             break;
 
         case KEYFRAME_START_AND_END:
-            currentChunk->bytesRead += fread(&(numberOfFrames), 1, 4, filePointer);
-            currentChunk->bytesRead += fread(&(numberOfFrames), 1, 4, filePointer);
+            readChunkBytes(currentChunk, &(numberOfFrames), 4);
+            readChunkBytes(currentChunk, &(numberOfFrames), 4);
             break;
 
         case KEYFRAME_PIVOT:
-            currentChunk->bytesRead += fread(&(currentObject->vPivot), 1, sizeof(Vec3), filePointer);
+            readChunkBytes(currentChunk, &(currentObject->vPivot), sizeof(Vec3));
             {
                 float temp = currentObject->vPivot.y;
                 currentObject->vPivot.y = currentObject->vPivot.z;
@@ -1024,31 +1013,30 @@ void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
 
         case KEYFRAME_BOUNDBOX:
         case KEYFRAME_CURTIME:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
 
         default:
-            currentChunk->bytesRead += fread(buffer, 1, currentChunk->length - currentChunk->bytesRead, filePointer);
+            readChunkBytes(currentChunk, buffer, currentChunk->length - currentChunk->bytesRead);
             break;
         }
 
         previousChunk->bytesRead += currentChunk->bytesRead;
     }
 
-    delete currentChunk;
     currentChunk = previousChunk;
 }
 
 void Model3ds::applyTrackHierarchy() {
     for (int i = 0; i < keyNumberOfNodes; i++) {
         if (nodeHash[i] >= objectList.size()) continue;
-        t3DObject* pObject = objectList[nodeHash[i]];
+        t3DObject* pObject = objectList[nodeHash[i]].get();
         if (pObject->m_NodeID == 65535)
             continue;
 
         for (int j = i + 1; j < keyNumberOfNodes; j++) {
             if (nodeHash[j] >= objectList.size()) continue;
-            t3DObject* cObject = objectList[nodeHash[j]];
+            t3DObject* cObject = objectList[nodeHash[j]].get();
             if (pObject->m_NodeID != vParentIndex[cObject->m_NodeID])
                 continue;
 
@@ -1065,7 +1053,7 @@ void Model3ds::applyTrackHierarchy() {
 
     for (int i = 0; i < keyNumberOfNodes; i++) {
         if (nodeHash[i] >= objectList.size()) continue;
-        t3DObject* pObject = objectList[nodeHash[i]];
+        t3DObject* pObject = objectList[nodeHash[i]].get();
         if (pObject->m_GroupToggle || pObject->m_LinkedObjectToggle)
             continue;
 
@@ -1089,7 +1077,7 @@ void Model3ds::setCurrentObject(char* strObjectName) {
 
     for (int i = 0; i < numOfObjects; i++) {
         if (objectList[i]->strName == strObjectName) {
-            currentObject = objectList[i];
+            currentObject = objectList[i].get();
             nodeHash[keyNumberOfNodes - 1] = i;
             return;
         }
@@ -1100,15 +1088,15 @@ void Model3ds::setCurrentObject(char* strObjectName) {
 }
 
 void Model3ds::createGroupObject() {
-    auto* newObject = new t3DObject();
     numOfObjects++;
-    objectList.push_back(newObject);
+    objectList.push_back(std::make_unique<t3DObject>());
+    auto* newObject = objectList.back().get();
 
-    objectList[numOfObjects - 1]->numOfVerts = 0;
-    objectList[numOfObjects - 1]->numOfFaces = 0;
-    objectList[numOfObjects - 1]->strName = "$$$DUMMY";
+    newObject->numOfVerts = 0;
+    newObject->numOfFaces = 0;
+    newObject->strName = "$$$DUMMY";
 
-    currentObject = objectList[numOfObjects - 1];
+    currentObject = newObject;
     keyGroupToggle = true;
     nodeHash[keyNumberOfNodes - 1] = numOfObjects - 1;
 }
@@ -1119,29 +1107,23 @@ void Model3ds::createInstanceObject(char* InstanceName) {
         return;
     }
 
-    auto* newObject = new t3DObject();
     numOfObjects++;
-    objectList.push_back(newObject);
+    objectList.push_back(std::make_unique<t3DObject>());
+    auto* newObject = objectList.back().get();
 
     if (currentObject) {
         newObject->numOfVerts = currentObject->numOfVerts;
         if (currentObject->numOfVerts != 0) {
-            newObject->pVerts = new Vec3[currentObject->numOfVerts];
-            for (int i = 0; i < currentObject->numOfVerts; i++) {
-                newObject->pVerts[i] = currentObject->pVerts[i];
-            }
+            newObject->pVerts = currentObject->pVerts;
         }
 
         newObject->numOfFaces = currentObject->numOfFaces;
         if (currentObject->numOfFaces != 0) {
-            newObject->pFaces = new tFace[currentObject->numOfFaces];
-            for (int i = 0; i < currentObject->numOfFaces; i++) {
-                newObject->pFaces[i] = currentObject->pFaces[i];
-            }
+            newObject->pFaces = currentObject->pFaces;
         }
     }
 
-    currentObject = objectList[numOfObjects - 1];
+    currentObject = newObject;
     currentObject->strName = InstanceName;
     keyGroupToggle = false;
     nodeHash[keyNumberOfNodes - 1] = numOfObjects - 1;
@@ -1151,9 +1133,8 @@ void Model3ds::computeNormals(t3DObject* object) {
     if (!object || object->numOfFaces <= 0)
         return;
 
-    Vec3* pNormals = new Vec3[object->numOfFaces];
-    Vec3* pTempNormals = new Vec3[object->numOfFaces];
-    object->pNormals = new Vec3[object->numOfVerts];
+    std::vector<Vec3> pTempNormals(object->numOfFaces);
+    object->pNormals.assign(object->numOfVerts, Vec3{});
 
     for (int i = 0; i < object->numOfFaces; i++) {
         Vec3 vPoly[3];
@@ -1165,7 +1146,6 @@ void Model3ds::computeNormals(t3DObject* object) {
         Vec3 vVector2 = subtract(vPoly[2], vPoly[1]);
         Vec3 vNormal = cross(vVector1, vVector2);
         pTempNormals[i] = vNormal;
-        pNormals[i] = normalize(vNormal);
     }
 
     for (int i = 0; i < object->numOfVerts; i++) {
@@ -1188,8 +1168,6 @@ void Model3ds::computeNormals(t3DObject* object) {
         }
     }
 
-    delete[] pTempNormals;
-    delete[] pNormals;
 }
 
 } // namespace engine3d

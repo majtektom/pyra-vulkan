@@ -29,9 +29,6 @@ void GridRenderer::init(Renderer* renderer) {
     }
 
     VkDevice device = renderer_->device();
-    VkPhysicalDevice physicalDevice = renderer_->physicalDevice();
-    VkCommandPool commandPool = renderer_->commandPool();
-    VkQueue graphicsQueue = renderer_->graphicsQueue();
     VkDescriptorSetLayout descriptorSetLayout = renderer_->descriptorSetLayout();
     VkFormat colorFormat = renderer_->colorFormat();
     VkFormat depthFormat = renderer_->depthFormat();
@@ -81,28 +78,16 @@ void GridRenderer::init(Renderer* renderer) {
 
     vertexCount_ = static_cast<uint32_t>(vertices.size());
 
-    // Przesylamy dane na GPU przez staging buffer.
-    const VkDeviceSize bufferSize = sizeof(Vertex) * vertices.size();
-    vk::createDeviceLocalBufferWithStaging(
-        device, physicalDevice, commandPool, graphicsQueue,
-        vertices.data(), bufferSize,
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-        vertexBuffer_, vertexBufferMemory_
-    );
+    // Dane w pamięci karty (DEVICE_LOCAL) przez bufor pośredni - VulkanBuffer sam czeka na kopię.
+    vertexBuffer_ = VulkanBuffer::createDeviceLocal(renderer_->context(), vertices.data(),
+        sizeof(Vertex) * vertices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 
     ready_ = true;
 }
 
 // cleanup niszczy pipeline, layout i bufor wierzcholkow.
 void GridRenderer::cleanup(VkDevice device) {
-    if (vertexBuffer_ != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device, vertexBuffer_, nullptr);
-        vertexBuffer_ = VK_NULL_HANDLE;
-    }
-    if (vertexBufferMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device, vertexBufferMemory_, nullptr);
-        vertexBufferMemory_ = VK_NULL_HANDLE;
-    }
+    vertexBuffer_.reset();
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;
@@ -133,7 +118,7 @@ void GridRenderer::recordDrawCommands(
         pipelineLayout_, 0, 1, &descriptorSet, 0, nullptr
     );
 
-    const VkBuffer vb[] = {vertexBuffer_};
+    const VkBuffer vb[] = {vertexBuffer_->handle()};
     const VkDeviceSize offset[] = {0};
     vkCmdBindVertexBuffers(commandBuffer, 0, 1, vb, offset);
     vkCmdDraw(commandBuffer, vertexCount_, 1, 0, 0);

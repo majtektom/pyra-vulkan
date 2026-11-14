@@ -3,6 +3,8 @@
 #include <chrono>
 #include <string>
 
+#include "core/types.h"
+
 namespace engine3d {
 
 class Entity;
@@ -33,7 +35,7 @@ public:
      * @brief Aktualizacja stanu logicznego komponentu w każdej klatce.
      * @param deltaTime Czas, jaki upłynął od ostatniej klatki (delta time).
      */
-    virtual void update(std::chrono::milliseconds deltaTime);
+    virtual void update(TimeDelta deltaTime);
 
     /**
      * @brief Metoda pomocnicza do renderingu (opcjonalna w systemach ECS).

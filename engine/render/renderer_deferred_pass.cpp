@@ -55,26 +55,23 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
     // Set 1 (push descriptors): G-Buffer tej klatki i mapa cieni - podane wprost, bez puli i setów na każdą klatkę.
     VkDescriptorImageInfo inputs[kGBufferAttachments + 1];
     for (int a = 0; a < kGBufferAttachments; a++) {
-        inputs[a] = {gbufferSampler_, gbufferViews_[a][currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        inputs[a] = {gbufferSampler_.handle(), gbufferViews_[a][currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
-    inputs[kGBufferAttachments] = {shadowSampler_, shadowMapView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    inputs[kGBufferAttachments] = {shadowSampler_.handle(), shadowMapView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     vk::pushImageSamplers(cmd, deferredPipelineLayout_, 1, inputs, kGBufferAttachments + 1);
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
-    for (auto& pass : passes_) {
-        if (pass->getName() == "OpaquePass") {
-            pass->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
-        }
-    }
+    if (opaquePass_) opaquePass_->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
 
     executeFeatures(cmd, view, IRenderFeature::Stage::AfterOpaque);
 
     // Wstępny zapis głębokości przezroczystych obiektów z Material::depthPrepass - tutaj, bo w części 2
     // bufor głębokości jest tylko do odczytu (próbkuje go ocean).
-    for (auto& pass : passes_) {
-        if (pass->getName() == "TransparentDepthPrepass") {
-            pass->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
-        }
+    if (transparentDepthPrepass_) transparentDepthPrepass_->execute(cmd, currentFrame_, scene, descriptorSets_[currentFrame_]);
+
+    // Cechy z własną geometrią (np. ocean) zapisują głębię, zanim przejdzie w tryb tylko-do-odczytu.
+    for (auto& feature : features_) {
+        if (feature->isActive()) feature->depthPrepass(cmd, currentFrame_, view);
     }
 
     // Koniec części 1 - scena narysowana na swapchainie

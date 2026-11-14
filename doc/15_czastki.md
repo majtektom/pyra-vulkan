@@ -62,17 +62,21 @@ MM --> R
 #include "feature/particle/system.h"
 
 auto particles = std::make_shared<engine3d::particles::ParticleSystem>();
+particles->load("assets/textures/particles/przyklad.particle");   // najpierw emitery
 particles->initialize(*scene, *engine.getMeshManager(), *engine.getMaterialManager(),
                       *engine.getMaterialSystem(), *engine.getRenderer(),
                       *engine.getAssetRegistry(), &engine.getJobSystem());
-particles->load("assets/textures/particles/przyklad.particle");
 particles->setPosition({0, 2, 0});
 engine.getRenderer()->addFeature(particles);
 ```
 
-`load` parsuje plik tekstowy i tworzy emitery. Format:
+`load` parsuje plik tekstowy i tworzy emitery; `initialize` tworzy dla nich
+siatki, materiały i encje — dlatego musi być po `load` (kolejne wywołanie
+`initialize` nic nie robi). Format:
 
 ```text
+ParticleSystem 1.0 "nazwa"
+
 particles "nazwa"
 {
     numparticles = 5000
@@ -108,6 +112,10 @@ Tokeny:
 `RealRandom(min,max)`, `IntRandom(min,max)`, `Vector(...)`, `Vector4(...)`.
 Wartości bez `at` ustawiają stan początkowy.
 
+W kodzie losowanie idzie przez wspólne `randomFloat` / `randomInt`
+(`core/random.h`, generator `thread_local`), a emitery i zdarzenia zwalnia
+`deleteAllPointers` (`core/container_utils.h`) — bez lokalnych kopii tych funkcji.
+
 ---
 
 ## 3. Symulacja
@@ -127,6 +135,8 @@ cząstek przez `JobSystem` — każda cząstka jest niezależna, więc nie ma wy
 
 Po symulacji `fillInstanceData` buduje `ParticleInstanceData` (pozycja, rozmiar,
 kolor) i wysyła do bufora instancji. Jeden emiter = jeden `mesh` + instancing.
+Siatkę billboardu tworzy `MeshBuilder::makeQuad(true)` (odwrócone V dla
+tekstur cząstek), a bufor instancji — `MeshManager::loadInstanceBuffer`.
 
 ---
 
@@ -143,8 +153,10 @@ Shader `particle.hlsl`:
 Sortowanie nie jest wymagane dla addytywnych; dla alpha może powodować artefakty
 (typowe dla systemów cząsteczek).
 
-`ParticleSystem::update(dt)` (wersja ECS) woła `updateParallel`, jeśli ma
-`JobSystem`, i ustawia kamerę (`setCameraPosition`).
+`ParticleSystem::update(dt)` (wersja ECS) woła `updateParallel(dt)` — ten używa
+`JobSystem`, a bez niego aktualizuje jednowątkowo. Potem `fillInstanceDataParallel`
+buduje instancje i `MeshManager::updateInstanceBuffer` wysyła je do GPU.
+Pozycję kamery ustawia się osobno przez `setCameraPosition` (np. przed update).
 
 ---
 

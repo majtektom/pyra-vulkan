@@ -91,30 +91,12 @@ void Renderer::RendererImpl::createSceneColorResources() {
     VkExtent2D ext = swapchain_->extent();
     VkFormat colorFmt = swapchain_->imageFormat();
 
-    sceneColorSampler_ = vk::createSampler(device, pd, 1, TextureFilter::Linear, AddressMode::ClampToEdge);
+    sceneColorSampler_ = VulkanSampler(vulkanContext_, vk::createSampler(device, pd, 1, TextureFilter::Linear, AddressMode::ClampToEdge));
 
     for (int f = 0; f < kMaxFrames; f++) {
-        VkImageCreateInfo ci{};
-        ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        ci.imageType = VK_IMAGE_TYPE_2D;
-        ci.extent = {ext.width, ext.height, 1};
-        ci.mipLevels = 1; ci.arrayLayers = 1;
-        ci.format = colorFmt;
-        ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        ci.samples = VK_SAMPLE_COUNT_1_BIT;
-        ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        sceneColorImages_[f] = VulkanImage(vulkanContext_, ci);
-
-        VkImageViewCreateInfo vi{};
-        vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vi.image = sceneColorImages_[f].handle();
-        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = colorFmt;
-        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        vi.subresourceRange.levelCount = 1;
-        vi.subresourceRange.layerCount = 1;
-        sceneColorViews_[f] = sceneColorImages_[f].createView(vi);
+        sceneColorImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, colorFmt,
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        sceneColorViews_[f] = sceneColorImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
 
         vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
                                   sceneColorImages_[f].handle(), colorFmt,
@@ -123,93 +105,26 @@ void Renderer::RendererImpl::createSceneColorResources() {
 }
 
 void Renderer::RendererImpl::registerSceneColorForFrame(uint32_t frameIndex) {
-    VkDevice device = vulkanContext_->device();
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = sceneColorViews_[frameIndex];
-    imageInfo.sampler = sceneColorSampler_;
-
-    uint32_t index = 0;
-    auto it = textureNameToIndex_.find("ocean_scene_color");
-    if (it == textureNameToIndex_.end()) {
-        index = nextTextureIndex_++;
-        textureNameToIndex_["ocean_scene_color"] = index;
-    } else {
-        index = it->second;
-    }
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSets_[frameIndex];
-    write.dstBinding = 1;
-    write.dstArrayElement = index;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    writeBindlessImage(frameIndex, ensureBindlessIndex("ocean_scene_color"), sceneColorViews_[frameIndex],
+                       sceneColorSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void Renderer::RendererImpl::destroySceneColorResources() {
-    VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; f++) {
         sceneColorImages_[f].reset();
         sceneColorViews_[f] = VK_NULL_HANDLE;
     }
-    if (sceneColorSampler_) { vkDestroySampler(device, sceneColorSampler_, nullptr); sceneColorSampler_ = VK_NULL_HANDLE; }
+    sceneColorSampler_.reset();
 }
 
 void Renderer::RendererImpl::registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex) {
-    VkDevice device = vulkanContext_->device();
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = swapchain_->depthImageView(imageIndex);
-    imageInfo.sampler = sceneColorSampler_;
-
-    uint32_t index = 0;
-    auto it = textureNameToIndex_.find("ocean_scene_depth");
-    if (it == textureNameToIndex_.end()) {
-        index = nextTextureIndex_++;
-        textureNameToIndex_["ocean_scene_depth"] = index;
-    } else {
-        index = it->second;
-    }
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSets_[frameIndex];
-    write.dstBinding = 1;
-    write.dstArrayElement = index;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    writeBindlessImage(frameIndex, ensureBindlessIndex("ocean_scene_depth"), swapchain_->depthImageView(imageIndex),
+                       sceneColorSampler_.handle(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
 }
 
 void Renderer::RendererImpl::registerGBufferWorldPosForFrame(uint32_t frameIndex) {
-    VkDevice device = vulkanContext_->device();
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = gbufferViews_[3][frameIndex];
-    imageInfo.sampler = gbufferSampler_;
-
-    uint32_t index = 0;
-    auto it = textureNameToIndex_.find("gbuffer_world_pos");
-    if (it == textureNameToIndex_.end()) {
-        index = nextTextureIndex_++;
-        textureNameToIndex_["gbuffer_world_pos"] = index;
-    } else {
-        index = it->second;
-    }
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSets_[frameIndex];
-    write.dstBinding = 1;
-    write.dstArrayElement = index;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    writeBindlessImage(frameIndex, ensureBindlessIndex("gbuffer_world_pos"), gbufferViews_[3][frameIndex],
+                       gbufferSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 } // namespace engine3d

@@ -5,7 +5,6 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
-#include <SDL3_image/SDL_image.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #ifdef _WIN32
@@ -19,28 +18,21 @@
 #include "object/terrain/terrain.h"
 #include "object/terrain/terrain_index_generator.h"
 #include "object/terrain/terrain_heightmap_generator.h"
+#include "platform/image_loader.h"
 
 namespace engine3d {
 
-// Mapa wysokości z obrazu (SDL3_image: PNG, BMP, JPG, TGA...). Obraz zamieniamy na RGBA (8 bitów na kanał),
+// Mapa wysokości z obrazu (SDL3_image: PNG, BMP, JPG, TGA...). Obraz jest konwertowany do RGBA,
 // a wysokość to jasność piksela 0..255 (dla obrazu w skali szarości R = G = B).
 static std::vector<float> loadHeightmap(const std::string& path, int& w, int& h) {
-    SDL_Surface* loaded = IMG_Load(path.c_str());
-    if (!loaded) throw std::runtime_error("nie można wczytać mapy wysokości: " + path + " - " + SDL_GetError());
-    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
-    SDL_DestroySurface(loaded);
-    if (!rgba) throw std::runtime_error("nie można przekonwertować mapy wysokości: " + path + " - " + SDL_GetError());
-    w = rgba->w;
-    h = rgba->h;
+    const ImageRgba image = loadImageRgba(path, "mapę wysokości");
+    w = static_cast<int>(image.width);
+    h = static_cast<int>(image.height);
     std::vector<float> hm(static_cast<size_t>(w) * h);
-    for (int z = 0; z < h; ++z) {
-        const auto* row = static_cast<const unsigned char*>(rgba->pixels) + static_cast<size_t>(z) * rgba->pitch;
-        for (int x = 0; x < w; ++x) {
-            const unsigned char* p = row + x * 4;
-            hm[static_cast<size_t>(z) * w + x] = static_cast<float>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);   // jasność
-        }
+    for (int i = 0; i < w * h; ++i) {
+        const uint8_t* p = image.pixels.data() + static_cast<size_t>(i) * 4;
+        hm[static_cast<size_t>(i)] = static_cast<float>((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8);   // jasność
     }
-    SDL_DestroySurface(rgba);
     return hm;
 }
 
@@ -51,6 +43,7 @@ bool Terrain::loadFromImage(const std::string& path, float scaleXZ, float scaleY
     int w, h;
     heightmap_ = loadHeightmap(path, w, h);
     hmSize_ = w;
+    ++heightmapVersion_;
     sizeX = w; sizeZ = h;
     scaleXZ_ = scaleXZ;
     scaleY_ = scaleY;
@@ -58,12 +51,9 @@ bool Terrain::loadFromImage(const std::string& path, float scaleXZ, float scaleY
     maxLodLevels_ = maxLodLevels;
 
     float halfWorld = (w / 2.0f) * scaleXZ;
-    if (root_) {
-        deleteTree(root_);
-        delete root_;
-        visibleNodes_.clear();
-    }
-    root_ = new Node{};
+    visibleNodes_.clear();
+    shadowNodes_.clear();
+    root_ = std::make_unique<Node>();
     root_->cx = halfWorld;
     root_->cz = halfWorld;
     root_->sizeXZ = halfWorld;
@@ -71,9 +61,9 @@ bool Terrain::loadFromImage(const std::string& path, float scaleXZ, float scaleY
     root_->lodLevel = 0;
 
     gridRes_ = 16;
-    buildTree(root_);
-    buildNodeVertices(root_);
-    findNeighbors(root_);
+    buildTree(root_.get());
+    buildNodeVertices(root_.get());
+    findNeighbors(root_.get());
     nodeCount = 0;
 
     return true;
@@ -84,6 +74,7 @@ void Terrain::setScale(float scaleXZ, float scaleY, float texScale, int maxLodLe
     scaleY_ = scaleY;
     texScale_ = texScale;
     maxLodLevels_ = maxLodLevels;
+    ++heightmapVersion_;
 }
 
 void Terrain::buildMesh() {
@@ -91,25 +82,24 @@ void Terrain::buildMesh() {
     sizeX = w; sizeZ = w;
     float halfWorld = (w / 2.0f) * scaleXZ_;
     if (!root_) {
-        root_ = new Node{};
+        root_ = std::make_unique<Node>();
         root_->cx = halfWorld;
         root_->cz = halfWorld;
         root_->sizeXZ = halfWorld;
         root_->minY = 0; root_->maxY = 256.0f * scaleY_;
     } else {
-        deleteTree(root_);
-        delete root_;
         visibleNodes_.clear();
-        root_ = new Node{};
+        shadowNodes_.clear();
+        root_ = std::make_unique<Node>();
         root_->cx = halfWorld;
         root_->cz = halfWorld;
         root_->sizeXZ = halfWorld;
         root_->minY = 0; root_->maxY = 256.0f * scaleY_;
     }
     gridRes_ = 16;
-    buildTree(root_);
-    buildNodeVertices(root_);
-    findNeighbors(root_);
+    buildTree(root_.get());
+    buildNodeVertices(root_.get());
+    findNeighbors(root_.get());
     nodeCount = 0;
 }
 
@@ -150,10 +140,10 @@ void Terrain::uploadTo(MeshManager& mgr) {
     
     // Liście drzewa dostają unikalne numery
     int nextId = 0;
-    assignNodeIds(root_, nextId);
+    assignNodeIds(root_.get(), nextId);
     
     // Bufory wierzchołków wszystkich liści
-    uploadNodeMeshes(root_, mgr, meshName_);
+    uploadNodeMeshes(root_.get(), mgr, meshName_);
     
     // Upload shared LOD index buffers
     TerrainIndexGenerator indexGen(gridRes_);
@@ -184,7 +174,7 @@ void Terrain::buildTree(Node* node) {
     if (halfHm < 16 || node->lodLevel >= maxLodLevels_) return;
 
     for (int i = 0; i < 4; ++i) {
-        auto* child = new Node{};
+        auto child = std::make_unique<Node>();
         child->cx = node->cx + ((i == 1 || i == 3) ? half : -half);
         child->cz = node->cz + ((i < 2) ? half : -half);
         child->sizeXZ = half;
@@ -203,8 +193,8 @@ void Terrain::buildTree(Node* node) {
                 if (h < child->minY) child->minY = h;
                 if (h > child->maxY) child->maxY = h;
             }
-        node->children[i] = child;
-        buildTree(child);
+        node->children[i] = std::move(child);
+        buildTree(node->children[i].get());
     }
     nodeCount++;
 }
@@ -218,20 +208,20 @@ void Terrain::findNeighbors(Node* node) {
     float hs = node->sizeXZ;
     float cx = node->cx, cz = node->cz;
     // neighbor[0]: Left (West) -x
-    Node* n = findNodeAt(root_, cx - hs * 2, cz); if (n) node->neighbor[0] = n;
+    Node* n = findNodeAt(root_.get(), cx - hs * 2, cz); if (n) node->neighbor[0] = n;
     // neighbor[1]: Top (North) +z
-    n = findNodeAt(root_, cx, cz + hs * 2); if (n) node->neighbor[1] = n;
+    n = findNodeAt(root_.get(), cx, cz + hs * 2); if (n) node->neighbor[1] = n;
     // neighbor[2]: Right (East) +x
-    n = findNodeAt(root_, cx + hs * 2, cz); if (n) node->neighbor[2] = n;
+    n = findNodeAt(root_.get(), cx + hs * 2, cz); if (n) node->neighbor[2] = n;
     // neighbor[3]: Bottom (South) -z
-    n = findNodeAt(root_, cx, cz - hs * 2); if (n) node->neighbor[3] = n;
+    n = findNodeAt(root_.get(), cx, cz - hs * 2); if (n) node->neighbor[3] = n;
     for (int i = 0; i < 4; ++i)
-        if (node->children[i]) findNeighbors(node->children[i]);
+        if (node->children[i]) findNeighbors(node->children[i].get());
 }
 
 Terrain::Node* Terrain::findNodeAt(Node* node, float cx, float cz) {
     if (!node) return nullptr;
-    if (node == root_) {
+    if (node == root_.get()) {
         float maxBound = node->sizeXZ * 2.0f;
         if (cx < 0.0f || cx > maxBound || cz < 0.0f || cz > maxBound) {
             return nullptr;
@@ -242,7 +232,7 @@ Terrain::Node* Terrain::findNodeAt(Node* node, float cx, float cz) {
         return node;
     if (node->children[0]) {
         int i = (cx > node->cx ? 1 : 0) + (cz < node->cz ? 2 : 0); // Corrected quadrant index!
-        if (i >= 0 && i < 4) return findNodeAt(node->children[i], cx, cz);
+        if (i >= 0 && i < 4) return findNodeAt(node->children[i].get(), cx, cz);
     }
     if (!node->children[0]) return node;
     return nullptr;
@@ -255,7 +245,7 @@ void collectLeaves(Terrain::Node* node, std::vector<Terrain::Node*>& leaves) {
     if (!node) return;
     if (node->children[0]) {
         for (int i = 0; i < 4; ++i) {
-            collectLeaves(node->children[i], leaves);
+            collectLeaves(node->children[i].get(), leaves);
         }
     } else {
         leaves.push_back(node);
@@ -267,12 +257,12 @@ void Terrain::update(const CameraComponent* cam, MeshManager& meshManager, const
     if (!root_ || !cam) return;
     
     Vec3 camPos = cam->getOwner()->transform().position;
-    updateLeafLods(root_, camPos);
+    updateLeafLods(root_.get(), camPos);
 
     // Enforce neighbor LOD difference constraint (diff <= 1)
     // Wyrównanie w obie strony w jednym przejściu - szybciej się ustala
     std::vector<Node*> leaves;
-    collectLeaves(root_, leaves);
+    collectLeaves(root_.get(), leaves);
     bool changed = true;
     int maxIterations = 100; // safety limit
     while (changed && --maxIterations > 0) {
@@ -297,7 +287,7 @@ void Terrain::update(const CameraComponent* cam, MeshManager& meshManager, const
     }
 
     visibleNodes_.clear();
-    updateNodes(root_, cam);
+    updateNodes(root_.get(), cam);
     visibleCount = (int)visibleNodes_.size();
 
     // Cienie z terenu poza kadrem: liście niewidoczne, ale w zasięgu shadowCasterDistance_ od kamery.
@@ -349,7 +339,7 @@ void Terrain::updateNodes(Node* node, const CameraComponent* cam) {
 
     if (node->children[0]) {
         for (int i = 0; i < 4; ++i) {
-            updateNodes(node->children[i], cam);
+            updateNodes(node->children[i].get(), cam);
         }
     } else {
         node->visible = true;
@@ -362,7 +352,7 @@ void Terrain::assignNodeIds(Node* node, int& nextId) {
     if (!node) return;
     if (node->children[0]) {
         for (int i = 0; i < 4; ++i) {
-            assignNodeIds(node->children[i], nextId);
+            assignNodeIds(node->children[i].get(), nextId);
         }
     } else {
         node->meshId = nextId++;
@@ -373,7 +363,7 @@ void Terrain::uploadNodeMeshes(Node* node, MeshManager& mgr, const std::string& 
     if (!node) return;
     if (node->children[0]) {
         for (int i = 0; i < 4; ++i) {
-            uploadNodeMeshes(node->children[i], mgr, prefix);
+            uploadNodeMeshes(node->children[i].get(), mgr, prefix);
         }
         return;
     }
@@ -429,7 +419,7 @@ void Terrain::updateLeafLods(Node* node, const Vec3& camPos) {
     if (!node) return;
     if (node->children[0]) {
         for (int i = 0; i < 4; ++i) {
-            updateLeafLods(node->children[i], camPos);
+            updateLeafLods(node->children[i].get(), camPos);
         }
     } else {
         Vec3 offset = worldOffset();
@@ -499,6 +489,11 @@ void Terrain::collectRenderPackets(
 
         bool needLeftStitch = false, needRightStitch = false;
         bool needBottomStitch = false, needTopStitch = false;
+        // Przy teselacji siatka CPU jest o jeden LOD rzadsza. Zszywamy krawędzie na podstawie
+        // faktycznej gęstości siatek CPU, inaczej LOD0 i LOD1 (oba cpuLod 0) dostają niepotrzebne "wachlarze".
+        auto cpuLodOf = [tessellationActive](const Node* n) {
+            return tessellationActive && n->lodLevel > 0 ? n->lodLevel - 1 : n->lodLevel;
+        };
         
         // Safety: enforce LOD diff <= 1 at render time (catches any remaining violations)
         for (int i = 0; i < 4; ++i) {
@@ -510,31 +505,19 @@ void Terrain::collectRenderPackets(
             }
         }
         
-        if (node->neighbor[0] && (node->neighbor[0]->lodLevel > node->lodLevel)) {
-            needLeftStitch = true;
-        }
-        if (node->neighbor[1] && (node->neighbor[1]->lodLevel > node->lodLevel)) {
-            needTopStitch = true;
-        }
-        if (node->neighbor[2] && (node->neighbor[2]->lodLevel > node->lodLevel)) {
-            needRightStitch = true;
-        }
-        if (node->neighbor[3] && (node->neighbor[3]->lodLevel > node->lodLevel)) {
-            needBottomStitch = true;
-        }
-        
-        int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
+        const int cpuLod = cpuLodOf(node);
+        if (node->neighbor[0] && cpuLodOf(node->neighbor[0]) > cpuLod) needLeftStitch = true;
+        if (node->neighbor[1] && cpuLodOf(node->neighbor[1]) > cpuLod) needTopStitch = true;
+        if (node->neighbor[2] && cpuLodOf(node->neighbor[2]) > cpuLod) needRightStitch = true;
+        if (node->neighbor[3] && cpuLodOf(node->neighbor[3]) > cpuLod) needBottomStitch = true;
+
+        const int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
             needLeftStitch, needRightStitch, needBottomStitch, needTopStitch);
 
-        int cpuLod = 0;
         float tessFactor = 1.0f;
         if (tessellationActive) {
-            cpuLod = (node->lodLevel == 0) ? 0 : (node->lodLevel - 1);
             tessFactor = tessellationLevel / (1 << node->lodLevel);
             if (tessFactor < 1.0f) tessFactor = 1.0f;
-        } else {
-            cpuLod = node->lodLevel;
-            tessFactor = 1.0f;
         }
 
         std::string indexMeshName = meshName_ + "_indices_lod" + std::to_string(cpuLod) + "_config" + std::to_string(stitchConfig);
@@ -567,7 +550,9 @@ void Terrain::collectRenderPackets(
         }
 
         packet.skinVertexBuffer = VK_NULL_HANDLE;
-        packet.boneDescriptorSet = VK_NULL_HANDLE;
+        packet.boneBuffer = VK_NULL_HANDLE;
+        packet.boneOffset = 0;
+        packet.boneRange = 0;
         packet.instanceBuffer = VK_NULL_HANDLE;
         packet.instanceCount = 0;
         packet.terrain = surface_;
@@ -581,20 +566,8 @@ void Terrain::collectRenderPackets(
 
 Terrain::~Terrain() {
     visibleNodes_.clear();
-    deleteTree(root_);
-    delete root_;
-    root_ = nullptr;
-}
-
-void Terrain::deleteTree(Node* node) {
-    if (!node) return;
-    for (int i = 0; i < 4; ++i) {
-        if (node->children[i]) {
-            deleteTree(node->children[i]);
-            delete node->children[i];
-            node->children[i] = nullptr;
-        }
-    }
+    shadowNodes_.clear();
+    root_.reset();
 }
 
 // --- Height query ---
@@ -673,6 +646,7 @@ void Terrain::setHeightmap(const std::vector<float>& data, int size) {
     hmSize_ = size;
     sizeX = size;
     sizeZ = size;
+    ++heightmapVersion_;
 }
 
 // --- Generators (unchanged) ---
@@ -680,15 +654,18 @@ void Terrain::setHeightmap(const std::vector<float>& data, int size) {
 void Terrain::generateFault(int size, int iterations, int maxDelta, int minDelta, int itersPerFilter, float filter) {
     TerrainHeightmapGenerator::generateFault(size, iterations, maxDelta, minDelta,
                                               itersPerFilter, filter, heightmap_, hmSize_);
+    ++heightmapVersion_;
 }
 
 void Terrain::generatePlasma(int size, float roughness) {
     TerrainHeightmapGenerator::generatePlasma(size, roughness, heightmap_, hmSize_);
+    ++heightmapVersion_;
 }
 
 void Terrain::generateDeposition(int size, int jumps, int peakWalk, int minPart, int maxPart, float caldera) {
     TerrainHeightmapGenerator::generateDeposition(size, jumps, peakWalk,
                                                    minPart, maxPart, caldera, heightmap_, hmSize_);
+    ++heightmapVersion_;
 }
 
 bool Terrain::loadFromJson(const std::string& path) {
@@ -758,7 +735,7 @@ namespace {
         if (!n) return 0;
         if (n->children[0]) {
             int c = 0;
-            for (int i = 0; i < 4; ++i) c += countLeavesHelper(n->children[i]);
+            for (int i = 0; i < 4; ++i) c += countLeavesHelper(n->children[i].get());
             return c;
         }
         return 1;
@@ -766,7 +743,7 @@ namespace {
 }
 
 int Terrain::getTotalLeafCount() const {
-    return countLeavesHelper(root_);
+    return countLeavesHelper(root_.get());
 }
 
 } // namespace engine3d

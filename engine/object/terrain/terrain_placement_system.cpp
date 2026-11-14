@@ -28,7 +28,16 @@ void TerrainPlacementSystem::update(Scene& scene, float) {
         
         if (auto* tpc = entity->getComponent<TerrainPlacementComponent>()) {
             auto& transform = entity->transform();
+            const uint64_t version = tc->terrain->heightmapVersion();
+            // Statyczne obiekty nie potrzebują zapytania o wysokość co klatkę; odświeżamy po zmianie XZ
+            // albo po zmianie heightmapy/skali terenu.
+            if (tpc->placed && tpc->placedVersion == version &&
+                transform.position.x == tpc->placedX && transform.position.z == tpc->placedZ) continue;
             transform.position.y = tc->terrain->getHeight(transform.position.x, transform.position.z) + tpc->yOffset;
+            tpc->placedX = transform.position.x;
+            tpc->placedZ = transform.position.z;
+            tpc->placedVersion = version;
+            tpc->placed = true;
         }
     }
 }

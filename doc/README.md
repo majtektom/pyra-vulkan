@@ -38,12 +38,12 @@ albo na <https://www.plantuml.com/plantuml>.
 | [03_ecs_scena.md](03_ecs_scena.md) | Encje, komponenty, `Scene`, systemy ECS, ekstrakcja renderu |
 | [04_zasoby.md](04_zasoby.md) | `AssetRegistry`, uchwyty, `MeshManager`, `MeshBuilder` |
 | [05_narzedzia_core.md](05_narzedzia_core.md) | Matematyka, szum, `JobSystem`, `Logger`, `Profiler`, crash handler |
-| [06_platforma.md](06_platforma.md) | SDL3: okno, zdarzenia, migawka wejścia, akcje |
+| [06_platforma.md](06_platforma.md) | SDL3: okno, zdarzenia, migawka wejścia, akcje, dekodowanie obrazów |
 | [07_kamera.md](07_kamera.md) | Kamera, kontrolery FPS/RTS, picking myszą |
 | [08_render_backend.md](08_render_backend.md) | Vulkan 1.4: kontekst, swapchain, synchronizacja, VMA, bariery |
 | [09_render_potoki.md](09_render_potoki.md) | Przebiegi klatki: cienie, G-Buffer, deferred, przezroczyste, GUI |
 | [10_render_materialy.md](10_render_materialy.md) | Materiały PBR, kompilacja potoków, shadery, hot reload |
-| [11_render_tekstury.md](11_render_tekstury.md) | Ładowanie BMP/TGA/DDS, bindless, kopiowanie z CPU |
+| [11_render_tekstury.md](11_render_tekstury.md) | Ładowanie BMP/TGA/DDS/KTX2 i PNG/JPG, bindless, kopiowanie z CPU |
 | [12_gui.md](12_gui.md) | Okna i widgety, HUD, `GuiToolbar`, ikony pixel-art |
 | [13_fonty_tekst.md](13_fonty_tekst.md) | Atlas glifów, `TextOverlayRenderer`, UTF-8 |
 | [14_audio.md](14_audio.md) | Mikser, dźwięk 3D, warianty, strumieniowana muzyka |
@@ -77,12 +77,13 @@ Dodatkowo:
 ## Co potrafi silnik
 
 * **Vulkan 1.4** — synchronizacja 2 z timeline semaphores, push descriptors,
-  hostImageCopy, dynamic rendering, VMA i RAII obrazów/samplerów, osobna kolejka
-  transferowa, swapchain i bufor głębokości.
+  hostImageCopy, dynamic rendering, VMA i RAII obrazów/samplerów/buforów, osobna
+  kolejka transferowa, swapchain i bufor głębokości.
 * **Deferred PBR** — G-Buffer, oświetlenie Cook–Torrance, cienie PCF,
   4 kaskady słońca i atlas świateł lokalnych.
 * **Materiały i tekstury** — cache potoków, bindless (1024 sloty), normal
-  mapping, BMP/TGA/DDS (DXT1/3/5), hot reload shaderów.
+  mapping, BMP/TGA/DDS (DXT1/3/5), KTX2 przez opcjonalny libktx, PNG/JPG przez
+  SDL3_image, hot reload shaderów.
 * **Modele** — 3DS, MD2 (animacja klatkowa), glTF/GLB (PBR, animacja
   szkieletowa na GPU).
 * **Teren** — quadtree LOD, zszywanie krawędzi, teselacja, splatting do 12
@@ -90,7 +91,7 @@ Dodatkowo:
 * **Scena** — ECS-lite, hierarchia, kamery FPS/RTS, picking myszą, `NavGrid`
   z A*.
 * **Efekty** — cząsteczki, sprite'y, ocean, skydome/skybox, mgła
-  odległościowa i wolumetryczna, mgła wojny, roślinność z wiatrem.
+  odległościowa i wolumetryczna
 * **Interfejs** — okna i widgety GUI, HUD w trybie immediate, `GuiToolbar`,
   ikony pixel-art, atlas glifów UTF-8.
 * **Dźwięk** — efekty WAV/OGG z wariantami i limitami, dźwięk 3D,
@@ -107,6 +108,7 @@ Dodatkowo:
 * SDL3, SDL3_ttf, SDL3_image
 * `glslangValidator` **lub** `dxc` (kompilacja HLSL → SPIR-V)
 * `nlohmann/json.hpp` (nagłówek)
+* opcjonalnie libktx (KTX-Software) dla tekstur `.ktx2` — bez niej działają BMP/TGA/DDS i PNG/JPG
 
 Fedora:
 
@@ -151,7 +153,7 @@ Pełna lista zmiennych środowiskowych i trybów testowych: [22_budowanie_i_wdra
 | Katalog | Odpowiedzialność | Dokument |
 |---|---|---|
 | `engine/core/` | pętla, encje, komponenty, zasoby, matematyka, logi | 02–05 |
-| `engine/platform/` | okno i wejście SDL3 | 06 |
+| `engine/platform/` | okno, wejście SDL3 i dekodowanie obrazów | 06 |
 | `engine/camera/` | kamery, kontrolery, picking | 07 |
 | `engine/render/` | Vulkan, przebiegi, materiały, tekstury | 08–11 |
 | `engine/scene/` | scena, hierarchia, systemy ECS | 03 |

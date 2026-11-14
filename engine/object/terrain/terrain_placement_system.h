@@ -12,7 +12,7 @@ public:
     TerrainPlacementSystem() = default;
 
     /**
-     * @brief Wyznacza nową wysokość dla wszystkich encji posiadających TerrainPlacementComponent. Wywoływane co klatkę.
+     * @brief Dopasowuje wysokość encji z TerrainPlacementComponent; ponawia zapytanie tylko po zmianie XZ.
      */
     void update(Scene& scene, float deltaTime) override;
     

@@ -27,9 +27,10 @@ public:
      * @param threadCount 0 = auto (hardware_concurrency - 1).
      */
     explicit JobSystem(size_t threadCount = 0) {
-        size_t count = threadCount > 0
-            ? threadCount
-            : std::max<size_t>(1, std::thread::hardware_concurrency() - 1);
+        // hardware_concurrency() może zwrócić 0 - bez max() odejmowanie dałoby ogromną liczbę wątków.
+        const size_t hardwareThreads = std::max<size_t>(1, std::thread::hardware_concurrency());
+        size_t count = threadCount > 0 ? threadCount : hardwareThreads - 1;
+        count = std::max<size_t>(1, count);
 
         workers_.reserve(count);
         for (size_t i = 0; i < count; ++i) {

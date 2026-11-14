@@ -20,6 +20,19 @@ int main() {
         std::ifstream(path) >> saved;
         ok = !saved.contains("syncMode") && saved.at("fpsLimit") == 144 && saved.at("presentMode") == 2 && ok;
     }
+    // Starszy zapis zachowuje dawny wygląd; nowy wybór przeżywa zapis i ponowne wczytanie.
+    { std::ofstream file(path); file << R"({"volumetricFog":true})"; }
+    engine3d::GameSettings fogSettings;
+    ok = fogSettings.load(path.string()) && fogSettings.linearFog && ok;
+    for (bool enabled : {true, false}) {
+        fogSettings.linearFog = enabled;
+        ok = fogSettings.save(path.string()) && ok;
+        nlohmann::json fogSaved;
+        std::ifstream(path) >> fogSaved;
+        ok = !fogSaved.contains("volumetricFog") && ok;
+        engine3d::GameSettings restored;
+        ok = restored.load(path.string()) && restored.linearFog == enabled && ok;
+    }
     std::filesystem::remove(path);
     if (!ok) std::cerr << "Legacy settings migration failed\n";
     return ok ? 0 : 1;

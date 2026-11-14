@@ -36,6 +36,8 @@ public:
     VulkanImage& operator=(VulkanImage&& other) noexcept;
     static VulkanImage create2D(std::shared_ptr<VulkanContext> context, uint32_t width, uint32_t height,
         uint32_t mipLevels, VkFormat format, VkImageUsageFlags usage, uint32_t layers = 1, VkImageCreateFlags flags = 0);
+    static VulkanImage create3D(std::shared_ptr<VulkanContext> context, uint32_t width, uint32_t height, uint32_t depth,
+        uint32_t mipLevels, VkFormat format, VkImageUsageFlags usage);
     VkImage handle() const { return image_; }
     explicit operator bool() const { return image_ != VK_NULL_HANDLE; }
     VkImageView createView(const VkImageViewCreateInfo& info);

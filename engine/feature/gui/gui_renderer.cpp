@@ -1,28 +1,15 @@
 #include "feature/gui/gui_renderer.h"
+#include "render/descriptor_layouts.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
-#include <cstring>
 #include <stdexcept>
 
 namespace engine3d {
-
-VkVertexInputBindingDescription GuiVertex::bindingDescription() {
-    return {0, sizeof(GuiVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-}
-
-std::array<VkVertexInputAttributeDescription, 3> GuiVertex::attributeDescriptions() {
-    return {{
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GuiVertex, pos)},
-        {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GuiVertex, texCoord)},
-        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(GuiVertex, color)},
-    }};
-}
 
 void GuiRenderer::init(std::shared_ptr<VulkanContext> context, VkFormat colorFormat, VkFormat depthFormat) {
     context_ = std::move(context);
     const VkDevice device = context_->device();
     device_ = device;
-    physicalDevice_ = context_->physicalDevice();
 
     // GUI używa shaderów nakładki tekstu (ten sam format wierzchołków).
     const std::string dir = "bin/assets/shaders/text_overlay/";
@@ -30,17 +17,7 @@ void GuiRenderer::init(std::shared_ptr<VulkanContext> context, VkFormat colorFor
     const vk::ShaderModule frag(device, dir + "text.frag.spv");
 
     // Set 0: jedna tekstura, podawana przy rysowaniu (push descriptors - bez puli i setów).
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &binding;
-    vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &textureSetLayout_);
+    textureSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT);
 
     // Okna leżą na różnych głębokościach (z) - test LEQUAL układa je jedno nad drugim.
     pipelineLayout_ = vk::createPipelineLayout(device, {textureSetLayout_}, 0, 0, "gui");
@@ -65,7 +42,7 @@ void GuiRenderer::createWhiteTexture() {
     vk::hostTransitionToCopyLayout(device_, whiteImage_.handle());
     vk::hostCopyToImage(device_, whiteImage_.handle(), &white, 1, 1);
     whiteView_ = whiteImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
-    sampler_ = vk::createClampSampler(device_);
+    sampler_ = VulkanSampler(context_, vk::createClampSampler(device_));
 }
 
 void GuiRenderer::addRect(float x, float y, float w, float h, std::array<float,4> color, float z) {
@@ -155,41 +132,35 @@ void GuiRenderer::build(uint32_t frameIndex) {
 
     const VkDeviceSize size = sizeof(GuiVertex) * vertices_.size();
     ensureVertexBuffer(size, frameIndex);
-    void* mapped = nullptr;
-    vkMapMemory(device_, vertexMemory_[frameIndex], 0, size, 0, &mapped);
-    std::memcpy(mapped, vertices_.data(), static_cast<size_t>(size));
-    vkUnmapMemory(device_, vertexMemory_[frameIndex]);
+    vertexBuffer_[frameIndex]->upload(vertices_.data(), size);
     vertices_.clear();
 }
 
 // Bufor rośnie tylko, gdy wierzchołków jest więcej niż kiedykolwiek wcześniej.
 void GuiRenderer::ensureVertexBuffer(VkDeviceSize size, uint32_t frameIndex) {
     if (vertexBuffer_[frameIndex] && size <= vertexCapacity_[frameIndex]) return;
-    if (vertexBuffer_[frameIndex]) {
-        vkDestroyBuffer(device_, vertexBuffer_[frameIndex], nullptr);
-        vkFreeMemory(device_, vertexMemory_[frameIndex], nullptr);
-    }
     vertexCapacity_[frameIndex] = size;
-    vk::createBuffer(device_, physicalDevice_, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     vertexBuffer_[frameIndex], vertexMemory_[frameIndex]);
+    vertexBuffer_[frameIndex] = std::make_unique<VulkanBuffer>(
+        context_, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 }
 
 void GuiRenderer::recordDrawCommands(VkCommandBuffer cmd, uint32_t frameIndex) {
     if (vertexCount_ == 0) return;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer_[frameIndex], &offset);
+    const VkBuffer vertexBuffer = vertexBuffer_[frameIndex]->handle();
+    vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer, &offset);
 
     // Prostokąty i tekst: biała tekstura.
-    const VkDescriptorImageInfo white{sampler_, whiteView_, vk::hostCopyLayout()};
+    const VkDescriptorImageInfo white{sampler_.handle(), whiteView_, vk::hostCopyLayout()};
     vk::pushImageSamplers(cmd, pipelineLayout_, 0, &white, 1);
     if (rectVertexCount_ > 0) vkCmdDraw(cmd, rectVertexCount_, 1, 0, 0);
 
     // Obrazki: każdy ze swoją teksturą.
     for (auto& img : images_) {
         if (img.count[frameIndex] == 0) continue;
-        const VkDescriptorImageInfo info{sampler_, img.view[frameIndex], vk::hostCopyLayout()};
+        const VkDescriptorImageInfo info{sampler_.handle(), img.view[frameIndex], vk::hostCopyLayout()};
         vk::pushImageSamplers(cmd, pipelineLayout_, 0, &info, 1);
         vkCmdDraw(cmd, img.count[frameIndex], 1, img.first[frameIndex], 0);
     }
@@ -197,13 +168,8 @@ void GuiRenderer::recordDrawCommands(VkCommandBuffer cmd, uint32_t frameIndex) {
 
 void GuiRenderer::cleanup() {
     images_.clear();
-    for (uint32_t f = 0; f < kGuiMaxFrames; f++) {
-        if (!vertexBuffer_[f]) continue;
-        vkDestroyBuffer(device_, vertexBuffer_[f], nullptr);
-        vkFreeMemory(device_, vertexMemory_[f], nullptr);
-        vertexBuffer_[f] = VK_NULL_HANDLE;
-    }
-    if (sampler_) { vkDestroySampler(device_, sampler_, nullptr); sampler_ = VK_NULL_HANDLE; }
+    for (auto& buffer : vertexBuffer_) buffer.reset();
+    sampler_.reset();
     whiteImage_.reset();
     whiteView_ = VK_NULL_HANDLE;
     if (pipeline_) { vkDestroyPipeline(device_, pipeline_, nullptr); pipeline_ = VK_NULL_HANDLE; }

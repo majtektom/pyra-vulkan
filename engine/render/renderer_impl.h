@@ -19,6 +19,8 @@
 #include "core/profiler.h"
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
+#include "render/backend/vulkan_resources.h"
+#include "render/descriptor_layouts.h"
 #include "render/material_compiler.h"
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
@@ -38,7 +40,6 @@
 #include "core/mesh_component.h"
 #include "camera/camera_component.h"
 #include "render/render_pass.h"
-#include "render/texture_manager.h"
 #include "render/vulkan_util.h"
 #include "render/backend/resource_retirement.h"
 #include "render/texture_asset_loader.h"
@@ -124,7 +125,7 @@ struct TextureResources {
     AddressMode addressMode = AddressMode::Repeat;
 };
 
-constexpr int kMaxBindlessTextures = 1024;
+constexpr int kMaxBindlessTextures = static_cast<int>(kBindlessTextureCount);
 
 class Renderer::RendererImpl {
 public:
@@ -197,6 +198,9 @@ public:
 
     TextureHandle loadTextureFromMemory(const std::string& name, const std::vector<float>& data, uint32_t width, uint32_t height, bool mirroredRepeat);
 
+    TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
+                                       uint32_t width, uint32_t height, bool mirroredRepeat);
+
     TextureHandle uploadTexture(const std::string& name, TextureUploadData& uploadData, bool mirroredRepeat,
 
                                 bool disableAlpha);
@@ -204,11 +208,16 @@ public:
     // layout: układ obrazu w chwili próbkowania (tekstury: SHADER_READ_ONLY; obrazy kopiowane z CPU: vk::hostCopyLayout()).
     void registerTextureInBindless(const std::string& name, VkImageView imageView, VkSampler sampler,
                                    VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // Niższy poziom rejestracji: indeks w tablicy bindless dla nazwy (tworzy nowy, gdy brak) i zapis obrazu.
+    uint32_t ensureBindlessIndex(const std::string& name);
+    void writeBindlessImage(uint32_t frameIndex, uint32_t index, VkImageView view, VkSampler sampler,
+                            VkImageLayout layout, uint32_t binding = 1);
     // Bez vkDeviceWaitIdle: podmiana deskryptorów per klatka i opóźnione niszczenie (renderer_textures.cpp).
     struct PendingDescriptorWrite {
         uint32_t index;
         VkImageView view;
         VkSampler sampler;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         std::array<bool, kMaxFrames> done;
     };
     struct RetiredTexture {
@@ -220,7 +229,8 @@ public:
     std::vector<PendingDescriptorWrite> pendingDescriptorWrites_;
     std::vector<RetiredTexture> retiredTextures_;
     void retireTexture(uint32_t descriptorIndex, VulkanImage&& image, VulkanSampler&& sampler);
-    void queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler);
+    void queueDescriptorWrite(uint32_t index, VkImageView view, VkSampler sampler,
+                              VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     void applyDescriptorWrites();
 
 
@@ -269,7 +279,8 @@ public:
     bool getTextureInfo(TextureHandle handle, VkImageView& v, VkSampler& s) const;
 
     VkBuffer getUniformBuffer(uint32_t frame) const {
-        return frame < uniformBuffers_.size() ? uniformBuffers_[frame] : VK_NULL_HANDLE;
+        return frame < uniformBuffers_.size() && uniformBuffers_[frame]
+            ? uniformBuffers_[frame]->handle() : VK_NULL_HANDLE;
     }
 
     void waitIdle() {
@@ -291,7 +302,7 @@ public:
     static constexpr uint32_t kFowSize = Renderer::kFogOfWarSize;
     VulkanImage fowImage_[kMaxFrames];
     VkImageView fowView_[kMaxFrames]{};
-    VkSampler fowSampler_ = VK_NULL_HANDLE;
+    VulkanSampler fowSampler_;
     std::vector<uint8_t> fowData_ = std::vector<uint8_t>(kFowSize * kFowSize, 255);
     uint64_t fowVersion_ = 1;
     uint64_t fowUploaded_[kMaxFrames]{};
@@ -536,18 +547,17 @@ private:
 
     std::vector<std::shared_ptr<IRenderFeature>> features_;
     std::unique_ptr<vk::GpuProfiler> gpuProfiler_;
-    std::vector<std::unique_ptr<IRenderPass>> passes_;
+    std::unique_ptr<OpaquePass> opaquePass_;
+    std::unique_ptr<TransparentDepthPrepass> transparentDepthPrepass_;
+    std::unique_ptr<TransparentPass> transparentPass_;
 
 
-    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout boneDescriptorSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> descriptorSets_;
 
-    std::vector<VkBuffer> uniformBuffers_;
-    std::vector<VkDeviceMemory> uniformBuffersMemory_;
-    std::vector<void*> uniformBuffersMapped_;
+    std::vector<std::unique_ptr<VulkanBuffer>> uniformBuffers_;
 
     SolidTexture defaultTex_;
     SolidTexture defaultNormalTex_;
@@ -573,9 +583,6 @@ private:
     std::vector<VkCommandBuffer> commandBuffers_;
     uint32_t currentFrame_ = 0;
     PresentMode presentMode_ = PresentMode::Fifo;
-    std::array<std::array<float, 4>, 3> lightDirection_{};
-    float lightAmbient_ = 0.25f;
-    std::array<std::array<float, 4>, 3> lightColor_{};
     bool lightingEnabled_ = false;
     float ambientStrength_ = 0.3f;
     float ambientColor_[3] = {1.0f, 1.0f, 1.0f};
@@ -611,7 +618,7 @@ private:
     VulkanImage shadowMapImage_;
     VkImageView shadowMapView_ = VK_NULL_HANDLE;
     std::vector<VkImageView> shadowMapLayerViews_;
-    VkSampler shadowSampler_ = VK_NULL_HANDLE;
+    VulkanSampler shadowSampler_;
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline shadowSunPipeline_ = VK_NULL_HANDLE;
     // Cienie terenu teselowanego (terrain_shadow).
@@ -633,7 +640,7 @@ private:
     // regularne paski (shadow acne) niezależnie od biasu.
     VulkanImage gbufferImages_[kGBufferAttachments][kMaxFrames];
     VkImageView gbufferViews_[kGBufferAttachments][kMaxFrames] = {};
-    VkSampler gbufferSampler_ = VK_NULL_HANDLE;
+    VulkanSampler gbufferSampler_;
 
     // GBuffer pipeline
     VkPipelineLayout gbufferPipelineLayout_ = VK_NULL_HANDLE;
@@ -662,7 +669,7 @@ private:
     // Ocean scene color (captured scene before ocean renders)
     VulkanImage sceneColorImages_[kMaxFrames];
     VkImageView sceneColorViews_[kMaxFrames] = {};
-    VkSampler sceneColorSampler_ = VK_NULL_HANDLE;
+    VulkanSampler sceneColorSampler_;
 
 };
 

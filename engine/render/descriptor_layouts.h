@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+#include <vulkan/vulkan.h>
+
+namespace engine3d {
+
+// Rozmiar tablicy tekstur bindless (binding 1 setu 0). Renderer i MaterialCompiler muszą używać tej samej wartości.
+inline constexpr uint32_t kBindlessTextureCount = 1024;
+
+/**
+ * @brief Wspólne układy setów deskryptorów dla wszystkich potoków graficznych.
+ *
+ * Set 0 (dane klatki: UBO, tablica tekstur bindless, mapa cieni) i set 1 (macierze kości)
+ * muszą mieć identyczne bindingi i flagi we wszystkich potokach - inaczej Vulkan odrzuci
+ * binding setu przy rysowaniu albo shader odczyta złe dane. Dlatego layout tworzymy tylko tutaj,
+ * a renderer i MaterialCompiler korzystają z tych samych funkcji.
+ */
+
+// Set 0: binding 0 = UBO klatki, binding 1 = bindlessTextureCount samplerów tekstur,
+// binding 2 = mapa cieni. Flagi bindless: PARTIALLY_BOUND | UPDATE_AFTER_BIND | UPDATE_UNUSED_WHILE_PENDING.
+[[nodiscard]] VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t bindlessTextureCount);
+
+// Set 1: binding 0 = UBO z macierzami kości (animacja szkieletowa), podawany push descriptorem przy rysowaniu.
+[[nodiscard]] VkDescriptorSetLayout createBoneDescriptorSetLayout(VkDevice device);
+
+// Set z jednym samplerem obrazu (binding 0), podawany push descriptorem przy rysowaniu
+// (GUI, napisy). Layout nie wymaga puli ani setów per klatka.
+[[nodiscard]] VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageFlags stages);
+
+}  // namespace engine3d

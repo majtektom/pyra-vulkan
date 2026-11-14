@@ -28,6 +28,7 @@ potok jest wspólny.
 | `Md2AnimationState` | Stan animacji MD2 | Zakres klatek, prędkość, interpolacja |
 | `GltfModel` | Model glTF | Prymitywy, animacje, skiny, węzły |
 | `GltfPrimitive` | Część modelu glTF | `MeshData`, materiał, tekstury, jointy |
+| `GltfTextureRef` | Tekstura glTF | Ścieżka pliku albo zdekodowane RGBA (GLB), `load` |
 | `GltfSkinnedModel` | Model szkieletowy | Ładowanie i prymitywy instancji |
 | `GltfSkinnedInstance` | Instancja animowana | Encje, bufor kości, `update` |
 
@@ -60,32 +61,36 @@ if (!model.load("assets/models/3ds/ludz/chlop.3ds")) return;
 
 // materiały z pliku:
 std::vector<MaterialHandle> mats;
-for (auto* src : model.materialList) {
-    Material m = Convert3dsMaterialToEngineMaterial(*src);
-    m.name = src->name;
-    m.textureHandle = renderer->loadTexture(m.name, src->texturePath);
+for (const auto& srcPtr : model.materialList) {
+    const auto& src = *srcPtr;
+    Material m = Convert3dsMaterialToEngineMaterial(src);
+    m.name = src.name;
+    m.textureHandle = renderer->loadTexture(m.name, src.texturePath);
     mats.push_back(materialManager->add(m));
 }
 
 // obiekty (każdy to osobna siatka):
 for (size_t i = 0; i < model.objectList.size(); ++i) {
-    auto* obj = model.objectList[i];
+    const auto& obj = *model.objectList[i];
     const std::string meshName = "chlop_" + std::to_string(i);
-    meshManager->loadMesh(meshName, obj->mesh);
+    meshManager->loadMesh(meshName, obj.mesh);
 
     Entity* e = scene->createEntity(meshName);
     e->addComponent<MeshComponent>(meshName)->materialHandle =
-        obj->materialIndex >= 0 ? mats[obj->materialIndex] : MaterialHandle{};
+        obj.materialIndex >= 0 ? mats[obj.materialIndex] : MaterialHandle{};
 }
 ```
 
 `Model3ds`:
 
-* parsuje chunki 3DS (drzewo),
+* parsuje chunki 3DS (drzewo) przez `readChunkBytes` / `readChunkString`
+  (`tempChunkOwner_` pilnuje właściciela bieżącego chunku),
 * buduje `MeshData` (pozycje, normalne, UV),
 * konwertuje materiały (`ambient`, `diffuse`, `specular`, `shininess`,
   przezroczystość, `twoSided`),
-* rozwiązuje ścieżki tekstur względem pliku modelu.
+* rozwiązuje ścieżki tekstur względem pliku modelu,
+* trzyma listy `materialList` i `objectList` jako
+  `std::vector<std::unique_ptr<...>>`.
 
 W `03_flyaround` jest gotowa funkcja `add3dsModel`, która dodatkowo podstawia
 teksturę zapasową, gdy plik z teksturą nie istnieje.
@@ -119,8 +124,8 @@ MD2 to **animacja klatkowa** (morfing): każda klatka ma własne pozycje
 wierzchołków, a `animateMd2` interpoluje między dwiema klatkami. Wynik jest
 wysyłany do bufora host-visible (`updateMesh`), bo zmienia się co klatkę.
 
-`Engine` potrafi robić to równolegle dla wielu instancji MD2 (patrz
-`md2Instances_`, `md2Results_`).
+`Engine` potrafi robić to równolegle dla wielu instancji MD2 i animowanych glTF
+(patrz `md2Instances_`, `md2Results_`, `currentBrainInstances_`).
 
 ---
 
@@ -131,20 +136,25 @@ wysyłany do bufora host-visible (`updateMesh`), bo zmienia się co klatkę.
 ```cpp
 #include "object/gltf/model_gltf.h"
 
-GltfModel model = loadGltfModel("assets/models/gLTF/toycar/toycar.gltf");
+GltfModel model = loadGltfModel("assets/models/gLTF/toycar/bin/ToyCar.glb");
 
 for (size_t i = 0; i < model.primitives.size(); ++i) {
-    auto& prim = model.primitives[i];
+    const auto& prim = model.primitives[i];
     const std::string meshName = "auto_" + std::to_string(i);
     engine.getMeshManager()->loadMesh(meshName, prim.mesh);
 
+    // Tekstura z pliku albo osadzona w GLB - GltfTextureRef::load wybiera źródło.
+    auto load = [&](const GltfTextureRef& source, const char* suffix) {
+        return source.empty() ? TextureHandle{} : source.load(*renderer, meshName + suffix);
+    };
     Material m;
     m.name = prim.materialName;
-    m.textureHandle = renderer->loadTexture(meshName + "_albedo", prim.texturePath);
-    if (!prim.normalMapPath.empty())
-        m.normalMapHandle = renderer->loadTexture(meshName + "_normal", prim.normalMapPath);
-    if (!prim.ormPath.empty())
-        m.metallicRoughnessTextureHandle = renderer->loadTexture(meshName + "_orm", prim.ormPath);
+    m.textureHandle = load(prim.baseColorTexture, "_albedo");
+    m.normalMapHandle = load(prim.normalTexture, "_normal");
+    if (m.normalMapHandle.isValid()) m.bumpIntensity = 1.0f;
+    m.metallicRoughnessTextureHandle = load(prim.ormTexture, "_orm");
+    m.occlusionTextureHandle = load(prim.occlusionTexture, "_occ");
+    m.emissiveTextureHandle = load(prim.emissiveTexture, "_em");
     m.color = prim.baseColor;
 
     Entity* e = scene->createEntity(meshName);
@@ -161,16 +171,24 @@ for (size_t i = 0; i < model.primitives.size(); ++i) {
 * animacje i skiny (dane dla animacji szkieletowej),
 * hierarchię węzłów (`nodeTransforms`, `nodeParents`).
 
+`GltfPrimitive` nie trzyma już ścieżek tekstur: każde pole to
+`GltfTextureRef { std::string path; std::vector<uint8_t> rgba; uint32_t width, height; }`
+(`baseColorTexture`, `normalTexture`, `ormTexture`, `occlusionTexture`,
+`emissiveTexture`). `GltfTextureRef::load` wczytuje plik przez
+`Renderer::loadTexture`, a teksturę osadzoną w GLB przekazuje przez
+`Renderer::loadTextureFromRgba8` (dekodowanie `decodeImageRgba` z SDL3_image) —
+bez zapisywania tymczasowych BMP do `/tmp`.
+
 ### Animacja szkieletowa
 
 ```cpp
 GltfSkinnedModel model;
-model.load(renderer, meshes, materials, assets,
-           "assets/models/gLTF/Suzanne/Suzanne.gltf");
+model.load(&renderer, &meshes, &materials, &assets,
+           "assets/models/gLTF/BrainStem.glb");
 
 GltfSkinnedInstance inst;
-inst.initialize(renderer, model);
-Entity* root = inst.instantiate(scene, "suzanne");
+inst.initialize(&renderer, model);
+Entity* root = inst.instantiate(scene, "robot");
 
 engine.onUpdate = [&](float dt, Engine&) {
     inst.update(dt, /*animIdx*/ 0, /*speed*/ 1.0f);
@@ -180,10 +198,13 @@ engine.onUpdate = [&](float dt, Engine&) {
 `GltfSkinnedInstance`:
 
 * tworzy encje dla prymitywów,
-* trzyma bufor macierzy kości (`kBoneSlots = 4` — GPU może czytać poprzednie
-  klatki),
+* trzyma bufor macierzy kości (`kBoneSlots = kFramesInFlight + 1` — GPU może
+  jeszcze czytać klatki w locie, więc zapis idzie do następnego slotu),
 * aktualizuje animację (`evaluateAnimation`) i wysyła macierze,
-* ma własny descriptor set dla kości (binding 1).
+* podaje bufor kości instancji push descriptorem (set 1, binding 0); renderer
+  dostaje `boneBuffer` / `boneOffset` / `boneRange` z encji,
+* wspólny `skinVertexBuffer` (jointy + wagi) to `std::unique_ptr<VulkanBuffer>`
+  w `GltfPrimitiveInstanceInfo`.
 
 Shader `gbuffer_skinned` czyta `SkinVertex` (jointy + wagi) i macierze kości,
 więc deformacja dzieje się **na GPU** — CPU tylko liczy macierze.
@@ -203,18 +224,25 @@ Szczegóły animacji:
 ```json
 {
   "static_models_3ds": [
-    { "file": "...", "positions": [{"x":0,"y":0,"z":0}], "scale": {"x":1,"y":1,"z":1},
-      "snap_to_terrain": true, "terrain_offset": 0.0 }
+    { "model_path": "...", "texture": "...", "disableAlpha": false,
+      "instances": [ { "position": {"x":0,"y":0,"z":0}, "rotation": {"x":0,"y":0,"z":0} } ],
+      "scale": {"x":1,"y":1,"z":1}, "snap_to_terrain": true, "terrain_offset": 0.0 }
   ],
-  "characters_md2": [ { "file": "...", "position": {"x":0,"y":0,"z":0} } ],
-  "gltf_models":    [ { "file": "...", "position": {"x":0,"y":0,"z":0} } ],
-  "gltf_skinned_models": [ { "file": "..." } ]
+  "characters_md2": [ { "model_path": "...", "name": "...", "position": {"x":0,"y":0,"z":0},
+                       "texture_path": "...", "normalmap_path": "...", "anim_speed": 10.0 } ],
+  "gltf_models":    [ { "model_path": "...", "instances": [ { "position": {"x":0,"y":0,"z":0} } ] } ],
+  "gltf_skinned_models": [ { "model_path": "...", "instances": [ { "position": {"x":0,"y":0,"z":0} } ] } ]
 }
 ```
 
 Dla modeli wieloczęściowych tworzona jest **encja-korzeń** + encje-dzieci.
 `snap_to_terrain` dodaje `TerrainPlacementComponent`, więc model stoi na terenie
-nawet na zboczu.
+nawet na zboczu. 3DS dodatkowo obsługuje `random_instances` (`count`,
+`min_height`).
+
+Każdy wpis `gltf_skinned_models` tworzy **własny** `GltfSkinnedModel`, a każda
+instancja z `instances` — własny `GltfSkinnedInstance` (osobny bufor kości i
+przesunięty czas animacji). W jednej mapie może więc być wiele różnych modeli.
 
 ---
 
@@ -250,8 +278,10 @@ przed wczytaniem nowej.
 * **Brak pliku tekstury w 3DS** — `texturePath` może być względny/inny; użyj
   fallbacku (jak w `03_flyaround`).
 * **MD2 `updateMesh` z wątku roboczego** — Vulkan wymaga wątku głównego.
-* **glTF z BC7/nieobsługiwaną kompresją** — tekstury są ładowane przez
-  SDL3_image, więc format musi być obsługiwany.
+* **Tekstury w glTF** — PNG/JPG osadzone w pliku dekoduje SDL3_image
+  (`decodeImageRgba`), więc format musi być obsługiwany. Osobno `Renderer`
+  wczytuje DDS/BMP/TGA, a `.ktx2` (BC/ASTC) przez `TextureAssetLoader` i
+  opcjonalne libktx.
 * **Skala modelu** — glTF bywa w metrach, 3DS w calach; ustaw
   `transform().scale`.
 * **Zbyt wiele unikalnych siatek** — każda instancja kopiuje dane; dla wielu

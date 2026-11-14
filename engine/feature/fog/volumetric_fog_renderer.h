@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -8,6 +10,7 @@
 #include "core/math.h"
 #include "render/render_feature.h"
 #include "render/backend/vulkan_image.h"
+#include "render/backend/vulkan_resources.h"
 
 namespace engine3d {
 
@@ -44,6 +47,8 @@ public:
     void setHeightFalloff(float f) { fogHeightFalloff_ = f; }
     void setSeaLevel(float s) { seaLevel_ = s; }
     void setFogRadius(float r) { fogRadius_ = r; }
+    // Tafla ogranicza długość promienia mgły bez nadpisywania głębi dna potrzebnej oceanowi.
+    void setWaterLevel(float level) { waterLevel_ = level; hasWater_ = true; }
     void setFogColor(const Vec3& color) { fogColor_ = color; }
     // Kierunek promieni słońca (od słońca do sceny), jak SceneLight::direction światła kierunkowego.
     void setSunDirection(const Vec3& direction) { sunDirection_ = normalize(direction); }
@@ -52,8 +57,8 @@ public:
     const Vec3& getSunDirection() const { return sunDirection_; }
 
 private:
-    void createVolumeTexture(VkDevice device, VkPhysicalDevice physicalDevice);
-    void createLocalVolumeBuffer(VkDevice device, VkPhysicalDevice physicalDevice);
+    void createVolumeTexture(VkDevice device);
+    void createLocalVolumeBuffers();
     void createComputePipeline(VkDevice device);
     void createCompositePipeline(VkDevice device);
     void writeDescriptorSets(VkDevice device);
@@ -67,7 +72,6 @@ private:
     VkPipelineLayout computePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline computePipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout computeDescriptorSetLayout_ = VK_NULL_HANDLE;
-    VkDescriptorSet computeDescriptorSet_ = VK_NULL_HANDLE;
 
     VkPipelineLayout compositePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline compositePipeline_ = VK_NULL_HANDLE;
@@ -78,19 +82,20 @@ private:
 
     VulkanImage volumeImage_;
     VkImageView volumeImageView_ = VK_NULL_HANDLE;
-    VkSampler volumeSampler_ = VK_NULL_HANDLE;
-    VkBuffer localVolumeBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory localVolumeBufferMemory_ = VK_NULL_HANDLE;
-    void* localVolumeBufferMapped_ = nullptr;
+    VulkanSampler volumeSampler_;
+    std::array<std::unique_ptr<VulkanBuffer>, kFramesInFlight> localVolumeBuffers_;
 
     float fogDensity_ = 0.002f;
     float fogHeightFalloff_ = 0.004f;
     float seaLevel_ = 0.0f;
     float fogRadius_ = 1500.0f;
+    float waterLevel_ = 0.0f;
+    bool hasWater_ = false;
     Vec3 fogColor_{0.575f, 0.68f, 0.88f};
     Vec3 sunDirection_ = normalize(Vec3{0.32f, -0.77f, 0.56f}); // ~50° nad horyzontem
     std::vector<LocalFogVolume> localVolumes_;
-    bool localVolumesDirty_ = true; // bufor GPU wymaga ponownego wypełnienia
+    uint64_t localVolumesVersion_ = 1;                           // rośnie przy setLocalVolumes
+    std::array<uint64_t, kFramesInFlight> localVolumesUploaded_{}; // wersja w buforze każdej klatki
 };
 
 } // namespace engine3d

@@ -14,22 +14,15 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [ ] Mipmapy tekstur DXT/BC przez blit — `vkCmdBlitImage` nie obsługuje
   formatów skompresowanych; sprawdzać `VK_FORMAT_FEATURE_BLIT_DST` /
   `SAMPLED_IMAGE_FILTER_LINEAR` (`engine/render/renderer_textures.cpp`).
-- [ ] Limit indeksów bindless — `nextTextureIndex_` nie jest porównywany
-  z `kMaxBindlessTextures` (1024), indeksy nie są zwalniane
+- [ ] Odzyskiwanie indeksów bindless — przekroczenie limitu `kBindlessTextureCount`
+  (1024) zgłasza wyjątek, ale zwolnione tekstury nie oddają slotów
   (`renderer_textures.cpp`, `renderer_impl.h`).
-- [ ] Dwie mgły naraz — `"fog": {"enabled": true}` włącza liniową (deferred)
-  i wolumetryczną; potrzebna jedna wspólna konfiguracja.
 - [ ] Ocean nie zapisuje głębi — nad wodą mgła liczy się do dna/nieba.
 - [ ] Skydome to wycinek kuli — w oddali widać ciemną krawędź na horyzoncie.
-- [ ] Push constants materiału mają 240 B, a Vulkan gwarantuje minimum 128 B —
-  przy takiej karcie potrzebne SSBO zamiast push constants.
 - [ ] Ścieżki `bin/assets/...` zależą od katalogu roboczego — dodać ścieżkę
   bazową z `SDL_GetBasePath`.
-- [ ] Tekstury osadzone w glTF/GLB są zapisywane do `/tmp/gltf_embed_*.bmp`
-  i wczytywane z dysku — wczytywać prosto z pamięci
-  (`engine/object/gltf/model_gltf.cpp`).
-- [ ] Upload tekstur — jeden command buffer zamiast kilku submitów
-  z `vkQueueWaitIdle` na teksturę.
+- [ ] Upload tekstur — jeden command buffer zamiast osobnego submitu na każdą
+  teksturę (partia uploadów przez kolejkę transferową).
 - [ ] Ostrzeżenia kompilatora — dodać `-Wall -Wextra` w
   `cmake/ProjectSettings.cmake`; w Debug opcjonalnie ASan/UBSan.
 - [ ] Shadery HLSL kompiluje `glslangValidator` (gdy brak `dxc`); nie obsługuje
@@ -38,13 +31,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ### Logika i synchronizacja
 
-- [ ] Delta time w milisekundach — szarpanie przy wysokim FPS, `dt = 0` powyżej
-  ~1000 FPS (`engine/core/engine.cpp`, `calculateDeltaTimeMs`).
-- [ ] `loadMap`: jeden `currentBrainModel_` dla wszystkich wpisów
-  `gltf_skinned_models` (drugi nadpisuje pierwszy); ponowne `loadMap` nie
-  czyści starych encji.
-- [ ] `JobSystem`: przepełnienie, gdy `hardware_concurrency()` zwraca 0
-  (`engine/core/job_system.h`).
+- [ ] `loadMap`: ponowne wczytanie mapy na tej samej scenie nie czyści starych
+  encji (modele szkieletowe są już trzymane w `currentBrainModels_`).
 - [ ] Niedeterministyczna kolejność paczek po scaleniu buforów wątków
   (G-Buffer, cienie) — utrudnia porównywanie zrzutów.
 
@@ -63,9 +51,6 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   `default`/`gbuffer` muszą czytać macierz z `VK_VERTEX_INPUT_RATE_INSTANCE`.
 - [ ] Frustum culling dla siatek (jest tylko dla terenu).
 - [ ] Dalsze sortowanie paczek po pipeline/materiale — mniej rebindów.
-- [ ] Tekstury i render targety przez VMA zamiast surowego `vkAllocateMemory`.
-- [ ] `TerrainPlacementSystem` co klatkę liczy wysokość dla wszystkich
-  statycznych obiektów — przenieść do fazy tworzenia.
 - [ ] Nagrywanie komend z wielu wątków (secondary command buffers, osobna pula
   komend na wątek).
 
@@ -105,7 +90,6 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [ ] Cząsteczki — dym z kominów, pożar przy paleniu budynków, kurz przy
   budowie.
 - [ ] Statystyki na koniec partii (surowce, armia, straty w czasie).
-- [ ] Kolejki w koszarach i punkt zbiórki dla nowych żołnierzy.
 - [ ] Podgląd zasięgu terytorium nowej wieży przy jej stawianiu.
 
 ---
@@ -118,4 +102,3 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - Skryptowanie logiki gry bez rekompilacji.
 - Cache potoków graficznych.
    W pipeline_builder.cpp (engine/render/pipeline_builder.cpp:219) tworzymy potoki bez VkPipelineCache. Warto dodać cache zapisywany między uruchomieniami i przygotowywanie potrzebnych wariantów podczas ładowania. Potencjalna korzyść: mniej przycięć związanych z tworzeniem potoków.
-

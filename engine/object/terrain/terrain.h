@@ -86,8 +86,8 @@ public:
         float sizeXZ;                    // Długość boku kwadratu węzła.
         float minY, maxY;                // Minimalna i maksymalna wysokość w węźle (dla frustum culling).
         int lodLevel = 0;                // Aktualny poziom szczegółowości (0 = najwyższy).
-        Node* children[4]{};             // Dzieci: [0]=lewy-górny, [1]=prawy-górny, [2]=lewy-dolny, [3]=prawy-dolny.
-        Node* parent = nullptr;          // Węzeł rodzicielski.
+        std::unique_ptr<Node> children[4]{}; // Dzieci: [0]=lewy-górny, [1]=prawy-górny, [2]=lewy-dolny, [3]=prawy-dolny.
+        Node* parent = nullptr;          // Węzeł rodzicielski (właścicielem jest parent.children).
         Node* neighbor[4]{};             // Sąsiedzi: [0]=lewo, [1]=góra, [2]=prawo, [3]=dół.
         bool visible = false;            // Czy węzeł jest widoczny dla kamery.
         int meshId = -1;                 // Unikalny identyfikator siatki węzła.
@@ -365,6 +365,8 @@ public:
     const std::vector<Node*>& getVisibleNodes() const { return visibleNodes_; }
     const std::vector<float>& getHeightmapData() const { return heightmap_; }
     int getHeightmapSize() const { return hmSize_; }
+    // Rośnie przy każdej zmianie wysokości/skali - systemy mogą odświeżać zależne dane tylko po zmianie.
+    uint64_t heightmapVersion() const { return heightmapVersion_; }
 
     /**
      * @brief Zwraca całkowitą liczbę węzłów liściowych w drzewie czwórkowym.
@@ -433,7 +435,6 @@ private:
      *
      * Poprawnie usuwa wszystkie węzły potomne przed usunięciem węzła głównego.
      */
-    void deleteTree(Node* node);
 
     /**
      * @brief Przypisuje unikalne ID (meshId) do każdego węzła liściowego.
@@ -471,6 +472,7 @@ private:
 
     // Dane wysokościowe
     std::vector<float> heightmap_;     // Surowe wartości wysokości (0-255 z obrazu, skalowane).
+    uint64_t heightmapVersion_ = 0;    // zwiększane przy zmianie wysokości lub skali
     float scaleXZ_ = 1.0f;             // Skala pozioma: jednostki świata / piksel.
     float scaleY_ = 1.0f;              // Skala pionowa: mnożnik wartości heightmapy.
     float texScale_ = 1.0f;            // Skala teksturowania: kafelki / cały teren.
@@ -479,7 +481,7 @@ private:
     int gridRes_ = 0;                  // Rozdzielczość siatki węzła (liczba komórek = 16).
 
     // Drzewo przestrzenne
-    Node* root_ = nullptr;             // Korzeń drzewa czwórkowego (Quadtree).
+    std::unique_ptr<Node> root_;       // Korzeń drzewa czwórkowego (Quadtree); dzieci są unique_ptr.
     std::vector<Node*> visibleNodes_;  // Lista widocznych węzłów w aktualnej klatce.
     // Węzły pominięte przy rysowaniu (np. za kamerą), ale bliskie kamerze - rzucają cień w kadr
     // (wzgórze za kamerą od strony słońca). Trafiają tylko do mapy cieni.

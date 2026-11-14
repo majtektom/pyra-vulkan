@@ -7,7 +7,7 @@ renderowania ani logiki gry — **deleguje**:
 
 * `Renderer` — komunikacja z GPU,
 * `SceneManager` — światy i encje,
-* `AssetRegistry`, `MeshManager`, `MaterialManager`, `TextureManager`, `FontManager`,
+* `AssetRegistry`, `MeshManager`, `MaterialManager`, `FontManager`,
 * `Platform` — okno i wejście,
 * `JobSystem` — pula wątków,
 * `AudioSystem`, `TextOverlayRenderer`, `ShaderHotReload`.
@@ -214,9 +214,12 @@ engine.onUpdate = [](float dt, Engine& e) {
 };
 ```
 
-Callback jest wołany **przed** `Scene::updateEntities` i systemami ECS. Dzięki
-temu zmiany transformacji zrobione w `onUpdate` są widoczne w tej samej klatce
-w `TransformSystem` i renderze.
+Callback dostaje `float` w **sekundach** i jest wołany **przed**
+`Scene::updateEntities` i systemami ECS. Wewnętrznie `Engine` liczy `TimeDelta`
+w milisekundach (`std::chrono::duration<double, std::milli>`) i ten typ trafia do
+`Component::update`; `ISceneSystem::update` nadal przyjmuje `float` w sekundach.
+Dzięki kolejności zmiany transformacji zrobione w `onUpdate` są widoczne w tej
+samej klatce w `TransformSystem` i renderze.
 
 `requestQuit()` kończy pętlę po bieżącej klatce.
 

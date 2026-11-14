@@ -39,6 +39,7 @@ struct GameSettings {
     int presentMode = 0;
     int fpsLimit = 0;
     bool shadows = true;
+    bool linearFog = true; // mgła odległościowa, niezależna od mgły wojny
 
     // false = brak pliku albo błąd (ustawienia pozostają bez zmian).
     bool load(const std::string& path);

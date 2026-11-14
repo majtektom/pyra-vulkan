@@ -8,6 +8,7 @@
 #include "scene/scene.h"
 #include "core/entity.h"
 #include "core/mesh_component.h"
+#include "platform/image_loader.h"
 #include "render/vulkan_util.h"
 #include <algorithm>
 
@@ -22,7 +23,6 @@
 #include <stdexcept>
 #include <string>
 #include "object/gltf/tiny_gltf.h"
-#include <SDL3_image/SDL_image.h>
 
 namespace engine3d {
 namespace {
@@ -30,27 +30,19 @@ namespace {
 // Dekoder obrazów dla tiny_gltf: bajty pliku (PNG/JPG z glTF) -> SDL3_image -> RGBA 8 bitów na kanał.
 bool loadGltfImage(tinygltf::Image* image, const int, std::string* err, std::string*, int, int,
                    const unsigned char* bytes, int size, void*) {
-    SDL_IOStream* io = SDL_IOFromConstMem(bytes, static_cast<size_t>(size));
-    SDL_Surface* loaded = io ? IMG_Load_IO(io, true) : nullptr;   // true = IMG_Load_IO zamyka strumień
-    SDL_Surface* rgba = loaded ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32) : nullptr;
-    if (loaded) SDL_DestroySurface(loaded);
-    if (!rgba) {
-        if (err) *err += std::string("SDL3_image: ") + SDL_GetError() + "\n";
+    try {
+        ImageRgba decoded = decodeImageRgba(bytes, static_cast<size_t>(size), "obraz glTF");
+        image->width = static_cast<int>(decoded.width);
+        image->height = static_cast<int>(decoded.height);
+        image->component = 4;
+        image->bits = 8;
+        image->pixel_type = TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE;
+        image->image = std::move(decoded.pixels);
+        return true;
+    } catch (const std::exception& e) {
+        if (err) *err += std::string(e.what()) + "\n";
         return false;
     }
-    image->width = rgba->w;
-    image->height = rgba->h;
-    image->component = 4;
-    image->bits = 8;
-    image->pixel_type = TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE;
-    image->image.resize(static_cast<size_t>(rgba->w) * rgba->h * 4);
-    for (int y = 0; y < rgba->h; ++y) {
-        std::memcpy(image->image.data() + static_cast<size_t>(y) * rgba->w * 4,
-                    static_cast<const unsigned char*>(rgba->pixels) + static_cast<size_t>(y) * rgba->pitch,
-                    static_cast<size_t>(rgba->w) * 4);
-    }
-    SDL_DestroySurface(rgba);
-    return true;
 }
 
 template <typename T>
@@ -85,54 +77,27 @@ std::vector<uint32_t> readIndices(const tinygltf::Model& model, int accessorIdx)
     return out;
 }
 
-std::string texturePath(const tinygltf::Model& model, int texIdx, const std::string& baseDir,
-                        std::vector<std::string>& tempFiles) {
-    if (texIdx < 0 || texIdx >= (int)model.textures.size()) return "";
+GltfTextureRef textureSource(const tinygltf::Model& model, int texIdx, const std::string& baseDir) {
+    GltfTextureRef out;
+    if (texIdx < 0 || texIdx >= (int)model.textures.size()) return out;
     const auto& tex = model.textures[texIdx];
-    if (tex.source < 0 || tex.source >= (int)model.images.size()) return "";
+    if (tex.source < 0 || tex.source >= (int)model.images.size()) return out;
     const auto& img = model.images[tex.source];
+
+    // Tekstura z pliku zewnętrznego: ścieżka względna wobec katalogu modelu.
     if (!img.uri.empty()) {
         if (img.uri.find("://") == std::string::npos && img.uri[0] != '/')
-            return baseDir + "/" + img.uri;
-        return img.uri;
+            out.path = baseDir + "/" + img.uri;
+        else
+            out.path = img.uri;
+        return out;
     }
-    if (!img.image.empty()) {
-        std::string tmpPath = "/tmp/gltf_embed_" + std::to_string(texIdx) + ".bmp";
-        FILE* f = fopen(tmpPath.c_str(), "wb");
-        if (f) {
-            int w = img.width, h = img.height;
-            int rowSize = (w * 3 + 3) & ~3;
-            int dataSize = rowSize * h;
-            int fileSize = 54 + dataSize;
-            unsigned char hdr[54] = {};
-            hdr[0] = 'B'; hdr[1] = 'M';
-            hdr[2] = fileSize & 0xFF; hdr[3] = (fileSize >> 8) & 0xFF;
-            hdr[4] = (fileSize >> 16) & 0xFF; hdr[5] = (fileSize >> 24) & 0xFF;
-            hdr[10] = 54;
-            hdr[14] = 40;
-            hdr[18] = w & 0xFF; hdr[19] = (w >> 8) & 0xFF;
-            hdr[20] = (w >> 16) & 0xFF; hdr[21] = (w >> 24) & 0xFF;
-            hdr[22] = h & 0xFF; hdr[23] = (h >> 8) & 0xFF;
-            hdr[24] = (h >> 16) & 0xFF; hdr[25] = (h >> 24) & 0xFF;
-            hdr[26] = 1;
-            hdr[28] = 24;
-            fwrite(hdr, 1, 54, f);
-            for (int y = h - 1; y >= 0; --y) {
-                const unsigned char* src = img.image.data() + y * w * img.component;
-                for (int x = 0; x < w; ++x) {
-                    unsigned char bgr[3] = {src[2], src[1], src[0]};
-                    fwrite(bgr, 1, 3, f);
-                    src += img.component;
-                }
-                unsigned char pad[4] = {};
-                fwrite(pad, 1, rowSize - w * 3, f);
-            }
-            fclose(f);
-            tempFiles.push_back(tmpPath);
-            return tmpPath;
-        }
-    }
-    return "";
+
+    // Tekstura osadzona w pliku: tiny_gltf oddał już zdekodowane RGBA8 (loadGltfImage).
+    out.rgba = img.image;
+    out.width = static_cast<uint32_t>(img.width);
+    out.height = static_cast<uint32_t>(img.height);
+    return out;
 }
 
 // Indeks akcesora atrybutu wierzchołka (np. "POSITION"), -1 gdy siatka go nie ma.
@@ -196,9 +161,9 @@ Matrix4 localTRS(const tinygltf::Node& node) {
     return local;
 }
 
-// Materiał siatki: kolor bazowy i ścieżki tekstur PBR (osadzone w pliku są zapisywane do plików tymczasowych).
+// Materiał siatki: kolor bazowy i źródła tekstur PBR (ścieżka albo dane osadzone w pliku).
 void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primitive& prim, const std::string& baseDir,
-                           std::vector<std::string>& tempFiles, GltfPrimitive& out) {
+                           GltfPrimitive& out) {
     out.materialIndex = prim.material;
     if (prim.material < 0 || prim.material >= (int)model.materials.size()) return;
     const auto& mat = model.materials[prim.material];
@@ -206,14 +171,14 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
     out.materialName = mat.name;
     out.baseColor = {(float)pbr.baseColorFactor[0], (float)pbr.baseColorFactor[1], (float)pbr.baseColorFactor[2],
                      (float)pbr.baseColorFactor[3]};
-    auto path = [&](int textureIndex) {
-        return textureIndex >= 0 ? texturePath(model, textureIndex, baseDir, tempFiles) : std::string{};
+    auto source = [&](int textureIndex) {
+        return textureIndex >= 0 ? textureSource(model, textureIndex, baseDir) : GltfTextureRef{};
     };
-    out.texturePath = path(pbr.baseColorTexture.index);
-    out.ormPath = path(pbr.metallicRoughnessTexture.index);
-    out.normalMapPath = path(mat.normalTexture.index);
-    out.occlusionPath = path(mat.occlusionTexture.index);
-    out.emissivePath = path(mat.emissiveTexture.index);
+    out.baseColorTexture = source(pbr.baseColorTexture.index);
+    out.ormTexture = source(pbr.metallicRoughnessTexture.index);
+    out.normalTexture = source(mat.normalTexture.index);
+    out.occlusionTexture = source(mat.occlusionTexture.index);
+    out.emissiveTexture = source(mat.emissiveTexture.index);
 }
 
 // Wierzchołki siatki. Siatki animowane zostają w układzie lokalnym - całe przekształcenie z pozy spoczynkowej
@@ -288,8 +253,7 @@ void readPrimitiveSkinning(const tinygltf::Model& model, const tinygltf::Primiti
 }
 
 // Wszystkie siatki z trójkątów, z każdego węzła, który ma siatkę.
-void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, std::vector<std::string>& tempFiles,
-                    GltfModel& result) {
+void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, GltfModel& result) {
     for (int ni = 0; ni < (int)model.nodes.size(); ++ni) {
         const auto& node = model.nodes[ni];
         if (node.mesh < 0 || node.mesh >= (int)model.meshes.size()) continue;
@@ -302,7 +266,7 @@ void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, st
             if (vertexCount == 0) continue;
 
             GltfPrimitive out;
-            readPrimitiveMaterial(model, prim, baseDir, tempFiles, out);
+            readPrimitiveMaterial(model, prim, baseDir, out);
             readPrimitiveVertices(model, prim, worldMat, vertexCount, out.mesh);
             readPrimitiveSkinning(model, prim, vertexCount, out);
 
@@ -392,6 +356,12 @@ void readAnimations(const tinygltf::Model& model, GltfModel& result) {
 
 } // namespace
 
+TextureHandle GltfTextureRef::load(Renderer& renderer, const std::string& name, bool mirroredRepeat) const {
+    if (!path.empty()) return renderer.loadTexture(name, path, mirroredRepeat);
+    if (!rgba.empty()) return renderer.loadTextureFromRgba8(name, rgba, width, height, mirroredRepeat);
+    return {};
+}
+
 GltfModel loadGltfModel(const std::string& path) {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
@@ -409,8 +379,7 @@ GltfModel loadGltfModel(const std::string& path) {
     const std::string baseDir = slash != std::string::npos ? path.substr(0, slash) : std::string{};
 
     GltfModel result;
-    std::vector<std::string> tempFiles;
-    readPrimitives(model, baseDir, tempFiles, result);
+    readPrimitives(model, baseDir, result);
     readNodeHierarchy(model, result);
     readSkins(model, result);
     readAnimations(model, result);
@@ -536,7 +505,6 @@ GltfSkinnedModel::~GltfSkinnedModel() {
 
 bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, MaterialManager* materialManager, AssetRegistry* assets, const std::string& path) {
     cleanup();
-    device_ = renderer->device();
 
     try {
         model_ = loadGltfModel(path);
@@ -564,9 +532,8 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
         mat.color = prim.baseColor;
         mat.cullMode = CullMode::Disabled;
 
-        if (!prim.texturePath.empty()) {
-            const auto texHandle = renderer->loadTexture(texName, prim.texturePath);
-            mat.textureHandle = texHandle;
+        if (!prim.baseColorTexture.empty()) {
+            mat.textureHandle = prim.baseColorTexture.load(*renderer, texName);
         }
 
         MaterialHandle handle = materialManager->add(mat);
@@ -585,15 +552,10 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
                 }
             }
             const size_t skinSize = skinData.size() * sizeof(SkinVertex);
-            vk::createBuffer(renderer->device(), renderer->physicalDevice(), skinSize,
-                             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                             primitives_[i].skinVertexBuffer, primitives_[i].skinVertexMemory);
-
-            void* mapped;
-            vkMapMemory(renderer->device(), primitives_[i].skinVertexMemory, 0, skinSize, 0, &mapped);
-            memcpy(mapped, skinData.data(), skinSize);
-            vkUnmapMemory(renderer->device(), primitives_[i].skinVertexMemory);
+            primitives_[i].skinVertexBuffer = std::make_unique<VulkanBuffer>(
+                renderer->context(), skinSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            primitives_[i].skinVertexBuffer->upload(skinData.data(), skinSize);
         }
     }
 
@@ -601,19 +563,6 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
 }
 
 void GltfSkinnedModel::cleanup() {
-    if (device_ != VK_NULL_HANDLE) {
-        for (auto& prim : primitives_) {
-            if (prim.skinVertexBuffer != VK_NULL_HANDLE) {
-                vkDestroyBuffer(device_, prim.skinVertexBuffer, nullptr);
-                prim.skinVertexBuffer = VK_NULL_HANDLE;
-            }
-            if (prim.skinVertexMemory != VK_NULL_HANDLE) {
-                vkFreeMemory(device_, prim.skinVertexMemory, nullptr);
-                prim.skinVertexMemory = VK_NULL_HANDLE;
-            }
-        }
-        device_ = VK_NULL_HANDLE;
-    }
     primitives_.clear();
 }
 
@@ -634,15 +583,7 @@ GltfSkinnedInstance& GltfSkinnedInstance::operator=(GltfSkinnedInstance&& other)
         cleanup();
         renderer_ = other.renderer_;
         model_ = other.model_;
-        boneBuffer_ = other.boneBuffer_;
-        boneMemory_ = other.boneMemory_;
-        boneMapped_ = other.boneMapped_;
-        descriptorPool_ = other.descriptorPool_;
-        descriptorSetLayout_ = other.descriptorSetLayout_;
-        for (uint32_t i = 0; i < kBoneSlots; ++i) {
-            boneDescriptorSets_[i] = other.boneDescriptorSets_[i];
-            other.boneDescriptorSets_[i] = VK_NULL_HANDLE;
-        }
+        boneBuffer_ = std::move(other.boneBuffer_);
         boneSlot_ = other.boneSlot_;
         rootEntity_ = other.rootEntity_;
         partEntities_ = std::move(other.partEntities_);
@@ -650,11 +591,6 @@ GltfSkinnedInstance& GltfSkinnedInstance::operator=(GltfSkinnedInstance&& other)
 
         other.renderer_ = nullptr;
         other.model_ = nullptr;
-        other.boneBuffer_ = VK_NULL_HANDLE;
-        other.boneMemory_ = VK_NULL_HANDLE;
-        other.boneMapped_ = nullptr;
-        other.descriptorPool_ = VK_NULL_HANDLE;
-        other.descriptorSetLayout_ = VK_NULL_HANDLE;
         other.rootEntity_ = nullptr;
         other.animTime_ = 0.0f;
     }
@@ -665,63 +601,14 @@ bool GltfSkinnedInstance::initialize(Renderer* renderer, const GltfSkinnedModel&
     cleanup();
     renderer_ = renderer;
     model_ = &model;
-    VkDevice dev = renderer->device();
 
     // UBO na macierze kości (max 64 kości) — kBoneSlots slotów, po jednym na klatkę w locie + 1.
     // Rozmiar slotu (4096 B) jest wielokrotnością minUniformBufferOffsetAlignment.
-    constexpr int kMaxBones = 64;
-    VkDeviceSize boneSize = kMaxBones * sizeof(Matrix4);
-    vk::createBuffer(dev, renderer->physicalDevice(), boneSize * kBoneSlots,
-                     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     boneBuffer_, boneMemory_);
-    vkMapMemory(dev, boneMemory_, 0, boneSize * kBoneSlots, 0, &boneMapped_);
-    std::memset(boneMapped_, 0, static_cast<size_t>(boneSize * kBoneSlots));
-
-    // Pula deskryptorów tej instancji
-    VkDescriptorPoolSize bonePoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kBoneSlots};
-    VkDescriptorPoolCreateInfo bonePoolInfo{};
-    bonePoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    bonePoolInfo.maxSets = kBoneSlots;
-    bonePoolInfo.poolSizeCount = 1;
-    bonePoolInfo.pPoolSizes = &bonePoolSize;
-    if (vkCreateDescriptorPool(dev, &bonePoolInfo, nullptr, &descriptorPool_) != VK_SUCCESS) {
-        return false;
-    }
-
-    // Układ zestawu deskryptorów
-    VkDescriptorSetLayoutBinding boneBinding{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo boneLayoutInfo{};
-    boneLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    boneLayoutInfo.bindingCount = 1;
-    boneLayoutInfo.pBindings = &boneBinding;
-    if (vkCreateDescriptorSetLayout(dev, &boneLayoutInfo, nullptr, &descriptorSetLayout_) != VK_SUCCESS) {
-        return false;
-    }
-
-    // Jeden descriptor set na slot — każdy wskazuje na swój fragment bufora kości.
-    VkDescriptorSetLayout layouts[kBoneSlots];
-    std::fill(std::begin(layouts), std::end(layouts), descriptorSetLayout_);
-    VkDescriptorSetAllocateInfo boneAlloc{};
-    boneAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    boneAlloc.descriptorPool = descriptorPool_;
-    boneAlloc.descriptorSetCount = kBoneSlots;
-    boneAlloc.pSetLayouts = layouts;
-    if (vkAllocateDescriptorSets(dev, &boneAlloc, boneDescriptorSets_) != VK_SUCCESS) {
-        return false;
-    }
-
-    for (uint32_t slot = 0; slot < kBoneSlots; ++slot) {
-        VkDescriptorBufferInfo boneBufInfo{boneBuffer_, slot * boneSize, boneSize};
-        VkWriteDescriptorSet boneWrite{};
-        boneWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        boneWrite.dstSet = boneDescriptorSets_[slot];
-        boneWrite.dstBinding = 0;
-        boneWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        boneWrite.descriptorCount = 1;
-        boneWrite.pBufferInfo = &boneBufInfo;
-        vkUpdateDescriptorSets(dev, 1, &boneWrite, 0, nullptr);
-    }
+    boneBuffer_ = std::make_unique<VulkanBuffer>(
+        renderer->context(), kSlotSize * kBoneSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    std::vector<uint8_t> zeros(static_cast<size_t>(kSlotSize * kBoneSlots), 0);
+    boneBuffer_->upload(zeros.data(), static_cast<VkDeviceSize>(zeros.size()));
     boneSlot_ = 0;
 
     return true;
@@ -738,8 +625,10 @@ Entity* GltfSkinnedInstance::instantiate(Scene* scene, const std::string& namePr
         
         auto* mc = part->addComponent<MeshComponent>(prims[i].meshName);
         mc->materialHandle = prims[i].materialHandle;
-        mc->skinVertexBuffer = prims[i].skinVertexBuffer;
-        mc->boneDescriptorSet = boneDescriptorSets_[boneSlot_];
+        mc->skinVertexBuffer = prims[i].skinVertexBuffer ? prims[i].skinVertexBuffer->handle() : VK_NULL_HANDLE;
+        mc->boneBuffer = boneBuffer_->handle();
+        mc->boneOffset = boneSlot_ * kSlotSize;
+        mc->boneRange = kSlotSize;
         
         partEntities_.push_back(part);
     }
@@ -758,17 +647,16 @@ void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
     std::vector<Matrix4> jointMats;
     evaluateAnimation(model_->getModel(), animIdx, animTime_, jointMats);
     
-    if (!jointMats.empty() && boneMapped_) {
+    if (!jointMats.empty() && boneBuffer_) {
         // Piszemy do kolejnego slotu — poprzednie mogą być jeszcze czytane przez klatki w locie.
-        constexpr size_t kSlotSize = 64 * sizeof(Matrix4);
         boneSlot_ = (boneSlot_ + 1) % kBoneSlots;
-        size_t copySize = std::min(jointMats.size(), (size_t)64) * sizeof(Matrix4);
-        memcpy(static_cast<uint8_t*>(boneMapped_) + boneSlot_ * kSlotSize, jointMats.data(), copySize);
+        const size_t copySize = std::min(jointMats.size(), (size_t)64) * sizeof(Matrix4);
+        boneBuffer_->uploadAt(boneSlot_ * kSlotSize, jointMats.data(), copySize);
 
         // Paczki renderowania tej klatki muszą wskazywać na właśnie zapisany slot.
         for (Entity* part : partEntities_) {
             if (auto* mc = part->getComponent<MeshComponent>()) {
-                mc->boneDescriptorSet = boneDescriptorSets_[boneSlot_];
+                mc->boneOffset = boneSlot_ * kSlotSize;
             }
         }
     }
@@ -776,28 +664,7 @@ void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
 
 void GltfSkinnedInstance::cleanup() {
     if (renderer_) {
-        VkDevice dev = renderer_->device();
-        if (boneBuffer_ != VK_NULL_HANDLE) {
-            vkDestroyBuffer(dev, boneBuffer_, nullptr);
-            boneBuffer_ = VK_NULL_HANDLE;
-        }
-        if (boneMemory_ != VK_NULL_HANDLE) {
-            if (boneMapped_) {
-                vkUnmapMemory(dev, boneMemory_);
-                boneMapped_ = nullptr;
-            }
-            vkFreeMemory(dev, boneMemory_, nullptr);
-            boneMemory_ = VK_NULL_HANDLE;
-        }
-        if (descriptorPool_ != VK_NULL_HANDLE) {
-            vkDestroyDescriptorPool(dev, descriptorPool_, nullptr);
-            descriptorPool_ = VK_NULL_HANDLE;
-            std::fill(std::begin(boneDescriptorSets_), std::end(boneDescriptorSets_), VK_NULL_HANDLE);
-        }
-        if (descriptorSetLayout_ != VK_NULL_HANDLE) {
-            vkDestroyDescriptorSetLayout(dev, descriptorSetLayout_, nullptr);
-            descriptorSetLayout_ = VK_NULL_HANDLE;
-        }
+        boneBuffer_.reset();
         renderer_ = nullptr;
     }
     model_ = nullptr;

@@ -68,10 +68,13 @@ stop
   `default` (biała), więc raczej sprawdź, czy `textureHandle` jest ustawiony.
 * **Tekstura się nie zmienia po podmianie** — zresetuj `materialInstance` po
   zmianie `materialHandle`.
-* **Zła orientacja UV** — BMP jest odwrócony w Y; loader to koryguje, ale TGA
-  może wymagać sprawdzenia.
+* **Zła orientacja UV** — `Renderer::loadTexture` obsługuje BMP/TGA/DDS (BMP jest
+  odwracany w Y, TGA ma 24/32 bity i RLE). PNG/JPG (mapy wysokości, tekstury
+  glTF) dekoduje SDL3_image; tekstury glTF trafiają przez `loadTextureFromRgba8`.
 * **Kafelkowanie widoczne jako szew** — włącz `mirroredRepeat` albo popraw UV.
 * **Brak alfa** — BMP 24-bit nie ma alfa; użyj TGA/DDS.
+* **`.ktx2` się nie wczytuje** — biblioteka była budowana bez libktx; dołóż libktx
+  i przebuduj (patrz [22](22_budowanie_i_wdrazanie.md)).
 * **Nowa tekstura w trakcie klatki** — użyj `queueDescriptorWrite`/`retireTexture`,
   nie `vkDeviceWaitIdle`.
 
@@ -185,8 +188,13 @@ Zasady:
 * **Błąd swapchain przy resize** — nie przebudowuj go ręcznie; ustaw flagę
   `resized_` (robi to `Platform`).
 * **`vkDeviceWaitIdle` w pętli** — zabija wydajność; używaj timeline i odłożonego zwalniania zasobów.
-* **Tekstura używana po zniszczeniu** — `retireTexture` + odroczenie o
-  `kMaxFrames`.
+* **Tekstura używana po zniszczeniu** — starszą wersję przekaż do `retireTexture`;
+  obraz i sampler są RAII (`VulkanImage`/`VulkanSampler`) i żyją do potwierdzenia
+  wartości timeline oraz podmiany deskryptorów we wszystkich slotach
+  (`kFramesInFlight = 3` w `core/types.h`, alias `Renderer::kMaxFrames`).
+* **Bufor używany po zniszczeniu** — bufory GPU mają właściciela RAII
+  (`VulkanBuffer`) i idą do kolejki `resource_retirement` na osi
+  `graphicsTimeline()`; nie zwalniaj ich ręcznie ani przez `vkDeviceWaitIdle`.
 
 ---
 

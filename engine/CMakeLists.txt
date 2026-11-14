@@ -20,6 +20,7 @@ add_library(engine3d SHARED
     feature/audio/audio_system.cpp
     feature/audio/stb_vorbis_impl.cpp
     platform/platform.cpp
+    platform/image_loader.cpp
     core/crash_handler.cpp
     render/renderer_core.cpp
     render/renderer_shadow_pass.cpp
@@ -30,17 +31,15 @@ add_library(engine3d SHARED
     render/renderer_textures.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
+    render/descriptor_layouts.cpp
     render/pipeline_builder.cpp
     render/texture_asset_loader.cpp
-    render/texture_manager.cpp
-    render/shader_manager.cpp
     render/material_manager.cpp
     render/material_compiler.cpp
     render/opaque_pass.cpp
     render/transparent_pass.cpp
     render/packet_draw.cpp
     render/material_system.cpp
-    render/base_material_instance.cpp
     render/shader_hot_reload.cpp
     render/backend/gpu_profiler.cpp
     render/backend/vulkan_context.cpp

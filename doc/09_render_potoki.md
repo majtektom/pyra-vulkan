@@ -4,6 +4,8 @@ Pliki: `engine/render/renderer.h`, `renderer_impl.h` (prywatny),
 `renderer_core.cpp`, `renderer_shadow_pass.cpp`, `renderer_gbuffer_pass.cpp`,
 `renderer_deferred_pass.cpp`, `renderer_scene_copy.cpp`,
 `renderer_overlay_pass.cpp`, `renderer_textures.cpp`, `renderer_fog_of_war.cpp`.
+Przebiegi geometrii: `render_pass.h`, `standard_passes.h`, `opaque_pass.cpp`,
+`transparent_pass.cpp`; rysowanie paczki: `packet_draw.*`.
 
 Renderer to **fasada** (`Renderer`) + **jedna implementacja**
 (`Renderer::RendererImpl`). Klasa jest jedna, bo przebiegi dzielą zasoby
@@ -39,7 +41,7 @@ testowalny i można go użyć do drugiego widoku (np. minimapy).
 | `RenderPacket` | Spłaszczona paczka rysowania | Bufory, transformacja, materiał, indeksy tekstur, flagi |
 | `TerrainSurface` | Wspólne dane powierzchni terenu | Warstwy/maski/wysokość dzielone przez paczki |
 | `IRenderFeature` | Dodatek do potoku | `preRender/render`, etap, `needsSceneColor` |
-| `IRenderPass` | Przebieg geometrii | `OpaquePass`, `TransparentPass`, `TransparentDepthPrepass` |
+| `IRenderPass` | Przebieg geometrii | `OpaquePass`, `TransparentPass`, `TransparentDepthPrepass`; renderer trzyma je jako `opaquePass_`, `transparentPass_`, `transparentDepthPrepass_` |
 | `GlobalUBO` | Dane klatki dla shaderów (wewnętrzna) | Macierze, światła, cienie, mgła, wiatr |
 | `LightData` | Światło w formacie GPU (wewnętrzna) | Pozycja, kierunek, kolor, stożek, warstwa cienia |
 | `ShadowCaster` | Światło rzucające cień (wewnętrzna) | Kaskada/atlas i liczba warstw |
@@ -257,14 +259,19 @@ struct RenderPacket {
     std::shared_ptr<MaterialInstance> material;
     uint32_t diffuseTextureIndex, normalTextureIndex, ...;
     std::shared_ptr<TerrainSurface> terrain;
+    VkBuffer boneBuffer; VkDeviceSize boneOffset, boneRange;   // kości: push descriptor
     float distanceToCamera;
     bool forwardOpaquePass, gbufferMaterialPass, castShadows, shadowOnly;
     bool hasBounds; Vec3 boundsMin, boundsMax;
 };
 ```
 
-`packet_draw.h` (`DrawBindCache`) pamięta ostatnio zbindowany potok, bufor
-wierzchołków, indeksów i deskryptory. Jeśli kolejna paczka używa tego samego,
+Kości animacji nie są już deskryptorowym setem w paczce: `RenderPacket` niesie
+`boneBuffer`, `boneOffset` i `boneRange`, a `packet_draw.cpp` podaje je push
+descriptorem (set 1) przed rysowaniem animowanej siatki.
+
+`packet_draw.h` (`DrawBindCache`) pamięta ostatnio zbindowany potok, layout i
+set 0 oraz bufory wierzchołków/indeksów. Jeśli kolejna paczka używa tego samego,
 nie woła `vkCmdBind*` ponownie. To ważne przy tysiącach obiektów.
 
 Push constants materiału: `push_constants.h` (`MaterialPushConstants`, 240 B).
