@@ -77,9 +77,9 @@ bool SettlersApp::saveGame(const std::string& path, const std::string& displayNa
         ? displayNameFromFilename(std::filesystem::path(path).filename().string())
         : displayName;
     if (!saveName.empty()) app["saveName"] = saveName;
-    if (!statsHistory_.empty()) {
+    if (!statsTracker_.samples().empty()) {
         json stats = json::array();
-        for (const auto& s : statsHistory_) {
+        for (const auto& s : statsTracker_.samples()) {
             stats.push_back({{"t", s.time}, {"pop", s.population}, {"cap", s.popCap}, {"set", s.settlers},
                              {"sw", s.swordsmen}, {"ar", s.archers}, {"idle", s.idleSettlers}, {"work", s.workers},
                              {"car", s.carriers}, {"bld", s.buildings}, {"built", s.built}, {"prog", s.inProgress},
@@ -146,7 +146,7 @@ bool SettlersApp::loadGame(const std::string& path) {
         spectator_ = a.value("spectator", false);
         freePlay_ = a.value("freePlay", false) && world_->winner == kPlayer;
         if (a.contains("stats") && a["stats"].is_array() && !a["stats"].empty()) {
-            statsHistory_.clear();
+            std::deque<StatsSample> loadedStats;
             for (const auto& j : a["stats"]) {
                 StatsSample s;
                 s.time = j.value("t", 0.0f);
@@ -173,8 +173,9 @@ bool SettlersApp::loadGame(const std::string& path) {
                 s.unitsLost = j.value("lost", 0);
                 s.buildingsDestroyed = j.value("destroyed", 0);
                 s.towersCaptured = j.value("captured", 0);
-                statsHistory_.push_back(s);
+                loadedStats.push_back(s);
             }
+            statsTracker_.replace(std::move(loadedStats), world_->gameTime);
         }
     }
     if (world_->winner >= 0) world_->revealAllFog();   // zapis po zakończeniu gry: mapa bez mgły

@@ -18,6 +18,7 @@ Rysowanie idzie jednym potokiem 2D w nakładce (`Stage::Overlay`).
 | `GuiButton`, `GuiCheckBox`, `GuiComboBox`, `GuiListBox`, `GuiMemo`, `GuiScrollBar`, `GuiStaticText`, `GuiTrackBar`, `GuiInputText` | Konkretne widgety | Callbacki i rysowanie w oknie |
 | `GuiImage` | Obrazek/tekstura w oknie | Wycinek UV, tint, `createImage` |
 | `GuiTabs` | Pasek zakładek | Wybór zakładki przez kliknięcie, `setOnChange(int)` |
+| `GuiGraph` | Wykres liniowy | Serie liczb, oś Y, legenda; bez wiedzy o grze |
 | `GuiTheme` | Wspólna paleta GUI | Kolory i grubości wszystkich kontrolek |
 | `GuiMsg` | Komunikat z okna | `CLICK/STRING/BOOL/REAL` |
 | `GuiRenderer` | Renderer 2D | Prostokąty, tekst, obrazki w jednym potoku |
@@ -158,6 +159,20 @@ zakładki rysuje aplikacja (np. własny widget albo zestaw kontrolek):
 ```cpp
 auto* tabs = new GuiTabs(win, "tabs", 10, 8, 400, 30, {"Ludność", "Budynki", "Wojsko"});
 tabs->setOnChange([&](int i) { activeTab = i; });
+```
+
+### Wykresy
+
+`GuiGraph` (`feature/gui/gui_graph.*`) rysuje kilka serii liczb w prostokącie:
+oś Y, siatkę, legendę i podpisy osi X. Nie przechowuje historii — dostaje
+gotowe wektory wartości, więc może go użyć dowolna gra lub narzędzie:
+
+```cpp
+GuiGraph graph;
+graph.setTitle("Ludność");
+graph.setXLabels("0 min", "30 min");
+graph.setSeries({{"ludność", {1, .85f, .45f, 1}, values}});
+graph.draw(renderer, textFn, x, y, 300, 160, screenW, screenH);
 ```
 
 ### Tekstury na GUI

@@ -257,8 +257,9 @@ Kod jest podzielony na:
   i automat tragarza; operuje na danych `World`,
 * `AiPlanner` (`ai_*.cpp`) — koordynacja, decyzje gospodarcze, lokalizacja
   budynków, zwiad i wojsko,
-* `StockView`/`StockLedger`, `ProductionPlanner`, `RoadNetwork` — reguły
-  zapasów, produkcji i trasowania testowane bez uruchamiania silnika,
+* `ProductionPlanner` — reguły produkcji; `StockView`/`StockLedger`
+  (`stock_ledger.h`) to cienka polityka do silnikowego księgowania zapasów,
+  a `RoadNetwork`, `Crowd` i `StatsTracker` są już w silniku,
 * `SettlersApp` (`settlers_app.h`, pliki `app_*.cpp`) — **prezentacja**: silnik,
   kamera, HUD, menu, dźwięk, zapis, debug, testy.
 

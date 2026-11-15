@@ -1788,10 +1788,10 @@ void SettlersApp::statsTest() {
         uiCheck("okno statystyk istnieje", false);
         return;
     }
-    const size_t before = statsHistory_.size();
-    if (!statsHistory_.empty()) world_->gameTime = statsHistory_.back().time + 31.0f;   // po 30 s nowa próbka
-    updateStatsHistory();
-    const bool historyGrew = statsHistory_.size() > before;
+    const size_t before = statsTracker_.samples().size();
+    world_->gameTime = statsTracker_.lastSampleTime() + 31.0f;
+    statsTracker_.update(world_->gameTime, [this]() { return sampleWorld(*world_); });
+    const bool historyGrew = statsTracker_.samples().size() > before;
 
     const Mode wasMode = mode_;
     mode_ = Mode::Game;
@@ -1801,7 +1801,7 @@ void SettlersApp::statsTest() {
     const bool visible = statsWindow_->isVisible();
     const bool tabOk = statsTabs_->selected() == 2 && statsTab_ == 2;
     LOG_INFO("[uitest] statystyki: okno {}, zakładka {}, próbki {} -> {}", visible ? "tak" : "nie",
-             statsTabs_->selected(), before, statsHistory_.size());
+             statsTabs_->selected(), before, statsTracker_.samples().size());
     uiCheck("statystyki: okno z zakładkami i rosnąca historia", visible && tabOk && historyGrew);
     showStats_ = false;
     updateContextWindows();

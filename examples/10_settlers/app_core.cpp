@@ -276,7 +276,7 @@ bool SettlersApp::newWorld(uint32_t seed, Difficulty diff, const nlohmann::json*
     cam_.update(0.0f, *camera_);
 
     sceneManager()->setActiveScene("game");
-    resetStatsHistory();
+    if (world_) statsTracker_.reset(sampleWorld(*world_), world_->gameTime);
     return true;
 }
 
@@ -456,7 +456,7 @@ void SettlersApp::update(float dt, Engine& e) {
 
     // 5. Interfejs rysowany od nowa w każdej klatce.
     cleanupSelection();
-    if (world_ && mode_ != Mode::Menu) updateStatsHistory();
+    if (world_ && mode_ != Mode::Menu) statsTracker_.update(world_->gameTime, [this]() { return sampleWorld(*world_); });
     updateContextWindows();
     // Mgła wojny -> renderer (tekstura widoczności tylko po zmianie).
     if (world_) {

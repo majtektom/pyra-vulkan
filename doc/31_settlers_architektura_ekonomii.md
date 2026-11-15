@@ -10,11 +10,11 @@ reguły i jak utrzymywać ich granice**.
 |---|---|---|
 | [`settlers_defs.h/.cpp`](../examples/10_settlers/settlers_defs.h) | typy, koszty, produkcja i balans | `Resources`, `productionDef`, definicje budynków |
 | [`world_state.h`](../examples/10_settlers/world_state.h) | obiekty i stan partii | dane trwałe, `alive`, generacje, rezerwacje |
-| [`stock_ledger.h/.cpp`](../examples/10_settlers/stock_ledger.cpp) | zapytania o zapasy i księgowanie | `StockView`, `StockLedger`, płatność, wpłata, naprawa |
+| [`stock_ledger.h`](../examples/10_settlers/stock_ledger.h) | polityka zapasów dla silnika | `StockPolicy` → `engine3d::StockViewT`/`StockLedgerT` (płatność, wpłata, naprawa) |
 | [`economy_snapshot.h`](../examples/10_settlers/economy_snapshot.h) | obraz gospodarki na jeden krok AI | liczniki budynków, zatory, potrzeby, dostępne towary |
 | [`production_planner.h/.cpp`](../examples/10_settlers/production_planner.cpp) | wybór brakującego ogniwa | dostawca → przetwórca, żywność kopalni, gotowość producenta |
 | [`ai_economy_rules.h`](../examples/10_settlers/ai_economy_rules.h) | polityka gospodarcza AI w tabelach | proporcje, minimum gospodarki, cele zapasów, utility score |
-| [`road_network.h/.cpp`](../examples/10_settlers/road_network.cpp) | najkrótsze drogi i pamięć wyników | Dijkstra, wersjonowanie grafu, poprzednie odcinki |
+| [`RoadNetwork`](../engine/feature/ai/road_network.h) (silnik) | najkrótsze drogi i pamięć wyników | Dijkstra, wersjonowanie grafu, poprzednie odcinki; `transport.cpp` buduje graf |
 | [`ai_planner.cpp`](../examples/10_settlers/ai_planner.cpp) | rytm i koordynacja AI | zebranie migawki, decyzje okresowe, zwiad, ataki |
 | [`ai_economy.cpp`](../examples/10_settlers/ai_economy.cpp) | wybór budynku po utility score | kandydaci z reguł (pilne, rdzeń, proporcje, wojsko, braki, wzrost) i najwyższy wynik |
 | [`ai_placement.cpp`](../examples/10_settlers/ai_placement.cpp) | geografia decyzji | wiedza we mgle, pozycja budynku, ekspansja i drogi |

@@ -31,6 +31,17 @@ Wzorzec: **fasada + orkiestrator**. Aplikacja rozmawia z jednym obiektem
 | `AudioSystem` | Mikser dźwięku | Efekty, 3D, muzyka |
 | `JobSystem` | Pula wątków | `parallelFor` dla zadań silnika i gry |
 
+### `Ref`, `SlotFreeList`, `StatsTracker`
+
+`engine/core/slot_ref.h` daje stabilne uchwyty do obiektów w wektorach:
+`Ref<T>` pamięta indeks i generację slotu, a `SlotFreeList` po kwarantannie
+oddaje martwe sloty nowym obiektom (generacja rośnie, więc stare odwołania
+stają się `-1`). Nie ma tu wiedzy o grach ani rendererze.
+
+`engine/core/stats_tracker.h` to generyczna historia próbek (`StatsTracker<Sample>`):
+przechowuje pełną historię, pilnuje odstępu czasu i pozwala ją zapisać/odtworzyć.
+Grę interesuje tylko funkcja tworząca próbkę.
+
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
 
 ---

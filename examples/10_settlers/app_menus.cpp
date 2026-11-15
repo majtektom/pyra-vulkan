@@ -325,7 +325,7 @@ void SettlersApp::setupStatsWindow() {
                              {"Ludność", "Budynki", "Gospodarka", "Wojsko"});
     statsTabs_->setSelected(0);
     statsTabs_->setOnChange([this](int index) { statsTab_ = index; });
-    statsPanel_ = new StatsPanelWidget(statsWindow_, "stats_panel", 10, 44, 760, 500, *this);
+    statsPanel_ = new StatsPanelWidget(statsWindow_, "stats_panel", 10, 44, 760, 500, statsTracker_);
 }
 
 // Okno gospodarki (I) na zakładkach. Statystyki ogólne są pod F2; tutaj są ustawienia i problemy ekonomii.

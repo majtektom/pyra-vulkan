@@ -295,7 +295,6 @@ public:
     void run() { engine_.run(); }
 
 private:
-    friend class StatsPanelWidget;
     friend class EconomyPanelWidget;
 
     // ----------------------------------------------------------------------------------
@@ -400,8 +399,6 @@ private:
     void setupStatsWindow();
     void setupEconomyWindow();
     // Statystyki: próbka co kilka sekund gry i rysowanie zakładek.
-    void resetStatsHistory();
-    void updateStatsHistory();
     // Lista rozdzielczości, które mieszczą się na ekranie.
     void buildResolutionList();
     // Ustawia widgety okna ustawień zgodnie z settings_.
@@ -720,7 +717,7 @@ private:
     StatsPanelWidget* statsPanel_ = nullptr;
     bool showStats_ = false;
     int statsTab_ = 0;
-    std::deque<StatsSample> statsHistory_;    // pełna historia próbek (co 30 s gry)
+    StatsTracker statsTracker_;               // pełna historia próbek (co 30 s gry)
     GuiWindow* economyWindow_ = nullptr;      // okno gospodarki (I) z zakładkami
     GuiTabs* economyTabs_ = nullptr;
     EconomyPanelWidget* economyPanel_ = nullptr;

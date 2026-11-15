@@ -27,7 +27,7 @@ tych zapytań jednym „najbliższym punktem”.
 wiele magazynów. Same współrzędne flag nie wystarczą — liczy się długość
 połączonych odcinków dróg.
 
-[`RoadNetwork::calculate`](../examples/10_settlers/road_network.cpp) oblicza
+[`RoadNetwork::calculate`](../engine/feature/ai/road_network.h) oblicza
 odległości od **jednego źródła do wszystkich flag**, nie tylko do jednego celu.
 Wagą krawędzi jest `Road::length` (nieujemna długość), więc można użyć
 algorytmu Dijkstry.
@@ -74,7 +74,7 @@ algorytm trasowania. Wcześniej przydział pracy mógł liczyć podobne dystanse
 wielokrotnie dla tragarzy i zleceń. Dopóki sieć dróg się nie zmieniła, wyniki
 od tego samego źródła pozostają użyteczne.
 
-[`RoadNetwork::Distances`](../examples/10_settlers/road_network.h)
+[`RoadNetwork::Distances`](../engine/feature/ai/road_network.h)
 (alias `Transport::NetDistances`) trzyma:
 
 | Pole | Znaczenie |
@@ -267,14 +267,14 @@ zostaje bez zmian: nieudany atak zwiększa wymaganą liczebność następnej gru
 `lineWalkable`; tylko przy przeszkodzie liczy A* z limitem 30000 rozwinięć
 i dopuszczeniem ścieżki częściowej. `followPath` przesuwa po punktach.
 Trasa omijająca budynki nie rozwiązuje sama konfliktu dwóch ludzi idących
-naprzeciw siebie, więc tłum obsługuje osobna klasa
-[`UnitCrowd`](../examples/10_settlers/unit_crowd.h) (`unit_crowd.cpp`):
-- `beginStep` skraca czasy przeciskania (`ghostTimer`),
-- `update` najwyżej 20 razy na sekundę rozpycha nakładające się pary w siatce
-  przestrzennej i wypycha jednostki uwięzione w zablokowanej komórce,
-- `passThrough`/`stopPassingThrough` to jedyne miejsce ustawiania przeciskania
-  (tragarz w ruchu, jednostka bez postępu); dzięki temu wojsko, osadnicy
-  i tragarze stosują te same zasady wobec siebie.
+naprzeciw siebie, więc tłum obsługuje silnikowy
+[`Crowd`](../engine/feature/ai/crowd.h) (rozpychanie, siatka 3×3, wypychanie
+uwięzionych). Gra ma cienki adapter
+[`UnitCrowd`](../examples/10_settlers/unit_crowd.h), który:
+- skraca czasy przeciskania (`ghostTimer`) i ustawia `passThrough`/`stopPassingThrough`,
+- zamienia `Unit` na `Crowd::Agent` (promień, pracujący, idący + `pathTarget`,
+  wyjątek dla rolnika na polu).
+Dzięki temu wojsko, osadnicy i tragarze stosują te same zasady wobec siebie.
 
 Bezczynny osadnik (`Idle`) **nie wraca pod zamek** — zostaje w rejonie
 zakończonej pracy (`guardPos`) i tam spaceruje. Nowy osadnik z zamku dostaje
@@ -323,7 +323,7 @@ Bez ponownego użycia pamięć i koszt skanowania rosłyby z historią partii.
 **Problem 2:** po użyciu slotu 17 dla nowego człowieka stare „cel = 17” mogłoby
 wskazać zupełnie inną jednostkę.
 
-[`Ref<T>` i `SlotFreeList`](../examples/10_settlers/slot_ref.h) rozwiązują to
+[`Ref<T>` i `SlotFreeList`](../engine/core/slot_ref.h) rozwiązują to
 parą **indeks + generacja** oraz powiązaniem odwołania z wektorem świata.
 `SlotFreeList::allocate` resetuje ponownie użyty obiekt i zwiększa jego `gen`.
 Odwołanie pamiętające starą generację zwraca wtedy `-1`.

@@ -533,7 +533,11 @@ void SettlersApp::updateContextWindows() {
 
     const bool statsVisible = showStats_ && (mode_ == Mode::Game || mode_ == Mode::GameOver);
     statsWindow_->setVisible(statsVisible);
-    if (statsVisible) statsTabs_->setSelected(statsTab_);
+    if (statsVisible) {
+        statsTabs_->setSelected(statsTab_);
+        statsPanel_->setWorld(world_.get());
+        statsPanel_->setTab(statsTab_);
+    }
 
     const bool economyVisible = showEconomy_ && (mode_ == Mode::Game || mode_ == Mode::GameOver);
     economyWindow_->setVisible(economyVisible);

@@ -2,8 +2,6 @@
 add_library(settlers_economy STATIC
     settlers_defs.cpp
     production_planner.cpp
-    road_network.cpp
-    stock_ledger.cpp
 )
 target_include_directories(settlers_economy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/engine)
 
@@ -44,7 +42,8 @@ add_executable(10_settlers_example
     app_debug.cpp
     app_tests.cpp
     app_save.cpp
-    app_stats.cpp
+    game_stats.cpp
+    stats_panel.cpp
     app_economy.cpp
 )
 target_link_libraries(10_settlers_example PRIVATE engine3d settlers_economy)

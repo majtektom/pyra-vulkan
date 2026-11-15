@@ -93,7 +93,11 @@ Dodatkowo:
 * **Efekty** — cząsteczki, sprite'y, ocean, skydome/skybox, mgła
   odległościowa i wolumetryczna
 * **Interfejs** — okna i widgety GUI, HUD w trybie immediate, `GuiToolbar`,
-  ikony pixel-art, atlas glifów UTF-8.
+  zakładki `GuiTabs`, wykresy `GuiGraph`, ikony pixel-art, atlas glifów UTF-8.
+* **Logika gier** — `Ref`/`SlotFreeList` (stabilne uchwyty z generacją),
+  `StatsTracker` (pełna historia próbek), `Crowd` (rozpychanie jednostek),
+  `RoadNetwork` (ważony graf i Dijkstra), `StockViewT`/`StockLedgerT`
+  (zapasy i płatności przez politykę gry).
 * **Dźwięk** — efekty WAV/OGG z wariantami i limitami, dźwięk 3D,
   strumieniowana muzyka z przenikaniem.
 * **Narzędzia** — `JobSystem`, `GameSettings`, `Logger`, `Profiler` i `GpuProfiler`
@@ -152,16 +156,17 @@ Pełna lista zmiennych środowiskowych i trybów testowych: [22_budowanie_i_wdra
 
 | Katalog | Odpowiedzialność | Dokument |
 |---|---|---|
-| `engine/core/` | pętla, encje, komponenty, zasoby, matematyka, logi | 02–05 |
+| `engine/core/` | pętla, encje, komponenty, zasoby, matematyka, logi, `Ref`/`SlotFreeList`, historia statystyk (`StatsTracker`) | 02–05 |
 | `engine/platform/` | okno, wejście SDL3 i dekodowanie obrazów | 06 |
 | `engine/camera/` | kamery, kontrolery, picking | 07 |
 | `engine/render/` | Vulkan, przebiegi, materiały, tekstury | 08–11 |
 | `engine/scene/` | scena, hierarchia, systemy ECS | 03 |
-| `engine/feature/gui/` | GUI i HUD | 12 |
+| `engine/feature/gui/` | GUI i HUD, zakładki (`GuiTabs`), wykresy (`GuiGraph`) | 12 |
 | `engine/feature/font/` | atlas glifów i tekst 2D | 13 |
 | `engine/feature/audio/` | dźwięk i muzyka | 14 |
 | `engine/feature/particle/` | cząsteczki | 15 |
-| `engine/feature/ai/` | nawigacja A* | 16 |
+| `engine/feature/ai/` | nawigacja A*, `Crowd` (rozpychanie tłumu), `RoadNetwork` (Dijkstra) | 16 |
+| `engine/feature/economy/` | generyczne księgowanie zapasów (`StockViewT`/`StockLedgerT`) | 31 |
 | `engine/feature/fog/` | mgła wolumetryczna | 17 |
 | `engine/feature/sprite/` | sprite'y 3D | 18 |
 | `engine/object/terrain/` | teren LOD | 19 |

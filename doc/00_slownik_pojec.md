@@ -32,6 +32,8 @@ Legenda:
 | `randomEngine`, `seedRandom`, `randomFloat`, `randomInt` | Wspólny generator losowy (`thread_local std::mt19937`) | Powtarzalne testy przez `seedRandom`; losowanie w grach i systemach cząstek bez globalnego `srand/rand` | `core/random.h` |
 | `deleteAllPointers` | Usuwa wszystkie wskaźniki z kontenera i czyści go | Sprzątanie kontenerów surowych wskaźników w starszych loaderach | `core/container_utils.h` |
 | `ImageRgba`, `loadImageRgba`, `decodeImageRgba` | Zdekodowany obraz RGBA8 (SDL3_image) | Wczytywanie PNG/JPG/BMP/TGA z pliku lub pamięci (teren, glTF, GUI) | `platform/image_loader.h` |
+| `Ref<T>` / `SlotFreeList` / `SlotRegistry` | Stabilne uchwyty z generacją i ponowne użycie slotów | Stare odwołanie po zwolnieniu obiektu daje `-1`; brak wiedzy o grach i rendererze | `core/slot_ref.h` |
+| `StatsTracker<Sample>` | Generyczna historia próbek statystyk | Pełna historia w czasie, interwał próbkowania, zapis/odtworzenie; sampler dostarcza gra | `core/stats_tracker.h` |
 | `Vec3`, `Quaternion`, `Matrix4` | Podstawowa matematyka 3D | Pozycje, obroty, macierze widoku/projekcji; `Matrix4` w układzie kolumnowym | `core/math.h` |
 
 ---
@@ -217,6 +219,8 @@ klasy, które je realizują.
 | `GuiRenderer` | Renderer 2D GUI | Prostokąty, tekst, obrazki; jeden potok, bufor na klatkę | `feature/gui/gui_renderer.h` |
 | `OverlayVertex` | Wspólny wierzchołek nakładki 2D | Pozycja NDC, UV, kolor; używany przez GUI i tekst | `render/overlay_vertex.h` |
 | `GuiVertex` | `using GuiVertex = OverlayVertex` | Alias zgodności dla kodu GUI | `feature/gui/gui_renderer.h` |
+| `GuiTabs` | Pasek zakładek | Równe zakładki, kliknięcie zmienia indeks (`setOnChange`) | `feature/gui/gui_tabs.h` |
+| `GuiGraph` | Wykres liniowy | Serie liczb, oś Y, siatka, legenda; bez historii i wiedzy o grze | `feature/gui/gui_graph.h` |
 | `GuiToolbar` | Pasek ikon | Grupy przycisków, skróty, karty po najechaniu, `enabled/active` | `feature/gui/gui_toolbar.h` |
 | `GuiCard` | Karta informacji | Tytuł, opis, żetony kosztu, ostrzeżenie, stopka | `feature/gui/gui_toolbar.h` |
 | `PixelIcon` | Ikona pixel-art z tekstu | Znaki → kolorowe piksele rysowane prostokątami HUD | `feature/gui/gui_pixel_icon.h` |
@@ -259,6 +263,9 @@ klasy, które je realizują.
 | Nazwa | Co to jest | Rola w silniku | Plik |
 |---|---|---|---|
 | `NavGrid` | Siatka nawigacji 2D (XZ) | A*, przeszkody statyczne/dynamiczne, regiony dostępności | `feature/ai/nav_grid.h` |
+| `Crowd` | Rozpychanie tłumu | Agenci (pozycja, promień, stan) rozsuwani w siatce 3×3; gra robi adapter | `feature/ai/crowd.h` |
+| `RoadNetwork` | Ważony graf dróg | Leniwa Dijkstra z cache; identyfikatory krawędzi do odtworzenia trasy | `feature/ai/road_network.h` |
+| `StockViewT` / `StockLedgerT` | Księgowanie zapasów na polityce gry | Odczyt magazynów, płatności, wpłaty, naprawa; gra dostarcza `Policy` | `feature/economy/stock_ledger.h` |
 | `VolumetricFogRenderer` | Mgła wolumetryczna (froxele) | Compute gęstości + composite na kolor sceny | `feature/fog/volumetric_fog_renderer.h` |
 | `LocalFogVolume` | Lokalny obszar mgły | Doliny, kotły; `center`, `halfExtents`, `density`, `edgeFade` | `feature/fog/volumetric_fog_renderer.h` |
 

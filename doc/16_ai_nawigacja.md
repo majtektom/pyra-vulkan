@@ -16,6 +16,8 @@ przeszkodami.
 | `findPath` (metoda) | Wyszukiwanie ścieżki | Zwraca wygładzone punkty świata |
 | `addObstacle` / `removeObstacle` | Przeszkody dynamiczne | Licznik referencji dla nakładających się obiektów |
 | `computeRegions` / `regionAt` / `sameRegion` | Spójne obszary | Tanie sprawdzenie „czy da się dojść” |
+| `Crowd` (`feature/ai/crowd.*`) | Rozpychanie tłumu | Odsuwanie nakładających się jednostek, ustępowanie miejsca |
+| `RoadNetwork` (`feature/ai/road_network.h`) | Ważony graf | Dijkstra z cache dla tras i logistyki |
 
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
 
@@ -191,3 +193,29 @@ nowy budynek nie odcina osady.
   przed wydaniem rozkazu.
 * **Zbyt gęsta siatka** — więcej pamięci i wolniejsze A*; 2–4 jednostki świata
   na komórkę to typowy kompromis dla RTS.
+
+
+---
+
+## `Crowd` — rozpychanie jednostek
+
+`engine/feature/ai/crowd.*` nie zna klas `Unit` ani `Building`. Gra w adapterze
+wypełnia `Crowd::Agent`:
+
+* `pos` — wskaźnik na pozycję świata (Crowd może ją poprawić),
+* `radius` — promień kolizji,
+* `fixed` — pracujący, nie ustępuje,
+* `walking` i `pathTarget` — idący; stojący ustępuje mu na bok,
+* `passThrough` — przeciskanie (ignoruje kolizje),
+* `trappedExempt` — nie wypychaj z zablokowanej komórki (np. rolnik na polu).
+
+`update(dt, gather)` woła `gather` maksymalnie 20 razy/s, rozsuwa pary w siatce
+3×3 i wypycha jednostki z zablokowanych komórek. Osadnicy mają cienki adapter
+`UnitCrowd` w przykładzie.
+
+## `RoadNetwork` — graf tras
+
+`engine/feature/ai/road_network.h` to nagłówkowy, ważony graf z leniwą Dijkstrą.
+`replaceGraph()` unieważnia cache, a `from(source)` zwraca odległości i ostatnią
+krawędź do odtworzenia trasy. Graf nie zna flag, towarów ani renderera — gra
+buduje go ze swoich dróg.

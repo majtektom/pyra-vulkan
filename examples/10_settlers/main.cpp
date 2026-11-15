@@ -14,7 +14,7 @@
  *     world_entities.cpp      -   tworzenie/usuwanie jednostek, budynków i encji 3D
  *     world_queries.cpp       -   zapytania: picking, gdzie można budować, wyszukiwanie celów
  *     world_movement.cpp      -   ścieżki, ruch i wykrywanie zawieszeń
- *     unit_crowd.h/.cpp       -   zarządzanie grupą: rozpychanie, ustępowanie, przeciskanie
+ *     unit_crowd.h/.cpp       -   adapter do silnikowego Crowd (rozpychanie, ustępowanie)
  *     world_update.cpp        -   krok symulacji, budynki, efekty i wizualizacja
  *     world_jobs.cpp          -   ludność i obsada prac
  *     world_economy.cpp        -   adapter księgowania zapasów
@@ -24,12 +24,15 @@
  *     ai_planner.cpp/.h       -   koordynacja AI; ai_economy / ai_placement / ai_military - decyzje
  *     production_planner.*    -   czyste reguły łańcuchów produkcji i ai_economy_rules.h - polityka
  *     transport*.cpp/.h       -   adapter tras, finansowanie, przydział i automat tragarza
- *     road_network.*          -   niezależny graf Dijkstry z pamięcią wyników
- *     stock_ledger.*          -   zapytania o zapasy i płatności bez Engine
+ *     road_network.h          -   alias do silnikowego RoadNetwork (feature/ai/road_network.h)
+ *     stock_ledger.h          -   polityka do silnikowego StockView/StockLedger
  *     world_state.h           -   dane obiektów i frakcji
  *     world_roads.cpp         -   budowa i geometria dróg/flag, spójność sieci
  *   settlers_app.h            - SETTLERSAPP: silnik, sterowanie, interfejs, dźwięk (opis w nagłówku)
  *     app_*.cpp               -   poszczególne części aplikacji
+ *     game_stats.*            -   próbki statystyk (silnikowe StatsTracker + pola gry)
+ *     stats_panel.*           -   widok statystyk F2 (GuiTabs + GuiGraph)
+ *     economy_panel.*         -   okno gospodarki I na zakładkach
  *
  * Elementy silnika użyte w przykładzie:
  *  - RtsCameraController (kamera strategiczna), screenPointToRay / worldToScreen (picking),
