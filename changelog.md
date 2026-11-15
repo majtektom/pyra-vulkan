@@ -16,6 +16,8 @@
 - Osadnicy: refactoring statystyk — `StatsTracker` (`game_stats.*`) zbiera wyłącznie próbki, a `StatsPanelWidget` (`stats_panel.*`) jest widokiem bez zależności od `SettlersApp`; zapis i testy korzystają z trackera.
 - Osadnicy: okno **Gospodarka** (I) przeniesione na zakładki Towary/Magazyny/Transport/Warsztaty — limity zapasu i tragarze ustawia się na miejscu, a ogólne statystyki zostają pod F2 (bez dublowania).
 - Osadnicy: okno **Statystyki** (F2) z zakładkami Ludność/Budynki/Gospodarka/Wojsko — bieżące liczby i wykresy w czasie. Próbka co 30 s gry, cała historia zapisywana w pliku gry. Dodany silnikowy widget `GuiTabs`.
+- Osadnicy AI: po nieudanej fali kara rośnie o 3 bez górnego limitu (wcześniej +10 z capem 12 blokowało kolejne ataki). Wymagana armia rośnie z każdą falą i każdą porażką.
+- Osadnicy: szturm na wieżę ma priorytet nad gonieniem osadników — żołnierz z rozkazem zdobycia wieży nie przerywa go dla cywila; automatycznie najpierw wybiera wrogą wieżę w zasięgu, potem cywili. Wrogich żołnierzy nadal atakuje. Test `towerHarassTest`.
 - Osadnicy: koszary nie tworzą już nowych ludzi — biorą wolnego osadnika, wysyłają go do koszar, a po dowiezieniu broni i racji zamieniają w żołnierza. Ludność się nie zwiększa, spada liczba cywilów; bez wolnych osadników kolejka czeka.
 - Osadnicy: w menu pauzy przycisk prędkości ma obok osobny przycisk `-` do zwalniania czasu (wcześniej dało się tylko przyspieszać); klawisze `[`/`]` bez zmian.
 - Osadnicy: bezczynni osadnicy/robotnicy/budowniczy zostają w rejonie zakończonej pracy (rozłożeni po mapie), a nowi dostają posterunek przy losowej fladze frakcji. Zadanie dostaje najbliższy człowiek zamiast ktoś biegnący spod zamku. Test `idleSpreadTest`.
@@ -34,7 +36,7 @@
 - `03_flyaround`: dodano statyczną sofę `SheenWoodLeatherSofa.glb` (CC BY 4.0) i animowany model `hooded-blade.glb` (CC0); usunięto `BrainStem` (licencja Poser EULA).
 - `03_flyaround`: animowane modele odtwarzają po kolei wszystkie swoje klipy (`ClipPlaylist`), z pomijaniem akcji o zerowej długości.
 - Osadnicy AI: priorytet rdzenia gospodarki (drwal → tartak → kamieniarz), pomijanie nieosiągalnego budynku zamiast blokowania listy, a wieża poszerzająca teren dopiero po własnym źródle kamienia. Kamieniarz wydobywa kamień co 8 s (wcześniej 5 s).
-- Osadnicy AI: fala ataku kończy się sukcesem przy zniszczonym budynku wroga albo zdobytej wieży; po nieudanej fali następna wymaga większej armii (kara +3, maks. +12 żołnierzy).
+- Osadnicy AI: fala ataku kończy się sukcesem przy zniszczonym budynku wroga albo zdobytej wieży; po nieudanej fali następna wymaga większej armii (kara +3 bez górnego limitu).
 - Osadnicy: wiele slotów zapisu — lista w GUI (nazwa, czas gry, poziom), zapis do istniejącego lub nowy slot, wczytywanie wybranego zapisu; lista przewijana kółkiem myszy.
 - Osadnicy: naprawione tło minimapy i panelu zaznaczonego budynku — wypełnione obramowanie leżało przed treścią i rysowało brązowe kwadraty.
 - Osadnicy: myśliwy poluje tylko w lesie — minimum 5 dojrzałych drzew obok siebie (promień 18); poza lasem nie ma zwierzyny i nie produkuje mięsa.

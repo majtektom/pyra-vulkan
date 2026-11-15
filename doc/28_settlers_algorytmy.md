@@ -250,6 +250,11 @@ wieża już nie broni - osadnicy szukają schronienia dalej. Po odejściu wroga 
 mniej obrażeń (`damageUnit`), więc walka na cudzej ziemi jest wyraźnie
 trudniejsza.
 
+Szturm na **wrogą wieżę** ma priorytet nad wybijaniem cywilów: żołnierz z
+rozkazem zdobycia wieży nie porzuca go, gdy w pobliżu pojawi się osadnik.
+Automatyczne wybieranie celu najpierw sprawdza wrogich żołnierzy (obrona),
+potem zdobywalną wieżę w zasięgu, a dopiero na końcu pozostałe jednostki.
+
 Żołnierze ostrzelani przez **wrogą wieżę** nie stoją bezczynnie. `fireArrow`
 przekazuje `shooterBuilding`, a `damageUnit` woła `reactToTowerFire`. Decyzja
 dotyczy całej grupy w rejonie wieży: jeśli grupa jest **liczniejsza od
@@ -259,7 +264,8 @@ duża armia przy granicy nie cofa się po jednym strzale ani nie daje się wybi�
 bez reakcji. Zasięg wieży to 100 j. (wcześniej 120).
 
 Warunek fali AI (`requiredWaveArmy`, kara `wavePenalty` po nieudanej fali)
-zostaje bez zmian: nieudany atak zwiększa wymaganą liczebność następnej grupy.
+rośnie bez górnego limitu: każda nieudana fala zwiększa wymaganą liczebność
+następnej grupy (o 3 żołnierzy za porażkę).
 
 ## 8. Ruch, rozpychanie i wykrywanie braku postępu
 

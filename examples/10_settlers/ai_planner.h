@@ -31,6 +31,8 @@ public:
     void update(int faction, float dt);
     // Czy AI frakcji zna ten punkt mapy (mgła wojny AI): własne terytorium albo teren odkryty przez jej ludzi.
     [[nodiscard]] bool knows(int faction, const Vec3& p) const;
+    // Dla testów balansu: ile żołnierzy wymaga następna fala (rośnie po porażce).
+    [[nodiscard]] int requiredWaveArmyForTest(int faction) const { return requiredWaveArmy(faction); }
 
     // Stan gospodarki frakcji widziany przez AI (liczony raz na krok myślenia).
     using Economy = EconomySnapshot;

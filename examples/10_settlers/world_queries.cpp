@@ -429,12 +429,14 @@ int World::findIdleSettler(int faction, const Vec3& near) const {
 }
 
 // Najbliższa wroga jednostka w promieniu; żołnierze mają pierwszeństwo przed osadnikami.
-int World::findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skipProtectedSettlers) const {
+int World::findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skipProtectedSettlers,
+                             bool skipSettlers) const {
     int best = -1;
     float bestScore = std::numeric_limits<float>::max();
     auto consider = [&](int i) {
         const auto& u = units[static_cast<size_t>(i)];
         if (!u.alive || u.faction == faction || u.state == UnitState::Garrison) return;   // załoga wieży jest w środku
+        if (skipSettlers && u.type == UnitType::Settler) return;
         // Wieża nie poluje na cywilów na ich własnej ziemi - tylko żołnierzy albo osadników poza nią.
         if (skipProtectedSettlers && u.type == UnitType::Settler && isInTerritory(u.faction, u.pos)) return;
         const float d = distanceXZ(u.pos, p);

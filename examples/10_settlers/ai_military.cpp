@@ -63,7 +63,8 @@ int AiPlanner::requiredWaveArmy(int f) const {
     const FactionState& fs = w_.factions[f];
     const int base = w_.difficulty == Difficulty::Easy ? kArmyRequiredEasy
                    : (w_.difficulty == Difficulty::Normal ? kArmyRequiredNormal : kArmyRequiredHard);
-    return base + std::min(fs.waveNumber, kArmyWaveGrowthMax) + fs.wavePenalty;
+    // Bez sztucznego limitu: każda kolejna fala i każda porażka zwiększają wymaganą armię.
+    return base + fs.waveNumber + fs.wavePenalty;
 }
 
 // Cel ataku: najbliższy znany budynek wroga, ale słaby punkt (w budowie, niskie PŻ, pusta wieża)
@@ -126,7 +127,9 @@ void AiPlanner::launchAttackWave(int f, float dt) {
                                  " zakończona sukcesem - budynek zniszczony lub wieża zdobyta");
         } else if ((!engaged && elapsed > kArmyWaveIdleSeconds) || elapsed > kArmyWaveTimeoutSeconds) {
             fs.waveActive = false;
-            fs.wavePenalty = std::min(fs.wavePenalty + 10, 12);
+            // Kara rośnie stopniowo (+3) i nie ma górnego limitu - kolejna armia ma być
+            // większa po każdej nieudanej fali (wcześniejsze +10 i cap 12 blokowały ataki).
+            fs.wavePenalty += 3;
             fs.waveTimer = kArmyRegroupSeconds;
             logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) +
                                  " nieudana - następna armia większa o " + std::to_string(fs.wavePenalty) + " żołnierzy");

@@ -199,6 +199,7 @@ public:
     }
     BuildingType aiPlanForPublic(int faction, CarryType good) { return ai_.planForTest(faction, good); }
     void aiDefendForTest(int faction) { ai_.defendForTest(faction); }
+    [[nodiscard]] int aiRequiredWaveArmyForTest(int faction) const { return ai_.requiredWaveArmyForTest(faction); }
     // Odległości po drogach od flagi (diagnostyka, testy).
     void networkDistancesPublic(int fromFlag, std::vector<float>& dist, std::vector<int>& prevRoad) const {
         transport_.networkDistances(fromFlag, dist, prevRoad);
@@ -596,7 +597,8 @@ public:
 private:
     int findIdleSettler(int faction, const Vec3& near) const;
     // skipProtectedSettlers: wieże/zamek nie strzelają do cywilnych osadników na ich własnym terytorium.
-    int findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skipProtectedSettlers = false) const;
+    int findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skipProtectedSettlers = false,
+                          bool skipSettlers = false) const;
     // Najbliższy wrogi żołnierz (osadnicy nie są zagrożeniem - przed nimi się nie ucieka).
     int findEnemySoldierNear(int faction, const Vec3& p, float radius) const;
     int findEnemyBuildingNear(int faction, const Vec3& p, float radius) const;

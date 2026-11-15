@@ -401,6 +401,39 @@ void World::soldierAcquireTarget(Unit& u) {
     u.timer = 0.35f;
 
     const UnitDef& def = unitDef(u.type);
+    // Szturm na wieżę ma priorytet nad wybijaniem cywilów: żołnierz nie porzuca zdobywania
+    // wieży, żeby gonić osadnika. Wrogich żołnierzy nadal atakuje (obrona przed kontratakiem).
+    const bool assaultingTower = u.targetBuilding >= 0 && buildings[u.targetBuilding].alive &&
+                                 isCapturable(buildings[u.targetBuilding]);
+    const int enemySoldier = findEnemyUnitNear(u.faction, u.pos, def.aggroRange, false, true);
+    if (enemySoldier >= 0) {
+        u.targetUnit = enemySoldier;
+        u.state = UnitState::Attack;
+        u.path.clear();
+        return;
+    }
+    if (assaultingTower) return;   // wieża ważniejsza od osadników; żołnierze już sprawdzeni
+    if (u.state != UnitState::Attack) {
+        // Najpierw zdobywalna wieża w zasięgu (szybszy zysk terytorium), potem inne budynki.
+        int tower = -1;
+        float bestTowerDist = def.aggroRange;
+        for (size_t i = 0; i < buildings.size(); ++i) {
+            const Building& b = buildings[i];
+            if (!b.alive || b.faction == u.faction || !isCapturable(b)) continue;
+            const float d = distanceToBuilding(u.pos, b);
+            if (d <= bestTowerDist) {
+                bestTowerDist = d;
+                tower = static_cast<int>(i);
+            }
+        }
+        if (tower >= 0) {
+            u.targetUnit = -1;
+            u.targetBuilding = tower;
+            u.state = UnitState::Attack;
+            u.path.clear();
+            return;
+        }
+    }
     const int enemy = findEnemyUnitNear(u.faction, u.pos, def.aggroRange);
     if (enemy >= 0) {
         u.targetUnit = enemy;

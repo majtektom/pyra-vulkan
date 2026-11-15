@@ -502,7 +502,22 @@ void SettlersApp::towerHarassTest() {
         w.debugKillUnit(lone);
     }
 
-    // 2. Grupa z przewagą: atak na wieżę zamiast stania pod ostrzałem.
+    // 2. Szturm na wieżę ma pierwszeństwo przed gonieniem wrogiego osadnika.
+    const int bait = w.debugSpawnUnit(UnitType::Settler, kEnemy, add(spot, {20.0f, 0.0f, 0.0f}));
+    const int attacker = spawnNear(0.0f, 55.0f);
+    if (attacker >= 0) {
+        w.commandAttackBuilding({attacker}, tower);
+        for (int i = 0; i < 10 && w.buildings[tower].faction == kEnemy; ++i) w.update(0.1f);
+        const Unit& a = w.units[attacker];
+        LOG_INFO("[uitest] priorytet wieży: stan {}, cel budynek {}, cel jednostka {}", World::stateName(a.state),
+                 a.targetBuilding.get(), a.targetUnit.get());
+        uiCheck("szturm wieży ma priorytet nad gonieniem osadników",
+                a.alive && a.targetBuilding.get() == tower && a.targetUnit < 0);
+        w.debugKillUnit(attacker);
+    }
+    w.debugKillUnit(bait);
+
+    // 3. Grupa z przewagą: atak na wieżę zamiast stania pod ostrzałem.
     std::vector<int> group;
     for (int i = 0; i < 4; ++i) {
         const int id = spawnNear(0.0f, 55.0f);   // ciasno razem: grupa liczy się jako przewaga
@@ -1861,6 +1876,20 @@ void SettlersApp::aiPlannerTest() {
     const BuildingType choice = w.aiPlanForPublic(f, CarryType::Planks);
     LOG_INFO("[uitest] planista AI: 4 drwali + 1 tartak, brak desek -> {}", choice == BuildingType::Count ? "nic" : buildingDef(choice).name);
     uiCheck("przy 4 drwalach i 1 tartaku AI dokłada tartak, a nie drwala", choice == BuildingType::Sawmill);
+
+    // Po nieudanej fali kolejna armia rośnie stopniowo (+3), a nie skokowo ponad możliwości.
+    FactionState& ef = w.factions[kEnemy];
+    const int wasPenalty = ef.wavePenalty;
+    ef.wavePenalty = 0;
+    const int baseWave = w.aiRequiredWaveArmyForTest(kEnemy);
+    ef.wavePenalty = 3;
+    const int nextWave = w.aiRequiredWaveArmyForTest(kEnemy);
+    ef.wavePenalty = 100;
+    const int largeWave = w.aiRequiredWaveArmyForTest(kEnemy);
+    LOG_INFO("[uitest] fala AI: wymagana armia {} -> {} po karze +3, {} po karze +100", baseWave, nextWave, largeWave);
+    uiCheck("po nieudanej fali następna armia jest większa o 3", nextWave == baseWave + 3);
+    uiCheck("kara po porażce nie ma górnego limitu", largeWave == baseWave + 100);
+    ef.wavePenalty = wasPenalty;
 }
 
 // Reakcja obronna AI: po ataku na terytorium wolni żołnierze dostają attackMove w rejon ataku.

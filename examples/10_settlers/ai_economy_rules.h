@@ -119,7 +119,6 @@ inline constexpr int kArmyDefendersLargeFrom = 8;
 inline constexpr int kArmyRequiredEasy = 3;
 inline constexpr int kArmyRequiredNormal = 10;
 inline constexpr int kArmyRequiredHard = 15;
-inline constexpr int kArmyWaveGrowthMax = 4;
 
 // --- Utility zwiadu: czy warto jeszcze odkrywać mapę ---
 inline constexpr float kScoutUtilityThreshold = 25.0f;
