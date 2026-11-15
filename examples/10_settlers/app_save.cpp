@@ -77,6 +77,19 @@ bool SettlersApp::saveGame(const std::string& path, const std::string& displayNa
         ? displayNameFromFilename(std::filesystem::path(path).filename().string())
         : displayName;
     if (!saveName.empty()) app["saveName"] = saveName;
+    if (!statsHistory_.empty()) {
+        json stats = json::array();
+        for (const auto& s : statsHistory_) {
+            stats.push_back({{"t", s.time}, {"pop", s.population}, {"cap", s.popCap}, {"set", s.settlers},
+                             {"sw", s.swordsmen}, {"ar", s.archers}, {"idle", s.idleSettlers}, {"work", s.workers},
+                             {"car", s.carriers}, {"bld", s.buildings}, {"built", s.built}, {"prog", s.inProgress},
+                             {"ebld", s.enemyBuilt}, {"epop", s.enemyPopulation}, {"earmy", s.enemyArmy},
+                             {"food", s.food}, {"wood", s.wood}, {"stone", s.stone}, {"planks", s.planks},
+                             {"weap", s.weapons}, {"kills", s.enemiesKilled}, {"lost", s.unitsLost},
+                             {"destroyed", s.buildingsDestroyed}, {"captured", s.towersCaptured}});
+        }
+        app["stats"] = std::move(stats);
+    }
     root["app"] = std::move(app);
     try {
         const std::filesystem::path p(path);
@@ -132,6 +145,37 @@ bool SettlersApp::loadGame(const std::string& path) {
         gameSpeed_ = a.value("gameSpeed", 1);
         spectator_ = a.value("spectator", false);
         freePlay_ = a.value("freePlay", false) && world_->winner == kPlayer;
+        if (a.contains("stats") && a["stats"].is_array() && !a["stats"].empty()) {
+            statsHistory_.clear();
+            for (const auto& j : a["stats"]) {
+                StatsSample s;
+                s.time = j.value("t", 0.0f);
+                s.population = j.value("pop", 0);
+                s.popCap = j.value("cap", 0);
+                s.settlers = j.value("set", 0);
+                s.swordsmen = j.value("sw", 0);
+                s.archers = j.value("ar", 0);
+                s.idleSettlers = j.value("idle", 0);
+                s.workers = j.value("work", 0);
+                s.carriers = j.value("car", 0);
+                s.buildings = j.value("bld", 0);
+                s.built = j.value("built", 0);
+                s.inProgress = j.value("prog", 0);
+                s.enemyBuilt = j.value("ebld", 0);
+                s.enemyPopulation = j.value("epop", 0);
+                s.enemyArmy = j.value("earmy", 0);
+                s.food = j.value("food", 0);
+                s.wood = j.value("wood", 0);
+                s.stone = j.value("stone", 0);
+                s.planks = j.value("planks", 0);
+                s.weapons = j.value("weap", 0);
+                s.enemiesKilled = j.value("kills", 0);
+                s.unitsLost = j.value("lost", 0);
+                s.buildingsDestroyed = j.value("destroyed", 0);
+                s.towersCaptured = j.value("captured", 0);
+                statsHistory_.push_back(s);
+            }
+        }
     }
     if (world_->winner >= 0) world_->revealAllFog();   // zapis po zakończeniu gry: mapa bez mgły
     world_->aiEnabled = true;

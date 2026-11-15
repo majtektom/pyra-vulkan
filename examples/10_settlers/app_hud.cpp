@@ -74,7 +74,6 @@ void SettlersApp::drawHud(Engine& e, const InputSnapshot& in) {
 
 
     if (showHelp_) drawHelp();
-    if (showEconomy_) drawEconomy();
 }
 
 // Górny pasek: surowce, ludność, liczebność wojska; po prawej poziom, czas gry (z prędkością) i FPS.
@@ -681,15 +680,6 @@ void SettlersApp::drawRoadPreview(const InputSnapshot& in) {
     text("PPM / ESC: koniec   Shift: buduj dalej od istniejącej flagi", x, y + 40.0f, 0.42f, {0.85f, 0.85f, 0.85f, 1.0f});
 }
 
-// Położenie panelu gospodarki (wspólne dla rysowania i okienka z przyciskami tragarzy).
-void SettlersApp::economyPanelRect(float& x, float& y, float& w, float& h) const {
-    w = 680.0f;
-    h = 500.0f;
-    x = screenW_ * 0.5f - w * 0.5f;
-    y = std::max(kTopBarH + 10.0f, screenH_ * 0.5f - h * 0.5f - 40.0f);
-}
-
-// Okno gospodarki (klawisz I): gdzie są towary, zapełnienie magazynów, tragarze i przestoje warsztatów.
 // Krótki opis zapasu: n towarów, których jest najwięcej ("Deski 40, Kamień 30, Chleb 12").
 std::string SettlersApp::stockSummary(const Resources& r, int maxItems) {
     std::vector<std::pair<int, CarryType>> items;
@@ -703,150 +693,6 @@ std::string SettlersApp::stockSummary(const Resources& r, int maxItems) {
     }
     if (static_cast<int>(items.size()) > maxItems) out += "...";
     return out.empty() ? "pusto" : out;
-}
-
-void SettlersApp::drawEconomy() {
-    const World& w = *world_;
-    float x, y, pw, ph;
-    economyPanelRect(x, y, pw, ph);
-    gui_->addOverlayRect(x - 3, y - 3, pw + 6, ph + 6, {0.55f, 0.45f, 0.25f, 0.95f}, 0.94f);
-    gui_->addOverlayRect(x, y, pw, ph, {0.08f, 0.07f, 0.05f, 0.95f}, 0.935f);
-    const Color head{1.0f, 0.9f, 0.6f, 1.0f}, body{0.9f, 0.9f, 0.9f, 1.0f}, dim{0.7f, 0.7f, 0.68f, 1.0f};
-    const Color warn{1.0f, 0.6f, 0.4f, 1.0f};
-
-    // Towary: w magazynach / na flagach / niesione (tragarze i pracownicy)
-    Resources onFlags, carried;
-    for (const auto& fl : w.flags) {
-        if (!fl.alive || fl.faction != kPlayer) continue;
-        for (CarryType g : fl.goods) resourceRef(onFlags, g) += 1;
-    }
-    for (const auto& u : w.units) {
-        if (!u.alive || u.faction != kPlayer || u.carry == CarryType::None) continue;
-        const bool carrier = u.state == UnitState::CarrierWalk;
-        resourceRef(carried, u.carry) += carrier ? u.carryCount : kGoodsPerTrip;
-    }
-    const Resources& stored = w.factions[kPlayer].res;
-
-    float ly = y + 32.0f;
-    text("GOSPODARKA", x + 18.0f, ly, 0.65f, head, 0.93f);
-    ly += 30.0f;
-    // 12 towarów w dwóch kolumnach: nazwa, w magazynach, na flagach, niesione, limit zapasu (przyciski - / +).
-    const FactionState& fsl = w.factions[kPlayer];
-    const float mx = static_cast<float>(engine_.input().mouseX), my = static_cast<float>(engine_.input().mouseY);
-    limitButtons_.clear();
-    for (int col = 0; col < 2; ++col) {
-        const float cx = x + 18.0f + col * 330.0f;
-        text("Towar", cx, ly, 0.44f, dim, 0.93f);
-        text("magazyn", cx + 92.0f, ly, 0.44f, dim, 0.93f);
-        text("flagi", cx + 158.0f, ly, 0.44f, dim, 0.93f);
-        text("w drodze", cx + 200.0f, ly, 0.44f, dim, 0.93f);
-        text("limit", cx + 268.0f, ly, 0.44f, dim, 0.93f);
-    }
-    ly += 22.0f;
-    const int rows = (kGoodTypeCount + 1) / 2;
-    for (int t = 1; t <= kGoodTypeCount; ++t) {
-        const auto g = static_cast<CarryType>(t);
-        const int col = (t - 1) / rows, row = (t - 1) % rows;
-        const float cx = x + 18.0f + col * 330.0f, ry = ly + row * 20.0f;
-        gui_->addOverlayRect(cx, ry - 10.0f, 9.0f, 9.0f, goodColor(g), 0.932f);
-        text(goodName(g), cx + 14.0f, ry, 0.48f, body, 0.93f);
-        text(std::to_string(stored[g]), cx + 92.0f, ry, 0.48f, {0.7f, 1.0f, 0.7f, 1.0f}, 0.93f);
-        text(std::to_string(onFlags[g]), cx + 158.0f, ry, 0.48f, body, 0.93f);
-        text(std::to_string(carried[g]), cx + 200.0f, ry, 0.48f, body, 0.93f);
-        // Limit: [-] wartość [+]; osiągnięty limit na żółto.
-        const int lim = fsl.stockLimit[t];
-        const bool reached = lim < kNoStockLimit && stored[g] >= lim;
-        for (int k = 0; k < 2; ++k) {
-            const float bx = cx + (k == 0 ? 248.0f : 300.0f), by = ry - 13.0f;
-            const bool hover = mx >= bx && mx <= bx + 15.0f && my >= by && my <= by + 15.0f;
-            gui_->addOverlayRect(bx, by, 15.0f, 15.0f, hover ? Color{0.45f, 0.38f, 0.22f, 1.0f} : Color{0.25f, 0.21f, 0.13f, 1.0f}, 0.932f);
-            gui_->addOverlayTextCentered(k == 0 ? "-" : "+", bx + 7.5f, by + 12.0f, 0.46f, head, 0.93f);
-            limitButtons_.push_back({bx, by, 15.0f, g, k == 0 ? -1 : +1});
-        }
-        gui_->addOverlayTextCentered(lim >= kNoStockLimit ? "bez" : std::to_string(lim), cx + 282.0f, ry, 0.46f,
-                                     reached ? Color{1.0f, 0.85f, 0.4f, 1.0f} : body, 0.93f);
-    }
-    ly += rows * 20.0f;
-    text("Wydawać można tylko towary z magazynów i flag. Powyżej limitu tragarze nie wnoszą towaru do magazynu -",
-         x + 18.0f, ly + 4.0f, 0.42f, dim, 0.93f);
-    text("zostaje na fladze warsztatu i idzie prosto do odbiorców (magazyny nie zapychają się jednym towarem).",
-         x + 18.0f, ly + 20.0f, 0.42f, dim, 0.93f);
-    ly += 48.0f;
-
-    // Magazyny
-    text("MAGAZYNY  " + std::to_string(w.storageUsedOf(kPlayer)) + " / " + std::to_string(w.storageCapacityOf(kPlayer)), x + 18.0f,
-         ly, 0.55f, head, 0.93f);
-    ly += 24.0f;
-    int listed = 0;
-    for (const auto& b : w.buildings) {
-        if (!b.alive || b.faction != kPlayer || storageCapacity(b.type) <= 0) continue;
-        if (listed >= 4) break;
-        const int cap = storageCapacity(b.type);
-        std::string line = std::string(buildingDef(b.type).name);
-        if (!b.constructed) {
-            line += " (w budowie)";
-            text(line, x + 26.0f, ly, 0.48f, dim, 0.93f);
-        } else {
-            text(line, x + 26.0f, ly, 0.48f, body, 0.93f);
-            // Pasek zapełnienia (głębokość mniejsza niż tło okna, żeby był na wierzchu)
-            const float frac = std::clamp(static_cast<float>(b.stock.total()) / cap, 0.0f, 1.0f);
-            gui_->addOverlayRect(x + 159.0f, ly - 11.0f, 202.0f, 11.0f, {0.0f, 0.0f, 0.0f, 0.8f}, 0.933f);
-            gui_->addOverlayRect(x + 160.0f, ly - 10.0f, 200.0f * frac, 9.0f,
-                                 frac >= 1.0f ? Color{1.0f, 0.4f, 0.3f, 1.0f} : Color{0.45f, 0.75f, 1.0f, 1.0f}, 0.932f);
-            text(std::to_string(b.stock.total()) + "/" + std::to_string(cap) + "  " + stockSummary(b.stock, 3), x + 372.0f, ly,
-                 0.42f, body, 0.93f);
-        }
-        ly += 21.0f;
-        ++listed;
-    }
-    ly += 10.0f;
-
-    // Tragarze (liczbę zmienia się przyciskami w okienku "Tragarze" pod panelem)
-    const TransportStats ts = w.transportStats(kPlayer);
-    const FactionState& fs = w.factions[kPlayer];
-    int roadCount = 0;
-    for (const auto& r : w.roads) roadCount += (r.alive && r.faction == kPlayer) ? 1 : 0;
-    text("TRANSPORT", x + 18.0f, ly, 0.55f, head, 0.93f);
-    ly += 24.0f;
-    text("Tragarze: " + std::to_string(ts.carriers) + " (cel " + std::to_string(ts.target) + (fs.carrierAuto ? ", auto" : ", ręcznie") +
-             ")   zajęci: " + std::to_string(ts.busy) + "   wolni: " + std::to_string(ts.carriers - ts.busy) +
-             "   odcinki dróg: " + std::to_string(roadCount),
-         x + 26.0f, ly, 0.48f, body, 0.93f);
-    ly += 22.0f;
-    text("Towary czekające na odbiór: " + std::to_string(ts.goodsWaiting) + "   dostawy w kolejce: " +
-             std::to_string(ts.ordersWaiting) + "   brak towaru na dostawy: " + std::to_string(ts.ordersUnfunded),
-         x + 26.0f, ly, 0.48f, body, 0.93f);
-    ly += 22.0f;
-    if (ts.carriers < ts.target) {
-        text("Brakuje wolnych osadników na tragarzy - zbuduj Dom", x + 26.0f, ly, 0.46f, warn, 0.93f);
-        ly += 22.0f;
-    } else if (ts.busy == ts.carriers && ts.goodsWaiting + ts.ordersWaiting > ts.carriers) {
-        text("Wszyscy tragarze zajęci, a towary czekają - dodaj tragarzy (+)", x + 26.0f, ly, 0.46f, warn, 0.93f);
-        ly += 22.0f;
-    }
-
-    // Warsztaty
-    int producers = 0, blocked = 0, unconnected = 0;
-    std::string blockedNames;
-    for (const auto& b : w.buildings) {
-        if (!b.alive || b.faction != kPlayer || !b.constructed || !producesGoods(b.type)) continue;
-        ++producers;
-        if (!w.flagConnected(b.flag)) {
-            ++unconnected;
-        } else if (b.outputBlocked) {
-            ++blocked;
-            if (blockedNames.size() < 60) blockedNames += std::string(blockedNames.empty() ? "" : ", ") + buildingDef(b.type).name;
-        }
-    }
-    ly += 6.0f;
-    text("WARSZTATY  " + std::to_string(producers), x + 18.0f, ly, 0.55f, head, 0.93f);
-    ly += 24.0f;
-    text("bez drogi do magazynu: " + std::to_string(unconnected) + "   wstrzymane: " + std::to_string(blocked),
-         x + 26.0f, ly, 0.48f, (unconnected + blocked) > 0 ? warn : body, 0.93f);
-    ly += 22.0f;
-    if (!blockedNames.empty()) text("Wstrzymane: " + blockedNames, x + 26.0f, ly, 0.44f, warn, 0.93f);
-
-    text("I - zamknij      Tragarze (- / + / Auto):", x + 18.0f, y + ph - 18.0f, 0.46f, dim, 0.93f);
 }
 
 } // namespace settlers

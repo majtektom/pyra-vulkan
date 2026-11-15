@@ -17,6 +17,7 @@ Rysowanie idzie jednym potokiem 2D w nakładce (`Stage::Overlay`).
 | `GuiWidget` | Bazowy widget | `update/draw`, `isInside`, `isOpen` |
 | `GuiButton`, `GuiCheckBox`, `GuiComboBox`, `GuiListBox`, `GuiMemo`, `GuiScrollBar`, `GuiStaticText`, `GuiTrackBar`, `GuiInputText` | Konkretne widgety | Callbacki i rysowanie w oknie |
 | `GuiImage` | Obrazek/tekstura w oknie | Wycinek UV, tint, `createImage` |
+| `GuiTabs` | Pasek zakładek | Wybór zakładki przez kliknięcie, `setOnChange(int)` |
 | `GuiTheme` | Wspólna paleta GUI | Kolory i grubości wszystkich kontrolek |
 | `GuiMsg` | Komunikat z okna | `CLICK/STRING/BOOL/REAL` |
 | `GuiRenderer` | Renderer 2D | Prostokąty, tekst, obrazki w jednym potoku |
@@ -148,6 +149,16 @@ gui->setTheme(theme);
 `GuiWidget::setVisible(false)` ukrywa widget (nie jest rysowany ani klikalny).
 Używamy tego do okien kontekstowych: pokazujemy tylko akcje sensowne dla
 zaznaczonego obiektu, zamiast wygaszać całą listę.
+
+### Zakładki
+
+`GuiTabs` rysuje równe zakładki i woła `setOnChange(index)` po kliknięciu. Treść
+zakładki rysuje aplikacja (np. własny widget albo zestaw kontrolek):
+
+```cpp
+auto* tabs = new GuiTabs(win, "tabs", 10, 8, 400, 30, {"Ludność", "Budynki", "Wojsko"});
+tabs->setOnChange([&](int i) { activeTab = i; });
+```
 
 ### Tekstury na GUI
 

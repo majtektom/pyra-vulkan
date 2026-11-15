@@ -45,6 +45,14 @@ ludzi: koszary biorą **wolnego osadnika**, czekają, aż dojdzie, pobierze bro�
 i racje żywnościowe, i wtedy zamieniają go w żołnierza. Bez wolnych osadników
 kolejka czeka. Wieże poszerzają terytorium i strzelają do wrogów.
 
+### Statystyki (F2)
+
+Okno **Statystyki** ma zakładki: **Ludność**, **Budynki**, **Gospodarka**,
+**Wojsko**. Pokazuje bieżące liczby (ludność i limit, osadnicy/wolni/pracownicy/
+tragarze, wojsko, budynki z rozbiciem na typy, zapasy towarów, straty i zabici)
+oraz wykresy w czasie. Historia próbek jest zbierana co 30 s gry i zapisywana
+w całości razem z grą (bez limitu czasu). Silnikowe `GuiTabs` odpowiada za zakładki.
+
 ### Flagi, drogi i tragarze
 
 * Warsztat odkłada towary na **fladze** przed wejściem (najwyżej 8). Gdy nikt
@@ -57,8 +65,8 @@ kolejka czeka. Wieże poszerzają terytorium i strzelają do wrogów.
 * Dostawa może wziąć towar prosto z flagi warsztatu (np. deski z tartaku na
   budowę) — działa nawet przy pełnych magazynach.
 
-Liczbę tragarzy ustawia się w oknie **Gospodarka** (I) przyciskami −/+ albo
-trybem Auto.
+Liczbę tragarzy ustawia się w oknie **Gospodarka** (I) → zakładka **Transport**
+przyciskami −/+ albo trybem Auto.
 
 Zaznaczony warsztat można **uśpić** w oknie **Akcje**: przestaje produkować
 i zwalnia pracownika do innych zadań. Nad uśpionym budynkiem pojawia się ikonka
@@ -69,7 +77,7 @@ załogę” tylko dla wieży z załogą) i dopasowuje wysokość do ich liczby.
 
 ### Limity zapasu
 
-W oknie Gospodarka każdy towar ma **limit zapasu** (−/+). Domyślnie limitowane
+W oknie **Gospodarka** (I) → zakładka **Towary** każdy towar ma **limit zapasu** (−/+). Domyślnie limitowane
 są surowce, półprodukty, żywność, deski i broń: deski 40, broń 40, drewno 40,
 kamień 60, zboże/mąka/węgiel/ruda/żelazo po 20, żywność po 40. Powyżej limitu
 tragarze nie wnoszą towaru do magazynu, więc magazyny nie zapychają się jednym
@@ -78,8 +86,9 @@ towarem, a warsztat z pełną flagą czeka, aż ktoś zużyje jego wyroby.
 Do finansowania dostaw służą zapasy magazynów oraz dostępne towary na
 połączonych flagach (`spendable`, `fundOrder`). Zamek i Magazyn mieszczą
 po 200 towarów, więc Magazyny warto stawiać blisko produkcji. Okno Gospodarka
-pokazuje towary w magazynach, na flagach i w drodze, zapełnienie magazynów,
-tragarzy i wstrzymane warsztaty.
+ma zakładki **Towary** (limity), **Magazyny** (zapełnienie), **Transport**
+(tragarze, kolejki) i **Warsztaty** (braki dróg/pracowników, przestoje). Ogólne
+statystyki i wykresy są w osobnym oknie F2, żeby nie dublować widoków.
 
 ---
 

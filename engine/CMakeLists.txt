@@ -78,6 +78,7 @@ add_library(engine3d SHARED
     feature/gui/gui_scroll_bar.cpp
     feature/gui/gui_pixel_icon.cpp
     feature/gui/gui_toolbar.cpp
+    feature/gui/gui_tabs.cpp
     feature/gui/gui_image.cpp
     feature/gui/gui_renderer.cpp
     feature/fog/volumetric_fog_renderer.cpp

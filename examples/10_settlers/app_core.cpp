@@ -70,13 +70,17 @@ bool SettlersApp::initialize() {
             if (const char* load = std::getenv("SETTLERS_LOAD")) loadGame(load);
             else openLoadBrowser();
         }
-        if (what == "game" || what == "economy" || what == "help") startNewGame();
+        if (what == "game" || what == "economy" || what == "help" || what == "stats") startNewGame();
         if (what == "save") {
             if (!gameStarted_) startNewGame();
             openSaveBrowser();
         }
         if (what == "economy") showEconomy_ = true;   // okno gospodarki w trakcie partii
         if (what == "help") showHelp_ = true;
+        if (what == "stats") {
+            showStats_ = true;   // okno statystyk (F2) od razu po starcie
+            if (const char* tab = std::getenv("SETTLERS_STATS_TAB")) statsTab_ = std::clamp(std::atoi(tab), 0, 3);
+        }
         // SETTLERS_PLACE=<n> (z OPEN=game): od razu tryb stawiania n-tego budynku z paska (kursor na środku ekranu)
         if (const char* place = std::getenv("SETTLERS_PLACE"); place && gameStarted_) {
             beginPlacement(kBuildMenu[std::clamp(std::atoi(place), 0, kBuildMenuSize - 1)]);
@@ -158,6 +162,7 @@ void SettlersApp::setupInput() {
     map.bindKey(kActDebugDump, SDL_SCANCODE_F9);
     map.bindKey(kActRoad, SDL_SCANCODE_T);
     map.bindKey(kActEconomy, SDL_SCANCODE_I);
+    map.bindKey(kActStats, SDL_SCANCODE_F2);
     map.bindKey(kActSaveGame, SDL_SCANCODE_F5);
     map.bindKey(kActLoadGame, SDL_SCANCODE_F8);
     static const SDL_Scancode numKeys[] = {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5,
@@ -271,6 +276,7 @@ bool SettlersApp::newWorld(uint32_t seed, Difficulty diff, const nlohmann::json*
     cam_.update(0.0f, *camera_);
 
     sceneManager()->setActiveScene("game");
+    resetStatsHistory();
     return true;
 }
 
@@ -335,6 +341,10 @@ void SettlersApp::hideAllWindows() {
     barracksWindow_->setVisible(false);
     actionsWindow_->setVisible(false);
     carriersWindow_->setVisible(false);
+    statsWindow_->setVisible(false);
+    showStats_ = false;
+    economyWindow_->setVisible(false);
+    showEconomy_ = false;
 }
 
 // Menu główne (w tle świat dalej żyje, kamera krąży).
@@ -446,6 +456,7 @@ void SettlersApp::update(float dt, Engine& e) {
 
     // 5. Interfejs rysowany od nowa w każdej klatce.
     cleanupSelection();
+    if (world_ && mode_ != Mode::Menu) updateStatsHistory();
     updateContextWindows();
     // Mgła wojny -> renderer (tekstura widoczności tylko po zmianie).
     if (world_) {
@@ -472,7 +483,11 @@ void SettlersApp::handleGlobalKeys(Engine& e) {
     }
     if (e.actionPressed(kActEconomy) && mode_ != Mode::Menu) {
         showEconomy_ = !showEconomy_;
-        if (showEconomy_) showHelp_ = false;
+        if (showEconomy_) { showHelp_ = false; showStats_ = false; }
+    }
+    if (e.actionPressed(kActStats) && world_ && mode_ != Mode::Menu) {
+        showStats_ = !showStats_;
+        if (showStats_) { showHelp_ = false; showEconomy_ = false; }
     }
     if (e.actionPressed(kActMuteMusic)) toggleMusic();
     if (e.actionPressed(kActDebug)) {
@@ -518,7 +533,9 @@ void SettlersApp::updateMode(float dt, Engine& e, const InputSnapshot& in) {
         if (world_->winner >= 0 && !freePlay_) {
             showGameOver();
         } else if (e.actionPressed(kActEsc) && !wasPlacing) {
-            showPause();
+            if (showStats_) showStats_ = false;
+            else if (showEconomy_) showEconomy_ = false;
+            else showPause();
         }
         break;
     }

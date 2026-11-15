@@ -70,11 +70,6 @@ bool SettlersApp::mouseInMinimap(int mx, int my, Vec3* worldPos) const {
 
 // Czy kursor jest nad elementem interfejsu - wtedy kliknięcie nie trafia w świat gry.
 bool SettlersApp::mouseOverUi(int mx, int my) const {
-    if (showEconomy_) {   // okno gospodarki zasłania świat
-        float ex, ey, ew, eh;
-        economyPanelRect(ex, ey, ew, eh);
-        if (mx >= ex && mx <= ex + ew && my >= ey && my <= ey + eh) return true;
-    }
     return gui_->isPointerOverGui() || mouseInMinimap(mx, my) || static_cast<float>(my) < kTopBarH || mouseOverBuildBar(mx, my) ||
            (hasSelectionPanel() && mx > selPanelX_ && mx < selPanelX_ + selPanelW_ && my > selPanelY_ &&
             my < selPanelY_ + selPanelH_);
@@ -113,8 +108,6 @@ void SettlersApp::handleGameInput(Engine& e, const InputSnapshot& in) {
 
     // Dolny pasek budowy (kliknięcie w pasek nie trafia w świat).
     if (handleBuildBar(e, in)) return;
-    // Limity zapasu w oknie gospodarki.
-    if (e.mousePressed(0) && clickLimitButton(in.mouseX, in.mouseY)) return;
 
     if (placing_) {
         updatePlacement(e, in, overUi, shift);
@@ -538,16 +531,16 @@ void SettlersApp::updateContextWindows() {
     layoutActionButtons();
     actionsWindow_->setVisible(anyAction && !spectator_);
 
+    const bool statsVisible = showStats_ && (mode_ == Mode::Game || mode_ == Mode::GameOver);
+    statsWindow_->setVisible(statsVisible);
+    if (statsVisible) statsTabs_->setSelected(statsTab_);
+
+    const bool economyVisible = showEconomy_ && (mode_ == Mode::Game || mode_ == Mode::GameOver);
+    economyWindow_->setVisible(economyVisible);
+    if (economyVisible) economyTabs_->setSelected(economyTab_);
+    carriersWindow_->setVisible(false);   // przyciski tragarzy są teraz w zakładce "Transport"
+
     layoutSideWindows();   // co klatkę: pasek budowy zmienia położenie razem z rozdzielczością
-    // Okienko liczby tragarzy - przy dolnej krawędzi panelu gospodarki.
-    const bool econ = showEconomy_ && !spectator_;
-    carriersWindow_->setVisible(econ);
-    if (econ) {
-        float ex, ey, ew, eh;
-        economyPanelRect(ex, ey, ew, eh);
-        carriersWindow_->setPosition(static_cast<int>(ex + ew - 250.0f), static_cast<int>(ey + eh - 50.0f));
-        btnCarrierAuto_->setText(world_->factions[kPlayer].carrierAuto ? "Auto: tak" : "Auto: nie");
-    }
     // Pasek budowy: przycisk pod kursorem i brakujące surowce (pokazywane na karcie informacji).
     const auto& in = engine_.input();
     refreshBuildBar();
@@ -697,17 +690,6 @@ void SettlersApp::changeStockLimit(CarryType good, int delta) {
     }
 }
 
-bool SettlersApp::clickLimitButton(int mx, int my) {
-    if (!showEconomy_ || spectator_) return false;
-    for (const auto& b : limitButtons_) {
-        if (mx >= b.x && mx <= b.x + b.size && my >= b.y && my <= b.y + b.size) {
-            changeStockLimit(b.good, b.delta);
-            sfx("ui_click", 0.5f);
-            return true;
-        }
-    }
-    return false;
-}
 
 void SettlersApp::toggleCarrierAuto() {
     if (spectator_) return;

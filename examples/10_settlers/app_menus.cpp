@@ -67,6 +67,8 @@ void SettlersApp::setupGui() {
     setupSettingsWindow();
     setupControlsWindow();
     setupSaveLoadWindows();
+    setupStatsWindow();
+    setupEconomyWindow();
 
     // Koniec gry
     gameOverWindow_ = gui_->addWindow("Koniec gry", 0, 0, 380, 200);
@@ -315,6 +317,28 @@ void SettlersApp::setupSaveLoadWindows() {
     lw->setVisible(false);
 }
 
+// Okno statystyk (F2): cztery zakładki, a treść rysuje StatsPanelWidget (dane z World + historia próbek).
+void SettlersApp::setupStatsWindow() {
+    statsWindow_ = gui_->addWindow("Statystyki (F2)", 0, 0, 780, 560);
+    statsWindow_->setVisible(false);
+    statsTabs_ = new GuiTabs(statsWindow_, "stats_tabs", 10, 8, 760, 30,
+                             {"Ludność", "Budynki", "Gospodarka", "Wojsko"});
+    statsTabs_->setSelected(0);
+    statsTabs_->setOnChange([this](int index) { statsTab_ = index; });
+    statsPanel_ = new StatsPanelWidget(statsWindow_, "stats_panel", 10, 44, 760, 500, *this);
+}
+
+// Okno gospodarki (I) na zakładkach. Statystyki ogólne są pod F2; tutaj są ustawienia i problemy ekonomii.
+void SettlersApp::setupEconomyWindow() {
+    economyWindow_ = gui_->addWindow("Gospodarka (I)", 0, 0, 720, 560);
+    economyWindow_->setVisible(false);
+    economyTabs_ = new GuiTabs(economyWindow_, "economy_tabs", 10, 8, 700, 30,
+                               {"Towary", "Magazyny", "Transport", "Warsztaty"});
+    economyTabs_->setSelected(0);
+    economyTabs_->setOnChange([this](int index) { economyTab_ = index; });
+    economyPanel_ = new EconomyPanelWidget(economyWindow_, "economy_panel", 10, 44, 700, 500, *this);
+}
+
 void SettlersApp::setupControlsWindow() {
     controlsWindow_ = gui_->addWindow("Sterowanie", 0, 0, 640, 640);
     GuiWindow* w = controlsWindow_;
@@ -378,6 +402,8 @@ void SettlersApp::layoutGui() {
     saveWindow_->setPosition(w / 2 - saveWindow_->width() / 2, std::max(40, h / 2 - saveWindow_->height() / 2));
     loadWindow_->setPosition(w / 2 - loadWindow_->width() / 2, std::max(40, h / 2 - loadWindow_->height() / 2));
     gameOverWindow_->setPosition(w / 2 - 190, h / 2 - 100);
+    statsWindow_->setPosition(w / 2 - statsWindow_->width() / 2, std::max(30, h / 2 - statsWindow_->height() / 2));
+    economyWindow_->setPosition(w / 2 - economyWindow_->width() / 2, std::max(30, h / 2 - economyWindow_->height() / 2));
     layoutSideWindows();
 }
 

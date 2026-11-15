@@ -1732,6 +1732,12 @@ void SettlersApp::idleSpreadTest() {
             if (std::abs(p.x) > kWorldHalf - 20.0f || std::abs(p.z) > kWorldHalf - 20.0f) continue;
             if (!w.nav().isWalkableWorld(p.x, p.z)) continue;
             if (w.heightAt(p.x, p.z) < kWaterLevel + 2.0f) continue;
+            if (w.territoryOwnerAt(p) == kEnemy) continue;
+            bool enemyNear = false;   // bez ucieczki: test sprawdza tylko bezczynność
+            for (const auto& u : w.units) {
+                if (u.alive && u.faction == kEnemy && distanceXZ(u.pos, p) < 180.0f) { enemyNear = true; break; }
+            }
+            if (enemyNear) continue;
             spot = p;
             found = true;
         }
@@ -1774,6 +1780,39 @@ void SettlersApp::idleSpreadTest() {
     }
     fs.carrierAuto = wasCarrierAuto;
     fs.carrierTarget = wasCarrierTarget;
+}
+
+// Statystyki (F2): okno z zakładkami, historia próbek rośnie wraz z czasem gry.
+void SettlersApp::statsTest() {
+    if (!statsWindow_ || !statsTabs_ || !statsPanel_) {
+        uiCheck("okno statystyk istnieje", false);
+        return;
+    }
+    const size_t before = statsHistory_.size();
+    if (!statsHistory_.empty()) world_->gameTime = statsHistory_.back().time + 31.0f;   // po 30 s nowa próbka
+    updateStatsHistory();
+    const bool historyGrew = statsHistory_.size() > before;
+
+    const Mode wasMode = mode_;
+    mode_ = Mode::Game;
+    showStats_ = true;
+    statsTab_ = 2;
+    updateContextWindows();
+    const bool visible = statsWindow_->isVisible();
+    const bool tabOk = statsTabs_->selected() == 2 && statsTab_ == 2;
+    LOG_INFO("[uitest] statystyki: okno {}, zakładka {}, próbki {} -> {}", visible ? "tak" : "nie",
+             statsTabs_->selected(), before, statsHistory_.size());
+    uiCheck("statystyki: okno z zakładkami i rosnąca historia", visible && tabOk && historyGrew);
+    showStats_ = false;
+    updateContextWindows();
+
+    showEconomy_ = true;
+    economyTab_ = 2;
+    updateContextWindows();
+    uiCheck("gospodarka: okno z zakładkami (Transport)", economyWindow_->isVisible() && economyTabs_->selected() == 2);
+    showEconomy_ = false;
+    updateContextWindows();
+    mode_ = wasMode;
 }
 
 // Planista AI (zgłoszenie gracza: AI budowało pełno kamieniarzy i drwali według sztywnej listy):
@@ -2187,6 +2226,7 @@ void SettlersApp::runUiTestStep() {
         sleepBuildingTest();
         populationGrowthTest();
         idleSpreadTest();
+        statsTest();
         showPause();
         uiOrigW_ = static_cast<int>(renderer_->width());
         uiOrigH_ = static_cast<int>(renderer_->height());

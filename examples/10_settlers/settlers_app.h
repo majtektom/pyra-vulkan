@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -71,6 +72,7 @@
 #include "feature/gui/gui_combo_box.h"
 #include "feature/gui/gui_list_box.h"
 #include "feature/gui/gui_static_text.h"
+#include "feature/gui/gui_tabs.h"
 #include "feature/gui/gui_toolbar.h"
 #include "feature/gui/gui_track_bar.h"
 #include "object/ocean_renderer.h"
@@ -78,6 +80,8 @@
 #include "object/terrain/terrain_system.h"
 #include "render/renderer.h"
 #include "settlers_assets.h"
+#include "economy_panel.h"
+#include "stats_panel.h"
 #include "settlers_world.h"
 
 namespace settlers {
@@ -134,6 +138,7 @@ inline constexpr const char* kActSlower = "time.slower";
 inline constexpr const char* kActFaster = "time.faster";
 inline constexpr const char* kActRoad = "build.road";
 inline constexpr const char* kActEconomy = "ui.economy";
+inline constexpr const char* kActStats = "ui.stats";
 inline constexpr const char* kActSaveGame = "game.save";
 inline constexpr const char* kActLoadGame = "game.load";
 
@@ -199,6 +204,7 @@ inline const ControlLine kControls[] = {
     {"okno Akcje", "Uśpij / Wybudź warsztat (zwalnia lub przywraca pracownika)"},
     {"", "INNE"},
     {"I", "gospodarka: zapasy, magazyny, tragarze"},
+    {"F2", "statystyki: ludność, budynki, gospodarka, wojsko i wykresy"},
     {"ESC", "pauza / powrót z okna"},
     {"F1", "pomoc na ekranie gry"},
     {"M", "muzyka wł. / wył."},
@@ -289,6 +295,9 @@ public:
     void run() { engine_.run(); }
 
 private:
+    friend class StatsPanelWidget;
+    friend class EconomyPanelWidget;
+
     // ----------------------------------------------------------------------------------
     // app_core.cpp - start, świat, tryby gry, pętla klatki
     // ----------------------------------------------------------------------------------
@@ -325,6 +334,7 @@ private:
     void sleepBuildingTest();
     void populationGrowthTest();
     void idleSpreadTest();
+    void statsTest();
     void fogOfWarTest();
     void spatialGridTest();
     void slotReuseTest();
@@ -387,6 +397,11 @@ private:
     void setupSettingsWindow();
     void setupControlsWindow();
     void setupSaveLoadWindows();
+    void setupStatsWindow();
+    void setupEconomyWindow();
+    // Statystyki: próbka co kilka sekund gry i rysowanie zakładek.
+    void resetStatsHistory();
+    void updateStatsHistory();
     // Lista rozdzielczości, które mieszczą się na ekranie.
     void buildResolutionList();
     // Ustawia widgety okna ustawień zgodnie z settings_.
@@ -523,8 +538,6 @@ private:
     bool handleBuildBar(Engine& e, const InputSnapshot& in);
     void drawBuildBar();
     // Okno gospodarki (I): towary w magazynach / na flagach / w drodze, magazyny, tragarze, przestoje.
-    void drawEconomy();
-    void economyPanelRect(float& x, float& y, float& w, float& h) const;
     static std::string stockSummary(const Resources& r, int maxItems);
     // Przyciski liczby tragarzy (okienko pod panelem gospodarki).
     void changeCarriers(int delta);
@@ -532,7 +545,6 @@ private:
     // Limit zapasu towaru: krok kStockLimitStep, powyżej kStockLimitMax - "bez limitu".
     void changeStockLimit(CarryType good, int delta);
     // Kliknięcie w przycisk limitu (true = obsłużone).
-    bool clickLimitButton(int mx, int my);
     // Podgląd trasy budowanej drogi.
     void drawRoadPreview(const InputSnapshot& in);
     static float length2(const Vec3& v) { return dot(v, v); }
@@ -651,12 +663,6 @@ private:
     bool showHelp_ = false;
     bool showEconomy_ = false;                // okno gospodarki (I)
     // Przyciski -/+ limitów zapasu w oknie gospodarki (prostokąty z ostatniego rysowania).
-    struct LimitButton {
-        float x = 0, y = 0, size = 0;
-        CarryType good = CarryType::None;
-        int delta = 0;
-    };
-    std::vector<LimitButton> limitButtons_;
     float slowAt_ = 0.0f;   // SETTLERS_SLOWAT: czas gry, od którego autoplay biegnie x1
     bool autoplaySaved_ = false;   // SETTLERS_SAVEAT: zapis już wykonany
     // Wolna gra po zwycięstwie ("Graj dalej"): symulacja biegnie dalej, okno końca gry się nie pokazuje.
@@ -709,6 +715,16 @@ private:
     void layoutActionButtons();               // układa tylko widoczne akcje i dopasowuje wysokość okna
     GuiWindow* carriersWindow_ = nullptr;     // przyciski -/+/Auto liczby tragarzy (przy oknie gospodarki)
     GuiButton* btnCarrierAuto_ = nullptr;
+    GuiWindow* statsWindow_ = nullptr;        // okno statystyk (F2) z zakładkami i wykresami
+    GuiTabs* statsTabs_ = nullptr;
+    StatsPanelWidget* statsPanel_ = nullptr;
+    bool showStats_ = false;
+    int statsTab_ = 0;
+    std::deque<StatsSample> statsHistory_;    // pełna historia próbek (co 30 s gry)
+    GuiWindow* economyWindow_ = nullptr;      // okno gospodarki (I) z zakładkami
+    GuiTabs* economyTabs_ = nullptr;
+    EconomyPanelWidget* economyPanel_ = nullptr;
+    int economyTab_ = 0;
     std::string hoverMissing_;                // brakujące surowce budynku pod kursorem (karta na pasku budowy)
 
     // --- Okno ustawień ---

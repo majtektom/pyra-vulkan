@@ -44,5 +44,7 @@ add_executable(10_settlers_example
     app_debug.cpp
     app_tests.cpp
     app_save.cpp
+    app_stats.cpp
+    app_economy.cpp
 )
 target_link_libraries(10_settlers_example PRIVATE engine3d settlers_economy)
