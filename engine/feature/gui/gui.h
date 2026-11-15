@@ -22,6 +22,39 @@ using TextMeasureFn = std::function<float(const std::string& text, float scale)>
 
 static constexpr int kTitleBarH = 25;
 
+/**
+ * @brief Wspólny motyw GUI - jedno miejsce na kolory i wymiary wszystkich widgetów.
+ *
+ * Dzięki temu okna, przyciski, listy i pola wyboru wyglądają spójnie, a gra może podmienić
+ * całą paletę jednym wywołaniem GuiMgr::setTheme (np. na złoto-brązową, jak HUD Osadników).
+ */
+struct GuiTheme {
+    std::array<float, 4> windowBorder{0.62f, 0.50f, 0.27f, 0.95f};
+    std::array<float, 4> windowTitle{0.20f, 0.15f, 0.09f, 0.96f};
+    std::array<float, 4> windowBg{0.09f, 0.075f, 0.055f, 0.94f};
+    std::array<float, 4> titleText{1.0f, 0.88f, 0.55f, 1.0f};
+
+    std::array<float, 4> controlBorder{0.45f, 0.36f, 0.20f, 1.0f};
+    std::array<float, 4> controlBg{0.18f, 0.145f, 0.10f, 0.95f};
+    std::array<float, 4> controlHover{0.32f, 0.26f, 0.16f, 0.98f};
+    std::array<float, 4> controlActive{0.48f, 0.37f, 0.18f, 1.0f};
+
+    std::array<float, 4> accent{1.0f, 0.85f, 0.45f, 1.0f};
+    std::array<float, 4> text{0.94f, 0.92f, 0.86f, 1.0f};
+    std::array<float, 4> textDim{0.72f, 0.70f, 0.64f, 1.0f};
+
+    std::array<float, 4> checkMark{1.0f, 0.85f, 0.45f, 1.0f};
+    std::array<float, 4> trackBg{0.06f, 0.05f, 0.04f, 0.90f};
+    std::array<float, 4> listSelection{0.26f, 0.21f, 0.12f, 0.98f};
+    std::array<float, 4> listHover{0.20f, 0.16f, 0.10f, 0.98f};
+    std::array<float, 4> scrollThumb{0.75f, 0.65f, 0.40f, 1.0f};
+
+    int controlHeight = 25;   // wysokość przycisku / combo boxa
+    int border = 2;           // grubość obramowania kontrolek
+
+    static const GuiTheme& defaults();
+};
+
 struct GuiMsg {
     void* element = nullptr;
     enum { CLICK, STRING, BOOL, REAL } type = CLICK;
@@ -36,14 +69,23 @@ class GuiWidget {
 public:
     explicit GuiWidget(GuiWindow* parent);
     virtual ~GuiWidget();
+
     virtual void update(int mx, int my, bool leftClicked, bool leftDown, int wheelDelta);
     virtual void draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const = 0;
     virtual bool isInside(int mx, int my) const { return false; }
     virtual bool isOpen() const { return false; }
     virtual void close() {}
 
+    // Ukryty widget nie jest rysowany ani obsługiwany (np. akcje niepasujące do budynku).
+    void setVisible(bool visible) { visible_ = visible; if (!visible) close(); }
+    [[nodiscard]] bool isVisible() const { return visible_; }
+
 protected:
+    // Motyw okna, do którego należy widget (wygodne w draw/update).
+    [[nodiscard]] const GuiTheme& theme() const;
+
     GuiWindow* parent_;
+    bool visible_ = true;
 };
 
 class GuiMgr : public IRenderFeature {
@@ -77,6 +119,10 @@ public:
 
     void setCursorMode(CursorMode mode) { cursorMode_ = mode; }
 
+    // Wspólny wygląd wszystkich okien i widgetów (jedno miejsce na paletę GUI).
+    void setTheme(const GuiTheme& theme) { theme_ = theme; }
+    [[nodiscard]] const GuiTheme& theme() const { return theme_; }
+
     void renderGui();
     void build(uint32_t frameIndex);
 
@@ -91,7 +137,9 @@ public:
     // width * height * 4 bajty), addOverlayImage co klatkę - jedna tekstura zamiast tysięcy prostokątów.
     int createImage(uint32_t width, uint32_t height) { return guiRenderer_.createImage(width, height); }
     void updateImage(int id, const std::vector<uint8_t>& rgba) { guiRenderer_.updateImage(id, rgba); }
-    void addOverlayImage(int id, float x, float y, float w, float h, float depth);
+    // Obrazek HUD; tint (RGB + alfa) pozwala przyciemnić/zabarwić teksturę.
+    void addOverlayImage(int id, float x, float y, float w, float h, float depth,
+                         std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f});
     void preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView&) override { guiRenderer_.uploadImages(frameIndex); (void)cmd; }
     void addOverlayRect(float x, float y, float w, float h, std::array<float, 4> color, float depth = 0.95f);
     // Ramka (obrys) prostokąta o grubości thickness.
@@ -128,6 +176,7 @@ private:
     struct OverlayImage {
         int id;
         float x, y, w, h, depth;
+        std::array<float, 4> tint;
     };
     std::vector<OverlayImage> overlayImages_;
     int mouseX_ = 0, mouseY_ = 0;
@@ -135,6 +184,7 @@ private:
     CursorMode cursorMode_ = CursorMode::Custom;
 
     GuiRenderer guiRenderer_;
+    GuiTheme theme_;
     EngineTextDrawFn textFn_;
     TextMeasureFn measureFn_;
     float screenW_ = 1024.0f, screenH_ = 768.0f;
@@ -161,6 +211,18 @@ public:
     void setChromeVisible(bool v) { chromeVisible_ = v; }
     [[nodiscard]] bool isChromeVisible() const { return chromeVisible_; }
 
+    // Tekstura tła okna (id z GuiMgr::createImage) - pozwala "okleić" okno grafiką.
+    // tint: RGB przyciemnia/zabarwia, alfa = przezroczystość (1 = pełna).
+    void setBackgroundImage(int id, std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f}) {
+        backgroundImage_ = id;
+        backgroundTint_ = tint;
+    }
+    void clearBackgroundImage() { backgroundImage_ = -1; }
+    [[nodiscard]] int backgroundImage() const { return backgroundImage_; }
+
+    [[nodiscard]] const GuiTheme& theme() const { return theme_ ? *theme_ : GuiTheme::defaults(); }
+    void setTheme(const GuiTheme* theme) { theme_ = theme; }
+
     void addWidget(GuiWidget* w);
     void removeWidget(GuiWidget* w);
     void render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) const;
@@ -181,6 +243,9 @@ private:
     bool chromeVisible_ = true;
     bool dragging_ = false, resizing_ = false;
     int dragOffX_ = 0, dragOffY_ = 0;
+    int backgroundImage_ = -1;
+    std::array<float, 4> backgroundTint_{1.0f, 1.0f, 1.0f, 1.0f};
+    const GuiTheme* theme_ = nullptr;
     std::vector<GuiWidget*> widgets_;
 
     static constexpr int kBorderW = 4;

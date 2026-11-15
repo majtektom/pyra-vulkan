@@ -61,7 +61,9 @@ trybem Auto.
 Zaznaczony warsztat można **uśpić** w oknie **Akcje**: przestaje produkować
 i zwalnia pracownika do innych zadań. Nad uśpionym budynkiem pojawia się ikonka
 księżyca z napisem „uśpiony”. Po wybudzeniu pracownik wraca do budynku,
-a produkcja rusza od nowa.
+a produkcja rusza od nowa. Okno Akcje pokazuje tylko działania sensowne dla
+danego budynku (np. „Uśpij” tylko dla warsztatów z pracownikiem, „Wyprowadź
+załogę” tylko dla wieży z załogą) i dopasowuje wysokość do ich liczby.
 
 ### Limity zapasu
 

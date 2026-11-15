@@ -2,6 +2,7 @@
 #include "render/descriptor_layouts.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace engine3d {
@@ -93,19 +94,27 @@ void GuiRenderer::updateImage(int id, const std::vector<uint8_t>& rgba) {
     ++img.version;
 }
 
-void GuiRenderer::addImage(int id, float x, float y, float w, float h, float z) {
+void GuiRenderer::addImageTinted(int id, float x, float y, float w, float h, float z, std::array<float, 4> tint) {
+    addImageUV(id, x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f, z, tint);
+}
+
+void GuiRenderer::addImageUV(int id, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+                             float z, std::array<float, 4> tint) {
     if (id < 0 || id >= static_cast<int>(images_.size())) return;
     auto& out = images_[static_cast<size_t>(id)].vertices;
     GuiVertex v;
-    v.color[0] = v.color[1] = v.color[2] = 1.0f;
-    v.color[3] = 2.0f;   // znacznik dla shadera (text.hlsl): obrazek - kolor RGBA z tekstury, nie maska glifu
+    v.color[0] = tint[0];
+    v.color[1] = tint[1];
+    v.color[2] = tint[2];
+    // znacznik dla shadera (text.hlsl): >= 1.5 = obrazek; (alfa - 1) to przezroczystość tekstury
+    v.color[3] = 1.0f + std::clamp(tint[3], 0.0f, 1.0f);
     auto put = [&](float px, float py, float u, float t) {
         v.pos[0] = px; v.pos[1] = py; v.pos[2] = z;
         v.texCoord[0] = u; v.texCoord[1] = t;
         out.push_back(v);
     };
-    put(x, y, 0, 0); put(x + w, y, 1, 0); put(x + w, y + h, 1, 1);
-    put(x, y, 0, 0); put(x + w, y + h, 1, 1); put(x, y + h, 0, 1);
+    put(x, y, u0, v0); put(x + w, y, u1, v0); put(x + w, y + h, u1, v1);
+    put(x, y, u0, v0); put(x + w, y + h, u1, v1); put(x, y + h, u0, v1);
 }
 
 // Przed rysowaniem klatki (po osiągnięciu jej wartości timeline - GPU nie używa jej obrazów): zmienione obrazki kopiujemy z CPU.

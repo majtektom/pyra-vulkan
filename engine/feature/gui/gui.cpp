@@ -6,6 +6,11 @@
 
 namespace engine3d {
 
+const GuiTheme& GuiTheme::defaults() {
+    static const GuiTheme theme;
+    return theme;
+}
+
 // --- GuiWidget ---
 GuiWidget::GuiWidget(GuiWindow* parent) : parent_(parent) {
     if (parent_) parent_->addWidget(this);
@@ -16,6 +21,10 @@ GuiWidget::~GuiWidget() {
 }
 
 void GuiWidget::update(int, int, bool, bool, int) {}
+
+const GuiTheme& GuiWidget::theme() const {
+    return parent_ ? parent_->theme() : GuiTheme::defaults();
+}
 
 // --- GuiMgr ---
 GuiMgr::~GuiMgr() {
@@ -42,6 +51,7 @@ GuiWindow* GuiMgr::addWindow(const std::string& name, int x, int y, int w, int h
     if (windows_.count(name)) return nullptr;
     auto win = std::make_unique<GuiWindow>(name, x, y, w, h);
     GuiWindow* ptr = win.get();
+    ptr->setTheme(&theme_);
     windows_[name] = std::move(win);
     windowOrder_.push_back(ptr);
     return ptr;
@@ -144,9 +154,9 @@ void GuiMgr::addOverlayRect(float x, float y, float w, float h, std::array<float
     overlayRects_.push_back({x, y, w, h, color, depth});
 }
 
-void GuiMgr::addOverlayImage(int id, float x, float y, float w, float h, float depth) {
+void GuiMgr::addOverlayImage(int id, float x, float y, float w, float h, float depth, std::array<float, 4> tint) {
     if (id < 0 || w <= 0.0f || h <= 0.0f) return;
-    overlayImages_.push_back({id, x, y, w, h, depth});
+    overlayImages_.push_back({id, x, y, w, h, depth, tint});
 }
 
 void GuiMgr::addOverlayFrame(float x, float y, float w, float h, float t, std::array<float, 4> color, float depth) {
@@ -197,8 +207,8 @@ void GuiMgr::renderGui() {
     }
     overlayRects_.clear();
     for (const auto& im : overlayImages_) {
-        guiRenderer_.addImage(im.id, (im.x / screenW_) * 2.0f - 1.0f, (im.y / screenH_) * 2.0f - 1.0f, (im.w / screenW_) * 2.0f,
-                              (im.h / screenH_) * 2.0f, im.depth);
+        guiRenderer_.addImageTinted(im.id, (im.x / screenW_) * 2.0f - 1.0f, (im.y / screenH_) * 2.0f - 1.0f,
+                                    (im.w / screenW_) * 2.0f, (im.h / screenH_) * 2.0f, im.depth, im.tint);
     }
     overlayImages_.clear();
 
@@ -251,22 +261,29 @@ void GuiWindow::removeWidget(GuiWidget* w) {
 }
 
 void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) const {
+    const GuiTheme& t = theme();
     float baseZ = r.getDepth();
 
     if (chromeVisible_) {
         r.setDepth(baseZ);
         float titleH = (float)kTitleBarH;
-        r.addRectPx(x_ - 4, y_, w_ + 8, h_ + 4, {0.1f, 0.1f, 0.15f, 0.95f}, sw, sh);
-        r.addRectPx(x_ - 4, y_ - (int)titleH, w_ + 8, (int)titleH,
-                    {0.2f, 0.2f, 0.35f, 0.95f}, sw, sh);
-        r.addRectPx(x_, y_, w_, h_, {0.15f, 0.15f, 0.2f, 0.9f}, sw, sh);
-        textFn(name_, float(x_ + 5), float(y_) - 6.0f, 0.7f, {1, 1, 1, 1});
+        r.addRectPx(x_ - 4, y_, w_ + 8, h_ + 4, t.windowBorder, sw, sh);
+        r.addRectPx(x_ - 4, y_ - (int)titleH, w_ + 8, (int)titleH, t.windowTitle, sw, sh);
+        r.addRectPx(x_, y_, w_, h_, t.windowBg, sw, sh);
+        if (backgroundImage_ >= 0) {
+            const float nx = (float(x_) / sw) * 2.0f - 1.0f;
+            const float ny = (float(y_) / sh) * 2.0f - 1.0f;
+            r.addImageTinted(backgroundImage_, nx, ny, (float(w_) / sw) * 2.0f, (float(h_) / sh) * 2.0f, baseZ,
+                             backgroundTint_);
+        }
+        textFn(name_, float(x_ + 5), float(y_) - 6.0f, 0.7f, t.titleText);
     }
-    
+
     // Draw normal widgets at a slightly closer depth
     r.setDepth(baseZ - 0.005f);
     GuiWidget* openWidget = nullptr;
     for (auto* w : widgets_) {
+        if (!w->isVisible()) continue;
         if (w->isOpen()) {
             openWidget = w;
         } else {
@@ -278,7 +295,7 @@ void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) co
         r.setDepth(baseZ - 0.010f);
         openWidget->draw(r, textFn, x_, y_, sw, sh);
     }
-    
+
     // Restore base depth
     r.setDepth(baseZ);
 }
@@ -311,7 +328,7 @@ void GuiWindow::handleMouse(int mx, int my, bool leftDown, bool leftUp) {
 void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, int wheelDelta) {
     GuiWidget* openWidget = nullptr;
     for (auto* w : widgets_) {
-        if (w->isOpen()) {
+        if (w->isVisible() && w->isOpen()) {
             openWidget = w;
             break;
         }
@@ -328,14 +345,14 @@ void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, i
     }
 
     for (auto* w : widgets_) {
-        if (w == openWidget) continue;
+        if (w == openWidget || !w->isVisible()) continue;
         w->update(mx, my, leftClicked, leftDown, wheelDelta);
     }
 }
 
 bool GuiWindow::isPointInOpenWidget(int gx, int gy) const {
     for (auto* w : widgets_) {
-        if (w->isOpen()) {
+        if (w->isVisible() && w->isOpen()) {
             if (w->isInside(gx - x_, gy - y_)) {
                 return true;
             }

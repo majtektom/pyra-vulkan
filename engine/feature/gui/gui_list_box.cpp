@@ -44,11 +44,12 @@ void GuiListBox::update(int mx, int my, bool leftClicked, bool, int wheelDelta) 
 }
 
 void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
+    const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;
     // Obramowanie
-    r.addRectPx(ax - 2, ay - 2, w_ + 4, h_ + 4, {0.7f, 0.7f, 0.7f, 1.0f}, sw, sh);
+    r.addRectPx(ax - t.border, ay - t.border, w_ + t.border * 2, h_ + t.border * 2, t.controlBorder, sw, sh);
     // Wypełnienie
-    r.addRectPx(ax, ay, w_, h_, color_, sw, sh);
+    r.addRectPx(ax, ay, w_, h_, t.windowBg, sw, sh);
 
     const float fontAscent = 28.0f * 0.5f * 0.7f;
     const float baselineOffset = (float(kItemHeight) + fontAscent) * 0.5f;
@@ -59,11 +60,11 @@ void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, flo
         if (i >= (int)items_.size()) break;
         const float iy = float(ay + row * kItemHeight);
         if (i == selected_) {
-            r.addRectPx(ax, (int)iy, w_, kItemHeight, {0.15f, 0.15f, 0.2f, 0.95f}, sw, sh);
+            r.addRectPx(ax, (int)iy, w_, kItemHeight, t.listSelection, sw, sh);
         } else if (i == hoveredIdx_) {
-            r.addRectPx(ax, (int)iy, w_, kItemHeight, {0.2f, 0.2f, 0.25f, 0.95f}, sw, sh);
+            r.addRectPx(ax, (int)iy, w_, kItemHeight, t.listHover, sw, sh);
         }
-        textFn(items_[i], float(ax + 5), iy + baselineOffset, 0.5f, {1, 1, 1, 1});
+        textFn(items_[i], float(ax + 5), iy + baselineOffset, 0.5f, i == selected_ ? t.accent : t.text);
     }
 
     // Pasek przewijania, gdy pozycji jest więcej niż miejsca.
@@ -71,7 +72,7 @@ void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, flo
     if (count > visible) {
         const int barH = std::max(20, h_ * visible / count);
         const int barY = ay + (h_ - barH) * scroll_ / std::max(1, count - visible);
-        r.addRectPx(ax + w_ - 6, barY, 4, barH, {0.75f, 0.65f, 0.4f, 1.0f}, sw, sh);
+        r.addRectPx(ax + w_ - 6, barY, 4, barH, t.scrollThumb, sw, sh);
     }
 }
 

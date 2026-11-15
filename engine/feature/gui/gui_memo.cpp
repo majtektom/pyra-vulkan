@@ -50,9 +50,10 @@ void GuiMemo::update(int mx, int my, bool, bool, int wheelDelta) {
 }
 
 void GuiMemo::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
+    const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;
-    r.addRectPx(ax - 2, ay - 2, w_ + 4, h_ + 4, {0.7f, 0.7f, 0.7f, 1.0f}, sw, sh);
-    r.addRectPx(ax, ay, w_, h_, color_, sw, sh);
+    r.addRectPx(ax - t.border, ay - t.border, w_ + t.border * 2, h_ + t.border * 2, t.controlBorder, sw, sh);
+    r.addRectPx(ax, ay, w_, h_, t.windowBg, sw, sh);
 
     auto lines = wrappedLines();
     if (lines.empty()) return;
@@ -68,16 +69,16 @@ void GuiMemo::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float 
     for (int i = scroll_; i < totalLines; ++i) {
         float y = baseY + (i - scroll_) * lineH;
         if (y > ay + h_ + lineH) break;
-        textFn(lines[i], static_cast<float>(ax + 4), y, fontScale, {1, 1, 1, 1});
+        textFn(lines[i], static_cast<float>(ax + 4), y, fontScale, t.text);
     }
 
     if (maxScroll > 0) {
         int sbX = ax + w_ - 12;
         int sbH = h_ - 4;
-        r.addRectPx(sbX, ay + 2, 8, sbH, {0.1f, 0.1f, 0.1f, 0.8f}, sw, sh);
+        r.addRectPx(sbX, ay + 2, 8, sbH, t.trackBg, sw, sh);
         int thumbH = std::max(12, sbH * visibleLines / totalLines);
         int thumbY = ay + 2 + (sbH - thumbH) * scroll_ / maxScroll;
-        r.addRectPx(sbX, thumbY, 8, thumbH, {0.5f, 0.5f, 0.5f, 0.9f}, sw, sh);
+        r.addRectPx(sbX, thumbY, 8, thumbH, t.scrollThumb, sw, sh);
     }
 }
 

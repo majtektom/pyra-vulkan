@@ -90,6 +90,11 @@ using namespace engine3d;
 
 inline constexpr const char* kFont = "ui";      // jedyna czcionka używana przez HUD
 inline constexpr float kHudDepth = 0.93f;          // głębokość napisów HUD (okna GUI leżą w 0.1..0.9)
+// Znaczniki nad obiektami świata leżą ZA panelami HUD (tła 0.96-0.97) - inaczej prześwitują przez GUI.
+inline constexpr float kWorldBarDepth = 0.982f;
+inline constexpr float kWorldLabelTextDepth = 0.986f;
+inline constexpr float kWorldLabelIconDepth = 0.988f;
+inline constexpr float kWorldLabelBgDepth = 0.990f;
 inline constexpr float kTopBarH = 34.0f;           // wysokość górnego paska surowców (px)
 inline constexpr const char* kSoundDir = "assets/sound/settlers/";
 inline constexpr const char* kSettingsPath = "save/settlers_settings.json";
@@ -468,8 +473,8 @@ private:
 
     void text(const std::string& s, float x, float y, float scale, const Color& c, float depth = kHudDepth);
     void textCentered(const std::string& s, float cx, float y, float scale, const Color& c, float depth = kHudDepth);
-    // Pasek postępu/życia z czarną obwódką.
-    void bar(float x, float y, float w, float h, float frac, const Color& fill);
+    // Pasek postępu/życia z czarną obwódką (depth: mniejsza wartość = bliżej).
+    void bar(float x, float y, float w, float h, float frac, const Color& fill, float depth = 0.95f);
     // Rysuje cały HUD (wywołuje funkcje poniżej).
     void drawHud(Engine& e, const InputSnapshot& in);
     // Górny pasek: surowce, ludność, wojsko, czas, FPS.
@@ -692,8 +697,12 @@ private:
     GuiStaticText* gameOverStats_ = nullptr;
     GuiButton* btnAutoTrain_ = nullptr;       // "Auto-rekrutacja" w oknie koszar
     GuiButton* btnTrainRatio_ = nullptr;      // napis z proporcją mieczników / łuczników
+    GuiButton* btnDemolish_ = nullptr;        // "Zburz" w oknie akcji budynku
+    GuiButton* btnRoadFrom_ = nullptr;        // "Droga od budynku" w oknie akcji
+    GuiButton* btnRelease_ = nullptr;         // "Wyprowadź załogę" w oknie akcji
     GuiButton* btnConnect_ = nullptr;         // "Połącz drogą" w oknie akcji budynku
     GuiButton* btnSleep_ = nullptr;           // "Uśpij / Wybudź" w oknie akcji budynku
+    void layoutActionButtons();               // układa tylko widoczne akcje i dopasowuje wysokość okna
     GuiWindow* carriersWindow_ = nullptr;     // przyciski -/+/Auto liczby tragarzy (przy oknie gospodarki)
     GuiButton* btnCarrierAuto_ = nullptr;
     std::string hoverMissing_;                // brakujące surowce budynku pod kursorem (karta na pasku budowy)

@@ -16,6 +16,8 @@ Rysowanie idzie jednym potokiem 2D w nakładce (`Stage::Overlay`).
 | `GuiWindow` | Okno GUI | Pozycja, belka, przeciąganie, lista widgetów |
 | `GuiWidget` | Bazowy widget | `update/draw`, `isInside`, `isOpen` |
 | `GuiButton`, `GuiCheckBox`, `GuiComboBox`, `GuiListBox`, `GuiMemo`, `GuiScrollBar`, `GuiStaticText`, `GuiTrackBar`, `GuiInputText` | Konkretne widgety | Callbacki i rysowanie w oknie |
+| `GuiImage` | Obrazek/tekstura w oknie | Wycinek UV, tint, `createImage` |
+| `GuiTheme` | Wspólna paleta GUI | Kolory i grubości wszystkich kontrolek |
 | `GuiMsg` | Komunikat z okna | `CLICK/STRING/BOOL/REAL` |
 | `GuiRenderer` | Renderer 2D | Prostokąty, tekst, obrazki w jednym potoku |
 | `GuiVertex` | `using GuiVertex = OverlayVertex` (`render/overlay_vertex.h`) | Pozycja NDC, UV, kolor; wspólny format z tekstem |
@@ -131,6 +133,39 @@ memo->addLine("start");
 Okno ma belkę tytułu, przeciąganie i zmianę rozmiaru. `setChromeVisible(false)`
 usuwa ramkę (np. panel HUD). `GuiWindow::onMessage` dostaje `GuiMsg`
 (klik, string, bool, real) — alternatywa dla callbacków widgetów.
+
+### Motyw i ukrywanie widgetów
+
+Wszystkie okna i kontrolki biorą kolory z jednego `GuiTheme` (domyślnie
+ciemno-złoty, spójny z HUD Osadników). Gra może podmienić całą paletę:
+
+```cpp
+GuiTheme theme;                       // domyślne wartości
+theme.accent = {0.4f, 0.8f, 1.0f, 1}; // np. niebieski akcent
+gui->setTheme(theme);
+```
+
+`GuiWidget::setVisible(false)` ukrywa widget (nie jest rysowany ani klikalny).
+Używamy tego do okien kontekstowych: pokazujemy tylko akcje sensowne dla
+zaznaczonego obiektu, zamiast wygaszać całą listę.
+
+### Tekstury na GUI
+
+`GuiImage` rysuje obraz utworzony przez `GuiMgr::createImage` (dane RGBA z CPU).
+Można podać wycinek atlasu i zabarwienie:
+
+```cpp
+const int id = gui->createImage(256, 128);
+gui->updateImage(id, rgba);
+
+auto* img = new GuiImage(win, "portret", 12, 40, 128, 64, id);
+img->setTint({0.8f, 0.8f, 0.8f, 1.0f});   // przyciemnienie
+img->setUv(0.0f, 0.0f, 0.5f, 1.0f);       // lewa połowa atlasu
+```
+
+Okno może też mieć teksturę tła (`win->setBackgroundImage(id, tint)`), a HUD
+przyjmuje tint w `addOverlayImage`. Kolor wierzchołka mnoży teksturę (RGB),
+a alfa ustawia przezroczystość. Combo box rysuje strzałkę rozwijania po prawej.
 
 ### Aktualizacja co klatkę
 

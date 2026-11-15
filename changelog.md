@@ -2,6 +2,14 @@
 
 ## 0.8
 
+### Spójny motyw GUI, tekstury i widoczność widgetów
+
+- `GuiTheme` ustawia kolory i grubości wszystkich okien oraz kontrolek; Osadnicy używają złoto-brązowej palety spójnej z HUD. Motyw można podmienić przez `GuiMgr::setTheme`.
+- Combo box ma strzałkę rozwijania (chevron), wyróżnienie wybranej pozycji i wspólne obramowanie.
+- `GuiWidget::setVisible` pozwala ukrywać kontrolki; okno akcji budynku pokazuje tylko dostępne działania (zburzenie, połączenie drogą, droga, wyprowadzenie załogi, uśpienie) i dopasowuje wysokość do ich liczby.
+- Nowy `GuiImage` nakłada tekstury w oknach (wycinek UV + tint); okno może mieć teksturę tła (`setBackgroundImage`), a `addOverlayImage` przyjmuje tint. Shader tekstu mnoży teksturę przez kolor wierzchołka.
+- Osadnicy: paski i napisy nad budynkami (`kWorldBarDepth`, `kWorldLabel*Depth`) leżą za panelami HUD, więc nie prześwitują już przez gospodarkę, minimapę, pasek surowców i okno zaznaczenia.
+
 ### Zasoby GPU przez RAII, wspólne layouty i KTX2
 
 - Usunięte `ShaderManager`, `TextureManager` oraz typy `ShaderProgram`, `ShaderManifest`, `MeshAsset`, `TextureAsset`, `RotationSpeed`, `Transform`; tekstury ładuje `Renderer::loadTexture`/`loadTextureFromMemory`/`loadTextureFromRgba8`, a shadery `vk::ShaderModule`.

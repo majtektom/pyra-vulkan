@@ -54,9 +54,10 @@ VertexOutput vertexMain(VertexInput input)
 float4 fragmentMain(FragmentInput input) : SV_Target0
 {
     float4 texel = fontAtlasSampler.Sample(fontAtlasSamplerState, input.texCoord);
-    // Obrazek GUI (GuiRenderer::addImage oznacza go alfą wierzchołka 2) - kolor wprost z tekstury RGBA.
+    // Obrazek GUI: alfa wierzchołka >= 1.5 to znacznik, (alfa - 1) to przezroczystość,
+    // a kolor wierzchołka (RGB) zabarwia teksturę (tint).
     if (input.color.a > 1.5)
-        return float4(texel.rgb, texel.a);
+        return float4(texel.rgb * input.color.rgb, texel.a * (input.color.a - 1.0));
 
     // Odczytanie stopnia pokrycia piksela przez glif z kanału czerwonego (R)
     float coverage = texel.r;

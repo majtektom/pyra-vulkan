@@ -4,7 +4,9 @@
 namespace engine3d {
 
 GuiCheckBox::GuiCheckBox(GuiWindow* parent, const std::string& name, int x, int y)
-    : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {}
+    : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {
+    color_ = theme().controlBg;
+}
 
 GuiCheckBox::~GuiCheckBox() = default;
 
@@ -12,25 +14,26 @@ bool GuiCheckBox::isHovered(int mx, int my) const { return mx >= x_ && mx <= x_ 
 
 void GuiCheckBox::update(int mx, int my, bool leftClicked, bool, int) {
     bool h = isHovered(mx, my);
-    if (h != hovered_) { hovered_ = h; color_ = h ? std::array<float,4>{0.2f,0.2f,0.28f,0.9f} : std::array<float,4>{0.3f,0.3f,0.38f,0.9f}; }
+    if (h != hovered_) { hovered_ = h; color_ = h ? theme().controlHover : theme().controlBg; }
     if (hovered_ && leftClicked) { checked_ = !checked_; if (onToggle_) onToggle_(checked_); }
 }
 
 void GuiCheckBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
+    const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;
     int boxW = 18, boxH = 18;
     // Obramowanie kwadratu
-    r.addRectPx(ax - 2, ay - 2, boxW + 4, boxH + 4, {0.7f, 0.7f, 0.7f, 1.0f}, sw, sh);
+    r.addRectPx(ax - t.border, ay - t.border, boxW + t.border * 2, boxH + t.border * 2, t.controlBorder, sw, sh);
     // Wypełnienie kwadratu
     r.addRectPx(ax, ay, boxW, boxH, color_, sw, sh);
 
     if (checked_) {
-        r.addRectPx(ax + 4, ay + 4, 10, 10, {0, 1, 0, 0.8f}, sw, sh);
+        r.addRectPx(ax + 4, ay + 4, 10, 10, t.checkMark, sw, sh);
     }
 
     float fontAscent = 28.0f * 0.6f * 0.7f;
     float baseline = float(ay) + (float(boxH) + fontAscent) * 0.5f;
-    textFn(text_, float(ax + 22), baseline, 0.6f, {1, 1, 1, 1});
+    textFn(text_, float(ax + 22), baseline, 0.6f, t.text);
 }
 
 } // namespace engine3d

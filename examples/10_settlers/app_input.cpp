@@ -438,6 +438,20 @@ void SettlersApp::changeSwordShareSelected(int delta) {
     b.autoSwords = b.autoArchers = 0;
 }
 
+// Widoczne akcje układamy od góry i zmniejszamy okno - nie zostają puste miejsca po ukrytych przyciskach.
+void SettlersApp::layoutActionButtons() {
+    constexpr int kMargin = 8, kStep = 42, kButtonH = 34;
+    int y = kMargin;
+    for (GuiButton* btn : {btnDemolish_, btnConnect_, btnRoadFrom_, btnRelease_, btnSleep_}) {
+        if (!btn->isVisible()) continue;
+        btn->setPosition(kMargin, y);
+        btn->setSize(actionsWindow_->width() - kMargin * 2, kButtonH);
+        y += kStep;
+    }
+    const int contentH = y - kStep + kButtonH + kMargin;   // ostatni przycisk + dolny margines
+    actionsWindow_->setSize(actionsWindow_->width(), std::max(kMargin * 2 + kButtonH, contentH));
+}
+
 // Akcje przy dolnej krawędzi, koszary nad nimi; gdy okna zachodzą na pasek budowy - całość nad paskiem.
 void SettlersApp::layoutSideWindows() {
     constexpr int kTitleH = 30;   // pasek tytułu okna rysowany nad jego obszarem + odstęp
@@ -492,20 +506,38 @@ void SettlersApp::demolishSelected() {
 void SettlersApp::updateContextWindows() {
     if (mode_ != Mode::Game) return;
     hoverMissing_.clear();
-    bool barracks = false, actions = false;
+    bool barracks = false;
+    const Building* selected = nullptr;
     if (selectedBuilding_ >= 0) {
         const Building& b = world_->buildings[selectedBuilding_];
         if (b.alive && b.faction == kPlayer) {
+            selected = &b;
             barracks = b.type == BuildingType::Barracks && b.constructed;
-            actions = true;
         }
     }
     barracksWindow_->setVisible(barracks && !spectator_);
     if (barracks) {
-        const Building& b = world_->buildings[selectedBuilding_];
+        const Building& b = *selected;
         btnAutoTrain_->setText(b.autoTrain ? "Auto-rekrutacja: wł." : "Auto-rekrutacja: wył.");
         btnTrainRatio_->setText("Miecznicy: " + std::to_string(b.swordShare) + "%");
     }
+
+    // Okno akcji pokazuje tylko to, co da się zrobić z tym budynkiem (bez martwych przycisków).
+    bool anyAction = false;
+    btnDemolish_->setVisible(selected && selected->type != BuildingType::Castle);
+    btnConnect_->setVisible(selected && selected->flag >= 0 && !world_->buildingLinked(*selected));
+    btnRoadFrom_->setVisible(selected && selected->flag >= 0);
+    btnRelease_->setVisible(selected && world_->isCapturable(*selected) && world_->garrisonOf(selectedBuilding_) > 0);
+    btnSleep_->setVisible(selected && selected->constructed && buildingDef(selected->type).needsWorker);
+    for (GuiButton* btn : {btnDemolish_, btnConnect_, btnRoadFrom_, btnRelease_, btnSleep_}) {
+        anyAction = anyAction || btn->isVisible();
+    }
+    if (btnSleep_->isVisible()) {
+        btnSleep_->setText(selected->sleeping ? "Wybudź budynek (produkcja)" : "Uśpij budynek (zwolnij pracownika)");
+    }
+    layoutActionButtons();
+    actionsWindow_->setVisible(anyAction && !spectator_);
+
     layoutSideWindows();   // co klatkę: pasek budowy zmienia położenie razem z rozdzielczością
     // Okienko liczby tragarzy - przy dolnej krawędzi panelu gospodarki.
     const bool econ = showEconomy_ && !spectator_;
@@ -515,16 +547,6 @@ void SettlersApp::updateContextWindows() {
         economyPanelRect(ex, ey, ew, eh);
         carriersWindow_->setPosition(static_cast<int>(ex + ew - 250.0f), static_cast<int>(ey + eh - 50.0f));
         btnCarrierAuto_->setText(world_->factions[kPlayer].carrierAuto ? "Auto: tak" : "Auto: nie");
-    }
-    actionsWindow_->setVisible(actions && !spectator_);
-    if (actions) {
-        const Building& b = world_->buildings[selectedBuilding_];
-        const bool canSleep = b.constructed && buildingDef(b.type).needsWorker;
-        btnSleep_->setText(!canSleep ? "Uśpienie: tylko warsztaty z pracownikiem"
-                                     : b.sleeping ? "Wybudź budynek (produkcja)"
-                                                  : "Uśpij budynek (zwolnij pracownika)");
-        btnSleep_->color_ = canSleep ? std::array<float, 4>{0.3f, 0.3f, 0.38f, 0.9f}
-                                     : std::array<float, 4>{0.22f, 0.2f, 0.2f, 0.75f};
     }
     // Pasek budowy: przycisk pod kursorem i brakujące surowce (pokazywane na karcie informacji).
     const auto& in = engine_.input();

@@ -1,7 +1,9 @@
 #include "feature/gui/gui_static_text.h"
 namespace engine3d {
 GuiStaticText::GuiStaticText(GuiWindow* parent, const std::string& name, int x, int y)
-    : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {}
+    : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {
+    color_ = theme().text;
+}
 GuiStaticText::~GuiStaticText() = default;
 
 void GuiStaticText::draw(GuiRenderer&, TextDrawFn textFn, int winX, int winY, float, float) const {

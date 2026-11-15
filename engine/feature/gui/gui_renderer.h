@@ -47,7 +47,14 @@ public:
     // tej klatki (Vulkan 1.4 hostImageCopy) tylko po zmianie.
     int createImage(uint32_t width, uint32_t height);
     void updateImage(int id, const std::vector<uint8_t>& rgba);
-    void addImage(int id, float x, float y, float w, float h, float z);   // NDC jak addRect
+    // Obrazek w NDC jak addRect; tint mnoży kolor tekstury (RGB) i ustawia przezroczystość (A, 0..1).
+    void addImage(int id, float x, float y, float w, float h, float z) {
+        addImageTinted(id, x, y, w, h, z, {1.0f, 1.0f, 1.0f, 1.0f});
+    }
+    void addImageTinted(int id, float x, float y, float w, float h, float z, std::array<float, 4> tint);
+    // Wersja z wycinkiem tekstury (UV w zakresie 0..1) - np. ikony z atlasu.
+    void addImageUV(int id, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float z,
+                    std::array<float, 4> tint = {1.0f, 1.0f, 1.0f, 1.0f});
     void uploadImages(uint32_t frameIndex);
 
     void build(uint32_t frameIndex);

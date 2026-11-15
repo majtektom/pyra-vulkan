@@ -20,6 +20,7 @@
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_check_box.h"
+#include "feature/gui/gui_image.h"
 #include "feature/gui/gui_combo_box.h"
 #include "feature/gui/gui_list_box.h"
 #include "feature/gui/gui_memo.h"
@@ -178,6 +179,25 @@ void createOtherWindows(GuiMgr& gui, DemoWidgets& w) {
     GuiWindow* memoWin = gui.addWindow("Log zdarzeń", 30, 580, 420, 180);
     w.log = new GuiMemo(memoWin, "log", 10, 10, 400, 150);
     w.log->addLine("=== GUI Demo uruchomione ===");
+
+    // Tekstura na GUI: obraz RGBA tworzony raz, rysowany jako GuiImage (z tintem i wycinkiem UV).
+    GuiWindow* texWin = gui.addWindow("Tekstura", 30, 450, 180, 110);
+    const int texId = gui.createImage(64, 64);
+    std::vector<uint8_t> pixels(64 * 64 * 4);
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            const size_t i = static_cast<size_t>(y * 64 + x) * 4;
+            const bool checker = ((x / 8) + (y / 8)) % 2 == 0;
+            pixels[i + 0] = static_cast<uint8_t>(checker ? 220 : 90);
+            pixels[i + 1] = static_cast<uint8_t>(x * 4);
+            pixels[i + 2] = static_cast<uint8_t>(y * 4);
+            pixels[i + 3] = 255;
+        }
+    }
+    gui.updateImage(texId, pixels);
+    auto* texImage = new GuiImage(texWin, "texture", 10, 10, 160, 90, texId);
+    texImage->setTint({1.0f, 0.9f, 0.75f, 1.0f});
+    texImage->setUv(0.0f, 0.0f, 1.0f, 1.0f);
 
     // Okno bez belki tytułowej (chrome) - widgety bez ramki.
     GuiWindow* infoWin = gui.addWindow("Info", 500, 550, 250, 110);

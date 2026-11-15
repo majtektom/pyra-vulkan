@@ -21,8 +21,8 @@ void SettlersApp::textCentered(const std::string& s, float cx, float y, float sc
 }
 
 // Pasek (życie, postęp budowy): GuiMgr::addOverlayBar z silnika.
-void SettlersApp::bar(float x, float y, float w, float h, float frac, const Color& fill) {
-    gui_->addOverlayBar(x, y, w, h, frac, fill);
+void SettlersApp::bar(float x, float y, float w, float h, float frac, const Color& fill, float depth) {
+    gui_->addOverlayBar(x, y, w, h, frac, fill, depth);
 }
 
 // Rysuje cały interfejs dla bieżącego trybu. W menu tylko tytuł; w grze: paski życia,
@@ -158,7 +158,7 @@ void SettlersApp::drawWorldBars() {
         if (!worldToScreen(*camera_, add(u.pos, {0.0f, def.height + 1.6f, 0.0f}), screenW_, screenH_, sx, sy)) continue;
         const float bw = 26.0f;
         const Color fill = u.faction == kPlayer ? hpColor(u.hp / def.maxHp) : Color{0.95f, 0.25f, 0.2f, 1.0f};
-        bar(sx - bw * 0.5f, sy, bw, 4.0f, u.hp / def.maxHp, fill);
+        bar(sx - bw * 0.5f, sy, bw, 4.0f, u.hp / def.maxHp, fill, kWorldBarDepth);
     }
     for (const auto& b : w.buildings) {
         if (!b.alive) continue;
@@ -172,9 +172,9 @@ void SettlersApp::drawWorldBars() {
         if (!worldToScreen(*camera_, add(b.pos, {0.0f, top, 0.0f}), screenW_, screenH_, sx, sy)) continue;
         const float bw = 54.0f;
         const Color fill = b.faction == kPlayer ? hpColor(b.hp / def.maxHp) : Color{0.95f, 0.25f, 0.2f, 1.0f};
-        bar(sx - bw * 0.5f, sy, bw, 5.0f, b.hp / def.maxHp, fill);
+        bar(sx - bw * 0.5f, sy, bw, 5.0f, b.hp / def.maxHp, fill, kWorldBarDepth);
         if (!b.constructed) {
-            bar(sx - bw * 0.5f, sy + 8.0f, bw, 4.0f, b.progress, {0.35f, 0.65f, 1.0f, 1.0f});
+            bar(sx - bw * 0.5f, sy + 8.0f, bw, 4.0f, b.progress, {0.35f, 0.65f, 1.0f, 1.0f}, kWorldBarDepth);
         }
     }
     // Znaczniki problemów nad budynkami gracza (widoczne zawsze). Uśpienie ma własną ikonkę (księżyc).
@@ -206,12 +206,12 @@ void SettlersApp::drawWorldBars() {
             label = b.type == BuildingType::Warehouse ? "! brak drogi do zamku" : "! brak drogi do magazynu";
         } else if (b.outputBlocked) {
             switch (w.flagBlockReason(b.flag)) {
-            case World::FlagBlock::StorageFull: label = "! pełna flaga - magazyny pełne"; break;
+            case World::FlagBlock::StorageFull: label = "! magazyny pełne"; break;
             case World::FlagBlock::StockLimit:
-                label = "pełna flaga - limit zapasu";
+                label = "limit zapasu";
                 color = {0.85f, 0.85f, 0.7f, 1.0f};   // ustawienie gracza, nie problem
                 break;
-            default: label = "! pełna flaga - za mało tragarzy"; break;
+            default: label = "! za mało tragarzy"; break;
             }
         } else if (b.lacksResources) {
             label = b.type == BuildingType::Woodcutter ? "! brak drzew"
@@ -235,9 +235,10 @@ void SettlersApp::drawWorldBars() {
         const float gap = b.sleeping ? 6.0f : 0.0f;
         const float total = iconW + gap + tw;
         const float left = sx - total * 0.5f;
-        gui_->addOverlayRect(left - 5.0f, sy - 16.0f, total + 10.0f, 21.0f, {0.08f, 0.05f, 0.03f, 0.8f}, 0.952f);
-        if (b.sleeping) drawPixelIcon(*gui_, kSleepIcon, left, sy - 14.0f, iconPx, 1.0f, 0.951f);
-        text(label, left + iconW + gap, sy, 0.5f, color);
+        gui_->addOverlayRect(left - 5.0f, sy - 16.0f, total + 10.0f, 21.0f, {0.08f, 0.05f, 0.03f, 0.8f},
+                             kWorldLabelBgDepth);
+        if (b.sleeping) drawPixelIcon(*gui_, kSleepIcon, left, sy - 14.0f, iconPx, 1.0f, kWorldLabelIconDepth);
+        text(label, left + iconW + gap, sy, 0.5f, color, kWorldLabelTextDepth);
     }
 }
 
@@ -829,7 +830,7 @@ void SettlersApp::drawEconomy() {
     ly += 6.0f;
     text("WARSZTATY  " + std::to_string(producers), x + 18.0f, ly, 0.55f, head, 0.93f);
     ly += 24.0f;
-    text("bez drogi do magazynu: " + std::to_string(unconnected) + "   wstrzymane (pełna flaga): " + std::to_string(blocked),
+    text("bez drogi do magazynu: " + std::to_string(unconnected) + "   wstrzymane: " + std::to_string(blocked),
          x + 26.0f, ly, 0.48f, (unconnected + blocked) > 0 ? warn : body, 0.93f);
     ly += 22.0f;
     if (!blockedNames.empty()) text("Wstrzymane: " + blockedNames, x + 26.0f, ly, 0.44f, warn, 0.93f);

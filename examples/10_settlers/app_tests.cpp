@@ -765,6 +765,9 @@ void SettlersApp::autoRecruitTest() {
              barracksWindow_->y(), barracksWindow_->y() + barracksWindow_->height(), actionsWindow_->y(),
              actionsWindow_->y() + actionsWindow_->height(), buildBar_.y());
     uiCheck("okno koszar widoczne i nie zasłonięte przez okno akcji", visible && stacked && aboveBar);
+    uiCheck("okno akcji pokazuje tylko sensowne akcje koszar",
+            btnDemolish_->isVisible() && btnRoadFrom_->isVisible() && !btnConnect_->isVisible() &&
+                !btnRelease_->isVisible() && !btnSleep_->isVisible());
 
     // 2. Auto 50%
     toggleAutoTrainSelected();

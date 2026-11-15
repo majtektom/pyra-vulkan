@@ -17,6 +17,8 @@ public:
 
     int x() const { return x_; } int y() const { return y_; }
     int width() const { return w_; } int height() const { return h_; }
+    void setPosition(int x, int y) { x_ = x; y_ = y; }
+    void setSize(int w, int h) { w_ = w; h_ = h; }
 
     bool isHovered(int mx, int my) const;
     void setOnClick(std::function<void()> fn) { onClick_ = fn; }
