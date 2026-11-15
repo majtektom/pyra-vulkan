@@ -38,6 +38,7 @@ Color SettlersApp::stateColor(UnitState s) {
     case UnitState::Moving: return {0.4f, 0.8f, 1.0f, 1.0f};
     case UnitState::GoBuild: case UnitState::Building: return {1.0f, 0.85f, 0.3f, 1.0f};
     case UnitState::GoToWork: case UnitState::WorkWait: return {0.6f, 1.0f, 0.6f, 1.0f};
+    case UnitState::GoToBarracks: case UnitState::Training: return {0.7f, 0.9f, 1.0f, 1.0f};
     case UnitState::GoGather: case UnitState::Gathering: return {0.4f, 1.0f, 0.8f, 1.0f};
     case UnitState::ReturnHome: return {0.95f, 0.65f, 1.0f, 1.0f};
     case UnitState::Attack: return {1.0f, 0.35f, 0.3f, 1.0f};

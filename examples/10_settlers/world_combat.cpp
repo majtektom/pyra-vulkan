@@ -306,12 +306,16 @@ bool World::queueTraining(int id, UnitType type, std::string* reason) {
     if (!b.alive || b.type != BuildingType::Barracks) return fail("To nie są koszary");
     if (!b.constructed) return fail("Koszary są w budowie");
     if (b.trainQueue.size() >= 5) return fail("Kolejka pełna");
-    FactionState& fs = factions[b.faction];
     int queued = 0;
     for (const auto& bb : buildings) {
         if (bb.alive && bb.faction == b.faction) queued += static_cast<int>(bb.trainQueue.size());
     }
-    if (fs.population + queued >= fs.popCap) return fail("Za mało miejsca - zbuduj Dom");
+    // Szkolimy istniejących osadników (nie tworzymy nowych ludzi), więc potrzebujemy wolnych rąk.
+    int idleSettlers = 0;
+    for (const auto& u : units) {
+        if (u.alive && u.faction == b.faction && u.type == UnitType::Settler && u.state == UnitState::Idle) ++idleSettlers;
+    }
+    if (idleSettlers <= queued) return fail("Brak wolnych osadników - wszyscy mają zajęcie");
     const UnitDef& def = unitDef(type);
     const Resources have = spendable(b.faction);
     if (!have.canAfford(def.cost)) {

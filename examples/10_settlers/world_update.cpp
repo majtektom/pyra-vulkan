@@ -393,37 +393,84 @@ void World::updateBuildings(float dt) {
             }
         }
 
-        // Szkolenie wojska
+        // Szkolenie wojska: koszary biorą wolnego osadnika, czekają aż dojdzie, a potem
+        // po dowiezieniu broni i racji zamieniają go w żołnierza (bez tworzenia nowej ludności).
         if (b.type == BuildingType::Barracks && !b.trainQueue.empty()) {
             const UnitType type = b.trainQueue.front();
-            // Szkolenie rusza, gdy tragarze dowiozą jego koszt.
-            if (!b.trainPaid) {
-                if (!b.delivered.canAfford(unitDef(type).cost)) continue;
-                b.delivered.subtract(unitDef(type).cost);
-                b.trainPaid = true;
-            }
-            b.trainTimer += dt;
-            if (b.trainTimer >= unitDef(type).trainTime) {
-                FactionState& fs = factions[b.faction];
-                if (fs.population < fs.popCap) {
+            const UnitDef& defUnit = unitDef(type);
+
+            // Koszt musi być dowieziony do koszar, zanim osadnik zacznie szkolenie.
+            if (!b.trainPaid && b.delivered.canAfford(defUnit.cost)) b.trainPaid = true;
+
+            // Osadnik mógł zginąć, uciec albo dostać inną pracę - wtedy zwalniamy miejsce.
+            if (b.trainee >= 0) {
+                const Unit& t = units[b.trainee];
+                const bool ok = t.alive && t.faction == b.faction && t.type == UnitType::Settler && t.building == static_cast<int>(i) &&
+                                (t.state == UnitState::GoToBarracks || t.state == UnitState::Training);
+                if (!ok) {
+                    b.trainee = -1;
                     b.trainTimer = 0.0f;
-                    b.trainPaid = false;
-                    b.trainQueue.pop_front();
-                    const Vec3 door = b.door();
-                    const int id = spawnUnit(type, b.faction, door);
-                    Unit& u = units[id];
-                    const Vec3 rally = add(door, rotateY({randf(-8.0f, 8.0f), 0.0f, randf(8.0f, 16.0f)}, b.rotY));
-                    u.state = UnitState::Moving;
-                    u.guardPos = rally;
-                    setPath(u, rally);
-                    fs.soldiersTrained++;
-                    if (b.faction == kPlayer) {
-                        pushMessage(std::string("Wyszkolono: ") + unitDef(type).name, {0.7f, 0.9f, 1.0f, 1.0f});
-                        emitSound("trained", door, 0.8f, false);
-                    }
-                } else {
-                    b.trainTimer = unitDef(type).trainTime;  // czeka na miejsce
                 }
+            }
+
+            if (b.trainee < 0) {
+                if (!b.trainPaid) continue;   // najpierw tragarze muszą dowieźć broń i racje
+                const int s = findIdleSettler(b.faction, b.door());
+                if (s < 0) continue;          // brak wolnych osadników - czekamy
+                Unit& t = units[s];
+                t.state = UnitState::GoToBarracks;
+                t.building = static_cast<int>(i);
+                t.targetUnit = -1;
+                t.targetBuilding = -1;
+                t.guardPos = b.door();
+                t.path.clear();
+                t.stuckTimer = 0.0f;
+                b.trainee = s;
+                b.trainTimer = 0.0f;
+                continue;                     // czas szkolenia liczy się dopiero na miejscu
+            }
+
+            Unit& trainee = units[b.trainee];
+            if (trainee.state != UnitState::Training) continue;   // jeszcze idzie
+
+            b.trainTimer += dt;
+            if (b.trainTimer < defUnit.trainTime) continue;
+            if (!b.trainPaid || !b.delivered.canAfford(defUnit.cost)) {
+                b.trainPaid = false;
+                b.trainTimer = 0.0f;
+                continue;
+            }
+
+            // Pobranie broni i racji żywnościowych, potem osadnik staje się żołnierzem.
+            b.delivered.subtract(defUnit.cost);
+            b.trainPaid = false;
+            b.trainTimer = 0.0f;
+            b.trainQueue.pop_front();
+            const int soldierId = b.trainee.get();
+            b.trainee = -1;
+
+            Unit& soldier = units[soldierId];
+            soldier.type = type;
+            soldier.hp = defUnit.maxHp;
+            soldier.carry = CarryType::None;
+            soldier.carryCount = 0;
+            soldier.building = -1;
+            soldier.resourceNode = -1;
+            soldier.targetUnit = -1;
+            soldier.targetBuilding = -1;
+            soldier.attackMove = false;
+            soldier.attackCooldown = 0.0f;
+            soldier.timer = 0.0f;
+            const Vec3 door = b.door();
+            const Vec3 rally = add(door, rotateY({randf(-8.0f, 8.0f), 0.0f, randf(8.0f, 16.0f)}, b.rotY));
+            soldier.guardPos = rally;
+            soldier.state = UnitState::Moving;
+            setPath(soldier, rally);
+            setUnitMesh(soldier, unitMeshName(type, b.faction, CarryType::None));
+            factions[b.faction].soldiersTrained++;
+            if (b.faction == kPlayer) {
+                pushMessage(std::string("Osadnik został żołnierzem: ") + defUnit.name, {0.7f, 0.9f, 1.0f, 1.0f});
+                emitSound("trained", door, 0.8f, false);
             }
         }
 

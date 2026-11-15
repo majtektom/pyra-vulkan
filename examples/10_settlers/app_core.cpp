@@ -319,7 +319,7 @@ void SettlersApp::cycleGameSpeed() {
 
 // Aktualizuje napis na przycisku prędkości w menu pauzy.
 void SettlersApp::updateSpeedButton() {
-    if (btnSpeed_) btnSpeed_->setText("Prędkość gry: x" + std::to_string(gameSpeed_) + "  ([ / ])");
+    if (btnSpeed_) btnSpeed_->setText("Prędkość: x" + std::to_string(gameSpeed_));
 }
 
 // Ukrywa wszystkie okna GUI - każda funkcja show...() zaczyna od czystego ekranu.

@@ -52,6 +52,8 @@ void World::updateSettler(Unit& u, int id, float dt) {
     case UnitState::GoBuild:    settlerGoBuild(u, dt); break;
     case UnitState::Building:   settlerBuild(u, dt); break;
     case UnitState::GoToWork:   settlerGoToWork(u, id, dt); break;
+    case UnitState::GoToBarracks: settlerGoToBarracks(u, id, dt); break;
+    case UnitState::Training:   settlerTraining(u, id, dt); break;
     case UnitState::WorkWait:   settlerWorkWait(u, id, dt); break;
     case UnitState::GoGather:   settlerGoGather(u, id, dt); break;
     case UnitState::Gathering:  settlerGather(u, id, dt); break;
@@ -468,6 +470,46 @@ void World::settlerGoToWork(Unit& u, int id, float dt) {
         setPath(u, door);
     }
     followPath(u, dt, 0.3f);
+}
+
+// Marsz osadnika do koszar: po dotarciu zaczyna szkolenie (pobiera broń i racje żywnościowe).
+void World::settlerGoToBarracks(Unit& u, int id, float dt) {
+    Building* b = assignedBuilding(u);
+    if (!b || b->type != BuildingType::Barracks || b->trainee != id) {
+        becomeIdleSettler(u);
+        return;
+    }
+    const Vec3 door = b->door();
+    if (distanceXZ(u.pos, door) < 2.5f) {
+        u.stuckTimer = 0.0f;
+        b->accessFailures = 0;
+        b->unreachable = false;
+        u.state = UnitState::Training;
+        u.path.clear();
+        return;
+    }
+    if (pathFinished(u)) {
+        u.stuckTimer += dt;
+        if (u.stuckTimer > 4.0f) {
+            const int site = u.building;
+            becomeIdleSettler(u);
+            reportAccessFailure(site);
+            return;
+        }
+        setPath(u, door);
+    }
+    followPath(u, dt, 0.3f);
+}
+
+// Osadnik w koszarach: stoi przy budynku, a koszary odliczają czas szkolenia i zamieniają go w żołnierza.
+void World::settlerTraining(Unit& u, int id, float dt) {
+    Building* b = assignedBuilding(u);
+    if (!b || b->type != BuildingType::Barracks || b->trainee != id) {
+        becomeIdleSettler(u);
+        return;
+    }
+    faceTowards(u, b->pos, dt);
+    u.path.clear();
 }
 
 // Pracownik czeka przy warsztacie, a po odliczeniu wybiera kolejny cel pracy.

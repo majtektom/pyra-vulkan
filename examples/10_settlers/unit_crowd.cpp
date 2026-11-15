@@ -10,7 +10,7 @@
 namespace settlers {
 
 bool UnitCrowd::isFixed(const Unit& u) {
-    return u.state == UnitState::Building || u.state == UnitState::Gathering;
+    return u.state == UnitState::Building || u.state == UnitState::Gathering || u.state == UnitState::Training;
 }
 
 bool UnitCrowd::isWalking(const Unit& u) {

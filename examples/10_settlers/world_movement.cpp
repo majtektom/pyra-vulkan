@@ -65,6 +65,15 @@ void World::recoverStall(Unit& u, int id) {
             becomeIdleSettler(u);
         }
         break;
+    case UnitState::GoToBarracks:
+        if (b && nearBuilding < 14.0f) {
+            u.state = UnitState::Training;
+            u.path.clear();
+        } else {
+            if (b) reportAccessFailure(u.building);
+            becomeIdleSettler(u);
+        }
+        break;
     case UnitState::GoBuild:
         if (b && nearBuilding < 14.0f) {
             u.state = UnitState::Building;

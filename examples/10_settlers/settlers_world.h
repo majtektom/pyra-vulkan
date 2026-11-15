@@ -473,6 +473,8 @@ private:
     void settlerBuild(Unit& u, float dt);
     void settlerRepair(Unit& u, Building& b, float dt);
     void settlerGoToWork(Unit& u, int id, float dt);
+    void settlerGoToBarracks(Unit& u, int id, float dt);
+    void settlerTraining(Unit& u, int id, float dt);
     void settlerWorkWait(Unit& u, int id, float dt);
     void settlerGoGather(Unit& u, int id, float dt);
     void settlerGather(Unit& u, int id, float dt);

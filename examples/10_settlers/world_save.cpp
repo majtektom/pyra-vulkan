@@ -119,6 +119,7 @@ template <class A> void fields(A& a, Building& b) {
     a("sleeping", b.sleeping);     a("produced", b.produced);     a("lastDamagedTime", b.lastDamagedTime);
     a("placedTime", b.placedTime); a("constructedTime", b.constructedTime);
     a("trainQueue", b.trainQueue); a("trainTimer", b.trainTimer); a("trainPaid", b.trainPaid);
+    a("trainee", b.trainee);
     a("autoTrain", b.autoTrain);   a("swordShare", b.swordShare); a("autoSwords", b.autoSwords);
     a("autoArchers", b.autoArchers); a("autoTrainTimer", b.autoTrainTimer);
     a("attackCooldown", b.attackCooldown); a("settlerTimer", b.settlerTimer);

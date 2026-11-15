@@ -431,9 +431,20 @@ void SettlersApp::describeBuildingState(const Building& b, PanelText& status, Pa
                     kPanelWarn};
         }
         if (!b.trainQueue.empty()) {
-            const float total = unitDef(b.trainQueue.front()).trainTime;
-            status.text += std::string("   Szkoli: ") + unitDef(b.trainQueue.front()).name + " " +
-                           std::to_string(static_cast<int>(std::min(1.0f, b.trainTimer / total) * 100.0f)) + "%";
+            const UnitType type = b.trainQueue.front();
+            const float total = unitDef(type).trainTime;
+            if (!b.trainPaid) {
+                status.text += "   Czeka na broń i racje";
+            } else if (b.trainee >= 0 && w.units[b.trainee].alive &&
+                       w.units[b.trainee].state == UnitState::GoToBarracks) {
+                status.text += std::string("   Osadnik idzie do koszar: ") + unitDef(type).name;
+            } else if (b.trainee >= 0 && w.units[b.trainee].alive &&
+                       w.units[b.trainee].state == UnitState::Training) {
+                status.text += std::string("   Szkoli: ") + unitDef(type).name + " " +
+                               std::to_string(static_cast<int>(std::min(1.0f, b.trainTimer / total) * 100.0f)) + "%";
+            } else {
+                status.text += "   Szuka wolnego osadnika";
+            }
         }
     } else if (def.popBonus > 0) {
         status.text = "Mieszkańcy: +" + std::to_string(def.popBonus);

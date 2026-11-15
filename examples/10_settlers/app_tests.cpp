@@ -875,6 +875,8 @@ void SettlersApp::autoRecruitTest() {
         for (const auto& u : w.units) n += (u.alive && u.faction == kPlayer && u.type == t) ? 1 : 0;
         return n;
     };
+    const int popBeforeRecruit = countType(UnitType::Settler) + countType(UnitType::Swordsman) + countType(UnitType::Archer);
+    const int settlersBeforeRecruit = countType(UnitType::Settler);
     for (int i = 0; i < 4000 && countType(UnitType::Swordsman) + countType(UnitType::Archer) < 4; ++i) w.update(0.1f);
     const int s1 = countType(UnitType::Swordsman), a1 = countType(UnitType::Archer);
     LOG_INFO("[uitest] auto-rekrutacja 50%: miecznicy {}, łucznicy {}, ludność {}/{}", s1, a1, fs.population, fs.popCap);
@@ -889,6 +891,12 @@ void SettlersApp::autoRecruitTest() {
     LOG_INFO("[uitest] auto-rekrutacja 100%: miecznicy {} (+{}), łucznicy {}", countType(UnitType::Swordsman),
              countType(UnitType::Swordsman) - s1, countType(UnitType::Archer));
     uiCheck("auto 100% mieczników: przybywa tylko mieczników", countType(UnitType::Swordsman) >= s1 + 2 && countType(UnitType::Archer) <= a1 + 1);
+    const int settlersAfterRecruit = countType(UnitType::Settler);
+    const int popAfterRecruit = countType(UnitType::Settler) + countType(UnitType::Swordsman) + countType(UnitType::Archer);
+    LOG_INFO("[uitest] rekrutacja z osadników: ludność {} -> {}, osadnicy {} -> {}", popBeforeRecruit, popAfterRecruit,
+             settlersBeforeRecruit, settlersAfterRecruit);
+    uiCheck("rekrutacja zamienia wolnych osadników w żołnierzy bez wzrostu ludności",
+            popAfterRecruit == popBeforeRecruit && settlersAfterRecruit < settlersBeforeRecruit);
     w.buildings[bar].autoTrain = false;
     playerCastle.settlerTimer = 0.0f;   // przywracamy normalny nabór dla dalszych testów
     selectedBuilding_ = -1;

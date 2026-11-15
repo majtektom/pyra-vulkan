@@ -52,7 +52,8 @@ void SettlersApp::setupGui() {
     // Pauza
     pauseWindow_ = gui_->addWindow("Pauza", 0, 0, 300, 420);
     makeButton(pauseWindow_, "resume", 10, 20, 260, 36, "Wróć do gry", [this]() { enterGame(); });
-    btnSpeed_ = makeButton(pauseWindow_, "speed", 10, 70, 260, 36, "", [this]() { cycleGameSpeed(); });
+    btnSpeedDown_ = makeButton(pauseWindow_, "slower", 10, 70, 56, 36, "-", [this]() { changeGameSpeed(-1); });
+    btnSpeed_ = makeButton(pauseWindow_, "speed", 74, 70, 196, 36, "", [this]() { cycleGameSpeed(); });
     makeButton(pauseWindow_, "save", 10, 120, 260, 36, "Zapisz grę (F5)", [this]() {
         if (!spectator_) openSaveBrowser();
     });

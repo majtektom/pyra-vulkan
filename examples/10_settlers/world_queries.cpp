@@ -569,7 +569,8 @@ bool World::landReachable(const Vec3& from, const Vec3& p) const {
 const char* World::stateName(UnitState s) {
     static const char* names[] = {"Idle", "Moving", "GoBuild", "Building", "GoToWork", "WorkWait",
                                   "GoGather", "Gathering", "ReturnHome", "Attack",
-                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee"};
+                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee",
+                                  "GoToBarracks", "Training"};
     return names[static_cast<int>(s)];
 }
 
@@ -579,7 +580,7 @@ const char* World::stateName(UnitState s) {
 bool World::isTravelState(UnitState s) {
     return s == UnitState::Moving || s == UnitState::GoBuild || s == UnitState::GoToWork ||
            s == UnitState::GoGather || s == UnitState::ReturnHome || s == UnitState::GoGarrison ||
-           s == UnitState::Flee;
+           s == UnitState::GoToBarracks || s == UnitState::Flee;
 }
 
 // Pełny opis jednostki do logów: stan, pozycja i cel (z informacją o komórkach nawigacji i obszarach),
@@ -587,7 +588,8 @@ bool World::isTravelState(UnitState s) {
 std::string World::describeUnit(int id) const {
     static const char* stateNames[] = {"Idle", "Moving", "GoBuild", "Building", "GoToWork", "WorkWait",
                                        "GoGather", "Gathering", "ReturnHome", "Attack",
-                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee"};
+                                  "GoToRoad", "CarrierWait", "CarrierWalk", "GoGarrison", "Garrison", "Flee",
+                                  "GoToBarracks", "Training"};
     const Unit& u = units[id];
     char buf[512];
     int cx = -1, cz = -1;

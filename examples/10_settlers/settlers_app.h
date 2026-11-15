@@ -696,6 +696,7 @@ private:
     std::vector<SaveSlotInfo> saveSlots_;     // lista z ostatniego otwarcia okna zapisu/wczytania
     GuiComboBox* comboDifficulty_ = nullptr;
     GuiButton* btnSpeed_ = nullptr;
+    GuiButton* btnSpeedDown_ = nullptr;
     GuiStaticText* gameOverText_ = nullptr;
     GuiStaticText* gameOverStats_ = nullptr;
     GuiButton* btnAutoTrain_ = nullptr;       // "Auto-rekrutacja" w oknie koszar

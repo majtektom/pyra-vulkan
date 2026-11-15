@@ -43,8 +43,10 @@ enum class UnitState {
     GoGarrison,     // żołnierz idzie do wieży, którą ma obsadzić
     Garrison,       // żołnierz w załodze wieży (niewidoczny, wieża strzela)
     Flee,           // osadnik ucieka przed wrogim wojskiem pod wieżę / zamek
+    GoToBarracks,   // osadnik idzie do koszar, żeby zostać żołnierzem
+    Training,       // osadnik w koszarach pobiera broń i racje, potem staje się żołnierzem
 };
-constexpr int kUnitStateCount = static_cast<int>(UnitState::Flee) + 1;
+constexpr int kUnitStateCount = static_cast<int>(UnitState::Training) + 1;
 
 struct Unit {
     bool alive = false;
@@ -167,7 +169,8 @@ struct Building {
     Resources stock;                 // zapasy (tylko zamek i magazyn)
     int incoming = 0;                // magazyn: towary w drodze do niego (zarezerwowane miejsce)
     Resources delivered;             // dowiezione materiały (plac budowy, koszary)
-    bool trainPaid = false;          // koszary: koszt bieżącego szkolenia już pobrany z dostaw
+    bool trainPaid = false;          // koszary: koszt bieżącego szkolenia już dowieziony
+    Ref<Unit> trainee;               // koszary: osadnik wyznaczony do bieżącego szkolenia
     bool outputBlocked = false;      // warsztat: flaga pełna - produkcja wstrzymana
     bool inputStarved = false;       // warsztat: brak towarów wejściowych (żywność, surowiec)
     float inputMsgTime = -100.0f;

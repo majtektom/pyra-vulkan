@@ -40,8 +40,10 @@ Myśliwy poluje **tylko w lesie** — potrzebne jest co najmniej **5 dojrzałych
 
 Zamek zapewnia limit 30 osób, a każdy ukończony dom dodaje 15 miejsc
 (łącznie najwyżej 500 na stronę). Koszary szkolą mieczników i łuczników (ręcznie
-albo **Auto-rekrutacją** z ustawioną proporcją). Wieże poszerzają terytorium
-i strzelają do wrogów.
+albo **Auto-rekrutacją** z ustawioną proporcją). Rekrutacja nie tworzy nowych
+ludzi: koszary biorą **wolnego osadnika**, czekają, aż dojdzie, pobierze broń
+i racje żywnościowe, i wtedy zamieniają go w żołnierza. Bez wolnych osadników
+kolejka czeka. Wieże poszerzają terytorium i strzelają do wrogów.
 
 ### Flagi, drogi i tragarze
 
