@@ -5,59 +5,48 @@
 namespace settlers {
 
 // Dla każdej frakcji: liczy populację i limit ludności, zamek przyjmuje nowych osadników
-// (za żywność; za darmo, gdy osadników prawie nie ma), a co 0,5 s przydzielane są prace.
+// dopóki jest miejsce i żywność (za darmo tylko na starcie / przy braku tragarzy), a co 0,5 s przydzielane są prace.
 void World::updateFactions(float dt) {
     for (int faction = 0; faction < kFactionCount; ++faction) {
         FactionState& fs = factions[faction];
         fs.population = 0;
         fs.popCap = 0;
-        int idleSettlers = 0;
         int settlerCount = 0;
         for (const auto& u : units) {
             if (!u.alive || u.faction != faction) continue;
             ++fs.population;
             if (u.type == UnitType::Settler) ++settlerCount;
-            if (u.type == UnitType::Settler && u.state == UnitState::Idle) ++idleSettlers;
         }
         for (const auto& b : buildings) {
             if (b.alive && b.faction == faction && b.constructed) fs.popCap += buildingDef(b.type).popBonus;
         }
         fs.popCap = std::min(fs.popCap, kMaxPopulation);
 
-        // Zamek przyjmuje nowych osadników, gdy brakuje rąk do pracy
+        // Zamek przyjmuje nowych osadników, dopóki jest miejsce w limicie i żywność.
+        // Wolne ręce nie są warunkiem - nadmiar osadników może czekać w zamku.
         if (fs.castle >= 0 && buildings[fs.castle].alive) {
             Building& castle = buildings[fs.castle];
             castle.settlerTimer += dt;
-            int jobs = 0;
-            for (const auto& b : buildings) {
-                if (!b.alive || b.faction != faction || b.sleeping) continue;
-                if (!b.constructed) jobs += b.delivered.total() > 0 || buildingDef(b.type).cost.total() == 0 ? 1 : 0;
-                else if (buildingDef(b.type).needsWorker && b.worker < 0) jobs += 1;
-                else if (needsRepair(b) && gameTime - b.lastDamagedTime > kRecoveryDelay && !b.repairBlocked) jobs += 1;
-            }
             int carriers = 0;
             for (const auto& u : units) {
                 if (u.alive && u.faction == faction && isCarrierState(u.state)) ++carriers;
             }
             const int carrierTarget = carrierTargetOf(faction);
-            jobs += std::max(0, carrierTarget - carriers);
-            const int wantedIdle = std::max(2, jobs + 1);
             // Darmowy osadnik, gdy osadników prawie nie ma albo po wybiciu tragarzy (nawet bez żywności
             // w magazynie) - inaczej brak rąk do noszenia towarów blokuje całą gospodarkę na zawsze.
             const bool carrierEmergency = carrierTarget >= 2 && carriers < 2;
             const int settlerCost = (settlerCount < 3 || carrierEmergency) ? 0 : 3;
-            if (castle.settlerTimer >= 7.0f && idleSettlers < wantedIdle && fs.population < fs.popCap &&
-                fs.res.food() >= settlerCost) {
+            if (castle.settlerTimer >= 7.0f && fs.population < fs.popCap && fs.res.food() >= settlerCost) {
                 castle.settlerTimer = 0.0f;
                 spend(faction, Resources{{CarryType::AnyFood, settlerCost}});
                 const int id = spawnUnit(UnitType::Settler, faction, castle.door());
                 units[id].timer = 0.5f;
+                assignIdleRestPost(units[id]);
                 if (faction == kPlayer) {
                     pushMessage("Nowy osadnik przybył do zamku", {0.8f, 0.9f, 1.0f, 1.0f});
                     emitSound("settler", castle.door(), 0.5f, false);
                 }
-            } else if (faction == kPlayer && fs.population >= fs.popCap && idleSettlers < wantedIdle && jobs > 0 &&
-                       gameTime - fs.popCapMsgTime > 45.0f) {
+            } else if (faction == kPlayer && fs.population >= fs.popCap && gameTime - fs.popCapMsgTime > 45.0f) {
                 fs.popCapMsgTime = gameTime;
                 pushMessage(fs.popCap >= kMaxPopulation
                                 ? "Osiągnięto maksymalną ludność (" + std::to_string(kMaxPopulation) + ") - kolejne domy nie zwiększą limitu"

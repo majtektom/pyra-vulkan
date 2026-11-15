@@ -35,6 +35,7 @@
  *   ai_*.cpp            - AiPlanner: koordynacja, ekonomia, lokalizacja, wojsko
  *   world_roads.cpp     - drogi, flagi, geometria i łączność sieci
  *   transport*.cpp      - Transport: adapter tras, finansowanie, przydział, automat tragarza
+ *   unit_crowd.*        - zarządzanie grupą: rozpychanie, ustępowanie, przeciskanie i uwięzieni
  *   world_state.h       - dane obiektów i stan frakcji (bez Engine / renderera)
  *   stock_ledger.*      - księgowanie zapasów, płatności i napraw
  *   production_planner.*- czyste reguły wyboru brakującego ogniwa produkcji
@@ -67,6 +68,7 @@
 #include "feature/ai/nav_grid.h"
 #include "ai_planner.h"
 #include "transport.h"
+#include "unit_crowd.h"
 #include "settlers_assets.h"
 #include "settlers_defs.h"
 #include "slot_ref.h"
@@ -266,6 +268,9 @@ public:
     std::vector<SoundEvent> soundEvents;   // aplikacja odtwarza je i czyści co klatkę
     std::array<float, kFactionCount> lastCombatTime{-100.0f, -100.0f};   // ostatnia walka z udziałem frakcji
 
+    // Wspólne reguły tłumu (rozpychanie, ustępowanie, przeciskanie) - używane też przez Transport.
+    [[nodiscard]] UnitCrowd& crowd() { return crowd_; }
+
     float gameTime = 0.0f;
     int winner = -1;                 // -1 = gra trwa, inaczej indeks zwycięskiej frakcji
     bool aiEnabled = true;           // AI przeciwnika
@@ -317,6 +322,9 @@ public:
     void debugKillUnit(int id) { killUnit(id, -1); }
     // Dla testów: zadaje obrażenia jak atakujący bez konkretnej jednostki (bonus obrony na własnej ziemi).
     void debugDamageUnit(int id, float amount, int attackerFaction) { damageUnit(id, amount, attackerFaction, -1); }
+    void debugDamageUnitFromBuilding(int id, float amount, int attackerFaction, int building) {
+        damageUnit(id, amount, attackerFaction, -1, building);
+    }
 
 private:
     // Wolne sloty (slot_ref.h): martwe obiekty, których miejsce zajmie kolejny nowy obiekt danego rodzaju.
@@ -341,8 +349,6 @@ public:
         return freeUnits_.size() + freeBuildings_.size() + freeFlags_.size() + freeRoads_.size() + freeOrders_.size() + freeNodes_.size();
     }
 private:
-    std::vector<std::pair<int64_t, int>> sepKeys_;   // separateUnits: (komórka siatki, jednostka), posortowane
-    float separateTimer_ = 0.0f;   // odliczanie do kolejnego rozpychania jednostek
     size_t nodesGenerated_ = 0;
     // Mgła wojny (world_fog.cpp) - osobna dla każdej frakcji (gracz: obraz i minimapa, AI: jego wiedza o mapie).
     struct FowObserver {
@@ -404,6 +410,8 @@ private:
     void setUnitMesh(Unit& u, const std::string& mesh);
     // Osadnik porzuca zadanie (zwalnia rezerwacje, przestaje być pracownikiem) i wraca do Idle.
     void becomeIdleSettler(Unit& u);
+    // Nowy bezczynny osadnik dostaje posterunek przy losowej fladze frakcji (rozłożenie po mapie).
+    void assignIdleRestPost(Unit& u);
     float randf(float a, float b);
 
     // ----------------------------------------------------------------------------------
@@ -502,11 +510,14 @@ private:
     void soldierGoGarrison(Unit& u, float dt);
     // Puste wieże frakcji dostają po jednym wolnym żołnierzu (co 2 s).
     void autoGarrison(int faction);
-    void damageUnit(int target, float amount, int attackerFaction, int attackerUnit);
+    void damageUnit(int target, float amount, int attackerFaction, int attackerUnit, int attackerBuilding = -1);
     void damageBuilding(int target, float amount, int attackerFaction, int attackerUnit);
+    // Żołnierz ostrzelany przez wrogą wieżę: atakuje ją, jeśli ma przewagę, albo wycofuje się z zasięgu.
+    void reactToTowerFire(Unit& u, int tower);
     // Wolni żołnierze frakcji w promieniu 140 ruszają na napastnika.
     void alertDefenders(int faction, const Vec3& p, int attackerUnit);
-    void fireArrow(const Vec3& from, int faction, int targetUnit, int targetBuilding, float damage, int shooter = -1);
+    void fireArrow(const Vec3& from, int faction, int targetUnit, int targetBuilding, float damage, int shooter = -1,
+                   int shooterBuilding = -1);
     void updateProjectiles(float dt);
 
     // ----------------------------------------------------------------------------------
@@ -533,6 +544,7 @@ private:
     bool depositAtWorkshopFlag(Unit& u, Building& b);
     // Trasy po drogach, opłacanie zleceń i tragarze - osobna klasa Transport (transport.h), pole transport_ niżej.
     friend class Transport;
+    friend class UnitCrowd;
     [[nodiscard]] int otherEnd(const Road& r, int flag) const { return r.flagA == flag ? r.flagB : r.flagA; }
     [[nodiscard]] static bool isCarrierState(UnitState s) {
         return s == UnitState::GoToRoad || s == UnitState::CarrierWait || s == UnitState::CarrierWalk;
@@ -557,8 +569,6 @@ private:
     void setPath(Unit& u, const Vec3& target);
     // Przesuwa jednostkę wzdłuż ścieżki; true = dotarła (z dokładnością reachDist).
     bool followPath(Unit& u, float dt, float reachDist);
-    // Rozpychanie jednostek, ustępowanie drogi, wychodzenie z wnętrza budynków.
-    void separateUnits(float dt);
     // Odblokowanie jednostki, która od kStallSeconds stoi w miejscu.
     void recoverStall(Unit& u, int id);
 
@@ -613,6 +623,7 @@ private:
     engine3d::Engine& engine_;
     AiPlanner ai_{*this};                        // komputerowy przeciwnik (ai_planner.cpp)
     Transport transport_{*this};                 // trasy, zlecenia, tragarze (transport.cpp)
+    UnitCrowd crowd_{*this};                     // tłum: rozpychanie, ustępowanie, przeciskanie (unit_crowd.cpp)
     GameMaterials materials_;
     engine3d::Scene* scene_ = nullptr;
     std::shared_ptr<engine3d::Terrain> terrain_;

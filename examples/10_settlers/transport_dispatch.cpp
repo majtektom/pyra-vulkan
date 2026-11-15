@@ -17,17 +17,42 @@ void Transport::manageCarriers(int f, int limit) {
     if (castle < 0 || !w_.buildings[castle].alive) return;
     const int home = w_.buildings[castle].flag;
     if (home < 0 || !w_.flags[home].alive) return;
+    // Nowy tragarz czeka przy najbliższej połączonej fladze, a nie zawsze pod zamkiem.
+    // Bezczynni osadnicy są rozłożeni po mapie, więc obsługę dostaje najbliższy człowiek.
+    auto nearestConnectedFlag = [&](const Vec3& pos) {
+        int best = home;
+        float bestD = distanceXZ(pos, w_.flags[home].pos);
+        for (size_t i = 0; i < w_.flags.size(); ++i) {
+            const Flag& fl = w_.flags[i];
+            if (!fl.alive || fl.faction != f) continue;
+            if (!fl.connected && !fl.castleLinked) continue;
+            const float d = distanceXZ(pos, fl.pos);
+            if (d < bestD) {
+                bestD = d;
+                best = static_cast<int>(i);
+            }
+        }
+        return best;
+    };
     while (count < target) {
-        const int s = w_.findIdleSettler(f, w_.flags[home].pos);
+        // Losowy wolny osadnik z całej mapy (reservoir) - nie tylko ten stojący przy zamku.
+        int s = -1, idle = 0;
+        for (size_t i = 0; i < w_.units.size(); ++i) {
+            const Unit& c = w_.units[i];
+            if (!c.alive || c.faction != f || c.type != UnitType::Settler || c.state != UnitState::Idle) continue;
+            ++idle;
+            if (w_.randf(0.0f, static_cast<float>(idle)) < 1.0f) s = static_cast<int>(i);
+        }
         if (s < 0) return;
         Unit& u = w_.units[s];
+        const int post = nearestConnectedFlag(u.pos);
         u.state = UnitState::GoToRoad;
-        u.atFlag = home;
+        u.atFlag = post;
         u.jobFlag = -1;
         u.jobOrder = -1;
         u.jobDest = -1;
         u.carryCount = 0;
-        w_.setPath(u, w_.flags[home].pos);
+        w_.setPath(u, w_.flags[post].pos);
         ++count;
     }
     // Za dużo tragarzy (gracz zmniejszył liczbę) - wolni wracają do zwykłych prac.

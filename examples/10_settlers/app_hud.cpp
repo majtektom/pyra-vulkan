@@ -606,7 +606,7 @@ void SettlersApp::drawHelp() {
             ly += 21.0f;
             static const char* population[] = {
                 "Nowych osadników przyjmuje zamek co 7 s.",
-                "Warunki: miejsce, jedzenie (3) i wolne ręce do pracy.",
+                "Warunki: miejsce w limicie ludności i jedzenie (3).",
                 "Limit: 30 (zamek) + 15 za każdy Dom, maks. 500.",
                 "Ludność = osadnicy + wojsko; domy tylko zwiększają limit.",
                 "Więcej ludzi, gdy brakuje budowniczych, pracowników, napraw lub tragarzy.",

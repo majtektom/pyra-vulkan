@@ -126,19 +126,26 @@ void World::deliverCarriedResource(Unit& u, Building& b) {
 
 // Bez zadania: osadnik spaceruje powoli w pobliżu bramy zamku i czeka na przydział.
 void World::settlerIdle(Unit& u, float dt) {
+    // Bezczynny osadnik czeka w swoim rejonie (guardPos = miejsce zakończenia pracy albo przydzielony
+    // posterunek), żeby zadanie dostał najbliższy człowiek, a nie ktoś biegnący spod zamku.
+    const int castle = factions[u.faction].castle;
     u.timer -= dt;
     if (u.timer <= 0.0f) {
         u.timer = randf(4.0f, 9.0f);
-        Vec3 center = u.pos;
-        const int castle = factions[u.faction].castle;
-        if (castle >= 0 && buildings[castle].alive) center = buildings[castle].door();
+        if (castle >= 0 && buildings[castle].alive &&
+            distanceXZ(u.guardPos, buildings[castle].door()) < 30.0f) {
+            // Jednostka z posterunkiem pod zamkiem: rozsyłamy ją do flagi w innym rejonie.
+            assignIdleRestPost(u);
+        }
         const float angle = randf(0.0f, 2.0f * PI);
-        const float radius = randf(4.0f, 28.0f);
-        setPath(u, {center.x + std::cos(angle) * radius, 0.0f, center.z + std::sin(angle) * radius});
+        const float radius = randf(4.0f, 22.0f);
+        setPath(u, {u.guardPos.x + std::cos(angle) * radius, 0.0f, u.guardPos.z + std::sin(angle) * radius});
+        if (u.path.empty()) setPath(u, u.guardPos);
     }
-    followPath(u, dt * 0.45f, 0.5f);   // spacer: ok. połowa normalnej szybkości
+    // Do posterunku idziemy żwawiej; na miejscu zostaje wolny spacer.
+    const float distPost = distanceXZ(u.pos, u.guardPos);
+    followPath(u, dt * (distPost > 30.0f ? 0.8f : 0.45f), 0.5f);
 }
-
 // Punkt ucieczki w pole: przeciwnie do wroga, z próbami obrotu (żeby nie wpaść w wodę / skałę).
 void World::runFromThreat(Unit& u, const Vec3& threatPos) {
     Vec3 dir = subtract(u.pos, threatPos);

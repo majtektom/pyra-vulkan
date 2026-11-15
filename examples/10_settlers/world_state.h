@@ -275,6 +275,7 @@ struct Projectile {
     Ref<Unit> targetUnit;
     Ref<Building> targetBuilding;
     Ref<Unit> shooter;           // kto strzelił (zaatakowany może odpowiedzieć)
+    Ref<Building> shooterBuilding;   // wieża/zamek, który strzelił (reakcja na ostrzał)
     float damage = 0.0f;
 };
 

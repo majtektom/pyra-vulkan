@@ -449,6 +449,77 @@ void SettlersApp::towerAssaultTest() {
     uiCheck("teren wokół zdobytej wieży należy do gracza", w.territoryOwnerAt(spot) == kPlayer);
 }
 
+// Ostrzał z wieży: żołnierz nie może stać bezczynnie pod strzałami. Samotny wycofuje się poza zasięg,
+// a grupa mająca przewagę szturmuje wieżę. Test wywołuje obrażenia z wieży wprost (deterministycznie).
+void SettlersApp::towerHarassTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    const Vec3 c = w.buildings[w.factions[kPlayer].castle].pos;
+    Vec3 spot{};
+    bool found = false;
+    for (float r = 220.0f; r < 460.0f && !found; r += 12.0f) {
+        for (int k = 0; k < 48 && !found; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
+            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (std::abs(p.x) > kWorldHalf - 30.0f || std::abs(p.z) > kWorldHalf - 30.0f) continue;
+            if (w.territoryOwnerAt(p) == kPlayer) continue;   // nie zmieniamy terytorium gracza
+            if (w.heightAt(p.x, p.z) < kWaterLevel + 3.0f || w.heightAt(p.x, p.z) > kSnowLine - 3.0f) continue;
+            if (!w.nav().isAreaFree(p.x - 10.0f, p.z - 10.0f, p.x + 10.0f, p.z + 10.0f)) continue;
+            bool otherUnits = false;   // izolacja: "samotny" i "grupa" to naprawdę tylko testowe jednostki
+            for (const auto& u : w.units) {
+                if (u.alive && distanceXZ(u.pos, p) < 200.0f) { otherUnits = true; break; }
+            }
+            if (otherUnits) continue;
+            spot = p;
+            found = true;
+        }
+    }
+    if (!found) {
+        LOG_INFO("[uitest] ostrzał wieży: brak miejsca na wieżę testową - pominięto");
+        return;
+    }
+    const int tower = w.placeBuilding(BuildingType::Tower, spot, kEnemy, true);
+    const float range = buildingDef(BuildingType::Tower).attackRange;
+    auto spawnNear = [&](float angle, float radius) {
+        for (int k = 0; k < 12; ++k) {
+            const float a = angle + static_cast<float>(k) * 0.5f;
+            const Vec3 p = add(spot, {std::cos(a) * radius, 0.0f, std::sin(a) * radius});
+            if (w.nav().isWalkableWorld(p.x, p.z)) return w.debugSpawnUnit(UnitType::Swordsman, kPlayer, p);
+        }
+        return -1;
+    };
+
+    // 1. Samotny żołnierz: za mało sił, więc odwrót poza zasięg.
+    const int lone = spawnNear(0.0f, 55.0f);
+    if (lone >= 0) {
+        w.debugDamageUnitFromBuilding(lone, 1.0f, kEnemy, tower);
+        const Unit& u = w.units[lone];
+        const bool outside = distanceXZ(u.guardPos, spot) > range + 10.0f;
+        LOG_INFO("[uitest] ostrzał wieży: samotny stan {}, cel ({:.0f},{:.0f}), zasięg {:.0f}", World::stateName(u.state),
+                 u.guardPos.x, u.guardPos.z, range);
+        uiCheck("samotny żołnierz wycofuje się poza zasięg wieży",
+                u.state == UnitState::Moving && u.targetBuilding < 0 && outside);
+        w.debugKillUnit(lone);
+    }
+
+    // 2. Grupa z przewagą: atak na wieżę zamiast stania pod ostrzałem.
+    std::vector<int> group;
+    for (int i = 0; i < 4; ++i) {
+        const int id = spawnNear(0.0f, 55.0f);   // ciasno razem: grupa liczy się jako przewaga
+        if (id >= 0) group.push_back(id);
+    }
+    if (group.size() >= 2) {
+        w.debugDamageUnitFromBuilding(group[0], 1.0f, kEnemy, tower);
+        const Unit& u = w.units[group[0]];
+        LOG_INFO("[uitest] ostrzał wieży: grupa {} żołnierzy, stan {}, cel budynek {}", group.size(),
+                 World::stateName(u.state), u.targetBuilding.get());
+        uiCheck("grupa żołnierzy atakuje wieżę, która ich ostrzeliwuje",
+                u.state == UnitState::Attack && u.targetBuilding.get() == tower);
+    }
+    for (int id : group) w.debugKillUnit(id);
+    w.demolish(tower);
+}
+
 // Transport towarów (wspólna pula tragarzy):
 //  1. drwal bez drogi zapełnia flagę (kFlagCapacity) i wstrzymuje produkcję,
 //  2. droga do zamku (autoConnectFlag) - tragarze niosą drewno całą trasą do zamku,
@@ -535,6 +606,30 @@ void SettlersApp::economyRoadTest() {
     for (int i = 0; i < 300; ++i) w.update(0.1f);
     LOG_INFO("[uitest] ręcznie 3 tragarzy -> jest {}", carriers());
     uiCheck("liczba tragarzy ustawiona ręcznie jest utrzymywana", carriers() == 3);
+
+    // Czekający tragarze nie mogą stać w jednym punkcie (wcześniej ghostTimer blokował rozpychanie
+    // i cała grupa wyglądała na mapie jak pojedyncza jednostka, dopóki nie dostała zlecenia).
+    fs.carrierTarget = 10;
+    const int homeFlag = w.buildings[castle].flag;
+    std::vector<int> waiting;
+    for (int i = 0; i < 4; ++i) {
+        const int id = w.debugSpawnUnit(UnitType::Settler, kPlayer, w.flags[homeFlag].pos);
+        Unit& u = w.units[id];
+        u.state = UnitState::CarrierWait;
+        u.atFlag = homeFlag;
+        u.timer = 0.0f;
+        w.crowd().stopPassingThrough(u);
+        u.path.clear();
+        waiting.push_back(id);
+    }
+    for (int i = 0; i < 30; ++i) w.update(0.1f);
+    float maxWaitDist = 0.0f;
+    for (size_t a = 0; a < waiting.size(); ++a)
+        for (size_t b = a + 1; b < waiting.size(); ++b)
+            maxWaitDist = std::max(maxWaitDist, distanceXZ(w.units[waiting[a]].pos, w.units[waiting[b]].pos));
+    LOG_INFO("[uitest] czekający tragarze: rozstaw {:.1f}", maxWaitDist);
+    uiCheck("oczekujący tragarze rozpychają się i nie znikają w jednym punkcie", maxWaitDist > 1.0f);
+    for (int id : waiting) w.debugKillUnit(id);
     fs.carrierAuto = true;
 
     // 4a. Dostawa materiałów na plac budowy
@@ -753,6 +848,9 @@ void SettlersApp::autoRecruitTest() {
             --fs.population;
         }
     }
+    // Test dotyczy koszar: zatrzymujemy nabór w zamku, żeby nowi osadnicy nie wypełnili limitu w trakcie.
+    Building& playerCastle = w.buildings[fs.castle];
+    playerCastle.settlerTimer = -1.0e6f;
 
     // 1. Okna
     selectedBuilding_ = bar;
@@ -792,6 +890,7 @@ void SettlersApp::autoRecruitTest() {
              countType(UnitType::Swordsman) - s1, countType(UnitType::Archer));
     uiCheck("auto 100% mieczników: przybywa tylko mieczników", countType(UnitType::Swordsman) >= s1 + 2 && countType(UnitType::Archer) <= a1 + 1);
     w.buildings[bar].autoTrain = false;
+    playerCastle.settlerTimer = 0.0f;   // przywracamy normalny nabór dla dalszych testów
     selectedBuilding_ = -1;
 }
 
@@ -1269,7 +1368,8 @@ void SettlersApp::fleeAndDefenseTest() {
         for (int i = 0; i < 20 && w.garrisonOf(tower) == 0 && w.units[guard].alive; ++i) w.update(0.1f);
         Vec3 settlerPos{};
         bool settlerSpot = false;
-        for (float r = 70.0f; r < 110.0f && !settlerSpot; r += 6.0f) {
+        const float towerReach = buildingDef(BuildingType::Tower).attackRange;
+        for (float r = 70.0f; r < towerReach - 10.0f && !settlerSpot; r += 6.0f) {
             for (int k = 0; k < 24 && !settlerSpot; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
                 const Vec3 p = add(towerPos, {std::cos(a) * r, 0.0f, std::sin(a) * r});
@@ -1540,6 +1640,132 @@ void SettlersApp::sleepBuildingTest() {
     uiCheck("po wybudzeniu pracownik wraca do budynku", assigned);
     fs.carrierAuto = wasAuto;
     fs.carrierTarget = wasTarget;
+}
+
+// Zgłoszenie gracza: osadnicy mają się rodzić, gdy jest jedzenie i miejsce w limicie, a nie tylko gdy brakuje rąk.
+// Test usypia budynki (zero wakatów), zostawia kilka wolnych osadników i sprawdza, że zamek i tak przyjmuje nowego.
+void SettlersApp::populationGrowthTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    FactionState& fs = w.factions[kPlayer];
+    const int castle = fs.castle;
+    if (castle < 0 || !w.buildings[castle].alive) {
+        uiCheck("jest zamek do testu naboru ludności", false);
+        return;
+    }
+    Building& keep = w.buildings[castle];
+    const float wasTimer = keep.settlerTimer;
+
+    // Zero wakatów: uśpione budynki nie liczą się do zapotrzebowania na pracowników.
+    std::vector<std::pair<int, bool>> wasSleeping;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        Building& b = w.buildings[i];
+        if (!b.alive || b.faction != kPlayer || static_cast<int>(i) == castle) continue;
+        wasSleeping.push_back({static_cast<int>(i), b.sleeping});
+        b.sleeping = true;
+    }
+
+    auto livePopulation = [&]() {
+        int n = 0;
+        for (const auto& u : w.units) n += (u.alive && u.faction == kPlayer) ? 1 : 0;
+        return n;
+    };
+    // Miejsce na kilku nowych + kilka wolnych osadników (dużo więcej niż stare "wantedIdle").
+    for (int guard = 0; guard < 200 && fs.popCap - livePopulation() < 10; ++guard) {
+        int victim = -1;
+        for (size_t i = 0; i < w.units.size(); ++i) {
+            const Unit& u = w.units[i];
+            if (u.alive && u.faction == kPlayer && u.type == UnitType::Settler && u.state == UnitState::Idle) {
+                victim = static_cast<int>(i);
+                break;
+            }
+        }
+        if (victim < 0) break;
+        w.debugKillUnit(victim);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, add(keep.door(), {static_cast<float>(i) * 2.0f, 0.0f, 0.0f}));
+        w.units[s].state = UnitState::Idle;
+        w.units[s].timer = 1000.0f;   // stoją i czekają, nie rozchodzą się
+    }
+    w.debugSetStock(kPlayer, Resources{{CarryType::Bread, 50}, {CarryType::Fish, 50}});
+
+    const int popBefore = livePopulation();
+    keep.settlerTimer = 6.9f;
+    for (int i = 0; i < 20; ++i) w.update(0.1f);
+    const int popAfter = livePopulation();
+    LOG_INFO("[uitest] nabór bez wakatów: ludność {} -> {} (limit {})", popBefore, popAfter, fs.popCap);
+    uiCheck("zamek przyjmuje osadnika, gdy jest jedzenie i miejsce (nawet bez wakatów)", popAfter > popBefore);
+
+    keep.settlerTimer = wasTimer;
+    for (const auto& [id, sleeping] : wasSleeping) {
+        Building& b = w.buildings[id];
+        if (b.alive) b.sleeping = sleeping;
+    }
+}
+
+// Bezczynny osadnik ma zostać w rejonie zakończonej pracy (rozłożeni po mapie), a nie biec do zamku:
+// dzięki temu zadanie dostaje najbliższy człowiek.
+void SettlersApp::idleSpreadTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    const int castle = w.factions[kPlayer].castle;
+    if (castle < 0 || !w.buildings[castle].alive) {
+        uiCheck("jest zamek do testu powrotu bezczynnych", false);
+        return;
+    }
+    const Vec3 home = w.buildings[castle].door();
+    Vec3 spot{};
+    bool found = false;
+    for (float r = 240.0f; r < 340.0f && !found; r += 12.0f) {
+        for (int k = 0; k < 48 && !found; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.011f;
+            const Vec3 p = w.snapToGrid(add(home, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (std::abs(p.x) > kWorldHalf - 20.0f || std::abs(p.z) > kWorldHalf - 20.0f) continue;
+            if (!w.nav().isWalkableWorld(p.x, p.z)) continue;
+            if (w.heightAt(p.x, p.z) < kWaterLevel + 2.0f) continue;
+            spot = p;
+            found = true;
+        }
+    }
+    if (!found) {
+        LOG_INFO("[uitest] brak miejsca na test powrotu bezczynnych - pominięto");
+        return;
+    }
+    // Zero wakatów i tragarzy: test sprawdza tylko zachowanie bezczynnego osadnika.
+    FactionState& fs = w.factions[kPlayer];
+    const bool wasCarrierAuto = fs.carrierAuto;
+    const int wasCarrierTarget = fs.carrierTarget;
+    fs.carrierAuto = false;
+    fs.carrierTarget = 0;
+    std::vector<std::pair<int, bool>> wasSleeping;
+    for (size_t i = 0; i < w.buildings.size(); ++i) {
+        Building& b = w.buildings[i];
+        if (!b.alive || b.faction != kPlayer) continue;
+        wasSleeping.push_back({static_cast<int>(i), b.sleeping});
+        b.sleeping = true;
+    }
+    const int id = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
+    Unit& u = w.units[id];
+    w.crowd().stopPassingThrough(u);
+    u.state = UnitState::Idle;
+    u.timer = 0.0f;
+    const Vec3 start = u.pos;
+    const float before = distanceXZ(start, home);
+    for (int i = 0; i < 200; ++i) w.update(0.1f);
+    const bool alive = w.units[id].alive;
+    const float after = alive ? distanceXZ(w.units[id].pos, home) : 0.0f;
+    const float moved = alive ? distanceXZ(w.units[id].pos, start) : 0.0f;
+    LOG_INFO("[uitest] bezczynny na posterunku: dystans do zamku {:.0f} -> {:.0f}, odejście od miejsca {:.0f}", before,
+             after, moved);
+    uiCheck("bezczynny osadnik zostaje w swoim rejonie zamiast biec do zamku", alive && moved < 70.0f && after > 100.0f);
+    if (alive) w.debugKillUnit(id);
+    for (const auto& [bid, sleeping] : wasSleeping) {
+        Building& b = w.buildings[bid];
+        if (b.alive) b.sleeping = sleeping;
+    }
+    fs.carrierAuto = wasCarrierAuto;
+    fs.carrierTarget = wasCarrierTarget;
 }
 
 // Planista AI (zgłoszenie gracza: AI budowało pełno kamieniarzy i drwali według sztywnej listy):
@@ -1925,6 +2151,7 @@ void SettlersApp::runUiTestStep() {
         mountainBuildingsTest();
         territoryCaptureTest();
         towerAssaultTest();
+        towerHarassTest();
         economyRoadTest();
         productionChainTest();
         storageJamTest();
@@ -1950,6 +2177,8 @@ void SettlersApp::runUiTestStep() {
         carrierLossRecoveryTest();
         staleBlockedWorkshopTest();
         sleepBuildingTest();
+        populationGrowthTest();
+        idleSpreadTest();
         showPause();
         uiOrigW_ = static_cast<int>(renderer_->width());
         uiOrigH_ = static_cast<int>(renderer_->height());

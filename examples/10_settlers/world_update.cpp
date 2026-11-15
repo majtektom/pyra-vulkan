@@ -145,6 +145,7 @@ void World::simulate(float dt) {
         refreshFactionResources();
         updateFactions(dt);
     }
+    crowd_.beginStep(dt);   // czasy przeciskania maleją przed aktualizacją jednostek
     {
         PROFILE_SCOPE("świat.jednostki");
         for (size_t i = 0; i < units.size(); ++i) {
@@ -155,11 +156,7 @@ void World::simulate(float dt) {
         // Rozpychanie najwyżej 20 razy na sekundę czasu gry: każde wywołanie rozsuwa o połowę nakładania
         // (niezależnie od dt), więc częściej nic nie daje, a przy przyspieszeniu x24 kosztowało 24 razy na klatkę.
         PROFILE_SCOPE("świat.rozpychanie");
-        separateTimer_ += dt;
-        if (separateTimer_ >= 0.05f) {
-            separateUnits(separateTimer_);
-            separateTimer_ = 0.0f;
-        }
+        crowd_.update(dt);
     }
     {
         PROFILE_SCOPE("świat.budynki");
@@ -223,11 +220,10 @@ void World::updateUnit(int id, float dt) {
     u.hitFlash = std::max(0.0f, u.hitFlash - dt);
 
     // Brak postępu w marszu (np. tłum żołnierzy na drodze) - jednostka zaczyna się przeciskać
-    u.ghostTimer = std::max(0.0f, u.ghostTimer - dt);
     if (u.pathIndex < u.path.size()) {
         u.progressTimer += dt;
         if (u.progressTimer >= 1.5f) {
-            if (distanceXZ(u.pos, u.progressPos) < 2.0f) u.ghostTimer = 3.0f;
+            if (distanceXZ(u.pos, u.progressPos) < 2.0f) crowd_.passThrough(u, 3.0f);
             u.progressTimer = 0.0f;
             u.progressPos = u.pos;
         }
@@ -440,7 +436,8 @@ void World::updateBuildings(float dt) {
                 const int t = findEnemyUnitNear(b.faction, b.pos, def.attackRange, true);
                 if (t >= 0) {
                     b.attackCooldown = def.attackCooldown;
-                    fireArrow(add(b.pos, {0.0f, def.height * 0.75f, 0.0f}), b.faction, t, -1, def.attackDamage);
+                    fireArrow(add(b.pos, {0.0f, def.height * 0.75f, 0.0f}), b.faction, t, -1, def.attackDamage, -1,
+                               static_cast<int>(i));
                 } else {
                     b.attackCooldown = 0.3f;
                 }

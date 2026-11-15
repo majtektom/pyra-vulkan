@@ -266,7 +266,31 @@ void World::becomeIdleSettler(Unit& u) {
     u.path.clear();
     u.stuckTimer = 0.0f;
     u.timer = randf(0.5f, 2.0f);
+    u.guardPos = u.pos;   // posterunek bezczynności: zostajemy w rejonie zakończonej pracy
     setUnitMesh(u, unitMeshName(u.type, u.faction, CarryType::None));
+}
+
+// Nowy osadnik nie ma jeszcze swojego rejonu: rozsyłamy go do losowej flagi frakcji (w tym samym
+// obszarze nawigacji), żeby bezczynni ludzie byli rozłożeni po mapie, a nie tłoczyli się w zamku.
+void World::assignIdleRestPost(Unit& u) {
+    const int castle = factions[u.faction].castle;
+    const Vec3 origin = castle >= 0 && buildings[castle].alive ? buildings[castle].door() : u.pos;
+    const int homeFlag = castle >= 0 ? buildings[castle].flag : -1;
+    int chosen = -1, count = 0;
+    for (size_t i = 0; i < flags.size(); ++i) {
+        const Flag& fl = flags[i];
+        if (!fl.alive || fl.faction != u.faction) continue;
+        if (static_cast<int>(i) == homeFlag) continue;   // nie tłoczymy się na fladze zamku
+        if (!nav_.sameRegion(origin, fl.pos)) continue;
+        ++count;
+        if (randf(0.0f, static_cast<float>(count)) < 1.0f) chosen = static_cast<int>(i);   // reservoir
+    }
+    if (chosen < 0) return;
+    const float angle = randf(0.0f, 2.0f * PI);
+    const float radius = randf(5.0f, 22.0f);
+    Vec3 post = add(flags[chosen].pos, {std::cos(angle) * radius, 0.0f, std::sin(angle) * radius});
+    if (!nav_.isWalkableWorld(post.x, post.z)) post = flags[chosen].pos;
+    u.guardPos = post;
 }
 
 // Śmierć jednostki: zwolnienie zadań, usunięcie encji, statystyki strat i zabitych.

@@ -250,13 +250,39 @@ wieża już nie broni - osadnicy szukają schronienia dalej. Po odejściu wroga 
 mniej obrażeń (`damageUnit`), więc walka na cudzej ziemi jest wyraźnie
 trudniejsza.
 
+Żołnierze ostrzelani przez **wrogą wieżę** nie stoją bezczynnie. `fireArrow`
+przekazuje `shooterBuilding`, a `damageUnit` woła `reactToTowerFire`. Decyzja
+dotyczy całej grupy w rejonie wieży: jeśli grupa jest **liczniejsza od
+obrońców** (załoga wieży + żołnierze wroga w zasięgu + sama wieża), wszyscy
+szturmują; w przeciwnym razie cała grupa wycofuje się poza zasięg. Dzięki temu
+duża armia przy granicy nie cofa się po jednym strzale ani nie daje się wybić
+bez reakcji. Zasięg wieży to 100 j. (wcześniej 120).
+
+Warunek fali AI (`requiredWaveArmy`, kara `wavePenalty` po nieudanej fali)
+zostaje bez zmian: nieudany atak zwiększa wymaganą liczebność następnej grupy.
+
 ## 8. Ruch, rozpychanie i wykrywanie braku postępu
 
 [`setPath`](../examples/10_settlers/world_movement.cpp) najpierw próbuje
 `lineWalkable`; tylko przy przeszkodzie liczy A* z limitem 30000 rozwinięć
-i dopuszczeniem ścieżki częściowej. `followPath` przesuwa po punktach,
-a `separateUnits` rozsuwa nakładających się ludzi. Trasa omijająca budynki nie
-rozwiązuje sama konfliktu dwóch ludzi idących naprzeciw siebie.
+i dopuszczeniem ścieżki częściowej. `followPath` przesuwa po punktach.
+Trasa omijająca budynki nie rozwiązuje sama konfliktu dwóch ludzi idących
+naprzeciw siebie, więc tłum obsługuje osobna klasa
+[`UnitCrowd`](../examples/10_settlers/unit_crowd.h) (`unit_crowd.cpp`):
+- `beginStep` skraca czasy przeciskania (`ghostTimer`),
+- `update` najwyżej 20 razy na sekundę rozpycha nakładające się pary w siatce
+  przestrzennej i wypycha jednostki uwięzione w zablokowanej komórce,
+- `passThrough`/`stopPassingThrough` to jedyne miejsce ustawiania przeciskania
+  (tragarz w ruchu, jednostka bez postępu); dzięki temu wojsko, osadnicy
+  i tragarze stosują te same zasady wobec siebie.
+
+Bezczynny osadnik (`Idle`) **nie wraca pod zamek** — zostaje w rejonie
+zakończonej pracy (`guardPos`) i tam spaceruje. Nowy osadnik z zamku dostaje
+posterunek przy losowej fladze frakcji w tym samym obszarze nawigacji
+(`assignIdleRestPost`), więc bezczynni ludzie są rozłożeni po mapie. Dzięki temu
+`findIdleSettler(near)` daje zadanie naprawdę najbliższemu człowiekowi, zamiast
+wysyłać kogoś spod zamku. Podobnie nowy tragarz czeka przy najbliższej
+połączonej fladze, a nie zawsze na fladze zamku (`Transport::manageCarriers`).
 
 `updateUnit` mierzy brak postępu w stanach podróży. Po `kStallSeconds = 6`
 `recoverStall` próbuje nowej ścieżki i chwilowego przeciskania. Po około

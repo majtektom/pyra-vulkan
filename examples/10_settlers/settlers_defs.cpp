@@ -91,7 +91,7 @@ const BuildingDef& buildingDef(BuildingType type) {
          "Uprawia zboże. 1 młyn miele zboże 3 farm."},
         {"Koszary",          "b_barracks",   C(35, 30), 22.0f, 650,  11.0f, 0.0f,   false, 0,  0.0f,   0.0f,  0.0f, 0.0f, 16.0f,
          "Szkoli żołnierzy - każdy potrzebuje broni z kuźni."},
-        {"Wieża",            "b_tower",      C(20, 40), 20.0f, 750,  5.5f,  125.0f, false, 0,  0.0f,   120.0f,9.0f, 1.3f, 32.0f,
+        {"Wieża",            "b_tower",      C(20, 40), 20.0f, 750,  5.5f,  125.0f, false, 0,  0.0f,   100.0f,9.0f, 1.3f, 32.0f,
          "Poszerza terytorium i razi wrogów strzałami."},
         {"Leśniczy",         "b_forester",   C(15, 5),  12.0f, 240,  7.0f,  0.0f,   true,  0,  60.0f,  0.0f,  0.0f, 0.0f, 13.0f,
          "Sadzi drzewa - 1 leśniczy wystarcza na 3 drwali. Stawiaj obok nich."},

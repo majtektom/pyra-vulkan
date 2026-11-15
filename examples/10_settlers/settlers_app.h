@@ -323,6 +323,8 @@ private:
     void carrierLossRecoveryTest();
     void staleBlockedWorkshopTest();
     void sleepBuildingTest();
+    void populationGrowthTest();
+    void idleSpreadTest();
     void fogOfWarTest();
     void spatialGridTest();
     void slotReuseTest();
@@ -587,6 +589,7 @@ private:
     void mountainBuildingsTest();
     void territoryCaptureTest();
     void towerAssaultTest();
+    void towerHarassTest();
     void economyRoadTest();
     void productionChainTest();
     void storageJamTest();

@@ -61,7 +61,11 @@ void Transport::dropCarriedGoods(Unit& u, int flag) {
 //   CarrierWait - czeka przy fladze na zlecenie (gdy stoi nie przy magazynie - po chwili wraca do najbliższego).
 void Transport::updateCarrier(Unit& u, int id, float dt) {
     (void)id;
-    u.ghostTimer = std::max(u.ghostTimer, 0.2f);   // tragarze przechodzą przez tłum (wąskie drogi)
+    // Tylko idący tragarz przeciska się przez tłum. Czekający przy fladze muszą się rozpychać
+    // (separateUnits), inaczej wszyscy stoją w jednym punkcie i wyglądają jak jeden znikający model.
+    if (u.state == UnitState::GoToRoad || u.state == UnitState::CarrierWalk) {
+        w_.crowd().passThrough(u, 0.2f);
+    }
     if (u.atFlag >= 0 && !w_.flags[u.atFlag].alive) u.atFlag = -1;
     switch (u.state) {
     case UnitState::CarrierWait: carrierWait(u, dt); return;
@@ -80,6 +84,7 @@ void Transport::finishCarrierJob(Unit& u) {
     u.carryCount = 0;
     u.state = UnitState::CarrierWait;
     u.timer = 0.0f;
+    w_.crowd().stopPassingThrough(u);   // po dojściu może się rozepchnąć od innych czekających
     u.path.clear();
 }
 
@@ -101,18 +106,17 @@ int Transport::takeGoodsFromFlag(Flag& flag, CarryType type, int maxCount) {
 // (najbliższego po drogach; bez połączenia - w linii prostej).
 void Transport::carrierWait(Unit& u, float dt) {
     u.timer += dt;
-    bool atStore = false;
-    if (u.atFlag >= 0 && w_.flags[u.atFlag].building >= 0) {
-        const Building& b = w_.buildings[w_.flags[u.atFlag].building];
-        atStore = b.alive && b.constructed && storageCapacity(b.type) > 0;
-    }
-    if (atStore || u.timer <= 3.0f) return;
+    // Czekamy lokalnie przy fladze (rozłożeni po mapie), o ile jest w sieci dróg.
+    const bool validFlag = u.atFlag >= 0 && w_.flags[u.atFlag].alive && w_.flags[u.atFlag].faction == u.faction &&
+                           (w_.flags[u.atFlag].connected || w_.flags[u.atFlag].castleLinked);
+    if (validFlag || u.timer <= 3.0f) return;
 
     int best = -1;
     float bestD = 1e9f;
     const auto& dist = networkFrom(u.atFlag).dist;   // atFlag = -1: wszystkie "bez połączenia"
     for (const auto& b : w_.buildings) {
         if (!b.alive || !b.constructed || b.faction != u.faction || storageCapacity(b.type) <= 0 || b.flag < 0) continue;
+        if (!w_.flags[b.flag].connected && !w_.flags[b.flag].castleLinked) continue;
         const float d = u.atFlag >= 0 && dist[b.flag] < 1e8f ? dist[b.flag] : 5000.0f + distanceXZ(u.pos, w_.flags[b.flag].pos);
         if (d < bestD) {
             bestD = d;

@@ -506,7 +506,7 @@ void World::soldierChase(Unit& u, const Vec3& targetPos, float dt) {
 // Obrażenia i pociski
 // =====================================================================================
 
-void World::damageUnit(int target, float amount, int attackerFaction, int attackerUnit) {
+void World::damageUnit(int target, float amount, int attackerFaction, int attackerUnit, int attackerBuilding) {
     Unit& t = units[target];
     if (!t.alive) return;
     // Bonus obrony: na własnej ziemi obrońca dostaje mniej obrażeń, na ziemi wroga walczy bez bonusu.
@@ -519,7 +519,14 @@ void World::damageUnit(int target, float amount, int attackerFaction, int attack
     lastCombatTime[t.faction] = gameTime;
     if (attackerFaction >= 0) lastCombatTime[attackerFaction] = gameTime;
     if (attackerFaction >= 0 && attackerFaction != t.faction) {   // skąd przyszedł atak (front obrony AI)
-        factions[t.faction].lastAttackPos = attackerUnit >= 0 && units[attackerUnit].alive ? units[attackerUnit].pos : t.pos;
+        if (attackerUnit >= 0 && units[attackerUnit].alive) {
+            factions[t.faction].lastAttackPos = units[attackerUnit].pos;
+        } else if (attackerBuilding >= 0 && attackerBuilding < static_cast<int>(buildings.size()) &&
+                   buildings[attackerBuilding].alive) {
+            factions[t.faction].lastAttackPos = buildings[attackerBuilding].pos;
+        } else {
+            factions[t.faction].lastAttackPos = t.pos;
+        }
         factions[t.faction].lastAttackTime = gameTime;
     }
 
@@ -536,7 +543,92 @@ void World::damageUnit(int target, float amount, int attackerFaction, int attack
         t.state = UnitState::Attack;
     }
     if (attackerUnit >= 0) alertDefenders(t.faction, t.pos, attackerUnit);
+    else if (attackerBuilding >= 0 && t.type != UnitType::Settler) reactToTowerFire(t, attackerBuilding);
     if (t.hp <= 0.0f) killUnit(target, attackerFaction);
+}
+
+// Ostrzał z wieży nie ma "napastnika" (żołnierza), więc jednostka sama wybiera: szturm na wieżę,
+// gdy jej grupa jest wyraźnie większa od obrońców, albo odwrót poza zasięg. Decyzja dotyczy całej
+// grupy w rejonie wieży (nie tylko trafionego), więc duża armia nie cofa się po jednym strzale.
+// Bez tej reakcji armia stojąca przy granicy dawała się wybić wieży bez walki.
+void World::reactToTowerFire(Unit& u, int tower) {
+    if (tower < 0 || tower >= static_cast<int>(buildings.size())) return;
+    const Building& tw = buildings[tower];
+    if (!tw.alive || tw.faction == u.faction) return;
+    if (u.state == UnitState::Garrison || u.state == UnitState::GoGarrison) return;   // siedzi w swojej wieży
+    if (u.state == UnitState::Moving && !u.attackMove) return;   // wykonuje wyraźny rozkaz marszu
+    if (u.targetBuilding == tower) return;                       // już szturmuje tę wieżę
+    if (u.targetUnit >= 0 || u.targetBuilding >= 0) return;      // zajęty inną walką - nie przerywamy
+
+    const BuildingDef& def = buildingDef(tw.type);
+    const float groupRadius = def.attackRange + 60.0f;   // rejon zagrożenia: armia stojąca przy wieży
+    const int ownCastle = factions[u.faction].castle;
+
+    // Grupa: wszyscy wolni żołnierze w rejonie (nie załogi wież, nie zajęci inną walką).
+    std::vector<int> group;
+    for (size_t i = 0; i < units.size(); ++i) {
+        const Unit& o = units[i];
+        if (!o.alive || o.faction != u.faction || o.type == UnitType::Settler) continue;
+        if (o.state == UnitState::Garrison || o.state == UnitState::GoGarrison) continue;
+        if (o.state == UnitState::Moving && !o.attackMove) continue;   // wyraźny rozkaz gracza/AI
+        if (o.targetUnit >= 0 || (o.targetBuilding >= 0 && o.targetBuilding != tower)) continue;
+        if (distanceXZ(o.pos, tw.pos) > groupRadius) continue;
+        group.push_back(static_cast<int>(i));
+    }
+    if (group.empty()) return;
+
+    // Obrońcy: załoga wieży + żołnierze wroga w rejonie + sama wieża (liczy się jak jeden obrońca).
+    int defenders = garrisonOf(tower) + 1;
+    for (const auto& o : units) {
+        if (!o.alive || o.faction == u.faction || o.type == UnitType::Settler) continue;
+        if (o.state == UnitState::Garrison) continue;   // załoga jest już policzona wyżej
+        if (distanceXZ(o.pos, tw.pos) <= def.attackRange + 20.0f) ++defenders;
+    }
+
+    if (static_cast<int>(group.size()) > defenders) {   // większa grupa: atakujemy wieżę
+        for (int id : group) {
+            Unit& a = units[id];
+            a.targetUnit = -1;
+            a.targetBuilding = tower;
+            a.state = UnitState::Attack;
+            a.attackMove = false;
+            a.repathTimer = 0.0f;
+            a.path.clear();
+        }
+        return;
+    }
+
+    // Za mało sił: cała grupa wycofuje się poza zasięg wieży.
+    for (int id : group) {
+        Unit& a = units[id];
+        Vec3 away = subtract(a.pos, tw.pos);
+        away.y = 0.0f;
+        const float len = std::sqrt(away.x * away.x + away.z * away.z);
+        if (len < 0.01f) away = {1.0f, 0.0f, 0.0f};
+        else away = {away.x / len, 0.0f, away.z / len};
+        const float safeDist = def.attackRange + 25.0f;
+        Vec3 target{};
+        bool found = false;
+        for (int k = 0; k < 7 && !found; ++k) {
+            static const float angles[] = {0.0f, 0.6f, -0.6f, 1.2f, -1.2f, 2.0f, -2.0f};
+            const float ang = angles[k];
+            const float c = std::cos(ang), sn = std::sin(ang);
+            const Vec3 dir{away.x * c - away.z * sn, 0.0f, away.x * sn + away.z * c};
+            const Vec3 p = add(tw.pos, multiply(dir, safeDist));
+            if (nav_.isWalkableWorld(p.x, p.z)) {
+                target = p;
+                target.y = heightAt(p.x, p.z);
+                found = true;
+            }
+        }
+        if (!found && ownCastle >= 0 && buildings[ownCastle].alive) target = buildings[ownCastle].door();
+        a.targetUnit = -1;
+        a.targetBuilding = -1;
+        a.state = UnitState::Moving;
+        a.attackMove = false;
+        a.guardPos = target;
+        setPath(a, target);
+    }
 }
 
 // Obrażenia budynku; przy 0 PŻ budynek jest niszczony. Zaatakowana frakcja wzywa obrońców.
@@ -577,7 +669,8 @@ void World::alertDefenders(int faction, const Vec3& p, int attackerUnit) {
 }
 
 // Wystrzeliwuje strzałę: czas lotu zależy od odległości, wysokość łuku też.
-void World::fireArrow(const Vec3& from, int faction, int targetUnit, int targetBuilding, float damage, int shooter) {
+void World::fireArrow(const Vec3& from, int faction, int targetUnit, int targetBuilding, float damage, int shooter,
+                      int shooterBuilding) {
     Projectile p;
     p.alive = true;
     p.start = from;
@@ -586,6 +679,7 @@ void World::fireArrow(const Vec3& from, int faction, int targetUnit, int targetB
     p.targetBuilding = targetBuilding;
     p.damage = damage;
     p.shooter = shooter;
+    p.shooterBuilding = shooterBuilding;
     if (targetUnit >= 0) {
         p.end = add(units[targetUnit].pos, {0.0f, 3.0f, 0.0f});
     } else {
@@ -626,8 +720,10 @@ void World::updateProjectiles(float dt) {
         if (p.t >= 1.0f) {
             if (p.targetUnit >= 0 && units[p.targetUnit].alive) {
                 const int shooter = (p.shooter >= 0 && units[p.shooter].alive) ? p.shooter : -1;
+                const int shooterBuilding = (p.shooterBuilding >= 0 && buildings[p.shooterBuilding].alive)
+                                                ? p.shooterBuilding : -1;
                 emitSound("arrow_hit", p.end, 0.5f);
-                damageUnit(p.targetUnit, p.damage * randf(0.85f, 1.15f), p.faction, shooter);
+                damageUnit(p.targetUnit, p.damage * randf(0.85f, 1.15f), p.faction, shooter, shooterBuilding);
             } else if (p.targetBuilding >= 0 && buildings[p.targetBuilding].alive) {
                 const int shooter = (p.shooter >= 0 && units[p.shooter].alive) ? p.shooter : -1;
                 damageBuilding(p.targetBuilding, p.damage * 0.6f, p.faction, shooter);

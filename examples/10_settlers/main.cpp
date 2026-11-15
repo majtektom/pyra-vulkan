@@ -13,7 +13,8 @@
  *     world_create.cpp        -   generowanie terenu, surowców i baz
  *     world_entities.cpp      -   tworzenie/usuwanie jednostek, budynków i encji 3D
  *     world_queries.cpp       -   zapytania: picking, gdzie można budować, wyszukiwanie celów
- *     world_movement.cpp      -   ścieżki, ruch, rozpychanie jednostek, wykrywanie zawieszeń
+ *     world_movement.cpp      -   ścieżki, ruch i wykrywanie zawieszeń
+ *     unit_crowd.h/.cpp       -   zarządzanie grupą: rozpychanie, ustępowanie, przeciskanie
  *     world_update.cpp        -   krok symulacji, budynki, efekty i wizualizacja
  *     world_jobs.cpp          -   ludność i obsada prac
  *     world_economy.cpp        -   adapter księgowania zapasów

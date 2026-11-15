@@ -16,6 +16,7 @@ add_executable(10_settlers_example
     world_entities.cpp
     world_queries.cpp
     world_movement.cpp
+    unit_crowd.cpp
     world_update.cpp
     world_jobs.cpp
     world_economy.cpp
