@@ -229,6 +229,7 @@ void World::captureTower(int ti, int unitId) {
     Unit& u = units[unitId];
     const int oldFaction = t.faction;
     t.faction = u.faction;
+    if (oldFaction != t.faction) ++factions[t.faction].towersCaptured;
     t.hp = std::max(t.hp, buildingDef(t.type).maxHp * 0.5f);
     t.selected = false;
     if (auto* mc = t.entity->getComponent<MeshComponent>()) mc->meshName = buildingMeshName(t.type, t.faction);
@@ -556,7 +557,10 @@ void World::damageBuilding(int target, float amount, int attackerFaction, int at
         emitSound("alarm", b.pos, 0.8f, false);
     }
     if (attackerUnit >= 0) alertDefenders(b.faction, b.pos, attackerUnit);
-    if (b.hp <= 0.0f) destroyBuilding(target, attackerFaction);
+    if (b.hp <= 0.0f) {
+        if (attackerFaction >= 0 && attackerFaction != b.faction) ++factions[attackerFaction].buildingsDestroyed;
+        destroyBuilding(target, attackerFaction);
+    }
 }
 
 // Wolni żołnierze frakcji w promieniu 140 od miejsca ataku ruszają na napastnika.

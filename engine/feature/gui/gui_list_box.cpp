@@ -13,10 +13,29 @@ bool GuiListBox::isHovered(int mx, int my) const {
     return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h_;
 }
 
-void GuiListBox::update(int mx, int my, bool leftClicked, bool, int) {
+int GuiListBox::visibleItems() const {
+    return std::max(1, h_ / kItemHeight);
+}
+
+void GuiListBox::setSelected(int index) {
+    if (index < 0 || index >= (int)items_.size()) {
+        selected_ = -1;
+        return;
+    }
+    selected_ = index;
+    const int visible = visibleItems();
+    if (selected_ < scroll_) scroll_ = selected_;
+    else if (selected_ >= scroll_ + visible) scroll_ = selected_ - visible + 1;
+}
+
+void GuiListBox::update(int mx, int my, bool leftClicked, bool, int wheelDelta) {
     if (!isHovered(mx, my)) { hoveredIdx_ = -1; return; }
-    int itemH = std::max(20, h_ / std::max(1, (int)items_.size()));
-    hoveredIdx_ = (my - y_) / itemH;
+    const int visible = visibleItems();
+    const int maxScroll = std::max(0, (int)items_.size() - visible);
+    if (wheelDelta != 0) scroll_ = std::clamp(scroll_ - wheelDelta, 0, maxScroll);
+
+    const int row = (my - y_) / kItemHeight;
+    hoveredIdx_ = (row >= 0 && row < visible) ? scroll_ + row : -1;
     if (hoveredIdx_ >= (int)items_.size()) hoveredIdx_ = -1;
     if (leftClicked && hoveredIdx_ >= 0) {
         selected_ = hoveredIdx_;
@@ -31,18 +50,28 @@ void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, flo
     // Wypełnienie
     r.addRectPx(ax, ay, w_, h_, color_, sw, sh);
 
-    int itemH = std::max(20, h_ / std::max(1, (int)items_.size()));
-    float fontAscent = 28.0f * 0.5f * 0.7f;
-    float baselineOffset = (float(itemH) + fontAscent) * 0.5f;
+    const float fontAscent = 28.0f * 0.5f * 0.7f;
+    const float baselineOffset = (float(kItemHeight) + fontAscent) * 0.5f;
+    const int visible = visibleItems();
 
-    for (int i = 0; i < (int)items_.size(); i++) {
-        float iy = float(ay + i * itemH);
+    for (int row = 0; row < visible; ++row) {
+        const int i = scroll_ + row;
+        if (i >= (int)items_.size()) break;
+        const float iy = float(ay + row * kItemHeight);
         if (i == selected_) {
-            r.addRectPx(ax, (int)iy, w_, itemH, {0.15f, 0.15f, 0.2f, 0.95f}, sw, sh);
+            r.addRectPx(ax, (int)iy, w_, kItemHeight, {0.15f, 0.15f, 0.2f, 0.95f}, sw, sh);
         } else if (i == hoveredIdx_) {
-            r.addRectPx(ax, (int)iy, w_, itemH, {0.2f, 0.2f, 0.25f, 0.95f}, sw, sh);
+            r.addRectPx(ax, (int)iy, w_, kItemHeight, {0.2f, 0.2f, 0.25f, 0.95f}, sw, sh);
         }
         textFn(items_[i], float(ax + 5), iy + baselineOffset, 0.5f, {1, 1, 1, 1});
+    }
+
+    // Pasek przewijania, gdy pozycji jest więcej niż miejsca.
+    const int count = static_cast<int>(items_.size());
+    if (count > visible) {
+        const int barH = std::max(20, h_ * visible / count);
+        const int barY = ay + (h_ - barH) * scroll_ / std::max(1, count - visible);
+        r.addRectPx(ax + w_ - 6, barY, 4, barH, {0.75f, 0.65f, 0.4f, 1.0f}, sw, sh);
     }
 }
 

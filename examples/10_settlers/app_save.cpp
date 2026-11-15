@@ -1,11 +1,13 @@
 /**
  * app_save.cpp - zapis i wczytanie gry od strony aplikacji: plik, kamera, prędkość, przyciski i klawisze.
  *
- * Plik (save/settlers_save.json):
- *   { "game": "osadnicy", "world": { ...stan świata (World::saveState) }, "app": { kamera, prędkość, pokaz } }
+ * Pliki: save/settlers_save_*.json (lista slotów w GUI) oraz save/settlers_save.json ("Szybki zapis").
+ *   { "game": "osadnicy", "world": { ...stan świata (World::saveState) }, "app": { kamera, prędkość, pokaz, saveName } }
  * Zapis idzie najpierw do pliku tymczasowego, potem podmienia stary - przerwany zapis nie niszczy poprzedniego.
  * Wczytanie najpierw czyta i sprawdza plik, dopiero potem usuwa bieżącą partię.
  */
+#include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -16,12 +18,49 @@ namespace settlers {
 
 using nlohmann::json;
 
+namespace {
+
+std::string twoDigits(int v) {
+    return (v < 10 ? "0" : "") + std::to_string(v);
+}
+
+std::string formatGameTime(float seconds) {
+    const int total = std::max(0, static_cast<int>(seconds));
+    const int h = total / 3600, m = (total % 3600) / 60, s = total % 60;
+    return h > 0 ? std::to_string(h) + ":" + twoDigits(m) + ":" + twoDigits(s)
+                 : std::to_string(m) + ":" + twoDigits(s);
+}
+
+std::string difficultyLabel(int difficulty) {
+    switch (difficulty) {
+    case 0: return "Łatwy";
+    case 1: return "Normalny";
+    case 2: return "Trudny";
+    default: return "?";
+    }
+}
+
+std::string displayNameFromFilename(const std::string& filename) {
+    if (filename == "settlers_save.json") return "Szybki zapis";
+    if (filename == "settlers_autoplay_save.json") return "Autoplay";
+    if (filename.rfind("settlers_save_", 0) == 0) {
+        const std::string stamp = filename.substr(14, filename.size() - 14 - 5);   // YYYYMMDD_HHMMSS
+        if (stamp.size() >= 15 && stamp[8] == '_') {
+            return "Zapis " + stamp.substr(0, 4) + "-" + stamp.substr(4, 2) + "-" + stamp.substr(6, 2) + " " +
+                   stamp.substr(9, 2) + ":" + stamp.substr(11, 2) + ":" + stamp.substr(13, 2);
+        }
+    }
+    return std::filesystem::path(filename).stem().string();
+}
+
+}  // namespace
+
 bool SettlersApp::saveExists(const std::string& path) const {
     std::error_code ec;
     return std::filesystem::exists(path, ec);
 }
 
-bool SettlersApp::saveGame(const std::string& path) {
+bool SettlersApp::saveGame(const std::string& path, const std::string& displayName) {
     if (!world_ || !gameStarted_ || mode_ == Mode::Menu) {
         if (world_) world_->pushMessage("Nie ma czego zapisać - rozpocznij grę", {1.0f, 0.6f, 0.4f, 1.0f});
         return false;
@@ -30,10 +69,15 @@ bool SettlersApp::saveGame(const std::string& path) {
     root["game"] = "osadnicy";
     world_->saveState(root["world"]);
     const Vec3 focus = cam_.focus();
-    root["app"] = {{"camFocus", {focus.x, focus.y, focus.z}}, {"camDistance", cam_.distance()},
-                   {"camYaw", cam_.yaw()},                   {"camPitch", cam_.pitch()},
-                   {"gameSpeed", gameSpeed_},                {"spectator", spectator_},
-                   {"freePlay", freePlay_}};
+    json app = {{"camFocus", {focus.x, focus.y, focus.z}}, {"camDistance", cam_.distance()},
+                {"camYaw", cam_.yaw()},                   {"camPitch", cam_.pitch()},
+                {"gameSpeed", gameSpeed_},                {"spectator", spectator_},
+                {"freePlay", freePlay_}};
+    const std::string saveName = displayName.empty()
+        ? displayNameFromFilename(std::filesystem::path(path).filename().string())
+        : displayName;
+    if (!saveName.empty()) app["saveName"] = saveName;
+    root["app"] = std::move(app);
     try {
         const std::filesystem::path p(path);
         if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path());
@@ -97,6 +141,166 @@ bool SettlersApp::loadGame(const std::string& path) {
     LOG_INFO("Wczytano grę: {} (czas gry {} s)", path, static_cast<int>(world_->gameTime));
     enterGame();
     return true;
+}
+
+
+// Lista zapisów: pliki settlers_*.json w save/ (poza ustawieniami). Nazwa i czas gry z pliku.
+std::vector<SaveSlotInfo> SettlersApp::listSaveSlots() const {
+    std::vector<SaveSlotInfo> slots;
+    std::error_code ec;
+    const std::filesystem::path dir(kSaveDir);
+    if (!std::filesystem::is_directory(dir, ec)) return slots;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || ec) continue;
+        const std::filesystem::path& path = entry.path();
+        if (path.extension() != ".json") continue;
+        const std::string filename = path.filename().string();
+        if (filename.rfind("settlers_", 0) != 0 || filename == "settlers_settings.json") continue;
+        try {
+            std::ifstream in(path);
+            if (!in) continue;
+            json root;
+            in >> root;
+            if (root.value("game", "") != "osadnicy" || !root.contains("world")) continue;
+
+            SaveSlotInfo slot;
+            slot.path = path.string();
+            const json& world = root["world"];
+            slot.gameTime = world.value("gameTime", 0.0f);
+            slot.difficulty = world.value("difficulty", 1);
+            slot.modified = entry.last_write_time(ec);
+            if (root.contains("app") && root["app"].is_object()) {
+                const auto& app = root["app"];
+                if (app.contains("saveName") && app["saveName"].is_string()) {
+                    slot.name = app["saveName"].get<std::string>();
+                }
+            }
+            if (slot.name.empty()) slot.name = displayNameFromFilename(filename);
+            slots.push_back(std::move(slot));
+        } catch (const std::exception&) {
+            // Uszkodzony albo niepełny plik - nie pokazujemy go na liście.
+        }
+    }
+    std::sort(slots.begin(), slots.end(), [](const SaveSlotInfo& a, const SaveSlotInfo& b) {
+        return a.modified > b.modified;
+    });
+    return slots;
+}
+
+std::string SettlersApp::makeNewSavePath() const {
+    std::error_code ec;
+    std::filesystem::create_directories(kSaveDir, ec);
+    std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char stamp[32] = {};
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm);
+    const std::string base = std::string(kSaveDir) + "/settlers_save_" + stamp;
+    std::string path = base + ".json";
+    for (int suffix = 1; std::filesystem::exists(path, ec) && suffix < 1000; ++suffix) {
+        path = base + "_" + std::to_string(suffix) + ".json";
+    }
+    return path;
+}
+
+std::string SettlersApp::makeNewSaveName() const {
+    std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char stamp[32] = {};
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+    return std::string("Zapis ") + stamp;
+}
+
+void SettlersApp::refreshSaveBrowser(GuiWindow* window) {
+    if (!window) return;
+    saveSlots_ = listSaveSlots();
+    GuiListBox* list = window == saveWindow_ ? saveList_ : loadList_;
+    GuiStaticText* hint = window == saveWindow_ ? saveHint_ : loadHint_;
+    if (list) {
+        list->clear();
+        for (const SaveSlotInfo& slot : saveSlots_) {
+            list->addItem(slot.name + "   |   " + formatGameTime(slot.gameTime) + "   |   " +
+                          difficultyLabel(slot.difficulty));
+        }
+        if (list == loadList_ && !saveSlots_.empty()) list->setSelected(0);
+    }
+    if (hint) {
+        const std::string emptyText = window == saveWindow_ ? "Brak zapisów - użyj Nowy zapis."
+                                                            : "Brak zapisów - zapisz grę (F5).";
+        hint->setText(saveSlots_.empty()
+                          ? emptyText
+                          : "Zapisów: " + std::to_string(saveSlots_.size()) + " (kółko myszy przewija listę)");
+    }
+}
+
+void SettlersApp::openSaveBrowser() {
+    if (!gameStarted_ || !world_) {
+        if (world_) world_->pushMessage("Nie ma czego zapisać - rozpocznij grę", {1.0f, 0.6f, 0.4f, 1.0f});
+        return;
+    }
+    GuiWindow* returnTo = nullptr;
+    if (mode_ == Mode::Game) {
+        showPause();
+        returnTo = pauseWindow_;
+    } else if (mode_ == Mode::Pause) {
+        returnTo = pauseWindow_;
+    } else if (mode_ == Mode::Menu) {
+        returnTo = menuWindow_;
+    } else {
+        returnTo = gameOverWindow_;
+    }
+    openSubWindow(saveWindow_, returnTo);
+}
+
+void SettlersApp::openLoadBrowser() {
+    GuiWindow* returnTo = nullptr;
+    if (mode_ == Mode::Game) {
+        showPause();
+        returnTo = pauseWindow_;
+    } else if (mode_ == Mode::Pause) {
+        returnTo = pauseWindow_;
+    } else if (mode_ == Mode::Menu) {
+        returnTo = menuWindow_;
+    } else {
+        returnTo = gameOverWindow_;
+    }
+    openSubWindow(loadWindow_, returnTo);
+}
+
+void SettlersApp::saveToSelectedSlot() {
+    const int selected = saveList_ ? saveList_->selected() : -1;
+    if (selected < 0 || selected >= static_cast<int>(saveSlots_.size())) {
+        if (world_) world_->pushMessage("Wybierz zapis do nadpisania albo kliknij Nowy zapis", {1.0f, 0.8f, 0.4f, 1.0f});
+        return;
+    }
+    const SaveSlotInfo slot = saveSlots_[selected];
+    if (saveGame(slot.path, slot.name)) closeSubWindow();
+}
+
+void SettlersApp::saveToNewSlot() {
+    const std::string path = makeNewSavePath();
+    const std::string name = makeNewSaveName();
+    if (saveGame(path, name)) closeSubWindow();
+}
+
+void SettlersApp::loadSelectedSlot() {
+    const int selected = loadList_ ? loadList_->selected() : -1;
+    if (selected < 0 || selected >= static_cast<int>(saveSlots_.size())) {
+        if (world_) world_->pushMessage("Wybierz zapis do wczytania", {1.0f, 0.8f, 0.4f, 1.0f});
+        return;
+    }
+    loadGame(saveSlots_[selected].path);
 }
 
 } // namespace settlers

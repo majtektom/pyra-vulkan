@@ -17,7 +17,8 @@
  * Producenta danego towaru nie dobudowuje się, gdy inny taki sam jest w budowie, jeszcze nic nie wyprodukował
  * albo stoi z pełną flagą (towar jest, tylko nie ma kto go odebrać) - to chroni przed nadprodukcją budynków.
  *
- * Co kilka minut AI zbiera armię i wysyła falę ataku na najbliższy budynek przeciwnika.
+ * Gdy utility armii (liczebność + zwiad/słaby punkt + bezpieczna gospodarka) przekroczy próg,
+ * AI wysyła falę ataku na najbliższy znany budynek przeciwnika - bez sztywnego zegara.
  * Drogi AI buduje automatycznie: każdy budynek łączy z najbliższą flagą sieci (autoConnectFlag).
  */
 #include "ai_planner.h"
@@ -46,6 +47,7 @@ void AiPlanner::update(int f, float dt) {
     }
 
     scout(f, dt);
+    defendTerritory(f, dt);
     launchAttackWave(f, dt);
 }
 

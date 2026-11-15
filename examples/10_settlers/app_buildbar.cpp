@@ -94,6 +94,11 @@ void SettlersApp::setupBuildBar() {
         it.hotkey = index < kHotkeyBuildings ? std::to_string(index + 1) : "";
         it.card.title = buildingDef(type).name;
         it.card.lines = {{buildingDef(type).description}};
+        if (type == BuildingType::House) {
+            it.card.lines.push_back({"Limit ludności: 30 (zamek) + 15 za każdy Dom, maks. 500.", {0.75f, 0.9f, 1.0f, 1.0f}});
+            it.card.lines.push_back({"Nowego osadnika zamek przyjmuje co 7 s, gdy jest miejsce i jedzenie (3).", {0.75f, 0.9f, 1.0f, 1.0f}});
+            it.card.lines.push_back({"Ludność to osadnicy + wojsko; wojsko też zajmuje miejsce.", {0.75f, 0.9f, 1.0f, 1.0f}});
+        }
         it.card.chipsLabel = "Koszt:";
         // Co warsztat przetwarza: "Kłody -> Deski", "Żywność -> Węgiel"...
         const ProductionDef& prod = productionDef(type);

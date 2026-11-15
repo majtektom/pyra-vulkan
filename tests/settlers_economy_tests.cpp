@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "ai_economy_rules.h"
 #include "production_planner.h"
 #include "road_network.h"
 #include "stock_ledger.h"
@@ -51,6 +52,13 @@ void stoneMiningRequiresFoodButExposedRocksDoNot() {
     expect(ProductionPlanner(economy, false).plan(CarryType::Stone) == BuildingType::Count, "rybak w budowie jeszcze nie karmi kopalni");
     economy.inProgress[fisher] = 0;
     expect(ProductionPlanner(economy, false).plan(CarryType::Stone) == BuildingType::Mine, "działający rybak umożliwia kopalnię");
+}
+
+void coreEconomyComesBeforeFoodAndTowers() {
+    expect(productionDef(BuildingType::Quarry).workTime == 8.0f, "kamieniarz wydobywa kamień co 8 s");
+    expect(kAiMinimum[0].type == BuildingType::Woodcutter && kAiMinimum[1].type == BuildingType::Sawmill &&
+           kAiMinimum[2].type == BuildingType::Quarry,
+           "drwal, tartak i kamieniarz mają pierwszeństwo przed żywnością i wieżami");
 }
 
 void foodAndUnsupportedGoodsKeepTheirRules() {
@@ -146,6 +154,7 @@ int main() {
         productionStartsWithMissingSupplier();
         productionRespectsCapacityAndBackpressure();
         stoneMiningRequiresFoodButExposedRocksDoNot();
+        coreEconomyComesBeforeFoodAndTowers();
         foodAndUnsupportedGoodsKeepTheirRules();
         routesUseRoadLengthsAndForgetOldTopology();
         stockPaymentsAreAtomicAndFactionScoped();

@@ -8,7 +8,7 @@ namespace settlers {
 // Najlepsze skupisko drzew/skał na terytorium frakcji, którego nie obsługuje jeszcze żaden budynek typu "worker".
 // Zwraca liczbę surowców w skupisku (promień 60) i jego środek.
 int AiPlanner::resourceCluster(int f, NodeKind kind, BuildingType worker, Vec3& center) const {
-    const float coveredR = buildingDef(worker).workRadius * 0.5f;
+    const float coveredR = buildingDef(worker).workRadius * kAiResourceCoverRatio;
     int best = 0;
     int sampled = 0;
     const auto& workers = eco_[f].own[static_cast<size_t>(worker)];
@@ -112,10 +112,16 @@ bool AiPlanner::findSpot(int f, BuildingType t, Vec3& spot) {
     switch (t) {
     case BuildingType::Woodcutter:
         // Drwal tylko przy lesie (choćby małym) - bez drzew na terytorium AI poszerza teren wieżą w stronę lasu.
-        return resourceCluster(f, NodeKind::Tree, t, c) >= 3 && w_.findPlacementNear(t, f, c, 8.0f, 45.0f, spot);
+        return resourceCluster(f, NodeKind::Tree, t, c) >= kAiMinTreeCluster &&
+               w_.findPlacementNear(t, f, c, 8.0f, 45.0f, spot);
     case BuildingType::Quarry:
         // Kamieniarz tylko przy skałach - gdzie indziej od razu zostałby bez pracy.
-        return resourceCluster(f, NodeKind::Rock, t, c) >= 3 && w_.findPlacementNear(t, f, c, 8.0f, 40.0f, spot);
+        return resourceCluster(f, NodeKind::Rock, t, c) >= kAiMinRockCluster &&
+               w_.findPlacementNear(t, f, c, 8.0f, 40.0f, spot);
+    case BuildingType::Hunter:
+        // Myśliwy tylko przy lesie (minimum 5 drzew obok siebie) - poza lasem nie ma zwierzyny.
+        return resourceCluster(f, NodeKind::Tree, t, c) >= kForestMinTrees && w_.isForestAt(c) &&
+               w_.findPlacementNear(t, f, c, 8.0f, 50.0f, spot);
     case BuildingType::Forester: {
         // Przy drwalu, który nie ma leśniczego w pobliżu (leśniczy sadzi w promieniu 60).
         for (int wi : e.own[static_cast<size_t>(BuildingType::Woodcutter)]) {
@@ -217,11 +223,13 @@ bool AiPlanner::findSpot(int f, BuildingType t, Vec3& spot) {
 void AiPlanner::chooseDefenseTower(int f, const Economy& e, Choice& choice) {
     Vec3 front;
     int level = 0;
-    if (e.total[static_cast<size_t>(BuildingType::Sawmill)] == 0 || e.buildingCount < 8 || !defenseFront(f, front, level)) return;
+    const bool hasStoneSource = e.count(BuildingType::Quarry) + e.count(BuildingType::Mine) > 0;
+    if (!hasStoneSource || e.total[static_cast<size_t>(BuildingType::Sawmill)] == 0 || e.buildingCount < 8 ||
+        !defenseFront(f, front, level)) return;
 
     // Wieże frontu = wszystkie w stożku +-35° w stronę zagrożenia (nie tylko przy bieżącym punkcie frontu - ten
     // przesuwa się z każdą wieżą i wieże pełzłyby w stronę wroga bez końca).
-    constexpr float kCos35 = 0.82f;
+    constexpr float kCos35 = kAiFrontTowerCos;
     const Vec3 home = homeOf(f);
     Vec3 toFront = subtract(front, home);
     toFront.y = 0.0f;
@@ -234,13 +242,16 @@ void AiPlanner::chooseDefenseTower(int f, const Economy& e, Choice& choice) {
         if (len < 1.0f) continue;
         frontTowers += (v.x * toFront.x + v.z * toFront.z) / (len * frontLen) > kCos35 ? 1 : 0;
     }
-    const int maxFront = std::min(1 + e.buildingCount / 8, 5) + (level >= 2 ? 1 : 0);
+    const int maxFront = std::min(kAiFrontTowerBase + e.buildingCount / kAiFrontTowerPerBuildings, kAiFrontTowerMax) +
+                         (level >= kAiThreatRecentAttack ? 1 : 0);
     // Wieża obronna tylko, gdy stać na nią od razu - obrona nie może uruchamiać "budowy producenta materiału".
     const bool affordable = e.have.canAfford(buildingDef(BuildingType::Tower).cost);
-    if (frontTowers < maxFront && frontTowers <= e.soldiers && affordable && !choice.chosen()) {
-        defenseTower_ = true;   // tylko gdy to ta reguła wybiera budynek (nie wcześniejsza wieża poszerzająca)
-        choice.choose(BuildingType::Tower, std::string("obrona frontu (") + (level >= 2 ? "niedawny atak" : "wróg blisko granicy") +
-                                               ", wież na froncie " + std::to_string(frontTowers) + "/" + std::to_string(maxFront) + ")");
+    if (frontTowers < maxFront && frontTowers <= e.soldiers && affordable) {
+        const float score = kAiScoreDefenseTower + static_cast<float>(level) * 5.0f;
+        choice.consider(BuildingType::Tower, score,
+                        std::string("obrona frontu (") + (level >= kAiThreatRecentAttack ? "niedawny atak" : "wróg blisko granicy") +
+                            ", wież na froncie " + std::to_string(frontTowers) + "/" + std::to_string(maxFront) + ")",
+                        true);
     }
 }
 
@@ -252,13 +263,21 @@ void AiPlanner::placeChosen(int f, Choice choice) {
     std::string& why = choice.why;
     Vec3 spot;
     bool found = findSpot(f, next, spot);
-    if (!found && next == BuildingType::Fisher) {   // brak wody - myśliwy
-        next = BuildingType::Hunter;
-        found = findSpot(f, next, spot);
+    if (!found && next == BuildingType::Fisher) {   // brak wody - myśliwy, ale tylko gdy jest las
+        Vec3 hunterSpot;
+        if (findSpot(f, BuildingType::Hunter, hunterSpot)) {
+            next = BuildingType::Hunter;
+            spot = hunterSpot;
+            found = true;
+        }
     }
     if (!found && next == BuildingType::Quarry) {   // brak skał - kopalnia kamienia w górach
-        next = BuildingType::Mine;
-        found = findSpot(f, next, spot);
+        Vec3 mineSpot;
+        if (findSpot(f, BuildingType::Mine, mineSpot)) {
+            next = BuildingType::Mine;
+            spot = mineSpot;
+            found = true;
+        }
     }
     if (!found && next == BuildingType::Tower && defenseTower_) {
         logDecision(f, "nie ma miejsca na wieżę obronną przy froncie (" + why + ")");
@@ -294,6 +313,7 @@ void AiPlanner::placeChosen(int f, Choice choice) {
         logDecision(f, std::string("nie da się poprowadzić drogi do: ") + buildingDef(next).name + " - rezygnuje");
         return;
     }
+    if (choice.score >= 0.0f) why += " [utility " + std::to_string(static_cast<int>(choice.score)) + "]";
     logDecision(f, std::string("buduje ") + buildingDef(next).name + " - " + why);
 }
 
@@ -302,7 +322,7 @@ void AiPlanner::placeChosen(int f, Choice choice) {
 void AiPlanner::connectRoads(int f) {
     int tries = 0;
     for (const auto& b : w_.buildings) {
-        if (tries >= 2) break;
+        if (tries >= kAiRoadConnectionsPerStep) break;
         if (!b.alive || b.faction != f || b.flag < 0 || b.type == BuildingType::Castle) continue;
         if (!b.constructed && b.type == BuildingType::Warehouse && w_.flagConnected(b.flag)) continue;
         if (w_.buildingLinked(b)) continue;

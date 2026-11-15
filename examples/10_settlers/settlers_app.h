@@ -69,6 +69,7 @@
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_check_box.h"
 #include "feature/gui/gui_combo_box.h"
+#include "feature/gui/gui_list_box.h"
 #include "feature/gui/gui_static_text.h"
 #include "feature/gui/gui_toolbar.h"
 #include "feature/gui/gui_track_bar.h"
@@ -92,7 +93,17 @@ inline constexpr float kHudDepth = 0.93f;          // głębokość napisów HUD
 inline constexpr float kTopBarH = 34.0f;           // wysokość górnego paska surowców (px)
 inline constexpr const char* kSoundDir = "assets/sound/settlers/";
 inline constexpr const char* kSettingsPath = "save/settlers_settings.json";
-inline constexpr const char* kSavePath = "save/settlers_save.json";   // zapis gry (F5 / F8)
+inline constexpr const char* kSavePath = "save/settlers_save.json";   // domyślny/szybki zapis
+inline constexpr const char* kSaveDir = "save";
+
+// Wpis na liście zapisów (GUI). Plik czytamy tylko przy otwarciu okna zapisu/wczytania.
+struct SaveSlotInfo {
+    std::string path;
+    std::string name;
+    float gameTime = 0.0f;
+    int difficulty = 1;
+    std::filesystem::file_time_type modified{};
+};
 
 // Nazwy akcji wejścia. Klawisze przypisuje SettlersApp::setupInput, a sprawdza się je
 // przez engine.actionDown/actionPressed - dzięki temu kod gry nie zna kodów klawiszy.
@@ -187,7 +198,7 @@ inline const ControlLine kControls[] = {
     {"F1", "pomoc na ekranie gry"},
     {"M", "muzyka wł. / wył."},
     {"[  /  ]", "wolniej / szybciej (x1, x2, x4, x8, x16, x24)"},
-    {"F5 / F8", "zapis gry / wczytanie zapisu"},
+    {"F5 / F8", "zapis gry / wczytanie (wybór slota)"},
     {"F3 / F9", "tryb debug / zrzut stanu do konsoli"},
 };
 
@@ -285,7 +296,17 @@ private:
     // Nowy świat z ziarna albo (save != nullptr) odtworzony z zapisu; false = zapisu nie dało się odtworzyć.
     bool newWorld(uint32_t seed, Difficulty diff, const nlohmann::json* save = nullptr, std::string* error = nullptr);
     // app_save.cpp - zapis i wczytanie gry (F5 / F8, przyciski w menu i pauzie)
-    bool saveGame(const std::string& path = kSavePath);
+    bool saveGame(const std::string& path = kSavePath, const std::string& displayName = "");
+    // Lista zapisów z katalogu save/ (tylko pliki Osadników) i okno wyboru slota.
+    [[nodiscard]] std::vector<SaveSlotInfo> listSaveSlots() const;
+    void refreshSaveBrowser(GuiWindow* window);
+    void openSaveBrowser();
+    void openLoadBrowser();
+    void saveToSelectedSlot();
+    void saveToNewSlot();
+    void loadSelectedSlot();
+    [[nodiscard]] std::string makeNewSavePath() const;
+    [[nodiscard]] std::string makeNewSaveName() const;
     // Okno końca gry: po zwycięstwie - wolna gra (dalsza rozbudowa osady), po porażce - zamyka okno (oglądanie mapy).
     void continueAfterGameOver();
     // Czy symulacja biegnie: gra trwa albo wolna gra po zwycięstwie.
@@ -358,6 +379,7 @@ private:
     void closeSubWindow();
     void setupSettingsWindow();
     void setupControlsWindow();
+    void setupSaveLoadWindows();
     // Lista rozdzielczości, które mieszczą się na ekranie.
     void buildResolutionList();
     // Ustawia widgety okna ustawień zgodnie z settings_.
@@ -565,6 +587,7 @@ private:
     void storageJamTest();
     void autoRecruitTest();
     void aiPlannerTest();
+    void aiDefenseTest();
     void saveLoadTest();
     void showcaseBuildings();
     bool constructionStressTest();
@@ -654,8 +677,15 @@ private:
     GuiWindow* actionsWindow_ = nullptr;
     GuiWindow* settingsWindow_ = nullptr;
     GuiWindow* controlsWindow_ = nullptr;
-    GuiWindow* subWindow_ = nullptr;          // otwarte okno ustawień / sterowania
+    GuiWindow* saveWindow_ = nullptr;         // wybór slota do zapisu
+    GuiWindow* loadWindow_ = nullptr;         // wybór zapisu do wczytania
+    GuiWindow* subWindow_ = nullptr;          // otwarte okno ustawień / sterowania / zapisu
     GuiWindow* subReturn_ = nullptr;          // okno, do którego wracamy (menu lub pauza)
+    GuiListBox* saveList_ = nullptr;
+    GuiListBox* loadList_ = nullptr;
+    GuiStaticText* saveHint_ = nullptr;
+    GuiStaticText* loadHint_ = nullptr;
+    std::vector<SaveSlotInfo> saveSlots_;     // lista z ostatniego otwarcia okna zapisu/wczytania
     GuiComboBox* comboDifficulty_ = nullptr;
     GuiButton* btnSpeed_ = nullptr;
     GuiStaticText* gameOverText_ = nullptr;

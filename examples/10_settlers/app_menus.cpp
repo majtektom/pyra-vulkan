@@ -44,12 +44,7 @@ void SettlersApp::setupGui() {
     comboDifficulty_->setSelected(1);
     makeButton(menuWindow_, "start", 10, 110, 220, 36, "Rozpocznij grę", [this]() { startNewGame(); });
     makeButton(menuWindow_, "demo", 10, 160, 220, 36, "Pokaz: AI kontra AI", [this]() { startNewGame(true); });
-    makeButton(menuWindow_, "continue", 10, 210, 220, 36, "Kontynuuj", [this]() {
-        if (gameStarted_ && simulationRunning()) enterGame();
-    });
-    makeButton(menuWindow_, "load", 10, 260, 220, 36, "Wczytaj grę (F8)", [this]() {
-        if (saveExists()) loadGame(); else if (world_) world_->pushMessage("Brak zapisu gry", {1.0f, 0.7f, 0.4f, 1.0f});
-    });
+    makeButton(menuWindow_, "load", 10, 260, 220, 36, "Wczytaj grę (F8)", [this]() { openLoadBrowser(); });
     makeButton(menuWindow_, "settings", 10, 310, 220, 36, "Ustawienia", [this]() { openSubWindow(settingsWindow_, menuWindow_); });
     makeButton(menuWindow_, "controls", 10, 360, 220, 36, "Sterowanie", [this]() { openSubWindow(controlsWindow_, menuWindow_); });
     makeButton(menuWindow_, "exit", 10, 410, 220, 36, "Wyjście", []() { pushQuitEvent(); });
@@ -59,11 +54,9 @@ void SettlersApp::setupGui() {
     makeButton(pauseWindow_, "resume", 10, 20, 260, 36, "Wróć do gry", [this]() { enterGame(); });
     btnSpeed_ = makeButton(pauseWindow_, "speed", 10, 70, 260, 36, "", [this]() { cycleGameSpeed(); });
     makeButton(pauseWindow_, "save", 10, 120, 260, 36, "Zapisz grę (F5)", [this]() {
-        if (!spectator_ && saveGame()) enterGame();
+        if (!spectator_) openSaveBrowser();
     });
-    makeButton(pauseWindow_, "load", 10, 170, 260, 36, "Wczytaj grę (F8)", [this]() {
-        if (saveExists()) loadGame(); else world_->pushMessage("Brak zapisu gry", {1.0f, 0.7f, 0.4f, 1.0f});
-    });
+    makeButton(pauseWindow_, "load", 10, 170, 260, 36, "Wczytaj grę (F8)", [this]() { openLoadBrowser(); });
     makeButton(pauseWindow_, "settings", 10, 220, 260, 36, "Ustawienia", [this]() { openSubWindow(settingsWindow_, pauseWindow_); });
     makeButton(pauseWindow_, "controls", 10, 270, 260, 36, "Sterowanie", [this]() { openSubWindow(controlsWindow_, pauseWindow_); });
     makeButton(pauseWindow_, "menu", 10, 320, 260, 36, "Menu główne", [this]() { showMenu(); });
@@ -72,6 +65,7 @@ void SettlersApp::setupGui() {
 
     setupSettingsWindow();
     setupControlsWindow();
+    setupSaveLoadWindows();
 
     // Koniec gry
     gameOverWindow_ = gui_->addWindow("Koniec gry", 0, 0, 380, 200);
@@ -128,6 +122,7 @@ void SettlersApp::openSubWindow(GuiWindow* window, GuiWindow* returnTo) {
     window->setVisible(true);
     gui_->setActive(window->name());
     if (window == settingsWindow_) syncSettingsWidgets();
+    if (window == saveWindow_ || window == loadWindow_) refreshSaveBrowser(window);
 }
 
 // Zamyka okno podrzędne (ESC lub 'Wróć'); ustawienia są wtedy zapisywane do pliku.
@@ -292,7 +287,31 @@ void SettlersApp::syncSettingsWidgets() {
     comboResolution_->setSelected(best);
 }
 
-// Okno sterowania: lista klawiszy z kControls (nagłówki sekcji na żółto).
+// Okna zapisu i wczytania: lista slotów (GuiListBox) + akcje.
+void SettlersApp::setupSaveLoadWindows() {
+    saveWindow_ = gui_->addWindow("Zapis gry", 0, 0, 560, 430);
+    GuiWindow* sw = saveWindow_;
+    label(sw, 12, 28, "Wybierz zapis do nadpisania albo utwórz nowy.");
+    saveHint_ = label(sw, 12, 48, "");
+    saveHint_->color_ = {0.7f, 0.8f, 1.0f, 1.0f};
+    saveList_ = new GuiListBox(sw, "save_list", 12, 68, 536, 286);
+    makeButton(sw, "save_selected", 12, 366, 150, 34, "Zapisz", [this]() { saveToSelectedSlot(); });
+    makeButton(sw, "save_new", 170, 366, 170, 34, "Nowy zapis", [this]() { saveToNewSlot(); });
+    makeButton(sw, "save_cancel", 348, 366, 200, 34, "Anuluj (ESC)", [this]() { closeSubWindow(); });
+    sw->setVisible(false);
+
+    loadWindow_ = gui_->addWindow("Wczytaj grę", 0, 0, 560, 430);
+    GuiWindow* lw = loadWindow_;
+    label(lw, 12, 28, "Wybierz zapis do wczytania.");
+    loadHint_ = label(lw, 12, 48, "");
+    loadHint_->color_ = {0.7f, 0.8f, 1.0f, 1.0f};
+    loadList_ = new GuiListBox(lw, "load_list", 12, 68, 536, 286);
+    makeButton(lw, "load_selected", 12, 366, 150, 34, "Wczytaj", [this]() { loadSelectedSlot(); });
+    makeButton(lw, "load_refresh", 170, 366, 120, 34, "Odśwież", [this]() { refreshSaveBrowser(loadWindow_); });
+    makeButton(lw, "load_cancel", 298, 366, 250, 34, "Anuluj (ESC)", [this]() { closeSubWindow(); });
+    lw->setVisible(false);
+}
+
 void SettlersApp::setupControlsWindow() {
     controlsWindow_ = gui_->addWindow("Sterowanie", 0, 0, 640, 640);
     GuiWindow* w = controlsWindow_;
@@ -353,6 +372,8 @@ void SettlersApp::layoutGui() {
     pauseWindow_->setPosition(w / 2 - 150, std::max(40, h / 2 - 210));
     settingsWindow_->setPosition(w / 2 - settingsWindow_->width() / 2, std::max(40, h / 2 - settingsWindow_->height() / 2));
     controlsWindow_->setPosition(w / 2 - controlsWindow_->width() / 2, std::max(40, h / 2 - controlsWindow_->height() / 2));
+    saveWindow_->setPosition(w / 2 - saveWindow_->width() / 2, std::max(40, h / 2 - saveWindow_->height() / 2));
+    loadWindow_->setPosition(w / 2 - loadWindow_->width() / 2, std::max(40, h / 2 - loadWindow_->height() / 2));
     gameOverWindow_->setPosition(w / 2 - 190, h / 2 - 100);
     layoutSideWindows();
 }

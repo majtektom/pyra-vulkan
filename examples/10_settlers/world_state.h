@@ -307,6 +307,15 @@ struct FactionState {
     int aiExpandFor = -1;          // BuildingType, dla którego zabrakło miejsca/surowców (-1 = brak)
     float waveTimer = 0.0f;
     int waveNumber = 0;
+    int wavePenalty = 0;           // dodatkowi żołnierze wymagani po nieudanej fali
+    bool waveActive = false;       // trwa fala ataku (czekamy na wynik)
+    int waveTarget = -1;           // budynek, na który poszła fala
+    float waveStartTime = 0.0f;
+    int waveArmySize = 0;
+    int waveDestroyedAtStart = 0;  // liczniki z chwili startu fali
+    int waveCapturedAtStart = 0;
+    int buildingsDestroyed = 0;    // zniszczone budynki wroga (walka, nie rozbiórka/bunt terytorium)
+    int towersCaptured = 0;        // zdobyte wieże
     int soldiersTrained = 0;
     float aiScoutTimer = 0.0f;     // odliczanie do kolejnego rozkazu dla zwiadowcy
     float aiNoTowerUntil = 0.0f;   // po "żadna wieża nie doda lądu" - do tego czasu bez wież poszerzających

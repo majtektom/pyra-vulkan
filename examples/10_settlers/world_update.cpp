@@ -24,6 +24,25 @@ void World::markNodeUnreachable(Unit& u) {
 // Drwal/kamieniarz: liczy surowce w zasięgu pracy. Ostrzega, gdy zostają 1-2, oraz gdy nie ma żadnego
 // (budynek dostaje stały znacznik 'brak drzew/kamienia').
 void World::checkWorkResources(Building& b) {
+    if (b.type == BuildingType::Hunter) {
+        // Myśliwy pracuje tylko w lesie: minimum 5 dojrzałych drzew obok siebie.
+        const BuildingDef& hunterDef = buildingDef(b.type);
+        bool forest = false;
+        for (const auto& n : nodes) {
+            if (!n.alive || n.kind != NodeKind::Tree || n.growth < 1.0f) continue;
+            if (distanceXZ(n.pos, b.pos) > hunterDef.workRadius) continue;
+            if (isForestAt(n.pos)) { forest = true; break; }
+        }
+        const bool lacks = !forest;
+        b.resourcesInRange = forest ? 1 : 0;
+        if (lacks && !b.lacksResources && b.faction == kPlayer) {
+            pushMessage("Myśliwy: BRAK LASU w zasięgu (min. 5 drzew obok siebie) - przenieś myśliwego",
+                        {1.0f, 0.55f, 0.35f, 1.0f});
+            emitSound("ui_error", b.pos, 0.6f, false);
+        }
+        b.lacksResources = lacks;
+        return;
+    }
     if (b.type != BuildingType::Woodcutter && b.type != BuildingType::Quarry) return;
     const BuildingDef& def = buildingDef(b.type);
     const bool tree = b.type == BuildingType::Woodcutter;
@@ -417,7 +436,8 @@ void World::updateBuildings(float dt) {
         if (def.attackRange > 0.0f && (garrisonCapacity(b.type) == 0 || garrisonOf(static_cast<int>(i)) > 0)) {
             b.attackCooldown -= dt;
             if (b.attackCooldown <= 0.0f) {
-                const int t = findEnemyUnitNear(b.faction, b.pos, def.attackRange);
+                // Cywilni osadnicy na własnym terytorium są chronieni przed ostrzałem z wieży/zamku.
+                const int t = findEnemyUnitNear(b.faction, b.pos, def.attackRange, true);
                 if (t >= 0) {
                     b.attackCooldown = def.attackCooldown;
                     fireArrow(add(b.pos, {0.0f, def.height * 0.75f, 0.0f}), b.faction, t, -1, def.attackDamage);

@@ -66,8 +66,15 @@ bool SettlersApp::initialize() {
         if (what == "settings") openSubWindow(settingsWindow_, menuWindow_);
         if (what == "controls") openSubWindow(controlsWindow_, menuWindow_);
         if (what == "demo") startNewGame(true);
-        if (what == "load") loadGame(std::getenv("SETTLERS_LOAD") ? std::getenv("SETTLERS_LOAD") : kSavePath);
+        if (what == "load") {
+            if (const char* load = std::getenv("SETTLERS_LOAD")) loadGame(load);
+            else openLoadBrowser();
+        }
         if (what == "game" || what == "economy" || what == "help") startNewGame();
+        if (what == "save") {
+            if (!gameStarted_) startNewGame();
+            openSaveBrowser();
+        }
         if (what == "economy") showEconomy_ = true;   // okno gospodarki w trakcie partii
         if (what == "help") showHelp_ = true;
         // SETTLERS_PLACE=<n> (z OPEN=game): od razu tryb stawiania n-tego budynku z paska (kursor na środku ekranu)
@@ -322,6 +329,8 @@ void SettlersApp::hideAllWindows() {
     gameOverWindow_->setVisible(false);
     settingsWindow_->setVisible(false);
     controlsWindow_->setVisible(false);
+    saveWindow_->setVisible(false);
+    loadWindow_->setVisible(false);
     subWindow_ = nullptr;
     barracksWindow_->setVisible(false);
     actionsWindow_->setVisible(false);
@@ -472,13 +481,9 @@ void SettlersApp::handleGlobalKeys(Engine& e) {
         world_->pushMessage(names[debugMode_], {0.7f, 0.9f, 1.0f, 1.0f});
     }
     if (e.actionPressed(kActDebugDump)) dumpDebug();
-    if (e.actionPressed(kActSaveGame) && !spectator_) saveGame();
-    if (e.actionPressed(kActLoadGame)) {
-        if (saveExists()) {
-            loadGame();
-        } else if (world_) {
-            world_->pushMessage("Brak zapisu gry - zapisz klawiszem F5", {1.0f, 0.7f, 0.4f, 1.0f});
-        }
+    if (!subWindow_) {
+        if (e.actionPressed(kActSaveGame) && !spectator_) openSaveBrowser();
+        if (e.actionPressed(kActLoadGame)) openLoadBrowser();
     }
 }
 

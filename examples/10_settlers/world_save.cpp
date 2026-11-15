@@ -153,6 +153,10 @@ template <class A> void fields(A& a, FactionState& fs) {
     a("garrisonTimer", fs.garrisonTimer); a("unitsLost", fs.unitsLost); a("enemiesKilled", fs.enemiesKilled);
     a("aiThinkTimer", fs.aiThinkTimer); a("aiPlacementFailures", fs.aiPlacementFailures);
     a("aiExpandFor", fs.aiExpandFor); a("waveTimer", fs.waveTimer); a("waveNumber", fs.waveNumber);
+    a("wavePenalty", fs.wavePenalty); a("waveActive", fs.waveActive); a("waveTarget", fs.waveTarget);
+    a("waveStartTime", fs.waveStartTime); a("waveArmySize", fs.waveArmySize);
+    a("waveDestroyedAtStart", fs.waveDestroyedAtStart); a("waveCapturedAtStart", fs.waveCapturedAtStart);
+    a("buildingsDestroyed", fs.buildingsDestroyed); a("towersCaptured", fs.towersCaptured);
     a("soldiersTrained", fs.soldiersTrained); a("carrierTarget", fs.carrierTarget);
     a("carrierAuto", fs.carrierAuto); a("stockLimit", fs.stockLimit);
     a("aiScoutTimer", fs.aiScoutTimer); a("aiScout", fs.aiScout);

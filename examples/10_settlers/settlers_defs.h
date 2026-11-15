@@ -28,6 +28,11 @@ constexpr float kWaterLevel = 26.0f;     // poziom wody (morze wokół wyspy i j
 constexpr float kMountainLevel = 62.0f;  // od tej wysokości teren to góry (tu stawia się kopalnie)
 constexpr float kSnowLine = 98.0f;       // powyżej - ośnieżone szczyty, niedostępne dla ludzi i budynków
 constexpr float kTreeGrowSeconds = 120.0f; // ile rośnie sadzonka posadzona przez leśniczego
+constexpr float kTransportDispatchInterval = 0.5f; // co tyle sekund tragarze dostają zlecenia
+constexpr float kProblemMessageInterval = 90.0f;    // min. odstęp między komunikatami o tym samym problemie
+// Las dla myśliwego: co najmniej 5 dojrzałych drzew w promieniu 18 jednostek (sadzonki się nie liczą).
+constexpr int kForestMinTrees = 5;
+constexpr float kForestRadius = 18.0f;
 // Walka i naprawy: ile sekund bez obrażeń, zanim jednostka zacznie się leczyć, a budynek dostanie naprawiacza.
 constexpr float kRecoveryDelay = 8.0f;
 // Tolerancja błędu float w PŻ. Każde większe uszkodzenie kwalifikuje budynek do naprawy.
@@ -38,8 +43,7 @@ constexpr float kHpBarAfterHitSeconds = 4.0f;
 constexpr float kNavCell = 4.0f;         // rozmiar komórki siatki nawigacji
 
 // Ucieczka osadników przed wrogim wojskiem (osadnik nie walczy - chowa się pod wieżą albo w zamku).
-constexpr float kSettlerThreatRadius = 55.0f;   // wróg bliżej niż to - osadnik porzuca pracę i ucieka
-constexpr float kSettlerCalmRadius = 90.0f;     // wróg dalej niż to - można wracać do pracy
+constexpr float kSettlerCalmRadius = 90.0f;     // maksymalny zasięg sprawdzania zagrożenia; dalej można wracać
 constexpr float kSettlerSafeRadius = 16.0f;     // tyle od drzwi wieży / zamku uznajemy za schronienie
 constexpr float kSettlerFleeSearchRadius = 260.0f;   // jak daleko szukamy wieży (zamek zawsze wolno wybrać)
 // Obrońca na WŁASNEJ ziemi dostaje mniej obrażeń (bonus obrony); na ziemi wroga walczy bez bonusu.

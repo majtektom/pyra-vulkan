@@ -1,6 +1,7 @@
 // Wojsko AI: rekrutacja, fale ataku i zwiad.
 #include "ai_planner.h"
 #include "world_internal.h"
+#include "ai_economy_rules.h"
 
 namespace settlers {
 
@@ -15,14 +16,131 @@ void AiPlanner::trainArmy(int f) {
     }
 }
 
-// Fala ataku: gdy minie czas i armia jest dość liczna, wszyscy oprócz 2 obrońców
-// ruszają na najbliższy budynek przeciwnika. Kolejne fale wymagają większej armii.
+// Obrona terytorium: po ataku na dowolny budynek/jednostkę AI wysyła wolnych żołnierzy
+// w rejon ataku (attackMove), zamiast czekać, aż wróg podejdzie pod zamek.
+void AiPlanner::defendTerritory(int f, float dt) {
+    (void)dt;
+    FactionState& fs = w_.factions[f];
+    if (w_.gameTime - fs.lastAttackTime > kDefenseRecentSeconds) return;
+    if (w_.gameTime - defenseOrderTime_[static_cast<size_t>(f)] < kDefenseOrderCooldown) return;
+    defenseOrderTime_[static_cast<size_t>(f)] = w_.gameTime;
+
+    const Vec3 home = homeOf(f);
+    const Vec3 threat = fs.lastAttackPos;
+    // Ktoś już stoi/idzie w rejonie ataku - nie resetuj mu rozkazu w cooldownie.
+    for (const auto& u : w_.units) {
+        if (!u.alive || u.faction != f || u.type == UnitType::Settler) continue;
+        if (distanceXZ(u.pos, threat) > kDefenseAlreadyThereRadius) continue;
+        if (u.state == UnitState::Idle || (u.state == UnitState::Moving && u.attackMove)) return;
+    }
+    std::vector<int> freeSoldiers;
+    for (size_t i = 0; i < w_.units.size(); ++i) {
+        const Unit& u = w_.units[i];
+        if (!u.alive || u.faction != f || u.type == UnitType::Settler || static_cast<int>(i) == fs.aiScout) continue;
+        if (u.homeTower >= 0) continue;   // załoga wieży zostaje na miejscu
+        if (u.state != UnitState::Idle && !(u.state == UnitState::Moving && !u.attackMove)) continue;
+        freeSoldiers.push_back(static_cast<int>(i));
+    }
+    const int defenders = static_cast<int>(freeSoldiers.size()) >= kArmyDefendersLargeFrom
+                              ? kArmyDefendersLarge : kArmyDefendersSmall;
+    if (static_cast<int>(freeSoldiers.size()) <= defenders) return;
+
+    // Najbliżsi zamkowi zostają jako minimalna osłona; reszta idzie w rejon ataku.
+    std::sort(freeSoldiers.begin(), freeSoldiers.end(), [&](int a, int b) {
+        return distanceXZ(w_.units[a].pos, home) < distanceXZ(w_.units[b].pos, home);
+    });
+    std::vector<int> defendersToSend(freeSoldiers.begin() + defenders, freeSoldiers.end());
+    if (defendersToSend.empty()) return;
+    w_.commandMove(defendersToSend, threat, true);
+    const size_t n = defendersToSend.size();
+    logDecision(f, "obrona: " + std::to_string(n) + (n == 1 ? " żołnierza" : " żołnierzy") + " w rejon ataku (" +
+                       std::to_string(static_cast<int>(distanceXZ(threat, home))) + " od zamku)");
+}
+
+// Wymagana liczebność fali: rośnie z numerem fali i karą po porażce. To nie jest zegar -
+// ten wynik zasila utility armii (im mniej brakuje, tym wyższa ocena wojska).
+int AiPlanner::requiredWaveArmy(int f) const {
+    const FactionState& fs = w_.factions[f];
+    const int base = w_.difficulty == Difficulty::Easy ? kArmyRequiredEasy
+                   : (w_.difficulty == Difficulty::Normal ? kArmyRequiredNormal : kArmyRequiredHard);
+    return base + std::min(fs.waveNumber, kArmyWaveGrowthMax) + fs.wavePenalty;
+}
+
+// Cel ataku: najbliższy znany budynek wroga, ale słaby punkt (w budowie, niskie PŻ, pusta wieża)
+// dostaje premię do oceny, więc zwiad ma realny wpływ na wybór kierunku.
+int AiPlanner::pickAttackTarget(int f, const Vec3& home, bool& weak) const {
+    int target = -1;
+    float best = std::numeric_limits<float>::max();
+    weak = false;
+    for (int i : eco_[f].knownEnemyBuildings) {
+        if (i < 0 || i >= static_cast<int>(w_.buildings.size())) continue;
+        const Building& b = w_.buildings[static_cast<size_t>(i)];
+        if (!b.alive || b.faction == f || !knows(f, b.pos)) continue;
+        const float maxHp = buildingDef(b.type).maxHp;
+        const bool weakPoint = !b.constructed || b.hp < maxHp * 0.5f ||
+                               (b.type == BuildingType::Tower && w_.garrisonOf(i) == 0);
+        const float score = distanceXZ(b.pos, home) - (weakPoint ? 100.0f : 0.0f);
+        if (score < best) {
+            best = score;
+            target = i;
+            weak = weakPoint;
+        }
+    }
+    return target;
+}
+
+// CalculateArmyUtility: 0-50 za liczebność, +20 za znany cel, +10 za słaby punkt, +20 za bezpieczną gospodarkę.
+// Próg ataku jest w kArmyUtilityThreshold - armia rusza, gdy suma przekroczy go organicznie, bez zegara.
+float AiPlanner::calculateArmyUtility(int f, int attackers, int required, int target, bool weak, bool safe) const {
+    if (attackers < kArmyMinimumAttackers) return 0.0f;
+    float score = std::min(kArmyUtilityArmyMax,
+                           static_cast<float>(attackers) / static_cast<float>(std::max(1, required)) * kArmyUtilityArmyMax);
+    if (target >= 0) score += kArmyUtilityIntelKnown;
+    if (target >= 0 && weak) score += kArmyUtilityIntelWeak;
+    if (safe) score += kArmyUtilityEconomy;
+    return score;
+}
+
+// Fala ataku: decyduje utility, nie odliczanie 180 s. Po fali jest tylko krótka przerwa na przegrupowanie.
 void AiPlanner::launchAttackWave(int f, float dt) {
     FactionState& fs = w_.factions[f];
-    fs.waveTimer -= dt;
-    if (fs.waveTimer > 0.0f) return;
 
-    // Wolni żołnierze (nie walczą i nie są w marszu bojowym).
+    // Fala już trwa: czekamy na wynik. Sukces = zniszczony budynek wroga albo zdobyta wieża.
+    // Porażka (armia wybita albo walka utknęła) zwiększa wymaganą armię na następną falę.
+    if (fs.waveActive) {
+        const bool success = fs.buildingsDestroyed > fs.waveDestroyedAtStart ||
+                             fs.towersCaptured > fs.waveCapturedAtStart;
+        bool engaged = false;
+        if (!success) {
+            for (const auto& u : w_.units) {
+                if (!u.alive || u.faction != f || u.type == UnitType::Settler || !u.attackMove) continue;
+                if (u.state == UnitState::Attack || u.state == UnitState::Moving) { engaged = true; break; }
+            }
+        }
+        const float elapsed = w_.gameTime - fs.waveStartTime;
+        if (success) {
+            fs.waveActive = false;
+            fs.wavePenalty = 0;
+            fs.waveTimer = kArmyRegroupSeconds;
+            logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) +
+                                 " zakończona sukcesem - budynek zniszczony lub wieża zdobyta");
+        } else if ((!engaged && elapsed > kArmyWaveIdleSeconds) || elapsed > kArmyWaveTimeoutSeconds) {
+            fs.waveActive = false;
+            fs.wavePenalty = std::min(fs.wavePenalty + 10, 12);
+            fs.waveTimer = kArmyRegroupSeconds;
+            logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) +
+                                 " nieudana - następna armia większa o " + std::to_string(fs.wavePenalty) + " żołnierzy");
+        }
+        return;
+    }
+
+    // Krótkie odliczanie po fali / nieudanej próbie - nie jest to warunek ataku, tylko oszczędność zapytań.
+    if (fs.waveTimer > 0.0f) {
+        fs.waveTimer -= dt;
+        if (fs.waveTimer > 0.0f) return;
+    }
+
+    // Wolni żołnierze (nie walczą i nie są w marszu bojowym; zwiadowca zostaje na zwiadzie).
     std::vector<int> army;
     for (size_t i = 0; i < w_.units.size(); ++i) {
         const Unit& u = w_.units[i];
@@ -31,46 +149,50 @@ void AiPlanner::launchAttackWave(int f, float dt) {
             army.push_back(static_cast<int>(i));
         }
     }
-    // Pierwsza fala mała (3 / 4 / 5 wg poziomu), kolejne większe - najwyżej o 4. Obrońców: 1 przy małej armii, 2 przy większej.
-    const int minWave = (w_.difficulty == Difficulty::Easy ? 3 : (w_.difficulty == Difficulty::Normal ? 4 : 5)) + std::min(fs.waveNumber, 4);
-    const int defenders = army.size() >= 8 ? 2 : 1;
-    if (static_cast<int>(army.size()) < minWave + defenders) {
-        fs.waveTimer = 20.0f;   // za mało wojska - sprawdzimy za 20 s
+    const int defenders = static_cast<int>(army.size()) >= kArmyDefendersLargeFrom ? kArmyDefendersLarge : kArmyDefendersSmall;
+    if (static_cast<int>(army.size()) <= defenders) {
+        fs.waveTimer = kArmyRecheckSeconds;
+        return;
+    }
+    const int attackers = static_cast<int>(army.size()) - defenders;
+    const int required = requiredWaveArmy(f);
+    const Vec3 home = homeOf(f);
+    bool weak = false;
+    const int target = pickAttackTarget(f, home, weak);
+
+    // Armia gotowa, ale brak znanego celu: atak bez zwiadu byłby strzelaniem na oślep.
+    if (target < 0 && attackers >= required) {
+        logDecision(f, "armia gotowa, ale nie zna jeszcze żadnego budynku wroga - czeka na zwiad");
+        fs.waveTimer = kArmyNoTargetRecheckSeconds;
+        return;
+    }
+
+    const bool recentlyAttacked = w_.gameTime - fs.lastAttackTime < kArmyUtilitySafeSeconds;
+    const bool safe = !recentlyAttacked && !eco_[f].peopleShort && eco_[f].have.food() >= kAiStockFood;
+    const float utility = calculateArmyUtility(f, attackers, required, target, weak, safe);
+    if (utility < kArmyUtilityThreshold) {
+        fs.waveTimer = kArmyRecheckSeconds;   // jeszcze nie teraz - sprawdzimy później
         return;
     }
 
     // Żołnierze najbliżej zamku zostają na obronie.
-    const Vec3 home = homeOf(f);
     std::sort(army.begin(), army.end(), [&](int a, int b) { return distanceXZ(w_.units[a].pos, home) < distanceXZ(w_.units[b].pos, home); });
     army.erase(army.begin(), army.begin() + defenders);
 
-    // Cel: ZNANY budynek przeciwnika (na terenie odkrytym przez AI) najbliższy naszemu zamkowi.
-    // Nie znamy żadnego - zwiadowca szuka dalej, fala poczeka.
-    int target = -1;
-    float best = std::numeric_limits<float>::max();
-    for (size_t i = 0; i < w_.buildings.size(); ++i) {
-        const Building& b = w_.buildings[i];
-        if (!b.alive || b.faction == f || !knows(f, b.pos)) continue;
-        const float d = distanceXZ(b.pos, home);
-        if (d < best) {
-            best = d;
-            target = static_cast<int>(i);
-        }
-    }
-    if (target < 0) {
-        logDecision(f, "armia gotowa, ale nie zna jeszcze żadnego budynku wroga - czeka na zwiad");
-        fs.waveTimer = 20.0f;
-        return;
-    }
-    if (target >= 0) {
-        w_.commandAttackBuilding(army, target);
-        fs.waveNumber++;
-        logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) + ": " + std::to_string(army.size()) + " żołnierzy na " +
-                             buildingDef(w_.buildings[target].type).name);
-        w_.pushMessage("Armia wroga wyrusza do ataku! (" + std::to_string(army.size()) + " żołnierzy)",
-                    {1.0f, 0.35f, 0.3f, 1.0f});
-    }
-    fs.waveTimer = w_.difficulty == Difficulty::Easy ? 260.0f : (w_.difficulty == Difficulty::Normal ? 180.0f : 120.0f);
+    w_.commandAttackBuilding(army, target);
+    fs.waveActive = true;
+    fs.waveTarget = target;
+    fs.waveStartTime = w_.gameTime;
+    fs.waveArmySize = static_cast<int>(army.size());
+    fs.waveDestroyedAtStart = fs.buildingsDestroyed;
+    fs.waveCapturedAtStart = fs.towersCaptured;
+    fs.waveNumber++;
+    fs.waveTimer = kArmyRegroupSeconds;
+    logDecision(f, "atak (utility " + std::to_string(static_cast<int>(utility)) + "): " + std::to_string(army.size()) +
+                         " żołnierzy na " + buildingDef(w_.buildings[target].type).name +
+                         (weak ? " (słaby punkt)" : "") + (safe ? "; gospodarka bezpieczna" : "; gospodarka pod presją"));
+    w_.pushMessage("Armia wroga wyrusza do ataku! (" + std::to_string(army.size()) + " żołnierzy)",
+                {1.0f, 0.35f, 0.3f, 1.0f});
 }
 
 // Najbliższy (od zamku) nieodkryty ląd: pierścienie co 40 jednostek, 24 kierunki. Woda i szczyty odpadają.
@@ -96,19 +218,39 @@ bool AiPlanner::unexploredTarget(int f, const Vec3& from, Vec3& target) const {
     return false;
 }
 
-// Zwiad (mgła wojny AI): dopóki AI nie zna wroga albo zna mniej niż 40% mapy, jeden żołnierz (najchętniej łucznik -
+// Utility zwiadu: (1 - odkryta mapa) * 40 + 30 za brak wiedzy o wrogu + 10/15 za potrzebę celu ataku.
+// Zagrożenie zamku zeruje zwiad - wtedy żołnierz ma bronić, a nie chodzić po mapie.
+float AiPlanner::scoutUtility(int f) const {
+    const FactionState& fs = w_.factions[f];
+    if (w_.gameTime - fs.lastAttackTime < kScoutThreatSeconds) return 0.0f;
+    const float explored = std::clamp(w_.exploredFraction(f), 0.0f, 1.0f);
+    const bool enemyKnown = !eco_[f].knownEnemyBuildings.empty();
+    if (enemyKnown && explored >= kScoutMapEnough) return 0.0f;
+    float score = (1.0f - explored) * kScoutExploreMax;
+    score += enemyKnown ? kScoutEnemyKnownBonus : kScoutEnemyUnknownBonus;
+    if (!enemyKnown && eco_[f].soldiers >= kScoutAttackIntelArmy) score += kScoutAttackIntelBonus;
+    return score;
+}
+
+// Zwiad (mgła wojny AI): dopóki utility zwiadu jest powyżej progu, jeden żołnierz (najchętniej łucznik -
 // widzi najdalej) chodzi na kolejne nieodkryte miejsca. Bez mgły AI zwiad jest zbędny.
 void AiPlanner::scout(int f, float dt) {
     if (!w_.aiFogOfWar) return;
     FactionState& fs = w_.factions[f];
     fs.aiScoutTimer -= dt;
     if (fs.aiScoutTimer > 0.0f) return;
-    fs.aiScoutTimer = 6.0f;
-    const bool enemyKnown = !eco_[f].knownEnemyBuildings.empty();
-    if (enemyKnown && w_.exploredFraction(f) >= 0.4f) {
-        fs.aiScout.reset();   // zwiad skończony - żołnierz wraca do armii
+    fs.aiScoutTimer = kScoutInterval;
+
+    const float utility = scoutUtility(f);
+    if (utility < kScoutUtilityThreshold) {
+        // Koniec zwiadu albo zagrożenie: żołnierz wraca do zamku i armii.
+        if (fs.aiScout >= 0 && w_.units[fs.aiScout].alive && w_.units[fs.aiScout].state == UnitState::Moving) {
+            w_.commandMove({fs.aiScout.get()}, homeOf(f), false);
+        }
+        fs.aiScout.reset();
         return;
     }
+
     // Zwiadowca żyje i jeszcze idzie - nie przeszkadzamy.
     if (fs.aiScout >= 0 && w_.units[fs.aiScout].alive && w_.units[fs.aiScout].state == UnitState::Moving) return;
     // Stanął, a cel wciąż nieodkryty - nie doszedł (zablokowana droga); następnym razem inny cel.
@@ -118,6 +260,7 @@ void AiPlanner::scout(int f, float dt) {
         failed.push_back(scoutGoal_[static_cast<size_t>(f)]);
         if (failed.size() > 64) failed.erase(failed.begin());
     }
+    const bool enemyKnown = !eco_[f].knownEnemyBuildings.empty();
     if (fs.aiScout < 0 || !w_.units[fs.aiScout].alive) {
         int best = -1;
         for (size_t i = 0; i < w_.units.size(); ++i) {
@@ -128,7 +271,8 @@ void AiPlanner::scout(int f, float dt) {
         if (best < 0) return;   // nie ma wolnego żołnierza
         fs.aiScout = best;
         logDecision(f, std::string("wysyła zwiadowcę (") + unitDef(w_.units[best].type).name + ") - " +
-                             (enemyKnown ? "mało znanej mapy" : "nie wie, gdzie jest wróg"));
+                             (enemyKnown ? "mało znanej mapy" : "nie wie, gdzie jest wróg") +
+                             " [utility " + std::to_string(static_cast<int>(utility)) + "]");
     }
     Vec3 target;
     if (!unexploredTarget(f, w_.units[fs.aiScout].pos, target)) {

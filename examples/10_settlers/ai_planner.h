@@ -6,7 +6,7 @@
  * rozkazy wojsku). Klasa nie ma własnej kopii stanu gry - czyta World przez referencję (jest jego "friend",
  * bo potrzebuje też wewnętrznych zapytań, np. szukania miejsca na budynek). Stan AI zapisywany w grze leży
  * w FactionState (aiThinkTimer, aiExpandFor...), tu jest tylko pamięć robocza jednego kroku myślenia.
- * Pliki: ai_planner.cpp (koordynacja), ai_economy.cpp (priorytety), ai_placement.cpp (mapa),
+ * Pliki: ai_planner.cpp (koordynacja), ai_economy.cpp (utility score kandydatów), ai_placement.cpp (mapa),
  * ai_military.cpp (wojsko). Czyste reguły: ProductionPlanner i ai_economy_rules.h.
  */
 #include <array>
@@ -25,7 +25,7 @@ enum class NodeKind;
 
 class AiPlanner {
 public:
-    explicit AiPlanner(World& world) : w_(world) {}
+    explicit AiPlanner(World& world) : w_(world) { defenseOrderTime_.fill(-1000.0f); }
 
     // Jeden krok AI frakcji: co 3 s decyzje (budowa, drogi, szkolenie), co klatkę zwiad i fale ataku.
     void update(int faction, float dt);
@@ -41,16 +41,24 @@ public:
         eco_[faction] = economyOf(faction);
         return planFor(faction, eco_[faction], good);
     }
+    // Dla testów: ręczne wywołanie reakcji obronnej bez czekania na pętlę AI.
+    void defendForTest(int faction) { defendTerritory(faction, 0.0f); }
 
 private:
-    // Wybór budynku w planiście: reguły po kolei, pierwsza, która wybierze, wygrywa.
+    // Wybór budynku w planiście: każda reguła zgłasza kandydata z użytecznością (utility score),
+    // a wygrywa najwyższy wynik. Dzięki temu krytyczny brak desek może wyprzedzić np. wojsko,
+    // mimo że reguła wojska jest sprawdzana wcześniej.
     struct Choice {
         BuildingType next = BuildingType::Count;
-        std::string why;   // powód do logu [ai]
+        float score = -1.0f;
+        bool defenseTower = false;   // kandydat to wieża obronna (findSpot inaczej szuka miejsca)
+        std::string why;             // powód do logu [ai]
         [[nodiscard]] bool chosen() const { return next != BuildingType::Count; }
-        void choose(BuildingType t, std::string reason) {
-            if (chosen() || t == BuildingType::Count) return;
+        void consider(BuildingType t, float utility, std::string reason, bool defense = false) {
+            if (t == BuildingType::Count || utility <= score) return;
             next = t;
+            score = utility;
+            defenseTower = defense;
             why = std::move(reason);
         }
     };
@@ -59,6 +67,7 @@ private:
     void buildNext(int faction);
     bool demolishUseless(int faction, const Economy& e);
     void chooseUrgent(int faction, const Economy& e, Choice& choice);
+    void chooseCoreEconomy(int faction, const Economy& e, Choice& choice);
     void chooseDefenseTower(int faction, const Economy& e, Choice& choice);
     void chooseByRatios(const Economy& e, Choice& choice) const;
     void chooseMilitary(const Economy& e, Choice& choice) const;
@@ -88,7 +97,16 @@ private:
 
     // --- Wojsko ---
     void trainArmy(int faction);
+    // Po ataku na terytorium frakcji wysyła wolnych żołnierzy w rejon ataku (attackMove).
+    void defendTerritory(int faction, float dt);
     void launchAttackWave(int faction, float dt);
+    // Ocena gotowości bożej: 0-50 za armię, +20/+10 za zwiad i słaby punkt, +20 za bezpieczną gospodarkę.
+    [[nodiscard]] float calculateArmyUtility(int faction, int attackers, int required, int target, bool weak, bool safe) const;
+    // Najbliższy znany budynek wroga, preferując słabe punkty (w budowie, niskie PŻ, pusta wieża).
+    int pickAttackTarget(int faction, const Vec3& home, bool& weak) const;
+    // Czy warto jeszcze wysyłać zwiadowcę (odkryta mapa, brak wroga, potrzeba celu ataku, zagrożenie).
+    [[nodiscard]] float scoutUtility(int faction) const;
+    [[nodiscard]] int requiredWaveArmy(int faction) const;
     // Zwiad: jeden żołnierz idzie na najbliższy nieodkryty ląd, dopóki AI nie zna wroga i większej części mapy.
     void scout(int faction, float dt);
     bool unexploredTarget(int faction, const Vec3& from, Vec3& target) const;
@@ -99,6 +117,7 @@ private:
     std::array<Economy, kFactionCount> eco_;                      // stan z ostatniego kroku myślenia
     std::array<std::vector<Vec3>, kFactionCount> scoutFailed_;     // cele zwiadu, do których nie dało się dojść
     std::array<Vec3, kFactionCount> scoutGoal_{};                  // ostatni cel zwiadowcy
+    std::array<float, kFactionCount> defenseOrderTime_{};          // ostatni rozkaz obrony (cooldown)
     bool defenseTower_ = false;     // findSpot: wieża obronna (gęsto przy froncie) zamiast poszerzającej teren
     float towerBestGain_ = 0.0f;    // diagnostyka: najlepszy zysk lądu z ostatniego szukania miejsca na wieżę
 };

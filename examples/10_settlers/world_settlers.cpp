@@ -42,7 +42,7 @@ void World::updateSettler(Unit& u, int id, float dt) {
         if (u.fleeCheck <= 0.0f) {
             u.fleeCheck = 0.5f;
             Vec3 threatPos;
-            if (findSettlerThreat(u, kSettlerThreatRadius, threatPos)) startFlee(u, threatPos);
+            if (findSettlerThreat(u, kSettlerCalmRadius, threatPos)) startFlee(u, threatPos);
         }
     }
     if (u.state == UnitState::Flee) {
@@ -179,24 +179,39 @@ int World::chooseFleeBuilding(const Unit& u, const Vec3& threatPos, int avoid, b
     return best;
 }
 
-// Czy osadnikowi zagraża wrogi żołnierz albo wieża/zamek, który właśnie może do niego strzelać.
-// Wieża bez załogi nie strzela, więc sama w sobie nie jest zagrożeniem.
+// Czy osadnik jest w zasięgu ataku wroga: łucznicy strzelają z dystansu, miecznicy tylko z bliska.
+// Żołnierze w wieżach (Garrison) nie liczą się jako jednostki - strzela sama wieża, ale tylko poza
+// terytorium osadnika (na własnej ziemi cywile są chronieni przed ostrzałem).
 bool World::findSettlerThreat(const Unit& u, float radius, Vec3& outPos) const {
-    int best = findEnemySoldierNear(u.faction, u.pos, radius);
-    float bestD = best >= 0 ? distanceXZ(u.pos, units[best].pos) : 1e9f;
-    if (best >= 0) outPos = units[best].pos;
-    for (size_t i = 0; i < buildings.size(); ++i) {
-        const Building& b = buildings[i];
-        if (!b.alive || !b.constructed || b.faction == u.faction) continue;
-        const BuildingDef& def = buildingDef(b.type);
-        if (def.attackRange <= 0.0f) continue;
-        const bool shoots = b.type == BuildingType::Castle || garrisonOf(static_cast<int>(i)) > 0;
-        if (!shoots) continue;
-        const float d = distanceXZ(u.pos, b.pos);
-        if (d > def.attackRange + 5.0f) continue;   // poza zasięgiem strzału
+    float bestD = 1e9f;
+    for (const auto& other : units) {
+        if (!other.alive || other.faction == u.faction || other.type == UnitType::Settler ||
+            other.state == UnitState::Garrison) continue;
+        const UnitDef& def = unitDef(other.type);
+        const float reach = def.range + def.radius;
+        if (reach <= 0.0f) continue;
+        const float d = distanceXZ(u.pos, other.pos);
+        if (d > radius || d > reach) continue;
         if (d < bestD) {
             bestD = d;
-            outPos = b.pos;
+            outPos = other.pos;
+        }
+    }
+    // Strzały z wieży/zamku liczą się tylko poza własnym terytorium osadnika (patrz ochrona cywilów).
+    if (!isInTerritory(u.faction, u.pos)) {
+        for (size_t i = 0; i < buildings.size(); ++i) {
+            const Building& b = buildings[i];
+            if (!b.alive || !b.constructed || b.faction == u.faction) continue;
+            const BuildingDef& def = buildingDef(b.type);
+            if (def.attackRange <= 0.0f) continue;
+            const bool shoots = b.type == BuildingType::Castle || garrisonOf(static_cast<int>(i)) > 0;
+            if (!shoots) continue;
+            const float d = distanceXZ(u.pos, b.pos);
+            if (d > radius || d > def.attackRange + 5.0f) continue;
+            if (d < bestD) {
+                bestD = d;
+                outPos = b.pos;
+            }
         }
     }
     return bestD < 1e8f;
@@ -222,7 +237,12 @@ void World::settlerFlee(Unit& u, int id, float dt) {
     (void)id;
     u.fleeCheck -= dt;
     Vec3 threatPos;
-    if (!findSettlerThreat(u, kSettlerCalmRadius, threatPos)) {
+    const bool threatSeen = findSettlerThreat(u, kSettlerCalmRadius, threatPos);
+    // Atak na samo schronienie (np. strzały z dystansu) też każe uciekać, nawet gdy strzelca nie widać.
+    const bool shelterUnderFire = u.fleeTo >= 0 && buildings[u.fleeTo].alive &&
+                                  gameTime - buildings[u.fleeTo].lastDamagedTime < 8.0f;
+    const bool selfHit = gameTime - u.lastDamagedTime < 3.0f;   // trafiony, nawet jeśli strzelec już się schował
+    if (!threatSeen && !shelterUnderFire && !selfHit) {
         // Wróg odszedł - po chwili wracamy do pracy (dokończ dojście do schronienia).
         u.timer -= dt;
         if (u.timer <= 0.0f) {
@@ -235,24 +255,41 @@ void World::settlerFlee(Unit& u, int id, float dt) {
         }
         return;
     }
+    if (!threatSeen) {
+        // Kierunek ucieczki: ostatni znany atak frakcji, najbliższy wrogi żołnierz (nawet poza zasięgiem
+        // jego strzału), atakowane schronienie albo własna pozycja.
+        const FactionState& fs = factions[u.faction];
+        if (gameTime - fs.lastAttackTime < 8.0f && distanceXZ(fs.lastAttackPos, u.pos) >= 1.0f) {
+            threatPos = fs.lastAttackPos;
+        } else {
+            const int near = findEnemySoldierNear(u.faction, u.pos, kSettlerFleeSearchRadius);
+            if (near >= 0) threatPos = units[near].pos;
+            else if (shelterUnderFire) threatPos = buildings[u.fleeTo].pos;
+            else threatPos = u.pos;
+        }
+        if (distanceXZ(threatPos, u.pos) < 1.0f) threatPos = u.pos;
+    }
     u.timer = 2.0f;   // wróg w zasięgu - licznik spokoju od nowa
 
     const bool hasTarget = u.fleeTo >= 0 && buildings[u.fleeTo].alive && buildings[u.fleeTo].constructed &&
                            buildings[u.fleeTo].faction == u.faction;
-    const bool arrived = hasTarget && distanceXZ(u.pos, buildings[u.fleeTo].door()) < kSettlerSafeRadius;
-    // Schronienie broni tylko, gdy to zamek albo wieża z załogą (pusta wieża nie strzela).
-    const bool shelterDefends = hasTarget &&
-                                (buildings[u.fleeTo].type == BuildingType::Castle || garrisonOf(u.fleeTo.get()) > 0);
-    // Pod schronieniem, które nie broni (pusta wieża), wystarczy samo zbliżenie się wroga, żeby uciekać dalej.
-    const bool stillAttacked = distanceXZ(u.pos, threatPos) < kSettlerThreatRadius + 15.0f ||
-                               gameTime - u.lastDamagedTime < 3.0f || !shelterDefends;
+    // Tłok pod wieżą potrafi odepchnąć osadnika od drzwi - bliskość ściany też oznacza "jestem przy schronieniu".
+    const bool arrived = hasTarget && (distanceXZ(u.pos, buildings[u.fleeTo].door()) < kSettlerSafeRadius ||
+                                       distanceToBuilding(u.pos, buildings[u.fleeTo]) < 6.0f);
     if (!hasTarget) {
+        // Ucieczka w pole jest kontynuowana, dopóki trwa jej trasa; dopiero po jej końcu
+        // szukamy schronienia (wcześniej brak fleeTo natychmiast zawracał pod zamek).
+        if (u.fleeTo < 0 && !pathFinished(u)) {
+            followPath(u, dt, 0.6f);
+            return;
+        }
         u.fleeTo = chooseFleeBuilding(u, threatPos, -1, false);
         if (u.fleeTo >= 0) setPath(u, buildings[u.fleeTo].door());
         else runFromThreat(u, threatPos);
         u.fleeCheck = 0.8f;
-    } else if (arrived && stillAttacked && u.fleeCheck <= 0.0f) {
-        // Pod schronieniem, a wróg dalej atakuje - szukamy miejsca dalej od niego.
+    } else if (arrived && u.fleeCheck <= 0.0f) {
+        // Wróg jest w zasięgu wzroku także pod schronieniem: szukamy innej wieży albo zamku
+        // dalej od wroga. Gdy takiego nie ma, uciekamy w pole gdzie się da.
         const int better = chooseFleeBuilding(u, threatPos, u.fleeTo.get(), true);
         if (better >= 0) {
             u.fleeTo = better;
@@ -263,8 +300,8 @@ void World::settlerFlee(Unit& u, int id, float dt) {
         }
         u.fleeCheck = 0.8f;
     } else if (!arrived && u.fleeCheck <= 0.0f) {
-        // Wróg się ruszył - zmieniamy schronienie tylko, gdy nowe jest wyraźnie bliżej.
-        const int better = chooseFleeBuilding(u, threatPos, u.fleeTo.get(), false);
+        // W drodze do schronienia nie zawracaj do takiego, które jest bliżej wroga.
+        const int better = chooseFleeBuilding(u, threatPos, u.fleeTo.get(), true);
         if (better >= 0 &&
             distanceXZ(u.pos, buildings[better].pos) + 30.0f < distanceXZ(u.pos, buildings[u.fleeTo].pos)) {
             u.fleeTo = better;

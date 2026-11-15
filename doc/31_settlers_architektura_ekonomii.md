@@ -13,12 +13,12 @@ reguły i jak utrzymywać ich granice**.
 | [`stock_ledger.h/.cpp`](../examples/10_settlers/stock_ledger.cpp) | zapytania o zapasy i księgowanie | `StockView`, `StockLedger`, płatność, wpłata, naprawa |
 | [`economy_snapshot.h`](../examples/10_settlers/economy_snapshot.h) | obraz gospodarki na jeden krok AI | liczniki budynków, zatory, potrzeby, dostępne towary |
 | [`production_planner.h/.cpp`](../examples/10_settlers/production_planner.cpp) | wybór brakującego ogniwa | dostawca → przetwórca, żywność kopalni, gotowość producenta |
-| [`ai_economy_rules.h`](../examples/10_settlers/ai_economy_rules.h) | polityka gospodarcza AI w tabelach | proporcje, minimum gospodarki, cele zapasów |
+| [`ai_economy_rules.h`](../examples/10_settlers/ai_economy_rules.h) | polityka gospodarcza AI w tabelach | proporcje, minimum gospodarki, cele zapasów, utility score |
 | [`road_network.h/.cpp`](../examples/10_settlers/road_network.cpp) | najkrótsze drogi i pamięć wyników | Dijkstra, wersjonowanie grafu, poprzednie odcinki |
 | [`ai_planner.cpp`](../examples/10_settlers/ai_planner.cpp) | rytm i koordynacja AI | zebranie migawki, decyzje okresowe, zwiad, ataki |
-| [`ai_economy.cpp`](../examples/10_settlers/ai_economy.cpp) | priorytety rozbudowy | pilne potrzeby → proporcje → wojsko → niedobory → wzrost |
+| [`ai_economy.cpp`](../examples/10_settlers/ai_economy.cpp) | wybór budynku po utility score | kandydaci z reguł (pilne, rdzeń, proporcje, wojsko, braki, wzrost) i najwyższy wynik |
 | [`ai_placement.cpp`](../examples/10_settlers/ai_placement.cpp) | geografia decyzji | wiedza we mgle, pozycja budynku, ekspansja i drogi |
-| [`ai_military.cpp`](../examples/10_settlers/ai_military.cpp) | działania wojska AI | szkolenie, zwiad i fale ataków |
+| [`ai_military.cpp`](../examples/10_settlers/ai_military.cpp) | działania wojska AI | utility armii i zwiadu, szkolenie, fale ataków |
 | [`world_economy.cpp`](../examples/10_settlers/world_economy.cpp) | połączenie księgi ze światem | odświeżenie `FactionState::res`, oznaczenie zmian routingu |
 | [`world_jobs.cpp`](../examples/10_settlers/world_jobs.cpp) | ludność i obsada prac | rekrutacja, budowniczowie, warsztaty, minimum tragarzy |
 | [`world_logistics.cpp`](../examples/10_settlers/world_logistics.cpp) | zapotrzebowanie i przepływ towarów | bufor wejść, dostawy, blokady flag, statystyki |
@@ -41,7 +41,7 @@ flowchart TD
     State --> Snapshot[EconomySnapshot]
     Snapshot --> Production[ProductionPlanner]
     Rules[Tabele polityki AI] --> Production
-    Snapshot --> AI[AiPlanner: kolejność potrzeb]
+    Snapshot --> AI[AiPlanner: utility score kandydatów]
     Production --> AI
     AI --> Commands[Polecenia World: budowa, drogi, szkolenie]
     Commands --> Orders[Transport: źródło i rezerwacja]
@@ -106,6 +106,37 @@ nie jest wymagana do sprawdzenia reguł.
   wyniki dla potrzebnych źródeł według nowej wersji.
 * Zapis gry nadal opisuje stan świata w `world_save.cpp`. Księga, widoki,
   migawka AI i cache tras nie tworzą nowego formatu zapisu.
+* `units`, `orders` i pozostałe obiekty świata używają `SlotFreeList` + generacji
+  (`Ref<T>`). Martwy slot jest po kwarantannie ponownie używany, więc wektor nie
+  rośnie w nieskończoność. Nie kompaktujemy wektorów w trakcie gry: zmiana
+  indeksów unieważniłaby `Ref`, zapis gry i odniesienia AI. Do diagnostyki służy
+  log autoplay „sloty (wektor/żywe)” oraz test `slotReuseTest`.
+
+## 4a. Utility score zamiast sztywnej kolejności
+
+`Choice::consider(budynek, score, powód)` zbiera kandydatów, a `buildNext`
+wybiera najwyższy wynik. Bazowe wyniki są w `ai_economy_rules.h`
+(`kAiScoreCriticalHouse`, `kAiScoreCore`, `kAiScoreShortage`...). Reguła może
+podnieść wynik za stan gospodarki — np. tartak dostaje +25, gdy desek jest
+mniej niż `kAiCriticalPlanks` (5). Dzięki temu kolejność wywołań nie decyduje
+o strategii, a balans zmienia się w jednym miejscu.
+
+### Utility armii i zwiadu
+
+`calculateArmyUtility()` w `ai_military.cpp` daje 0-50 pkt za liczebność (względem wymaganej
+fali), +20 za znany cel, +10 za słaby punkt (budynek w budowie, niskie PŻ, pusta wieża)
+i +20 za bezpieczną gospodarkę. Atak rusza po przekroczeniu `kArmyUtilityThreshold` (80),
+a nie po 180 s; `waveTimer` służy tylko do krótkiego przegrupowania i unikania zapytań co klatkę.
+
+`scoutUtility()` ocenia, czy jeszcze warto odkrywać mapę: nieodkryty teren, brak wiedzy
+o wrogu, potrzeba celu dla armii. Zagrożenie zamku zeruje zwiad. Gdy brakuje miejsca na
+drwala, candidate `Forester` dostaje wysokie utility (Forester Synergy) - posadzi drzewa
+zamiast wymuszać wieżę ekspansyjną. Ostatnio nieudany typ budynku jest chwilowo pomijany
+(`aiExpandFor` + `aiPlacementFailures`), żeby nie zapętlać „nie ma gdzie postawić”.
+
+`defendTerritory()` reaguje na `lastAttackTime`/`lastAttackPos`: po ataku wysyła wolnych
+żołnierzy (poza załogami wież i zwiadowcą) w rejon ataku `attackMove`, zostawiając
+1–2 najbliższych zamkowi jako osłonę. Rozkaz ma cooldown, więc nie resetuje ścieżek co klatkę.
 
 ## 5. Jak dodać nową produkcję
 
@@ -115,8 +146,9 @@ nie jest wymagana do sprawdzenia reguł.
    Dla przetwórcy określ proporcję w `ai_economy_rules.h`. Dobierz ją do
    rzeczywistych czasów pracy i wielkości produkcji.
 3. Jeśli nowy produkt ma sterować rozwojem AI, dodaj odpowiednią potrzebę
-   w `chooseByShortages` albo warunek minimum gospodarki. Kolejność reguł
-   jest częścią strategii — przestawienie ich zmienia zachowanie.
+   w `chooseByShortages` albo warunek minimum gospodarki. Każdy kandydat dostaje
+   bazowy utility score i bonus za krytyczny brak; kolejność wywołań reguł
+   rozstrzyga już tylko remisy (pierwszy kandydat z tym samym wynikiem wygrywa).
 4. Dla specjalnego miejsca budowy rozszerz `ai_placement.cpp`, respektując
    `knows` oraz te same ograniczenia budowy co gracz.
 5. Uzupełnij model, ikonę, menu i informacje dla gracza.

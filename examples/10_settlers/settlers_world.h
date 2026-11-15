@@ -184,7 +184,9 @@ public:
         if (territoryGridDirty_) rebuildTerritoryGrid();
         return territoryOwnerExact(p);
     }
-    [[nodiscard]] int findEnemyUnitNearPublic(int faction, const Vec3& p, float radius) const { return findEnemyUnitNear(faction, p, radius); }
+    [[nodiscard]] int findEnemyUnitNearPublic(int faction, const Vec3& p, float radius, bool skipProtectedSettlers = false) const {
+        return findEnemyUnitNear(faction, p, radius, skipProtectedSettlers);
+    }
     // Testy planisty AI.
     [[nodiscard]] int countNodesInRangePublic(NodeKind kind, const Vec3& p, float r) const { return countNodesInRange(kind, p, r); }
     // Testy mgły wojny AI i szukania miejsca.
@@ -194,6 +196,7 @@ public:
         return findPlacementNear(t, faction, c, minR, maxR, out);
     }
     BuildingType aiPlanForPublic(int faction, CarryType good) { return ai_.planForTest(faction, good); }
+    void aiDefendForTest(int faction) { ai_.defendForTest(faction); }
     // Odległości po drogach od flagi (diagnostyka, testy).
     void networkDistancesPublic(int fromFlag, std::vector<float>& dist, std::vector<int>& prevRoad) const {
         transport_.networkDistances(fromFlag, dist, prevRoad);
@@ -569,16 +572,19 @@ private:
     int countSaplingsInRange(const Vec3& from, float radius) const;
     // Leśniczy: losowe wolne miejsce na sadzonkę w zasięgu chaty (false = brak miejsca).
     bool findPlantingSpot(const Building& forester, Vec3& out);
-    // Rybak: miejsce na brzegu wody; myśliwy: miejsce w okolicy.
+    // Rybak: miejsce na brzegu wody; myśliwy: miejsce w lesie.
     bool findFishingSpot(const Building& fisher, Vec3& out);
     bool findHuntingSpot(const Building& hunter, Vec3& out);
     [[nodiscard]] bool waterNear(const Vec3& p, float radius) const;
 public:
     // Ile sadzonek rośnie w okolicy (panel informacji budynku).
     [[nodiscard]] int saplingsNear(const Vec3& p, float radius) const { return countSaplingsInRange(p, radius); }
+    // Las = co najmniej kForestMinTrees dojrzałych drzew w promieniu kForestRadius (myśliwy, panel budynku).
+    [[nodiscard]] bool isForestAt(const Vec3& p, float radius = kForestRadius) const;
 private:
     int findIdleSettler(int faction, const Vec3& near) const;
-    int findEnemyUnitNear(int faction, const Vec3& p, float radius) const;
+    // skipProtectedSettlers: wieże/zamek nie strzelają do cywilnych osadników na ich własnym terytorium.
+    int findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skipProtectedSettlers = false) const;
     // Najbliższy wrogi żołnierz (osadnicy nie są zagrożeniem - przed nimi się nie ucieka).
     int findEnemySoldierNear(int faction, const Vec3& p, float radius) const;
     int findEnemyBuildingNear(int faction, const Vec3& p, float radius) const;

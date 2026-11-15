@@ -35,6 +35,9 @@ Gospodarka opiera się na **łańcuchach produkcji** (12 towarów):
 | metal | kopalnie węgla i rudy (w górach, zjadają żywność) → huta (żelazo) → kuźnia (broń) |
 | las | leśniczy sadzi las |
 
+Myśliwy poluje **tylko w lesie** — potrzebne jest co najmniej **5 dojrzałych drzew obok siebie**
+(w promieniu 18 jednostek). Poza lasem nie ma zwierzyny, więc myśliwy nie produkuje mięsa.
+
 Zamek zapewnia limit 30 osób, a każdy ukończony dom dodaje 15 miejsc
 (łącznie najwyżej 500 na stronę). Koszary szkolą mieczników i łuczników (ręcznie
 albo **Auto-rekrutacją** z ustawioną proporcją). Wieże poszerzają terytorium
@@ -79,9 +82,16 @@ tragarzy i wstrzymane warsztaty.
 ## 2. Walka i terytorium
 
 * Komputerowy przeciwnik rozbudowuje osadę i wysyła fale ataku.
+* Fala AI kończy się sukcesem, gdy zniszczy budynek wroga albo zdobędzie wieżę.
+  Po nieudanej fali AI odkłada większą armię na następną (kara rośnie o 3, maks. +12 żołnierzy).
 * Osadnicy nie walczą: gdy w pobliżu pojawi się wrogie wojsko, porzucają pracę i
-  uciekają pod najbliższą wieżę albo do zamku. Jeśli wróg atakuje ich także tam,
-  szukają schronienia dalej od niego (albo uciekają w pole).
+  uciekają pod najbliższą wieżę albo do zamku. Reagują, gdy są w zasięgu ataku wroga:
+  łucznik strzela z dystansu (ok. 55 j.), miecznik dopiero z bliska; żołnierze w wieżach
+  nie liczą się jako zagrożenie polowe. Jeśli schronienie jest atakowane (także z dystansu),
+  szukają innej wieży lub zamku dalej od wroga; gdy takiego nie ma - uciekają w pole.
+  Tłok pod wieżą nie blokuje ucieczki: bliskość ściany też liczy się jako dotarcie do schronienia.
+  Wieże i zamki nie strzelają do cywilnych osadników na ich własnym terytorium - tylko do
+  żołnierzy albo osadników, którzy weszli na ziemię niczyją lub wroga.
 * Obrońca na **własnym terytorium** dostaje o 17,5% mniej obrażeń; na ziemi wroga
   walczy bez tego bonusu.
 * Po wybiciu tragarzy warsztat z pełną flagą oddaje jednego pracownika do puli
@@ -134,8 +144,11 @@ proporcji warsztatów:
 * 1 leśniczy wystarcza na 3 drwali,
 * 1 młyn na 3 farmy.
 
-Wyczerpanych kamieniarzy burzy, a gdy brakuje miejsca lub surowców, stawia
-wieżę w ich stronę. Gra na tych samych zasadach co gracz — bez darmowych
+Najpierw pilnuje rdzenia gospodarki: drwal, tartak, kamieniarz (jeśli na jeden
+nie ma miejsca, próbuje następnego). Wieżę poszerzającą teren stawia dopiero,
+gdy ma własne źródło kamienia — wcześniej potrafiła zjeść startowy kamień
+i AI nie miało za co postawić kamieniarza ani tartaku. Wyczerpanych
+kamieniarzy burzy. Gra na tych samych zasadach co gracz — bez darmowych
 surowców. Decyzje AI można śledzić w logu `[ai]` (`SETTLERS_AILOG=1`).
 
 ---
@@ -172,9 +185,13 @@ listą klawiszy.
 
 ## 6. Zapis i wczytywanie
 
-* **Zapis**: F5 albo przycisk w menu pauzy.
-* **Wczytanie**: F8 albo przycisk w menu głównym / pauzy.
-* Plik: `save/settlers_save.json`.
+* **Zapis**: F5 albo przycisk w menu pauzy otwiera listę slotów. Wybierz istniejący zapis i kliknij
+  **Zapisz** (nadpisze go) albo **Nowy zapis** (utworzy nowy plik z datą i godziną).
+* **Wczytanie**: F8 albo przycisk w menu głównym / pauzie otwiera listę zapisów. Wybierz slot i kliknij
+  **Wczytaj**.
+* Pliki: `save/settlers_save_RRRRMMDD_GGMMSS.json`. Starszy `save/settlers_save.json` jest pokazywany
+  jako **Szybki zapis**.
+* Lista pokazuje nazwę, czas gry i poziom trudności; kółko myszy przewija listę.
 
 Zapis zawiera:
 

@@ -214,7 +214,9 @@ void SettlersApp::drawWorldBars() {
             default: label = "! pełna flaga - za mało tragarzy"; break;
             }
         } else if (b.lacksResources) {
-            label = b.type == BuildingType::Woodcutter ? "! brak drzew" : "! brak kamienia";
+            label = b.type == BuildingType::Woodcutter ? "! brak drzew"
+                  : b.type == BuildingType::Hunter     ? "! brak lasu"
+                                                       : "! brak kamienia";
         } else if (b.inputStarved && b.worker >= 0) {
             label = "! brak dostaw - praca stoi";
         } else if (b.repairBlocked) {
@@ -244,6 +246,8 @@ void SettlersApp::drawWorldBars() {
 void SettlersApp::drawMinimap() {
     const World& w = *world_;
     const MinimapRect r = minimapRect();
+    // Obramowanie rysujemy ZA obrazem minimapy (mniejsza głębokość = bliżej; obraz ma 0.965,
+    // więc wypełniony prostokąt obramowania nie może leżeć przed nim).
     gui_->addOverlayRect(r.x - 3, r.y - 3, r.size + 6, r.size + 6, {0.55f, 0.45f, 0.25f, 0.95f}, 0.97f);
     // Teren minimapy to jeden obrazek (tekstura GUI) przeliczany tylko po zmianie mgły wojny albo świata -
     // wcześniej 64 x 64 = 4096 prostokątów co klatkę.
@@ -312,6 +316,7 @@ void SettlersApp::drawSelectionPanel() {
     selPanelY_ = static_cast<int>(bottom) - selPanelH_;
     if (!hasSelectionPanel()) return;
     const float px = static_cast<float>(selPanelX_), py = static_cast<float>(selPanelY_);
+    // Obramowanie za tłem panelu (0.965) - wcześniej leżało przed nim i zasłaniało całą treść.
     gui_->addOverlayRect(px - 3, py - 3, selPanelW_ + 6.0f, selPanelH_ + 6.0f, {0.55f, 0.45f, 0.25f, 0.95f}, 0.97f);
     gui_->addOverlayRect(px, py, static_cast<float>(selPanelW_), static_cast<float>(selPanelH_), {0.1f, 0.085f, 0.06f, 0.92f}, 0.965f);
 
@@ -398,7 +403,11 @@ void SettlersApp::describeBuildingState(const Building& b, PanelText& status, Pa
             hint.text = "Rosnące sadzonki w okolicy: " + std::to_string(w.saplingsNear(b.pos, def.workRadius)) + " (rosną ok. " +
                         std::to_string(static_cast<int>(kTreeGrowSeconds / 60.0f)) + " min)";
         }
-        if (b.type == BuildingType::Woodcutter || b.type == BuildingType::Quarry) {
+        if (b.type == BuildingType::Hunter) {
+            hint = b.lacksResources
+                ? PanelText{"BRAK LASU - postaw myśliwego przy lesie (min. 5 drzew obok siebie)", kPanelBad}
+                : PanelText{"Las w zasięgu: tak (min. 5 drzew obok siebie)", kPanelGood};
+        } else if (b.type == BuildingType::Woodcutter || b.type == BuildingType::Quarry) {
             const bool tree = b.type == BuildingType::Woodcutter;
             if (b.lacksResources) {
                 hint = {tree ? "BRAK DRZEW - postaw leśniczego obok albo drwala bliżej lasu"
@@ -564,9 +573,10 @@ void SettlersApp::drawHelp() {
     // Poniżej strefy komunikatów (do 6 linii pod górnym paskiem)
     const float w = std::min(screenW_ - 40.0f, 1100.0f), h = 640.0f;
     const float x = screenW_ * 0.5f - w * 0.5f, y = std::max(kTopBarH + 10.0f, std::min(kTopBarH + 180.0f, screenH_ - h - 20.0f));
-    gui_->addOverlayRect(x - 3, y - 3, w + 6, h + 6, {0.55f, 0.45f, 0.25f, 0.95f}, 0.94f);
-    gui_->addOverlayRect(x, y, w, h, {0.08f, 0.07f, 0.05f, 0.94f}, 0.935f);
+    gui_->addOverlayRect(x - 3, y - 3, w + 6, h + 6, {0.55f, 0.45f, 0.25f, 0.95f}, 0.885f);
+    gui_->addOverlayRect(x, y, w, h, {0.08f, 0.07f, 0.05f, 0.94f}, 0.88f);
     const Color headerC{1.0f, 0.9f, 0.6f, 1.0f};
+    const Color bodyC{0.9f, 0.9f, 0.9f, 1.0f};
     const size_t total = std::size(kControls);
     // Druga kolumna zaczyna się od sekcji BUDOWA (szukamy nagłówka, żeby dopisanie wiersza nie psuło podziału).
     size_t split = 0;
@@ -582,21 +592,35 @@ void SettlersApp::drawHelp() {
             const float cx = x + 18.0f + col * colW;
             if (c.key[0] == '\0') {
                 if (ly > y + 30.0f) ly += 6.0f;
-                text(c.desc, cx, ly, 0.55f, headerC, 0.93f);
+                text(c.desc, cx, ly, 0.55f, headerC, 0.87f);
             } else {
-                text(c.key, cx + 8.0f, ly, 0.46f, {0.75f, 0.9f, 1.0f, 1.0f}, 0.93f);
-                text(c.desc, cx + 185.0f, ly, 0.46f, {0.9f, 0.9f, 0.9f, 1.0f}, 0.93f);
+                text(c.key, cx + 8.0f, ly, 0.46f, {0.75f, 0.9f, 1.0f, 1.0f}, 0.87f);
+                text(c.desc, cx + 185.0f, ly, 0.46f, {0.9f, 0.9f, 0.9f, 1.0f}, 0.87f);
             }
             ly += 21.0f;
         }
+        if (col == 0) {
+            ly += 8.0f;
+            text("LUDNOŚĆ", x + 18.0f, ly, 0.55f, headerC, 0.87f);
+            ly += 21.0f;
+            static const char* population[] = {
+                "Nowych osadników przyjmuje zamek co 7 s.",
+                "Warunki: miejsce, jedzenie (3) i wolne ręce do pracy.",
+                "Limit: 30 (zamek) + 15 za każdy Dom, maks. 500.",
+                "Ludność = osadnicy + wojsko; domy tylko zwiększają limit.",
+                "Więcej ludzi, gdy brakuje budowniczych, pracowników, napraw lub tragarzy.",
+            };
+            for (const char* r : population) {
+                text(r, x + 26.0f, ly, 0.44f, bodyC, 0.87f);
+                ly += 20.0f;
+            }
+        }
         if (col == 1) {
             static const char* rules[] = {
-                "Osadnicy sami budują i pracują. Zamek przyjmuje nowych za żywność.",
                 "Warsztaty odkładają towary na fladze (max 8) - połącz je drogą z magazynem.",
                 "Tragarze niosą towary całą trasą do magazynu i materiały na budowy (I: ilu).",
                 "Po drogach chodzi się szybciej. Towar z flagi warsztatu idzie też prosto do odbiorcy.",
                 "Zamek i Magazyn mieszczą po 200 towarów. Limity zapasu (I) chronią przed zapchaniem.",
-                "Domy zwiększają limit ludności. Wieże poszerzają terytorium.",
                 "Wieża strzela tylko z załogą; pustą wieżę wroga zdobywa żołnierz.",
                 "Budowa i naprawy: deski z Tartaku (kłody od Drwala) i kamień.",
                 "Kopalnie zjadają żywność; Huta + Kuźnia robią broń dla Koszar.",
@@ -606,16 +630,16 @@ void SettlersApp::drawHelp() {
                 "Zniszcz wrogi zamek, by wygrać!",
             };
             ly += 8.0f;
-            text("ROZGRYWKA", x + 18.0f + colW, ly, 0.55f, headerC, 0.93f);
+            text("ROZGRYWKA", x + 18.0f + colW, ly, 0.55f, headerC, 0.87f);
             ly += 21.0f;
             for (const char* r : rules) {
-                text(r, x + 26.0f + colW, ly, 0.44f, {0.9f, 0.9f, 0.9f, 1.0f}, 0.93f);
+                text(r, x + 26.0f + colW, ly, 0.44f, bodyC, 0.87f);
                 ly += 20.0f;
             }
         }
     }
     text("F1 - zamknij pomoc   |   ESC -> Ustawienia -> Grafika: mgła liniowa", x + 18.0f, y + h - 12.0f, 0.44f,
-         {0.7f, 0.7f, 0.7f, 1.0f}, 0.93f);
+         {0.7f, 0.7f, 0.7f, 1.0f}, 0.87f);
 }
 
 // Podgląd budowanej drogi: linia trasy (zielona = można, czerwona = nie) i podpowiedź przy kursorze.

@@ -108,7 +108,7 @@ const BuildingDef& buildingDef(BuildingType type) {
         {"Rybak",            "b_fisher",     C(10, 0),  10.0f, 220,  6.5f,  0.0f,   true,  0,  70.0f,  0.0f,  0.0f, 0.0f, 11.0f,
          "Łowi ryby w pobliskiej wodzie. Stawiaj nad brzegiem."},
         {"Myśliwy",          "b_hunter",     C(10, 0),  10.0f, 220,  6.5f,  0.0f,   true,  0,  90.0f,  0.0f,  0.0f, 0.0f, 11.0f,
-         "Poluje w okolicy i przynosi mięso."},
+         "Poluje w lesie (min. 5 drzew obok siebie) i przynosi mięso."},
         {"Kopalnia węgla",   "b_coalmine",   C(25, 5),  18.0f, 420,  8.0f,  0.0f,   true,  0,  0.0f,   0.0f,  0.0f, 0.0f, 14.0f,
          "Węgiel z wnętrza góry. Tylko w górach; górnik zjada żywność."},
         {"Kopalnia rudy",    "b_oremine",    C(25, 5),  18.0f, 420,  8.0f,  0.0f,   true,  0,  0.0f,   0.0f,  0.0f, 0.0f, 14.0f,
@@ -131,7 +131,7 @@ const ProductionDef& productionDef(BuildingType type) {
         {K::None,      C::None,    {C::None, C::None},     0.0f},   // Zamek
         {K::None,      C::None,    {C::None, C::None},     0.0f},   // Dom
         {K::Gather,    C::Wood,    {C::None, C::None},    20.0f},   // Drwal (wolny: tartak przerabia kłody 4 drwali)
-        {K::Gather,    C::Stone,   {C::None, C::None},     5.0f},   // Kamieniarz
+        {K::Gather,    C::Stone,   {C::None, C::None},     8.0f},   // Kamieniarz
         {K::Farm,      C::Grain,   {C::None, C::None},    30.0f},   // Farma (wolna: młyn miele zboże 3 farm)
         {K::None,      C::None,    {C::None, C::None},     0.0f},   // Koszary
         {K::None,      C::None,    {C::None, C::None},     0.0f},   // Wieża
@@ -168,7 +168,7 @@ const UnitDef& unitDef(UnitType type) {
     static const std::array<UnitDef, kUnitTypeCount> defs = {{
         {"Osadnik",  55.0f,  17.0f, 0.0f,  0.0f,  1.0f, 0.0f,  Resources{{C::AnyFood, 3}},                   0.0f,  2.2f, 6.0f, false},
         {"Miecznik", 150.0f, 15.0f, 14.0f, 4.5f,  1.1f, 75.0f, Resources{{C::Weapons, 1}, {C::AnyFood, 2}},   10.0f, 2.6f, 6.8f, false},
-        {"Łucznik",  85.0f,  15.5f, 9.0f,  65.0f, 1.6f, 85.0f, Resources{{C::Weapons, 1}, {C::Planks, 2}},    12.0f, 2.4f, 6.5f, true},
+        {"Łucznik",  85.0f,  15.5f, 9.0f,  55.0f, 1.6f, 85.0f, Resources{{C::Weapons, 1}, {C::Planks, 2}},    12.0f, 2.4f, 6.5f, true},
     }};
     return defs[static_cast<int>(type)];
 }

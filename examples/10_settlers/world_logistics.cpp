@@ -97,7 +97,7 @@ World::FlagBlock World::flagBlockReason(int flag) const {
 // =====================================================================================
 
 // Co klatkę: towary na flagach magazynów trafiają do środka (poza zarezerwowanymi przez tragarzy).
-// Co 0,5 s: zlecenia odbiorców, którzy zniknęli, są anulowane (towar wraca do magazynu),
+// Co kTransportDispatchInterval: zlecenia odbiorców, którzy zniknęli, są anulowane (towar wraca do magazynu),
 // nieopłacone zlecenia dostają towar, a wolni tragarze - zlecenia.
 void World::updateFlags(float dt) {
     if (routingDirty_) updateRouting();
@@ -127,7 +127,7 @@ void World::updateFlags(float dt) {
 
     transportTimer_ -= dt;
     if (transportTimer_ > 0.0f) return;
-    transportTimer_ = 0.5f;
+    transportTimer_ = kTransportDispatchInterval;
     for (auto& o : orders) {
         if (!o.alive) continue;
         const bool destOk = o.dest >= 0 && buildings[o.dest].alive;
@@ -174,7 +174,7 @@ bool World::depositAtWorkshopFlag(Unit& u, Building& b) {
         return true;
     }
     // Flaga pełna - produkcja stoi, dopóki tragarz nie odbierze towarów.
-    if (!b.outputBlocked && b.faction == kPlayer && gameTime - b.outputMsgTime > 90.0f) {
+    if (!b.outputBlocked && b.faction == kPlayer && gameTime - b.outputMsgTime > kProblemMessageInterval) {
         b.outputMsgTime = gameTime;
         const char* why = ": towary czekają na tragarzy - produkcja wstrzymana (dodaj tragarzy: I)";
         switch (hasFlag ? flagBlockReason(b.flag) : FlagBlock::NoRoad) {

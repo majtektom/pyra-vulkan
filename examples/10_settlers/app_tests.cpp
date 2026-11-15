@@ -867,7 +867,30 @@ void SettlersApp::saveLoadTest() {
         uiCheck("uszkodzony dom po wczytaniu jest naprawiany do pełna", damageLoaded &&
                 world_->buildings[repairHouse].hp == maximum && !world_->buildings[repairHouse].repairBlocked);
     }
+    // Wiele slotów: zapis do dwóch plików i lista zapisów w oknie (nazwa + czas gry).
+    const std::string pathA = "save/settlers_uitest_save_a.json";
+    const std::string pathB = "save/settlers_uitest_save_b.json";
+    const bool savedA = saveGame(pathA, "Test A");
+    const bool savedB = saveGame(pathB, "Test B");
+    const auto slots = listSaveSlots();
+    bool foundA = false, foundB = false;
+    for (const auto& slot : slots) {
+        foundA |= slot.name == "Test A";
+        foundB |= slot.name == "Test B";
+    }
+    uiCheck("lista zapisów pokazuje wiele slotów", savedA && savedB && foundA && foundB);
+    std::set<std::string> pathsBefore;
+    for (const auto& slot : slots) pathsBefore.insert(slot.path);
+    saveToNewSlot();   // akcja przycisku "Nowy zapis"
+    std::vector<std::string> newPaths;
+    for (const auto& slot : listSaveSlots()) {
+        if (!pathsBefore.count(slot.path)) newPaths.push_back(slot.path);
+    }
+    uiCheck("Nowy zapis tworzy nowy slot na liście", !newPaths.empty());
     std::error_code ec;
+    for (const std::string& created : newPaths) std::filesystem::remove(created, ec);
+    std::filesystem::remove(pathA, ec);
+    std::filesystem::remove(pathB, ec);
     std::filesystem::remove(path, ec);
     mode_ = prevMode;
 }
@@ -884,14 +907,15 @@ void SettlersApp::spatialGridTest() {
         const Vec3 p{coord(rng), 0.0f, coord(rng)};
         if (w.territoryOwnerAt(p) != w.territoryOwnerExactPublic(p)) ++ownerMismatch;
     }
-    int enemyMismatch = 0;
+    int enemyMismatch = 0, protectedMismatch = 0;
     for (int i = 0; i < 300; ++i) {
         const Vec3 p{coord(rng), 0.0f, coord(rng)};
         const int f = i % kFactionCount;
         const float radius = 90.0f;
         // Pełny przegląd (wzorzec) - ta sama reguła co findEnemyUnitNear.
-        int best = -1;
+        int best = -1, protectedBest = -1;
         float bestScore = std::numeric_limits<float>::max();
+        float protectedScore = std::numeric_limits<float>::max();
         for (size_t k = 0; k < w.units.size(); ++k) {
             const Unit& u = w.units[k];
             if (!u.alive || u.faction == f || u.state == UnitState::Garrison) continue;
@@ -902,13 +926,21 @@ void SettlersApp::spatialGridTest() {
                 bestScore = score;
                 best = static_cast<int>(k);
             }
+            // Ta sama reguła co ostrzał wieży: cywil na własnym terytorium jest pomijany.
+            if (u.type == UnitType::Settler && w.isInTerritory(u.faction, u.pos)) continue;
+            if (score < protectedScore) {
+                protectedScore = score;
+                protectedBest = static_cast<int>(k);
+            }
         }
         if (w.findEnemyUnitNearPublic(f, p, radius) != best) ++enemyMismatch;
+        if (w.findEnemyUnitNearPublic(f, p, radius, true) != protectedBest) ++protectedMismatch;
     }
-    LOG_INFO("[uitest] siatki przestrzenne: różnice właściciela terenu {}/3000, najbliższego wroga {}/300", ownerMismatch,
-             enemyMismatch);
+    LOG_INFO("[uitest] siatki przestrzenne: różnice właściciela terenu {}/3000, najbliższego wroga {}/300, "
+             "z ochroną osadników {}/300", ownerMismatch, enemyMismatch, protectedMismatch);
     uiCheck("mapa właścicieli terenu daje te same wyniki co dokładne liczenie", ownerMismatch == 0);
     uiCheck("kubełki jednostek dają tego samego najbliższego wroga co pełny przegląd", enemyMismatch == 0);
+    uiCheck("wieża pomija cywilów na ich własnym terytorium", protectedMismatch == 0);
 }
 
 // Stabilne uchwyty: slot poległej jednostki jest po kwarantannie zajmowany przez nową (wektor nie rośnie),
@@ -1130,7 +1162,7 @@ void SettlersApp::fleeAndDefenseTest() {
         return;
     }
     const int settler = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
-    const int enemy = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {10.0f, 0.0f, 0.0f}));
+    const int enemy = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {5.0f, 0.0f, 0.0f}));
     w.update(0.1f);
     const Unit& s = w.units[settler];
     const bool shelter = s.fleeTo >= 0 && w.buildings[s.fleeTo.get()].alive &&
@@ -1158,10 +1190,38 @@ void SettlersApp::fleeAndDefenseTest() {
     w.debugKillUnit(enemy);
     w.debugKillUnit(settler);
 
-    // Osadnik JUŻ stoi przy zamku i dostaje kolejne obrażenia. Musi porzucić
-    // ten cel i zachować nowy kierunek (dalsze schronienie lub pole) przez wiele kroków.
+    // Łucznik w zasięgu strzału (50 j.) - osadnik ma zacząć uciekać. Miecznik w tej odległości już nie.
+    const int watcher = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
+    const int farEnemy = w.debugSpawnUnit(UnitType::Archer, kEnemy, add(spot, {50.0f, 0.0f, 0.0f}));
+    w.update(0.1f);
+    LOG_INFO("[uitest] ucieczka przed łucznikiem: stan {}", World::stateName(w.units[watcher].state));
+    uiCheck("osadnik ucieka, gdy jest w zasięgu strzału łucznika", w.units[watcher].alive &&
+                                                                   w.units[watcher].state == UnitState::Flee);
+    w.debugKillUnit(farEnemy);
+    w.debugKillUnit(watcher);
+
+    // Miecznik w tej samej odległości (60 j.) nie sięga - osadnik nie ma powodu uciekać.
+    const int calmSettler = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
+    const int farMelee = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {60.0f, 0.0f, 0.0f}));
+    w.update(0.1f);
+    uiCheck("osadnik nie ucieka przed miecznikiem poza zasięgiem", w.units[calmSettler].alive &&
+                                                                     w.units[calmSettler].state != UnitState::Flee);
+    w.debugKillUnit(farMelee);
+    w.debugKillUnit(calmSettler);
+
+    // Łucznik na 60 j. jest już poza nowym zasięgiem 55 - osadnik nie ma powodu uciekać.
+    const int calmArcherTarget = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
+    const int farArcher = w.debugSpawnUnit(UnitType::Archer, kEnemy, add(spot, {60.0f, 0.0f, 0.0f}));
+    w.update(0.1f);
+    uiCheck("osadnik nie ucieka przed łucznikiem poza zasięgiem 55", w.units[calmArcherTarget].alive &&
+                                                                       w.units[calmArcherTarget].state != UnitState::Flee);
+    w.debugKillUnit(farArcher);
+    w.debugKillUnit(calmArcherTarget);
+
+    // Osadnik JUŻ stoi przy zamku i jest atakowany. Ma porzucić to schronienie
+    // i uciekać dalej (inna wieża/zamek albo pole), a nie stać w miejscu ataku.
     const int cornered = w.debugSpawnUnit(UnitType::Settler, kPlayer, ref);
-    const int pursuer = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(ref, {10.0f, 0.0f, 0.0f}));
+    const int pursuer = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(ref, {5.0f, 0.0f, 0.0f}));
     w.units[cornered].hp = 1000.0f;
     w.units[cornered].state = UnitState::Flee;
     w.units[cornered].fleeTo = castle;
@@ -1175,7 +1235,7 @@ void SettlersApp::fleeAndDefenseTest() {
         if (w.units[cornered].fleeTo != castle) leftCastle = true;
         else if (leftCastle) returnedToCastle = true;
     }
-    uiCheck("atakowany osadnik porzuca zamek i nie wybiera go ponownie", w.units[cornered].alive &&
+    uiCheck("atakowany osadnik porzuca atakowane schronienie i ucieka dalej", w.units[cornered].alive &&
             leftCastle && !returnedToCastle && distanceXZ(w.units[cornered].pos, ref) > 1.0f);
     w.debugKillUnit(pursuer);
     w.debugKillUnit(cornered);
@@ -1527,6 +1587,50 @@ void SettlersApp::aiPlannerTest() {
     uiCheck("przy 4 drwalach i 1 tartaku AI dokłada tartak, a nie drwala", choice == BuildingType::Sawmill);
 }
 
+// Reakcja obronna AI: po ataku na terytorium wolni żołnierze dostają attackMove w rejon ataku.
+void SettlersApp::aiDefenseTest() {
+    World& w = *world_;
+    w.aiEnabled = false;
+    const int f = kEnemy;
+    const int castle = w.factions[f].castle;
+    if (castle < 0 || !w.buildings[castle].alive) {
+        uiCheck("jest zamek AI do testu obrony", false);
+        return;
+    }
+    const Vec3 door = w.buildings[castle].door();
+    std::vector<int> squad;
+    for (int i = 0; i < 3; ++i) {
+        squad.push_back(w.debugSpawnUnit(UnitType::Swordsman, f, add(door, {static_cast<float>(i) * 5.0f, 0.0f, 6.0f})));
+    }
+    Vec3 threat{};
+    bool found = false;
+    for (float r = 100.0f; r < 200.0f && !found; r += 10.0f) {
+        for (int k = 0; k < 24 && !found; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
+            const Vec3 p = w.snapToGrid(add(door, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (w.nav().isWalkableWorld(p.x, p.z) && w.nav().sameRegion(door, p)) {
+                threat = p;
+                found = true;
+            }
+        }
+    }
+    if (!found) threat = add(door, {120.0f, 0.0f, 0.0f});
+    const int victim = w.debugSpawnUnit(UnitType::Settler, f, threat);
+    w.gameTime += 10.0f;   // pewność, że cooldown poprzedniego rozkazu obrony minął
+    w.debugDamageUnit(victim, 0.01f, kPlayer);   // atak gracza ustawia lastAttackPos/Time dla AI
+    w.aiDefendForTest(f);
+
+    bool sent = false;
+    for (int id : squad) {
+        const Unit& u = w.units[id];
+        if (u.alive && u.attackMove && distanceXZ(u.guardPos, threat) < 80.0f) sent = true;
+    }
+    LOG_INFO("[uitest] obrona AI: cel=({:.0f},{:.0f}), wysłani={}", threat.x, threat.z, sent ? "tak" : "nie");
+    uiCheck("AI wysyła wolnych żołnierzy do obrony zaatakowanego rejonu", sent);
+    for (int id : squad) w.debugKillUnit(id);
+    w.debugKillUnit(victim);
+}
+
 // Łańcuchy produkcji: każdy warsztat dostaje drogą swoje towary wejściowe z zamku i oddaje wyrób.
 // Zamek startuje z surowcami (kłody, zboże, mąka, ruda, węgiel, żelazo, żywność); po kilku minutach gry
 // sprawdzamy, że każdy budynek coś wyprodukował, a kopalnia zużyła żywność.
@@ -1541,6 +1645,24 @@ void SettlersApp::productionChainTest() {
     for (int i = 0; i < 16; ++i) w.debugSpawnUnit(UnitType::Settler, kPlayer, w.buildings[castle].door());
 
     auto findSpot = [&](BuildingType type, Vec3& out) {
+        // Myśliwy potrzebuje lasu w zasięgu pracy (min. 5 drzew obok siebie) - szukaj miejsca przy lesie.
+        if (type == BuildingType::Hunter) {
+            for (const auto& n : w.nodes) {
+                if (!n.alive || n.kind != NodeKind::Tree || n.growth < 1.0f || w.territoryOwnerAt(n.pos) != kPlayer) continue;
+                if (!w.isForestAt(n.pos)) continue;
+                for (float r = 8.0f; r <= 50.0f; r += 6.0f) {
+                    for (int k = 0; k < 32; ++k) {
+                        const float a = static_cast<float>(k) * 2.0f * PI / 32.0f;
+                        const Vec3 p = w.snapToGrid(add(n.pos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                        if (w.canPlace(type, p, kPlayer)) {
+                            out = p;
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
         for (float r = 30.0f; r < 175.0f; r += 6.0f) {
             for (int k = 0; k < 48; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
@@ -1584,6 +1706,44 @@ void SettlersApp::productionChainTest() {
     LOG_INFO("[uitest] łańcuch: magazyn po:    {}", stockSummary(after, 12));
     uiCheck("kłody zamienione na deski", after[C::Planks] > before[C::Planks]);
     uiCheck("kuźnia dostarcza broń", after[C::Weapons] > before[C::Weapons]);
+
+    // Myśliwy poza lasem: brak zwierzyny - nie produkuje mięsa i zgłasza brak lasu.
+    const float hunterRadius = buildingDef(BuildingType::Hunter).workRadius;
+    Vec3 quiet;
+    bool haveQuiet = false;
+    for (float r = 30.0f; r < 175.0f && !haveQuiet; r += 6.0f) {
+        for (int k = 0; k < 48 && !haveQuiet; ++k) {
+            const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
+            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            if (!w.canPlace(BuildingType::Hunter, p, kPlayer)) continue;
+            bool forestReachable = false;
+            for (const auto& n : w.nodes) {
+                if (!n.alive || n.kind != NodeKind::Tree || n.growth < 1.0f) continue;
+                if (distanceXZ(n.pos, p) > hunterRadius + kForestRadius) continue;
+                if (w.isForestAt(n.pos)) { forestReachable = true; break; }
+            }
+            if (!forestReachable) { quiet = p; haveQuiet = true; }
+        }
+    }
+    if (haveQuiet) {
+        const int hunter = w.placeBuilding(BuildingType::Hunter, quiet, kPlayer, true);
+        w.autoConnectFlag(w.buildings[hunter].flag);
+        bool sawLackMessage = false;
+        for (int i = 0; i < 1800; ++i) {
+            w.update(0.1f);
+            if (w.buildings[hunter].lacksResources) {
+                for (const auto& m : w.messages) sawLackMessage = sawLackMessage || m.text.find("BRAK LASU") != std::string::npos;
+            }
+        }
+        const Building& hb = w.buildings[hunter];
+        LOG_INFO("[uitest] myśliwy poza lasem: pracownik {}, wyprodukował {}, brak lasu {}, komunikat {}",
+                 hb.worker >= 0 && w.units[hb.worker].alive ? "jest" : "brak", hb.produced, hb.lacksResources, sawLackMessage);
+        if (hb.worker >= 0 && w.units[hb.worker].alive) {
+            uiCheck("myśliwy poza lasem nie produkuje mięsa", hb.produced == 0 && hb.lacksResources && sawLackMessage);
+        }
+    } else {
+        LOG_INFO("[uitest] brak miejsca bez lasu na terytorium - test myśliwego poza lasem pominięty");
+    }
 }
 
 // Stawia po kilka placów budowy każdego typu i symuluje świat - wszystkie muszą zostać ukończone.
@@ -1767,6 +1927,7 @@ void SettlersApp::runUiTestStep() {
         storageJamTest();
         autoRecruitTest();
         aiPlannerTest();
+        aiDefenseTest();
         spatialGridTest();
         slotReuseTest();
         {

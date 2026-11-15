@@ -12,6 +12,19 @@
 - glTF: obsługa tekstur WebP (`EXT_texture_webp`), pełne mapy PBR (normal/ORM/emissive) dla modeli szkieletowych oraz UV bez odwracania V — tekstury w silniku są przechowywane od góry, tak jak w glTF.
 - glTF: `KHR_texture_transform` (scale/offset/rotation) jest wpiekany w UV siatki; materiały z `alphaMode = BLEND` idą do przezroczystości.
 - `03_flyaround`: dodano statyczną sofę `SheenWoodLeatherSofa.glb` (CC BY 4.0) i animowany model `hooded-blade.glb` (CC0); usunięto `BrainStem` (licencja Poser EULA).
+- `03_flyaround`: animowane modele odtwarzają po kolei wszystkie swoje klipy (`ClipPlaylist`), z pomijaniem akcji o zerowej długości.
+- Osadnicy AI: priorytet rdzenia gospodarki (drwal → tartak → kamieniarz), pomijanie nieosiągalnego budynku zamiast blokowania listy, a wieża poszerzająca teren dopiero po własnym źródle kamienia. Kamieniarz wydobywa kamień co 8 s (wcześniej 5 s).
+- Osadnicy AI: fala ataku kończy się sukcesem przy zniszczonym budynku wroga albo zdobytej wieży; po nieudanej fali następna wymaga większej armii (kara +3, maks. +12 żołnierzy).
+- Osadnicy: wiele slotów zapisu — lista w GUI (nazwa, czas gry, poziom), zapis do istniejącego lub nowy slot, wczytywanie wybranego zapisu; lista przewijana kółkiem myszy.
+- Osadnicy: naprawione tło minimapy i panelu zaznaczonego budynku — wypełnione obramowanie leżało przed treścią i rysowało brązowe kwadraty.
+- Osadnicy: myśliwy poluje tylko w lesie — minimum 5 dojrzałych drzew obok siebie (promień 18); poza lasem nie ma zwierzyny i nie produkuje mięsa.
+- Osadnicy AI: wybór budynku przez utility score — reguły zgłaszają kandydatów z pilnością (np. tartak 70, przy deskach < 5 → 95), a planista bierze najwyższy wynik. Progi i wyniki w `ai_economy_rules.h`.
+- Osadnicy: progi AI i transportu wyciągnięte do stałych (`kAi*`, `kTransportDispatchInterval`, `kProblemMessageInterval`); `units`/`orders` nadal używają `SlotFreeList` i generacji, bez kompakcji unieważniającej `Ref` i zapis.
+- Osadnicy AI: atak i zwiad po utility score — armia 0-50 pkt, +30 za znany słaby punkt, +20 za bezpieczną gospodarkę; atak po progu 80 zamiast stałych 180 s. Zwiad ocenia odkrycie mapy, brak wiedzy o wrogu i zagrożenie zamku.
+- Osadnicy AI: Forester Synergy — brak miejsca na drwala podnosi utility leśniczego (posadzi drzewa), a ostatnio nieudany typ budynku jest chwilowo pomijany zamiast pętli „nie ma gdzie postawić”.
+- Osadnicy AI: po ataku na terytorium `defendTerritory()` wysyła wolnych żołnierzy (attackMove) w rejon ataku, zostawiając 1–2 przy zamku; załogi wież i zwiadowca zostają na miejscu.
+- Osadnicy: uciekają dopiero w zasięgu ataku wroga — łucznicy strzelają z dystansu (ok. 55 j.), miecznicy dopiero z bliska; wojsko w wieżach (Garrison) nie liczy się jako zagrożenie polowe. Przy atakowanej wieży/zamku szukają innego schronienia dalej od wroga, a bez niego uciekają w pole; reagują też na ostrzał samego schronienia.
+- Wieże i zamki nie strzelają do cywilnych osadników przebywających na własnym terytorium (nawet gdy wieża stoi przy granicy); żołnierze i osadnicy poza własną ziemią nadal są atakowani.
 - `TimeDelta` ma precyzję `double` w milisekundach, a `kFramesInFlight` jest wspólnym źródłem liczby klatek w locie.
 - Mgła wolumetryczna używa buforów lokalnych wolumenów per klatka i push descriptorów; doszło `setWaterLevel` oraz wybór mgły w mapie (`fog.volumetric`).
 

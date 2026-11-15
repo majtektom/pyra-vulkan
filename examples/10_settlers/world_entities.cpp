@@ -16,6 +16,7 @@ World::World(Engine& engine, const GameMaterials& materials) : engine_(engine), 
     nodes.reserve(1024);
     flags.reserve(1024);
     roads.reserve(1024);
+    orders.reserve(512);   // zlecenia dostaw też mają stabilne indeksy i wracają do puli slotów
     static int worldCounter = 0;   // każdy świat ma własny prefiks siatek (stary i nowy istnieją chwilę naraz)
     meshPrefix_ = "w" + std::to_string(++worldCounter) + "_";
     activate();
