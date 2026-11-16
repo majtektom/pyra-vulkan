@@ -291,7 +291,7 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
         switch (src.type) {
         case SceneLightType::Directional:
             dst.direction[3] = 1.0f;
-            dst.params[3] = static_cast<float>(kShadowCascades);
+            dst.params[3] = 1.0f;   // faktyczną liczbę kaskad wpisuje assignShadowSlots
             break;
         case SceneLightType::Point:
             dst.direction[3] = 2.0f;
@@ -354,7 +354,8 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
     assignShadowSlots(view.cameraPosition);
-    ubo.directionalShadowCascadeCount = kShadowCascades;
+    ubo.directionalShadowCascadeCount = activeShadowCascades_;
+    ubo.shadowFilterQuality = shadowPcfLevel_;
     {
         // Głębokości bliskiej i dalekiej płaszczyzny kamery (do podziału kaskad).
         const auto corners = buildCameraFrustumCorners(view);
@@ -372,7 +373,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
         shadowFarDepth_ = far;
         computeCascadeSplits(nearDepth, start, far);
     }
-    for (uint32_t i = 0; i < kShadowCascades; ++i) {
+    for (uint32_t i = 0; i < activeShadowCascades_; ++i) {
         ubo.directionalShadowSplits[i] = dirShadowSplitDepths_[i];
     }
     std::memcpy(ubo.ambientColor, ambientColor_, sizeof(ambientColor_));
@@ -419,7 +420,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             // Kierunek mapy cieni = bieżący kierunek światła (płynny ruch cieni razem ze słońcem).
             const Vec3 shadowDir = normalize(lDir);
             float previousSplit = depthToT(dirShadowSplitStart_);
-            for (uint32_t cascade = 0; cascade < kShadowCascades; ++cascade) {
+            for (uint32_t cascade = 0; cascade < activeShadowCascades_; ++cascade) {
                 const float splitFar = depthToT(dirShadowSplitDepths_[cascade]);
                 l.lightViewProj[cascade] = buildDirectionalCascadeMatrix(frustumCorners, shadowDir, previousSplit, splitFar);
                 previousSplit = splitFar;
@@ -588,6 +589,9 @@ void Renderer::removeFeature(const std::string& name) {
 void Renderer::waitIdle() {
     if (impl_) impl_->waitIdle();
 }
+void Renderer::setJobSystem(JobSystem* jobs) {
+    if (impl_) impl_->setJobSystem(jobs);
+}
 uint32_t Renderer::width() const { return impl_->extent().width; }
 uint32_t Renderer::height() const { return impl_->extent().height; }
 VkFormat Renderer::colorFormat() const { return impl_->colorFormat(); }
@@ -607,6 +611,8 @@ void Renderer::setPresentMode(PresentMode mode) { impl_->setPresentMode(mode); }
 PresentMode Renderer::presentMode() const { return impl_->presentMode(); }
 void Renderer::setShadowsEnabled(bool enabled) { impl_->setShadowsEnabled(enabled); }
 bool Renderer::shadowsEnabled() const { return impl_->shadowsEnabled(); }
+void Renderer::setShadowQuality(ShadowQuality quality) { impl_->setShadowQuality(quality); }
+ShadowQuality Renderer::shadowQuality() const { return impl_->shadowQuality(); }
 void Renderer::setWireframeEnabled(bool enabled) { impl_->setWireframeEnabled(enabled); }
 bool Renderer::isWireframeEnabled() const { return impl_->isWireframeEnabled(); }
 void Renderer::setTessellationEnabled(bool enabled) { impl_->setTessellationEnabled(enabled); }

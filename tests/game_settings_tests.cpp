@@ -33,6 +33,14 @@ int main() {
         engine3d::GameSettings restored;
         ok = restored.load(path.string()) && restored.linearFog == enabled && ok;
     }
+    {
+        engine3d::GameSettings quality;
+        quality.shadowQuality = 1;
+        quality.shadows = true;
+        ok = quality.save(path.string()) && ok;
+        engine3d::GameSettings restored;
+        ok = restored.load(path.string()) && restored.shadowQuality == 1 && restored.shadows && ok;
+    }
     std::filesystem::remove(path);
     if (!ok) std::cerr << "Legacy settings migration failed\n";
     return ok ? 0 : 1;

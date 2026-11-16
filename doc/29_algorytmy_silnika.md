@@ -121,9 +121,12 @@ Bliski przedział dostaje gęstsze próbkowanie świata. Mieszanka podziału
 liniowego i logarytmicznego steruje rozkładem granic. Zakres jest dopasowywany
 do widocznej geometrii, żeby nie marnować rozdzielczości na pusty obszar.
 
-**PCF** uśrednia wyniki porównań głębokości z okolicy punktu. Kod używa
-próbek 3×3 i samplera porównującego, co zmiękcza schodki. Nie jest to
-symulacja fizycznego półcienia zależnego od rozmiaru źródła.
+**PCF** uśrednia wyniki porównań głębokości z okolicy punktu. Bliska kaskada
+słońca używa 5 próbek (środek + 4 osie; sampler sprzętowy dalej wygładza),
+a dalekie kaskady i światła lokalne 2×2 — ich teksel jest duży, więc różnica
+jest niewielka, a deferred oszczędza dużo próbkowań. Cień nie jest liczony, gdy `N·L <= 0`
+(światło i tak nie oświetla piksela). Nie jest to symulacja fizycznego
+półcienia zależnego od rozmiaru źródła.
 
 **Bias i normal offset** kompensują błędy dyskretyzacji, przez które
 powierzchnia zacieniałaby samą siebie (shadow acne). Kod skaluje przesunięcie

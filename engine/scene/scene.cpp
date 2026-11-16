@@ -2,6 +2,7 @@
 
 #include "camera/camera_component.h"
 #include "core/entity.h"
+#include "core/profiler.h"
 #include "core/hierarchy_component.h"
 #include "scene/transform_system.h"
 
@@ -430,6 +431,8 @@ void Scene::updateSystems(float deltaTime) {
     // Przykładowo, TransformSystem musi obliczyć macierze świata zanim RenderExtractionSystem
     // wyekstrahuje pozycje do renderowania.
     for (auto& system : systems_) {
+        // Osobny wpis w profilu dla każdego systemu ECS (np. transform, ekstrakcja, światła, prep).
+        PROFILE_SCOPE(system->name());
         system->update(*this, deltaTime);
     }
 }

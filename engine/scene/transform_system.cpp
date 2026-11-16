@@ -11,49 +11,35 @@
 namespace engine3d {
 
 void TransformSystem::update(Scene& scene, float /*deltaTime*/) {
-    // Pamięć podręczna (Cache) wyliczonych macierzy świata.
-    // Dzięki memoizacji zapobiegamy wielokrotnemu przeliczaniu macierzy dla tego samego rodzica,
-    // gdy posiada on wiele dzieci. Złożoność algorytmu spada z wykładniczej do liniowej O(N).
-    std::unordered_map<const Entity*, Matrix4> cache;
+    // Bez mapy wskaźników i rekurencji przez std::function: przechodzimy drzewo od korzeni
+    // (encje bez aktywnego rodzica). Każda encja jest liczona dokładnie raz, a wynik idzie
+    // bezpośrednio do TransformComponent. Poprzednia wersja budowała unordered_map i liczyła
+    // macierze przez std::function, co przy ~2 tys. encji dawało zauważalny koszt na CPU.
+    const auto& entities = scene.getEntities();
 
-    // Funkcja lambda wywołująca się rekurencyjnie w celu wyznaczenia ostatecznej pozycji w świecie.
-    std::function<Matrix4(Entity*)> resolveWorldMatrix = [&](Entity* entity) -> Matrix4 {
-        // Krok 1: Sprawdzamy, czy macierz tego obiektu została już obliczona w tej klatce.
-        auto found = cache.find(entity);
-        if (found != cache.end()) {
-            return found->second;
-        }
+    // Generic lambda zamiast std::function - rekurencja bez alokacji typu i bez cache.
+    auto resolve = [&](auto&& self, Entity* entity, const Matrix4& parentWorld, bool hasParentWorld) -> void {
+        if (!entity || !entity->isActive()) return;
+        TransformComponent& transform = entity->transform();
+        const Matrix4 local = transform.getLocalMatrix();
+        const Matrix4 world = hasParentWorld ? multiply(parentWorld, local) : local;
+        transform.setWorldMatrix(world);
 
-        // Krok 2: Pobieramy lokalną macierz transformacji TRS (Translation, Rotation, Scale).
-        TransformComponent* transform = entity->getComponent<TransformComponent>();
-        Matrix4 local = transform ? transform->getLocalMatrix() : Matrix4::identity();
-        Matrix4 world = local;
-
-        // Krok 3: Jeśli obiekt posiada rodzica, to jego ostateczna pozycja w świecie jest iloczynem:
-        // Macierz_Swiata_Rodzica * Macierz_Lokalna_Dziecka.
-        // Mnożenie macierzy przenosi układ współrzędnych dziecka w układ rodzica.
-        if (auto* hierarchy = entity->getComponent<HierarchyComponent>()) {
-            if (hierarchy->parent && hierarchy->parent->isActive()) {
-                world = multiply(resolveWorldMatrix(hierarchy->parent), local);
+        if (auto* hierarchy = entity->hierarchy()) {
+            for (Entity* child : hierarchy->children) {
+                if (child) self(self, child, world, true);
             }
         }
-
-        // Krok 4: Zapisujemy wyliczoną macierz w komponencie transformacji obiektu.
-        if (transform) {
-            transform->setWorldMatrix(world);
-        }
-
-        // Krok 5: Zapisujemy wynik w pamięci podręcznej i zwracamy.
-        cache[entity] = world;
-        return world;
     };
 
-    // Iterujemy po wszystkich encjach na scenie i wyliczamy ich transformacje.
-    for (const auto& entity : scene.getEntities()) {
-        if (!entity->isActive()) {
-            continue; // Pomijamy nieaktywne encje oraz całe ich poddrzewa.
-        }
-        resolveWorldMatrix(entity.get());
+    for (const auto& entity : entities) {
+        if (!entity->isActive()) continue;
+        // Encja z aktywnym rodzicem zostanie odwiedzona z rodzica. Rodzic nieaktywny lub brak
+        // rodzica oznacza korzeń - liczmy go od macierzy lokalnej.
+        const auto* hierarchy = entity->hierarchy();
+        const bool hasActiveParent = hierarchy && hierarchy->parent && hierarchy->parent->isActive();
+        if (hasActiveParent) continue;
+        resolve(resolve, entity.get(), Matrix4::identity(), false);
     }
 }
 

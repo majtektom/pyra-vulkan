@@ -1827,6 +1827,12 @@ void SettlersApp::statsTest() {
     uiCheck("gospodarka: okno z zakładkami (Transport)", economyWindow_->isVisible() && economyTabs_->selected() == 2);
     showEconomy_ = false;
     updateContextWindows();
+
+    const ShadowQuality previousQuality = engine_.getRenderer()->shadowQuality();
+    engine_.setShadowQuality(ShadowQuality::Low);
+    const bool lowApplied = engine_.getRenderer()->shadowQuality() == ShadowQuality::Low;
+    engine_.setShadowQuality(previousQuality);
+    uiCheck("silnik przyjmuje preset jakości cieni", lowApplied);
     mode_ = wasMode;
 }
 

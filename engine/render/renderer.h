@@ -10,6 +10,7 @@
 #include "core/math.h"
 #include "render/render_pass.h"
 #include "render/gpu_profile.h"
+#include "render/shadow_quality.h"
 
 namespace engine3d {
 
@@ -21,6 +22,7 @@ class MeshComponent;
 class VulkanContext;
 class IRenderFeature;
 class AssetRegistry;
+class JobSystem;
 
 /**
  * @brief Główny interfejs niskopoziomowego systemu renderowania (Renderer).
@@ -75,6 +77,9 @@ public:
      */
     void waitIdle();
 
+    // Opcjonalna pula wątków do równoległego cullingu list cieni (silnik podaje własny JobSystem).
+    void setJobSystem(JobSystem* jobs);
+
     // Ostatnia zakończona próbka; odczyt nie czeka na GPU.
     GpuProfileSnapshot gpuProfile() const;
 
@@ -107,6 +112,9 @@ public:
 
     // Kontrola generowania cieni w silniku.
     void setShadowsEnabled(bool enabled);
+    // Preset jakości cieni (liczba kaskad, świateł lokalnych i próbek PCF).
+    void setShadowQuality(ShadowQuality quality);
+    [[nodiscard]] ShadowQuality shadowQuality() const;
     bool shadowsEnabled() const;
     void setWireframeEnabled(bool enabled);
     bool isWireframeEnabled() const;

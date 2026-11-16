@@ -328,10 +328,11 @@ s.save("save/moja_gra.json");
 
 Pola: `musicOn`, `sfxOn`, `musicVolume`, `sfxVolume`, `masterVolume`,
 `windowW`, `windowH`, `fullscreen`, `presentMode` (0 FIFO / 1 Immediate / 2 Mailbox),
-`fpsLimit` (0 = bez limitu), `shadows`.
+`fpsLimit` (0 = bez limitu), `shadows`, `shadowQuality` (0 wyłączone,
+1 niskie, 2 średnie, 3 wysokie).
 
-`resolutionList(engine)` zwraca rozdzielczości mieszczące się na ekranie, a
-`presentModeNames()` — gotowe napisy do list wyboru w GUI.
+`resolutionList(engine)` zwraca rozdzielczości mieszczące się na ekranie,
+`presentModeNames()` i `shadowQualityNames()` — gotowe napisy do list wyboru w GUI.
 Wartości są przycinane do bezpiecznych zakresów, więc uszkodzony plik nie
 wyłączy gry.
 

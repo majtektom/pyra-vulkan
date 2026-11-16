@@ -71,6 +71,7 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         meshManager = std::make_unique<MeshManager>(vulkanContext);
 
         renderer = std::make_unique<Renderer>(platform.get(), &materialManager, vulkanContext, assetRegistry.get());
+        renderer->setJobSystem(&jobSystem_);
         fontManager = std::make_unique<FontManager>();
 
         materialManager.setAssetRegistry(assetRegistry.get());
@@ -442,6 +443,10 @@ bool Engine::getDisplaySize(uint32_t& width, uint32_t& height) const {
 
 void Engine::setShadowsEnabled(bool enabled) {
     if (renderer) renderer->setShadowsEnabled(enabled);
+}
+
+void Engine::setShadowQuality(ShadowQuality quality) {
+    if (renderer) renderer->setShadowQuality(quality);
 }
 
 bool Engine::shadowsEnabled() const {

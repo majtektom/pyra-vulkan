@@ -10,6 +10,7 @@
 #include "core/component.h"
 #include "core/types.h"
 #include "core/transform_component.h"
+#include "core/hierarchy_component.h"
 
 namespace engine3d {
 
@@ -44,6 +45,9 @@ public:
     // niemal każdy obiekt musi mieć określoną pozycję, rotację i skalę w świecie.
     TransformComponent& transform() { return *transform_; }
     const TransformComponent& transform() const { return *transform_; }
+    // Hierarchia dodawana leniwie; wskaźnik jest ustawiany przy addComponent, żeby systemy
+    // (np. TransformSystem) nie robiły dynamic_cast po wszystkich komponentach co klatkę.
+    HierarchyComponent* hierarchy() const { return hierarchy_; }
 
     void initialize();
     void update(TimeDelta deltaTime);
@@ -61,6 +65,7 @@ public:
         auto component = std::make_unique<T>(std::forward<Args>(args)...);
         T* componentPtr = component.get();
         componentPtr->setOwner(this);
+        if constexpr (std::is_same_v<T, HierarchyComponent>) hierarchy_ = componentPtr;
         components_.push_back(std::move(component));
         componentPtr->initialize();
         return componentPtr;
@@ -89,6 +94,7 @@ private:
     std::string name_;
     bool active_ = true;
     TransformComponent* transform_ = nullptr;
+    HierarchyComponent* hierarchy_ = nullptr;
     std::vector<std::unique_ptr<Component>> components_;
 };
 

@@ -207,7 +207,13 @@ void SettlersApp::setupSettingsWindow() {
     checkShadows_->setText("Cienie");
     checkShadows_->setOnToggle([this](bool on) {
         settings_.shadows = on;
-        engine_.setShadowsEnabled(on);
+        if (on) {
+            settings_.shadowQuality = std::max(1, settings_.shadowQuality);
+            engine_.setShadowQuality(static_cast<ShadowQuality>(settings_.shadowQuality));
+        } else {
+            engine_.setShadowsEnabled(false);
+        }
+        if (comboShadowQuality_) comboShadowQuality_->setSelected(on ? settings_.shadowQuality : 0);
     });
     y += 44;
 
@@ -243,6 +249,18 @@ void SettlersApp::setupSettingsWindow() {
         engine_.setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
     });
 
+    label(w, 12, 492, "Jakość cieni");
+    comboShadowQuality_ = new GuiComboBox(w, "shadow_quality", 12, 500, 300);
+    for (const auto& name : GameSettings::shadowQualityNames()) comboShadowQuality_->addItem(name);
+    comboShadowQuality_->setOnSelect([this](const std::string&) {
+        const int index = std::clamp(comboShadowQuality_->selectedIdx(), 0, 3);
+        settings_.shadowQuality = index;
+        settings_.shadows = index > 0;
+        checkShadows_->setChecked(index > 0);
+        if (index == 0) engine_.setShadowsEnabled(false);
+        else engine_.setShadowQuality(static_cast<ShadowQuality>(index));
+    });
+
     checkLinearFog_ = new GuiCheckBox(w, "linear_fog", 12, 452);
     checkLinearFog_->setText("Mgła liniowa");
     checkLinearFog_->setOnToggle([this](bool on) {
@@ -273,6 +291,7 @@ void SettlersApp::syncSettingsWidgets() {
     checkFullscreen_->setChecked(engine_.isFullscreen());
     checkShadows_->setChecked(settings_.shadows);
     checkLinearFog_->setChecked(settings_.linearFog);
+    comboShadowQuality_->setSelected(settings_.shadows ? std::clamp(settings_.shadowQuality, 1, 3) : 0);
     comboPresent_->setSelected(settings_.presentMode);
     static const int limits[] = {0, 30, 60, 120, 144};
     for (int i = 0; i < 5; ++i) {

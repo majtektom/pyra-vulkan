@@ -101,6 +101,16 @@ Jedna **tablica tekstur głębokości** `D32` o wymiarach `2048×2048`,
 
 Dzięki temu zamiast 16 świateł × 4 warstwy (~1 GB VRAM) mamy ~80 MB.
 
+Culling casterów dla poszczególnych kaskad i świateł lokalnych jest liczony
+równolegle przez `JobSystem` (każda kaskada niezależnie), a `vkCmd*` nagrywane
+są już w jednym wątku. `Renderer::setJobSystem` przekazuje pulę z `Engine`.
+
+Jakość cieni ustawia `Renderer::setShadowQuality(ShadowQuality)` (albo
+`Engine::setShadowQuality`). Presety `Off/Low/Medium/High` zmieniają liczbę
+kaskad, liczbę świateł lokalnych z cieniem i liczbę próbek PCF; rozdzielczość
+mapy (2048²) pozostaje stała, więc zmiana działa bez przebudowy zasobów GPU.
+`GameSettings::shadowQuality` zapisuje wybór gracza.
+
 `assignShadowSlots(cameraPos)` wybiera:
 
 * słońce — dostaje 4 kaskady, zawsze,

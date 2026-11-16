@@ -741,6 +741,7 @@ private:
     GuiComboBox* comboResolution_ = nullptr;
     GuiComboBox* comboPresent_ = nullptr;
     GuiComboBox* comboFps_ = nullptr;
+    GuiComboBox* comboShadowQuality_ = nullptr;
 
     // --- Debug ---
     int debugMode_ = 0;                       // 0 wył., 1 ścieżki/stany, 2 + siatka kolizji

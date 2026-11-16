@@ -27,7 +27,8 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     LightData lights[16];
     float4 directionalShadowSplits;      // granice kaskad cieni słońca
     uint directionalShadowCascadeCount;
-    float3 shadowPadding;
+    uint shadowFilterQuality;            // 0 = 1 próbka, 1 = 2x2, 2 = 5 blisko / 2x2 daleko
+    float2 shadowPadding;
     float4 fogColor;                     // mgła odległości
     float fogStart;
     float fogEnd;

@@ -39,6 +39,7 @@ struct GameSettings {
     int presentMode = 0;
     int fpsLimit = 0;
     bool shadows = true;
+    int shadowQuality = 3;   // 0 wyłączone, 1 niskie, 2 średnie, 3 wysokie
     bool linearFog = true; // mgła odległościowa, niezależna od mgły wojny
 
     // false = brak pliku albo błąd (ustawienia pozostają bez zmian).
@@ -56,6 +57,7 @@ struct GameSettings {
     static std::vector<std::array<int, 2>> resolutionList(const Engine& engine);
     // Nazwy do list wyboru w oknie ustawień.
     static const std::vector<std::string>& presentModeNames();
+    static const std::vector<std::string>& shadowQualityNames();
 };
 
 } // namespace engine3d

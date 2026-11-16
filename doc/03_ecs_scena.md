@@ -260,7 +260,9 @@ engine.onUpdate = [&](float dt, Engine&) {
 };
 ```
 
-`TransformSystem` policzy `world = root.world * blades.local`, więc łopaty
+`TransformSystem` liczy macierze świata, przechodząc drzewo od korzeni
+(`Entity::hierarchy()`); każda encja jest odwiedzana raz, bez `unordered_map`
+i `std::function` na klatkę. `TransformSystem` policzy `world = root.world * blades.local`, więc łopaty
 obracają się wokół własnej osi, ale stoją tam, gdzie wieża.
 
 ---

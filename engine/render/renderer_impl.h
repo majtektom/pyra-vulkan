@@ -17,6 +17,7 @@
  * Układ push constants: push_constants.h; rysowanie paczki materiałem: packet_draw.h.
  */
 #include "core/profiler.h"
+#include "core/job_system.h"
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
@@ -25,6 +26,7 @@
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
 #include "render/push_constants.h"
+#include "render/shadow_quality.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -99,7 +101,8 @@ struct GlobalUBO {
     LightData lights[kMaxLights];
     float directionalShadowSplits[4];
     uint32_t directionalShadowCascadeCount;
-    float _shadowPadding[3];
+    uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 2x2, 2 = 5 blisko / 2x2 daleko
+    float _shadowPadding[2];
     float fogColor[4];
     float fogStart;
     float fogEnd;
@@ -141,6 +144,8 @@ public:
 
     ~RendererImpl() { cleanup(); }
 
+    void setJobSystem(JobSystem* jobs) { jobSystem_ = jobs; }
+
     bool initialize(const std::string& appName, bool enableValidationLayers);
 
     void render(const RenderScene& scene, const RenderView& view);
@@ -166,8 +171,18 @@ public:
     };
     void recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene);
     void sortShadowDraws(const RenderScene& scene);
-    void drawShadowCasters(VkCommandBuffer cmd, const Matrix4& lightViewProj, const Vec3& cullCenter, float cullRadius,
-                           bool sun);
+    struct ShadowCullTask {
+        const Matrix4* lightViewProj = nullptr;
+        Vec3 cullCenter{};
+        float cullRadius = 0.0f;
+        bool sun = true;
+        uint32_t layer = 0;
+        int atlasSlot = -1;
+        std::vector<const ShadowDraw*> draws;
+    };
+    // Culling cieni: każda kaskada/światło lokalne niezależnie, potem nagrywanie w kolejności.
+    void cullShadowCasters(ShadowCullTask& task);
+    void drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task);
     void drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw, const Matrix4& lightViewProj,
                           bool sun);
     void beginShadowLayer(VkCommandBuffer cmd, uint32_t layer);
@@ -342,8 +357,27 @@ public:
 
     PresentMode presentMode() const { return presentMode_; }
 
-    void setShadowsEnabled(bool enabled) { shadowsEnabled_ = enabled; }
+    void setShadowsEnabled(bool enabled) {
+        if (!enabled) {
+            shadowQuality_ = ShadowQuality::Off;
+            shadowsEnabled_ = false;
+            return;
+        }
+        if (shadowQuality_ == ShadowQuality::Off) setShadowQuality(ShadowQuality::High);
+        else shadowsEnabled_ = true;
+    }
     bool shadowsEnabled() const { return shadowsEnabled_; }
+    void setShadowQuality(ShadowQuality quality) {
+        const ShadowQualityPreset preset = shadowQualityPreset(quality);
+        shadowQuality_ = quality;
+        shadowsEnabled_ = quality != ShadowQuality::Off;
+        activeShadowCascades_ = std::max(1u, preset.cascades);
+        activeLocalShadowSlots_ = preset.localLights;
+        shadowPcfLevel_ = preset.pcfLevel;
+        LOG_INFO("[cienie] preset={} kaskady={} lokalne={} pcf={}", static_cast<int>(quality), activeShadowCascades_,
+                 activeLocalShadowSlots_, shadowPcfLevel_);
+    }
+    [[nodiscard]] ShadowQuality shadowQuality() const { return shadowQuality_; }
     void setWireframeEnabled(bool enabled);
     bool isWireframeEnabled() const { return wireframeEnabled_; }
 
@@ -598,6 +632,10 @@ private:
     bool visDepthSmoothed_ = false;                      // zakres głębokości widocznej geometrii (updateVisibleDepthRange)
     float visMinDepth_ = 0.0f, visMaxDepth_ = 0.0f;   // ustabilizowany kierunek świateł kierunkowych dla map cieni
     float dirShadowSplitStart_ = 0.0f;
+    uint32_t activeShadowCascades_ = 4;
+    uint32_t activeLocalShadowSlots_ = 4;
+    uint32_t shadowPcfLevel_ = 2;
+    ShadowQuality shadowQuality_ = ShadowQuality::High;
     float dirShadowStart_ = 0.0f;     // od jakiej głębokości widoku zaczynają się kaskady
     float dirShadowLambda_ = 0.6f;    // 0 = podział równomierny, 1 = logarytmiczny
     bool cleanedUp_ = false;
@@ -613,6 +651,9 @@ private:
     LightData storedLights_[kMaxLights] = {};
     std::vector<ShadowCaster> shadowCasters_;   // światła rzucające cień w bieżącej klatce
     uint32_t storedLightCount_ = 0;
+    JobSystem* jobSystem_ = nullptr;
+    std::array<ShadowCullTask, kShadowCascades + kLocalShadowSlots> shadowCullTasks_{};
+    size_t shadowCullTaskCount_ = 0;
 
     static constexpr uint32_t kShadowMapSize = 2048;
     VulkanImage shadowMapImage_;

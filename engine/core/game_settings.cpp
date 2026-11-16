@@ -31,6 +31,7 @@ bool GameSettings::load(const std::string& path) {
         s.presentMode = std::clamp(j.value("presentMode", s.presentMode), 0, 2);
         s.fpsLimit = std::clamp(j.value("fpsLimit", s.fpsLimit), 0, 1000);
         s.shadows = j.value("shadows", s.shadows);
+        s.shadowQuality = std::clamp(j.value("shadowQuality", s.shadowQuality), 0, 3);
         s.linearFog = j.value("linearFog", s.linearFog);
         *this = s;
         LOG_INFO("Wczytano ustawienia z {}", path);
@@ -46,7 +47,8 @@ bool GameSettings::save(const std::string& path) const {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
-        {"fpsLimit", fpsLimit},     {"shadows", shadows}, {"linearFog", linearFog},
+        {"fpsLimit", fpsLimit},     {"shadows", shadows}, {"shadowQuality", shadowQuality},
+        {"linearFog", linearFog},
     };
     std::error_code ec;
     const auto dir = std::filesystem::path(path).parent_path();
@@ -74,7 +76,8 @@ void GameSettings::applyPresentMode(Engine& engine) const {
 }
 
 void GameSettings::applyDisplay(Engine& engine, bool startup) const {
-    engine.setShadowsEnabled(shadows);
+    if (!shadows) engine.setShadowsEnabled(false);
+    else engine.setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 1, 3)));
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
     Renderer* r = engine.getRenderer();
@@ -101,6 +104,11 @@ std::vector<std::array<int, 2>> GameSettings::resolutionList(const Engine& engin
 const std::vector<std::string>& GameSettings::presentModeNames() {
     static const std::vector<std::string> names = {"FIFO - VSync włączony", "Immediate - VSync wyłączony",
                                                     "Mailbox - potrójne buforowanie"};
+    return names;
+}
+
+const std::vector<std::string>& GameSettings::shadowQualityNames() {
+    static const std::vector<std::string> names = {"Wyłączone", "Niskie", "Średnie", "Wysokie"};
     return names;
 }
 

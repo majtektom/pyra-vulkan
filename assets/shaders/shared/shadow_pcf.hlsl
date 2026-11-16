@@ -22,7 +22,8 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
                           LightData light,
                           float3 worldPos,
                           float3 N,
-                          uint cascadeIndex)
+                          uint cascadeIndex,
+                          bool highQuality)
 {
     // Wyznaczenie kierunku od piksela do światła (L)
     float3 L = (light.direction.w == 1.0)
@@ -103,21 +104,51 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
         uvMax = atlasOrigin + 0.5 - texelSize;
     }
 
-    // 3x3 tent PCF daje miększą krawędź bez dużego wzrostu kosztu.
-    for (int x = -1; x <= 1; ++x)
+    if (shadowFilterQuality == 0u)
     {
-        for (int y = -1; y <= 1; ++y)
+        // Niskie: jedna próbka - twarda krawędź, najmniejszy koszt.
+        shadow = shadowMaps.SampleCmpLevelZero(
+            shadowSampler, float3(clamp(uv, uvMin, uvMax), layer), projCoords.z - bias);
+        totalWeight = 1.0;
+    }
+    else if (shadowFilterQuality == 1u)
+    {
+        // Średnie: 2x2 dla wszystkich kaskad i świateł lokalnych.
+        static const float2 corners[4] = {float2(-0.5, -0.5), float2(0.5, -0.5), float2(-0.5, 0.5), float2(0.5, 0.5)};
+        for (int i = 0; i < 4; ++i)
         {
-            float2 offset = float2(x, y) * texelSize * filterRadius;
-            float weight = (2.0 - abs((float)x)) * (2.0 - abs((float)y));
+            const float2 offset = corners[i] * texelSize * filterRadius;
             shadow += shadowMaps.SampleCmpLevelZero(
-                shadowSampler,
-                float3(clamp(uv + offset, uvMin, uvMax), layer),
-                projCoords.z - bias) * weight;
-            totalWeight += weight;
+                shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias);
+            totalWeight += 1.0;
         }
     }
-
+    else if (highQuality)
+    {
+        // Wysokie, bliska kaskada słońca: 5 próbek (środek + 4 osie).
+        static const float2 offsets[5] = {float2(0.0, 0.0), float2(-1.0, 0.0), float2(1.0, 0.0),
+                                          float2(0.0, -1.0), float2(0.0, 1.0)};
+        static const float weights[5] = {2.0, 1.0, 1.0, 1.0, 1.0};
+        for (int i = 0; i < 5; ++i)
+        {
+            const float2 offset = offsets[i] * texelSize * filterRadius;
+            shadow += shadowMaps.SampleCmpLevelZero(
+                shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias) * weights[i];
+            totalWeight += weights[i];
+        }
+    }
+    else
+    {
+        // Wysokie, dalekie kaskady i światła lokalne: 2x2.
+        static const float2 corners[4] = {float2(-0.5, -0.5), float2(0.5, -0.5), float2(-0.5, 0.5), float2(0.5, 0.5)};
+        for (int i = 0; i < 4; ++i)
+        {
+            const float2 offset = corners[i] * texelSize * filterRadius;
+            shadow += shadowMaps.SampleCmpLevelZero(
+                shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias);
+            totalWeight += 1.0;
+        }
+    }
     return shadow / max(totalWeight, 0.0001);
 }
 
@@ -147,8 +178,10 @@ float sampleShadowPcf(Texture2DArray<float> shadowMaps,
         cascadeIndex = min(cascadeIndex, cascadeCount - 1u);
     }
 
+    // Liczba próbek zależy od shadowFilterQuality (preset jakości cieni).
+    const bool highQuality = light.direction.w == 1.0 && cascadeIndex == 0u;
     float shadow = sampleShadowCascade(
-        shadowMaps, shadowSampler, light, worldPos, N, cascadeIndex);
+        shadowMaps, shadowSampler, light, worldPos, N, cascadeIndex, highQuality);
 
     // Mieszanie ostatnich 10% kaskady usuwa widoczne przeskoki rozdzielczości.
     if (light.direction.w == 1.0 && cascadeIndex + 1u < cascadeCount)
@@ -159,8 +192,9 @@ float sampleShadowPcf(Texture2DArray<float> shadowMaps,
         float blend = saturate((viewDepth - blendStart) / max(splitFar - blendStart, 0.0001));
         if (blend > 0.0)
         {
+            // Mieszanie z dalszą kaskadą: tańszy wariant próbkowania.
             float nextShadow = sampleShadowCascade(
-                shadowMaps, shadowSampler, light, worldPos, N, cascadeIndex + 1u);
+                shadowMaps, shadowSampler, light, worldPos, N, cascadeIndex + 1u, false);
             shadow = lerp(shadow, nextShadow, blend);
         }
     }

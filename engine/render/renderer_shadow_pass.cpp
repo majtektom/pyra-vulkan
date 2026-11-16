@@ -18,26 +18,71 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
 
     sortShadowDraws(scene);
 
-    // 1. Kaskady słońca - każda w osobnej warstwie.
+    // Culling list casterów jest niezależny dla każdej kaskady/światła - liczymy go równolegle,
+    // a potem nagrywamy komendy w ustalonej kolejności (Vulkan recording zostaje na jednym wątku).
+    {
+    PROFILE_SCOPE("cienie.culling");
+    shadowCullTaskCount_ = 0;
     for (const ShadowCaster& caster : shadowCasters_) {
         if (caster.atlasSlot >= 0) continue;
-        for (uint32_t cascade = 0; cascade < caster.cascadeCount; ++cascade) {
-            beginShadowLayer(cmd, caster.layer + cascade);
-            setShadowViewport(cmd, -1);
-            drawShadowCasters(cmd, storedLights_[caster.lightIndex].lightViewProj[cascade], Vec3{}, 0.0f, true);
-            vkCmdEndRendering(cmd);
+        const LightData& l = storedLights_[caster.lightIndex];
+        for (uint32_t cascade = 0; cascade < caster.cascadeCount && shadowCullTaskCount_ < shadowCullTasks_.size(); ++cascade) {
+            ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
+            task.lightViewProj = &l.lightViewProj[cascade];
+            task.cullCenter = {};
+            task.cullRadius = 0.0f;
+            task.sun = true;
+            task.layer = caster.layer + cascade;
+            task.atlasSlot = -1;
         }
+    }
+    for (const ShadowCaster& caster : shadowCasters_) {
+        if (caster.atlasSlot < 0) continue;
+        if (shadowCullTaskCount_ >= shadowCullTasks_.size()) break;
+        const LightData& l = storedLights_[caster.lightIndex];
+        ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
+        task.lightViewProj = &l.lightViewProj[0];
+        task.cullCenter = Vec3{l.position[0], l.position[1], l.position[2]};
+        task.cullRadius = l.params[2];
+        task.sun = false;
+        task.layer = kLocalShadowLayer;
+        task.atlasSlot = caster.atlasSlot;
+    }
+
+    auto cullRange = [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) cullShadowCasters(shadowCullTasks_[i]);
+    };
+    if (jobSystem_ && shadowCullTaskCount_ > 1) jobSystem_->parallelFor(shadowCullTaskCount_, cullRange, 1);
+    else cullRange(0, shadowCullTaskCount_);
+
+    }
+
+    {
+    PROFILE_SCOPE("cienie.nagrywanie");
+    // 1. Kaskady słońca - każda w osobnej warstwie.
+    for (size_t i = 0; i < shadowCullTaskCount_; ++i) {
+        const ShadowCullTask& task = shadowCullTasks_[i];
+        if (!task.sun) continue;
+        beginShadowLayer(cmd, task.layer);
+        setShadowViewport(cmd, -1);
+        drawShadowCasterList(cmd, task);
+        vkCmdEndRendering(cmd);
     }
 
     // 2. Światła lokalne - wszystkie w jednej warstwie-atlasie, każde w swojej ćwiartce.
-    beginShadowLayer(cmd, kLocalShadowLayer);
-    for (const ShadowCaster& caster : shadowCasters_) {
-        if (caster.atlasSlot < 0) continue;
-        const LightData& l = storedLights_[caster.lightIndex];
-        setShadowViewport(cmd, caster.atlasSlot);
-        drawShadowCasters(cmd, l.lightViewProj[0], Vec3{l.position[0], l.position[1], l.position[2]}, l.params[2], false);
+    bool localLayerOpen = false;
+    for (size_t i = 0; i < shadowCullTaskCount_; ++i) {
+        const ShadowCullTask& task = shadowCullTasks_[i];
+        if (task.sun) continue;
+        if (!localLayerOpen) {
+            beginShadowLayer(cmd, kLocalShadowLayer);
+            localLayerOpen = true;
+        }
+        setShadowViewport(cmd, task.atlasSlot);
+        drawShadowCasterList(cmd, task);
     }
-    vkCmdEndRendering(cmd);
+    if (localLayerOpen) vkCmdEndRendering(cmd);
+    }
 
     // Mapy cieni gotowe: zapisy głębokości widoczne dla odczytu w shaderze oświetlenia.
     vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
@@ -119,22 +164,29 @@ bool shadowBoundsVisible(const RenderPacket& packet, const Vec3& center, const V
 
 } // namespace
 
-// Rysuje obiekty rzucające cień do bieżącej warstwy (widok światła lightViewProj).
-// cullRadius > 0 (światło lokalne): tylko obiekty w jego zasięgu.
-void Renderer::RendererImpl::drawShadowCasters(VkCommandBuffer cmd, const Matrix4& lightViewProj, const Vec3& cullCenter,
-                                               float cullRadius, bool sun) {
-    DrawBindCache bound;   // nowa warstwa = nowe vkCmdBeginRendering - zaczynamy od pustej pamięci
-    const float cullR2 = (cullRadius + 30.0f) * (cullRadius + 30.0f);
+// Wypełnia listę casterów widocznych w jednej kaskadzie/świetle (może działać równolegle).
+void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
+    task.draws.clear();
+    if (!task.lightViewProj) return;
+    const float cullR2 = (task.cullRadius + 30.0f) * (task.cullRadius + 30.0f);
     for (const ShadowDraw& draw : shadowOrder_) {
         const RenderPacket& packet = *draw.packet;
-        // Światło lokalne: najpierw tani test odległości (pozycja z macierzy świata; zapas 30 j. na rozmiar).
-        if (cullRadius > 0.0f) {
+        if (task.cullRadius > 0.0f) {
             const Vec3 p{packet.transform.values[12], packet.transform.values[13], packet.transform.values[14]};
-            const Vec3 d = subtract(p, cullCenter);
+            const Vec3 d = subtract(p, task.cullCenter);
             if (dot(d, d) > cullR2) continue;
         }
-        if (!shadowBoundsVisible(packet, draw.center, draw.extent, lightViewProj)) continue;
-        drawShadowCaster(cmd, bound, draw, lightViewProj, sun);
+        if (!shadowBoundsVisible(packet, draw.center, draw.extent, *task.lightViewProj)) continue;
+        task.draws.push_back(&draw);
+    }
+}
+
+// Rysuje gotową listę casterów do bieżącej warstwy. Bindowanie jest cache'owane w obrębie listy.
+void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task) {
+    if (!task.lightViewProj) return;
+    DrawBindCache bound;
+    for (const ShadowDraw* draw : task.draws) {
+        drawShadowCaster(cmd, bound, *draw, *task.lightViewProj, task.sun);
     }
 }
 
@@ -232,13 +284,14 @@ void Renderer::RendererImpl::computeCascadeSplits(float nearDepth, float startDe
     const float start = std::max(nearDepth, std::min(startDepth, farDepth - 1.0f));
     const float end = std::max(start + 1.0f, farDepth);
     dirShadowSplitStart_ = start;
-    for (int i = 0; i < kShadowCascades; ++i) {
-        const float p = static_cast<float>(i + 1) / static_cast<float>(kShadowCascades);
+    const uint32_t count = std::max(1u, activeShadowCascades_);
+    for (uint32_t i = 0; i < count; ++i) {
+        const float p = static_cast<float>(i + 1) / static_cast<float>(count);
         const float logSplit = std::max(start, 0.1f) * std::pow(end / std::max(start, 0.1f), p);
         const float uniformSplit = start + (end - start) * p;
         dirShadowSplitDepths_[i] = dirShadowLambda_ * logSplit + (1.0f - dirShadowLambda_) * uniformSplit;
     }
-    dirShadowSplitDepths_[kShadowCascades - 1] = end;
+    dirShadowSplitDepths_[count - 1] = end;
 }
 
 /**
@@ -321,8 +374,8 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
                                             l.direction[2] * l.direction[2]);
                 if (len > 1e-4f && l.direction[1] / len < -0.02f) continue;
                 l.position[3] = 0.0f;
-                l.params[3] = static_cast<float>(kShadowCascades);
-                shadowCasters_.push_back({i, 0u, static_cast<uint32_t>(kShadowCascades), -1});
+                l.params[3] = static_cast<float>(activeShadowCascades_);
+                shadowCasters_.push_back({i, 0u, activeShadowCascades_, -1});
             }
             continue;
         }
@@ -333,8 +386,8 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
         if (distanceToRange > dirShadowHalfSize_) continue;             // światło za daleko - cień niewidoczny
         local.emplace_back(i, distanceToRange);
     }
-    // Potrzebujemy tylko kLocalShadowSlots najbliższych - częściowe sortowanie zamiast pełnego.
-    const size_t take = std::min<size_t>(local.size(), kLocalShadowSlots);
+    // Potrzebujemy tylko activeLocalShadowSlots_ najbliższych - częściowe sortowanie zamiast pełnego.
+    const size_t take = std::min<size_t>(local.size(), activeLocalShadowSlots_);
     std::partial_sort(local.begin(), local.begin() + static_cast<std::ptrdiff_t>(take), local.end(),
                       [](const auto& a, const auto& b) { return a.second < b.second; });
     for (uint32_t slot = 0; slot < take; ++slot) {
@@ -376,7 +429,7 @@ void Renderer::RendererImpl::createShadowResources() {
     LOG_INFO("Mapy cieni: {} warstw {}x{} (D32) = {} MB VRAM (kaskady słońca: {}, atlas świateł lokalnych: {} x {}^2)",
              kShadowLayerCount, kShadowMapSize, kShadowMapSize,
              static_cast<uint64_t>(kShadowLayerCount) * kShadowMapSize * kShadowMapSize * 4 / (1024 * 1024),
-             kShadowCascades, kLocalShadowSlots, kShadowMapSize / 2);
+             activeShadowCascades_, activeLocalShadowSlots_, kShadowMapSize / 2);
     shadowMapLayerViews_.resize(kShadowLayerCount);
     for (uint32_t i = 0; i < kShadowLayerCount; i++) {
         shadowMapLayerViews_[i] = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D, i, 1);

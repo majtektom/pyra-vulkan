@@ -36,6 +36,10 @@ bool SettlersApp::initialize() {
     buildGameMeshes(engine_);
     materials_ = createGameMaterials(engine_);
     loadSettings();
+    if (const char* q = std::getenv("SETTLERS_SHADOW_QUALITY")) {
+        settings_.shadowQuality = std::clamp(std::atoi(q), 0, 3);
+        settings_.shadows = settings_.shadowQuality > 0;
+    }
     setupGui();
     setupAudio();
     applySettings(true);

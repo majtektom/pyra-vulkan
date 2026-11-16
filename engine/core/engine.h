@@ -24,6 +24,7 @@
 #include "feature/font/text_overlay_renderer.h"
 #include "feature/fog/volumetric_fog_renderer.h"
 #include "core/types.h"
+#include "render/shadow_quality.h"
 
 namespace engine3d {
 class SkydomeRenderer;
@@ -138,6 +139,8 @@ public:
     bool getDisplaySize(uint32_t& width, uint32_t& height) const;
 
     void setShadowsEnabled(bool enabled);
+    // Preset jakości cieni (Off/Low/Medium/High) - wygodne dla ustawień gracza.
+    void setShadowQuality(ShadowQuality quality);
     bool shadowsEnabled() const;
 
     void setWireframeEnabled(bool enabled);

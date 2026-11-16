@@ -6,6 +6,7 @@
 #include "core/asset_registry.h"
 #include "core/mesh_manager.h"
 #include "core/job_system.h"
+#include "core/profiler.h"
 #include "render/material_manager.h"
 #include "render/material_system.h"
 #include "render/renderer.h"
@@ -38,13 +39,16 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     // resolveMaterialIfNeeded() modyfikuje MeshComponent::materialInstance.
     // Musi być sekwencyjne – shared_ptr assignment nie jest thread-safe.
     // ------------------------------------------------------------------
-    for (const auto& entity : entities) {
-        if (!entity->isActive()) continue;
-        if (auto* mc = entity->getComponent<MeshComponent>()) {
-            resolveMaterialIfNeeded(*mc);
-        }
-        if (auto* tc = entity->getComponent<TerrainComponent>()) {
-            resolveMaterialIfNeeded(*tc);
+    {
+        PROFILE_SCOPE("ekstrakcja.materiały");
+        for (const auto& entity : entities) {
+            if (!entity->isActive()) continue;
+            if (auto* mc = entity->getComponent<MeshComponent>()) {
+                resolveMaterialIfNeeded(*mc);
+            }
+            if (auto* tc = entity->getComponent<TerrainComponent>()) {
+                resolveMaterialIfNeeded(*tc);
+            }
         }
     }
 
@@ -75,6 +79,8 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
         }
     }
 
+    {
+    PROFILE_SCOPE("ekstrakcja.równoległa");
     jobs_.parallelFor(entityCount, [&](size_t begin, size_t end) {
         // Bufor tego wątku: indeks wątku roboczego albo ostatni (wątek wywołujący) - stały dla wątku.
         auto& myBuf = localBuffers[jobs_.currentSlot()];
@@ -117,10 +123,12 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
             }
         }
     });
+    }
 
     // ------------------------------------------------------------------
     // Krok 3 (single-thread): Scalanie lokalnych buforów wątków.
     // ------------------------------------------------------------------
+    PROFILE_SCOPE("ekstrakcja.scalanie");
     auto& packets = scene.mutableRenderPackets();
     size_t total = 0;
     for (const auto& buf : localBuffers) total += buf.size();
