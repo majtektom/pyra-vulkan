@@ -206,14 +206,10 @@ void SettlersApp::setupSettingsWindow() {
     checkShadows_ = new GuiCheckBox(w, "shadows", 262, y);
     checkShadows_->setText("Cienie");
     checkShadows_->setOnToggle([this](bool on) {
-        settings_.shadows = on;
-        if (on) {
-            settings_.shadowQuality = std::max(1, settings_.shadowQuality);
-            engine_.setShadowQuality(static_cast<ShadowQuality>(settings_.shadowQuality));
-        } else {
-            engine_.setShadowsEnabled(false);
-        }
-        if (comboShadowQuality_) comboShadowQuality_->setSelected(on ? settings_.shadowQuality : 0);
+        // Renderer pamięta ostatni preset - włączenie wraca do niego (np. "Średnie"), nie zawsze do "Wysokie".
+        engine_.setShadowsEnabled(on);
+        settings_.shadowQuality = static_cast<int>(renderer_->shadowQuality());
+        if (comboShadowQuality_) comboShadowQuality_->setSelected(settings_.shadowQuality);
     });
     y += 44;
 
@@ -256,10 +252,8 @@ void SettlersApp::setupSettingsWindow() {
     comboShadowQuality_->setOnSelect([this](const std::string&) {
         const int index = std::clamp(comboShadowQuality_->selectedIdx(), 0, 3);
         settings_.shadowQuality = index;
-        settings_.shadows = index > 0;
         checkShadows_->setChecked(index > 0);
-        if (index == 0) engine_.setShadowsEnabled(false);
-        else engine_.setShadowQuality(static_cast<ShadowQuality>(index));
+        engine_.setShadowQuality(static_cast<ShadowQuality>(index));
     });
 
     checkLinearFog_ = new GuiCheckBox(w, "linear_fog", 12, 452);
@@ -290,9 +284,9 @@ void SettlersApp::syncSettingsWidgets() {
     lblSfxVol_->setText("Głośność efektów: " + std::to_string(settings_.sfxVolume) + "%");
     lblMasterVol_->setText("Głośność ogólna: " + std::to_string(settings_.masterVolume) + "%");
     checkFullscreen_->setChecked(engine_.isFullscreen());
-    checkShadows_->setChecked(settings_.shadows);
+    checkShadows_->setChecked(settings_.shadowsEnabled());
     checkLinearFog_->setChecked(settings_.linearFog);
-    comboShadowQuality_->setSelected(settings_.shadows ? std::clamp(settings_.shadowQuality, 1, 3) : 0);
+    comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
     comboPresent_->setSelected(settings_.presentMode);
     static const int limits[] = {0, 30, 60, 120, 144};
     for (int i = 0; i < 5; ++i) {

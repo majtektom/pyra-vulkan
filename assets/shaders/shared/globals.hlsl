@@ -24,10 +24,11 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     uint lightingEnabled;
     uint lightCount;
     uint shadowsEnabled;
+    float4 ambientGroundColor;           // otoczenie od ziemi (ambient hemisferyczny); ambientColor = od nieba
     LightData lights[16];
     float4 directionalShadowSplits;      // granice kaskad cieni słońca
     uint directionalShadowCascadeCount;
-    uint shadowFilterQuality;            // 0 = 1 próbka, 1 = 2x2, 2 = 5 blisko / 2x2 daleko
+    uint shadowFilterQuality;            // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
     float2 shadowPadding;
     float4 fogColor;                     // mgła odległości
     float fogStart;

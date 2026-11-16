@@ -47,6 +47,8 @@ public:
     const TransformComponent& transform() const { return *transform_; }
     // Hierarchia dodawana leniwie; wskaźnik jest ustawiany przy addComponent, żeby systemy
     // (np. TransformSystem) nie robiły dynamic_cast po wszystkich komponentach co klatkę.
+    // Komponentów się nie usuwa, więc wskaźnik żyje tyle co encja. Gdyby kiedyś pojawiło się
+    // removeComponent, musi ono wyzerować hierarchy_.
     HierarchyComponent* hierarchy() const { return hierarchy_; }
 
     void initialize();
@@ -65,7 +67,10 @@ public:
         auto component = std::make_unique<T>(std::forward<Args>(args)...);
         T* componentPtr = component.get();
         componentPtr->setOwner(this);
-        if constexpr (std::is_same_v<T, HierarchyComponent>) hierarchy_ = componentPtr;
+        // is_base_of (nie is_same): klasa pochodna od HierarchyComponent też jest hierarchią.
+        if constexpr (std::is_base_of_v<HierarchyComponent, T>) {
+            if (!hierarchy_) hierarchy_ = componentPtr;
+        }
         components_.push_back(std::move(component));
         componentPtr->initialize();
         return componentPtr;

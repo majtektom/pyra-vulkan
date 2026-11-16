@@ -6,9 +6,12 @@
 /**
  * @brief Próbkuje mapę cieni z filtrowaniem PCF (Percentage Closer Filtering).
  * 
- * PCF eliminuje ostre, schodkowane krawędzie cieni poprzez pobranie 9 próbek (siatka 3x3)
- * wokół docelowego punktu, a następnie wyciągnięcie średniej z wyników testu głębokości.
- * Wykorzystuje sprzętowy sampler porównujący (SamplerComparisonState) dla maksymalnej wydajności.
+ * PCF wygładza schodkowane krawędzie cieni: kilka testów głębokości wokół punktu i średnia wyników.
+ * Sprzętowy sampler porównujący (SamplerComparisonState) z filtrem liniowym sam miesza 2x2 teksele,
+ * więc jedna próbka to już mały filtr. Liczba próbek zależy od shadowFilterQuality (preset jakości):
+ *   0 - 1 próbka (twarda krawędź),
+ *   1 - 4 próbki w ±0,5 teksela = filtr namiotowy 3x3 teksele,
+ *   2 - bliska kaskada słońca: 9 próbek w ±1 teksel (szerszy namiot 4x4), reszta jak 1.
  * 
  * @param shadowMaps Tablica tekstur map cieni 2D (Texture2DArray).
  * @param shadowSampler Sampler porównujący (zwraca 1.0 jeśli punkt jest oświetlony, 0.0 jeśli w cieniu).
@@ -111,35 +114,26 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
             shadowSampler, float3(clamp(uv, uvMin, uvMax), layer), projCoords.z - bias);
         totalWeight = 1.0;
     }
-    else if (shadowFilterQuality == 1u)
+    else if (shadowFilterQuality >= 2u && highQuality)
     {
-        // Średnie: 2x2 dla wszystkich kaskad i świateł lokalnych.
-        static const float2 corners[4] = {float2(-0.5, -0.5), float2(0.5, -0.5), float2(-0.5, 0.5), float2(0.5, 0.5)};
-        for (int i = 0; i < 4; ++i)
+        // Wysokie, bliska kaskada słońca: 3x3 próbki z wagami namiotu (1-2-1) - najmiększa krawędź
+        // tam, gdzie kamera widzi cień z bliska. Pozostałe kaskady nie potrzebują tylu próbek.
+        for (int x = -1; x <= 1; ++x)
         {
-            const float2 offset = corners[i] * texelSize * filterRadius;
-            shadow += shadowMaps.SampleCmpLevelZero(
-                shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias);
-            totalWeight += 1.0;
-        }
-    }
-    else if (highQuality)
-    {
-        // Wysokie, bliska kaskada słońca: 5 próbek (środek + 4 osie).
-        static const float2 offsets[5] = {float2(0.0, 0.0), float2(-1.0, 0.0), float2(1.0, 0.0),
-                                          float2(0.0, -1.0), float2(0.0, 1.0)};
-        static const float weights[5] = {2.0, 1.0, 1.0, 1.0, 1.0};
-        for (int i = 0; i < 5; ++i)
-        {
-            const float2 offset = offsets[i] * texelSize * filterRadius;
-            shadow += shadowMaps.SampleCmpLevelZero(
-                shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias) * weights[i];
-            totalWeight += weights[i];
+            for (int y = -1; y <= 1; ++y)
+            {
+                const float2 offset = float2(x, y) * texelSize * filterRadius;
+                const float weight = (2.0 - abs((float)x)) * (2.0 - abs((float)y));
+                shadow += shadowMaps.SampleCmpLevelZero(
+                    shadowSampler, float3(clamp(uv + offset, uvMin, uvMax), layer), projCoords.z - bias) * weight;
+                totalWeight += weight;
+            }
         }
     }
     else
     {
-        // Wysokie, dalekie kaskady i światła lokalne: 2x2.
+        // Średnie (wszystko) i Wysokie (dalsze kaskady, światła lokalne): 4 próbki w ±0,5 teksela.
+        // Każda próbka bilinearna miesza 2x2 teksele, razem wychodzi namiot 3x3 za cenę 4 odczytów.
         static const float2 corners[4] = {float2(-0.5, -0.5), float2(0.5, -0.5), float2(-0.5, 0.5), float2(0.5, 0.5)};
         for (int i = 0; i < 4; ++i)
         {

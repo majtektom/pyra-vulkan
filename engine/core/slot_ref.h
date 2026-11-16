@@ -21,6 +21,15 @@ namespace engine3d {
 // Wektor obiektów typu T, do którego Ref przypisuje indeks. Rejestracja jest potrzebna tylko
 // w chwili przypisania - Ref przechowuje wskaźnik do właściwego wektora, więc działa też
 // kilka światów naraz (np. podgląd zapisu obok aktywnej gry).
+//
+// UWAGA - to globalny stan (jeden wskaźnik na typ T, wspólny dla całego programu):
+//  * przypisanie Ref = indeks bierze wektor ZAREJESTROWANY w tej chwili. Przy dwóch światach
+//    trzeba przed zmianą odwołań aktywować właściwy (Osadnicy: World::activate() na wejściu do
+//    kroku symulacji, zapisu i wczytania) - inaczej Ref wskaże wektor drugiego świata;
+//  * Ref pamięta adres obiektu std::vector, nie jego danych: realokacja jest bezpieczna, ale
+//    przeniesienie/skopiowanie całego świata (move wektora) unieważnia wszystkie odwołania;
+//  * nie przypisywać Ref z wątków roboczych, gdy inny wątek może przełączać rejestr.
+// Bez rejestru (items == nullptr) Ref jest zawsze nieważny (-1).
 template <class T>
 struct SlotRegistry {
     static inline const std::vector<T>* items = nullptr;

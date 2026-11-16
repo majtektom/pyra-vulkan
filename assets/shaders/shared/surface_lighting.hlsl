@@ -46,12 +46,16 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
         uint valid;
         unpackDirectLight(lights[i], s.worldPos, L, radiance, valid);
         if (valid == 0u) continue;
-        // Światło z tyłu/gardła i tak nie oświetla piksela - nie marnuj próbek mapy cieni.
+        // Światło padające od tyłu powierzchni (N·L <= 0) i tak jej nie oświetla - nie marnuj próbek mapy cieni.
         if (dot(N, L) <= 0.0) continue;
         float shadow = (shadowsEnabled != 0u) ? sampleShadowPcf(shadowMap, shadowCmp, lights[i], s.worldPos, N) : 1.0;
         Lo += pbrDirectLight(N, V, s.albedo, s.metallic, roughness, NdotV, F0, L, radiance) * shadow;
     }
-    float3 ambient = s.albedo * ambientStrength * ambientColor.rgb * s.ao;
+    // Ambient hemisferyczny: powierzchnia patrząca w górę widzi niebo (ambientColor), w dół - ziemię
+    // (ambientGroundColor), pionowa po trochu z obu. Zbocze odwrócone od słońca dostaje więc światło
+    // nieba z odcieniem i nie wygląda jak płaska, czarna plama (którą łatwo wziąć za rzucony cień).
+    float3 hemisphere = lerp(ambientGroundColor.rgb, ambientColor.rgb, N.y * 0.5 + 0.5);
+    float3 ambient = s.albedo * ambientStrength * hemisphere * s.ao;
     return saturate(ambient + Lo + s.emissive);
 }
 

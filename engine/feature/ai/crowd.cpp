@@ -94,11 +94,17 @@ void Crowd::update(float dt, const GatherAgents& gather) {
     const float separateDt = timer_;
     timer_ = 0.0f;
 
-    std::vector<Agent> agents;
+    std::vector<Agent>& agents = agents_;
+    agents.clear();
     gather(agents);
     if (agents.empty()) return;
 
-    auto cellOf = [](float v) { return static_cast<int32_t>(std::floor(v / kCellSize)); };
+    // Para koliduje do odległości (ra + rb) * 0.9 <= 2 * maxR, więc komórka >= 2 * maxR gwarantuje,
+    // że sąsiad leży w tej samej albo przyległej komórce.
+    float maxRadius = 0.0f;
+    for (const Agent& a : agents) maxRadius = std::max(maxRadius, a.radius);
+    const float cellSize = std::max(cellSize_, 2.0f * maxRadius);
+    auto cellOf = [cellSize](float v) { return static_cast<int32_t>(std::floor(v / cellSize)); };
     auto keyOf = [](int32_t cx, int32_t cz) {
         return (static_cast<int64_t>(cx) << 32) ^ static_cast<int64_t>(static_cast<uint32_t>(cz));
     };

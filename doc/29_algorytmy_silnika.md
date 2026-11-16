@@ -95,7 +95,15 @@ mikroskopijnych nierówności powierzchni:
 
 Sprawdź [`pbr.hlsl`](../assets/shaders/shared/pbr.hlsl) oraz wywołania w
 `surface_lighting.hlsl`. AO przyciemnia tu składową otoczenia, emisja jest
-dodawana do wyniku. To przybliżenie lokalnego oświetlenia, nie śledzenie
+dodawana do wyniku.
+
+**Ambient hemisferyczny.** Światło otoczenia ma dwa kolory: od nieba
+(`setAmbientColor`) i od ziemi (`setAmbientGroundColor`), mieszane według
+`N.y * 0.5 + 0.5`. Powierzchnia zwrócona ku górze widzi niebo, ku dołowi ziemię.
+Zbocze odwrócone od słońca (N·L ≤ 0) dostaje tylko otoczenie. Przy jednym, słabym
+kolorze robi się płasko ciemne i łatwo je wziąć za rzucony cień, także przy
+wyłączonych cieniach. Dopóki gra nie poda koloru ziemi, ziemia ma kolor nieba,
+czyli zachowanie jest takie jak przy dawnym jednolitym otoczeniu. To przybliżenie lokalnego oświetlenia, nie śledzenie
 wielokrotnych odbić. Aktualne `shadeSurface` ogranicza wynik przez `saturate`;
 nie jest pełnym torem HDR z tonemappingiem.
 
@@ -121,10 +129,12 @@ Bliski przedział dostaje gęstsze próbkowanie świata. Mieszanka podziału
 liniowego i logarytmicznego steruje rozkładem granic. Zakres jest dopasowywany
 do widocznej geometrii, żeby nie marnować rozdzielczości na pusty obszar.
 
-**PCF** uśrednia wyniki porównań głębokości z okolicy punktu. Bliska kaskada
-słońca używa 5 próbek (środek + 4 osie; sampler sprzętowy dalej wygładza),
-a dalekie kaskady i światła lokalne 2×2 — ich teksel jest duży, więc różnica
-jest niewielka, a deferred oszczędza dużo próbkowań. Cień nie jest liczony, gdy `N·L <= 0`
+**PCF** uśrednia wyniki porównań głębokości z okolicy punktu. Sampler porównujący
+z filtrem liniowym sam miesza 2×2 teksele, więc 4 próbki przesunięte o ±0,5 teksela
+dają filtr namiotowy 3×3 teksele (preset Średnie, a w Wysokich dalekie kaskady
+i światła lokalne). Bliska kaskada słońca w presecie Wysokie bierze 9 próbek
+w ±1 teksel z wagami 1-2-1 (szerszy, miękki namiot) — tam kamera widzi cień
+z bliska. Niskie to jedna próbka (twarda krawędź). Cień nie jest liczony, gdy `N·L <= 0`
 (światło i tak nie oświetla piksela). Nie jest to symulacja fizycznego
 półcienia zależnego od rozmiaru źródła.
 

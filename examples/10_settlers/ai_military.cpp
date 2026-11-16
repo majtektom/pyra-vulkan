@@ -18,8 +18,7 @@ void AiPlanner::trainArmy(int f) {
 
 // Obrona terytorium: po ataku na dowolny budynek/jednostkę AI wysyła wolnych żołnierzy
 // w rejon ataku (attackMove), zamiast czekać, aż wróg podejdzie pod zamek.
-void AiPlanner::defendTerritory(int f, float dt) {
-    (void)dt;
+void AiPlanner::defendTerritory(int f) {
     FactionState& fs = w_.factions[f];
     if (w_.gameTime - fs.lastAttackTime > kDefenseRecentSeconds) return;
     if (w_.gameTime - defenseOrderTime_[static_cast<size_t>(f)] < kDefenseOrderCooldown) return;
@@ -59,12 +58,22 @@ void AiPlanner::defendTerritory(int f, float dt) {
 
 // Wymagana liczebność fali: rośnie z numerem fali i karą po porażce. To nie jest zegar -
 // ten wynik zasila utility armii (im mniej brakuje, tym wyższa ocena wojska).
+int AiPlanner::waveArmyBase(int /*f*/) const {
+    return w_.difficulty == Difficulty::Easy ? kArmyRequiredEasy
+         : (w_.difficulty == Difficulty::Normal ? kArmyRequiredNormal : kArmyRequiredHard);
+}
+
+// Limit z ludności: najwyżej kArmyMaxPopulationShare osadników frakcji idzie w fali, ale nigdy
+// mniej niż baza poziomu (mała osada na trudnym poziomie nie atakuje mniejszą armią niż zwykle).
+int AiPlanner::waveArmyLimit(int f) const {
+    const int fromPopulation = static_cast<int>(static_cast<float>(w_.factions[f].population) * kArmyMaxPopulationShare);
+    return std::max(waveArmyBase(f), fromPopulation);
+}
+
 int AiPlanner::requiredWaveArmy(int f) const {
     const FactionState& fs = w_.factions[f];
-    const int base = w_.difficulty == Difficulty::Easy ? kArmyRequiredEasy
-                   : (w_.difficulty == Difficulty::Normal ? kArmyRequiredNormal : kArmyRequiredHard);
-    // Bez sztucznego limitu: każda kolejna fala i każda porażka zwiększają wymaganą armię.
-    return base + fs.waveNumber + fs.wavePenalty;
+    // Każda kolejna fala i każda porażka zwiększają wymaganą armię - aż do limitu z ludności.
+    return std::min(waveArmyBase(f) + fs.waveNumber + fs.wavePenalty, waveArmyLimit(f));
 }
 
 // Cel ataku: najbliższy znany budynek wroga, ale słaby punkt (w budowie, niskie PŻ, pusta wieża)
@@ -111,14 +120,21 @@ void AiPlanner::launchAttackWave(int f, float dt) {
     if (fs.waveActive) {
         const bool success = fs.buildingsDestroyed > fs.waveDestroyedAtStart ||
                              fs.towersCaptured > fs.waveCapturedAtStart;
+        // Liczą się tylko żołnierze tej fali (aiWave) - obrońcy wysłani przez defendTerritory też mają
+        // attackMove, ale ich walka nie powinna przedłużać fali do timeoutu.
         bool engaged = false;
         if (!success) {
             for (const auto& u : w_.units) {
-                if (!u.alive || u.faction != f || u.type == UnitType::Settler || !u.attackMove) continue;
+                if (!u.alive || u.faction != f || !u.aiWave) continue;
                 if (u.state == UnitState::Attack || u.state == UnitState::Moving) { engaged = true; break; }
             }
         }
         const float elapsed = w_.gameTime - fs.waveStartTime;
+        if (success || (!engaged && elapsed > kArmyWaveIdleSeconds) || elapsed > kArmyWaveTimeoutSeconds) {
+            for (auto& u : w_.units) {
+                if (u.faction == f) u.aiWave = false;   // fala skończona - żołnierze wracają do puli armii
+            }
+        }
         if (success) {
             fs.waveActive = false;
             fs.wavePenalty = 0;
@@ -127,12 +143,14 @@ void AiPlanner::launchAttackWave(int f, float dt) {
                                  " zakończona sukcesem - budynek zniszczony lub wieża zdobyta");
         } else if ((!engaged && elapsed > kArmyWaveIdleSeconds) || elapsed > kArmyWaveTimeoutSeconds) {
             fs.waveActive = false;
-            // Kara rośnie stopniowo (+3) i nie ma górnego limitu - kolejna armia ma być
-            // większa po każdej nieudanej fali (wcześniejsze +10 i cap 12 blokowały ataki).
-            fs.wavePenalty += 3;
+            // Kara rośnie stopniowo (+3), ale tylko do limitu z ludności: dalsze porażki nie mogą
+            // wymagać armii, której osada nie jest w stanie wystawić (AI przestałoby atakować).
+            const int headroom = std::max(0, waveArmyLimit(f) - waveArmyBase(f) - fs.waveNumber);
+            fs.wavePenalty = std::min(fs.wavePenalty + kArmyPenaltyStep, headroom);
             fs.waveTimer = kArmyRegroupSeconds;
-            logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) +
-                                 " nieudana - następna armia większa o " + std::to_string(fs.wavePenalty) + " żołnierzy");
+            logDecision(f, "fala ataku nr " + std::to_string(fs.waveNumber) + " nieudana - następna wymaga " +
+                                 std::to_string(requiredWaveArmy(f)) + " żołnierzy (limit z ludności " +
+                                 std::to_string(waveArmyLimit(f)) + ")");
         }
         return;
     }
@@ -163,9 +181,10 @@ void AiPlanner::launchAttackWave(int f, float dt) {
     bool weak = false;
     const int target = pickAttackTarget(f, home, weak);
 
-    // Armia gotowa, ale brak znanego celu: atak bez zwiadu byłby strzelaniem na oślep.
-    if (target < 0 && attackers >= required) {
-        logDecision(f, "armia gotowa, ale nie zna jeszcze żadnego budynku wroga - czeka na zwiad");
+    // Brak znanego celu: atak bez zwiadu byłby strzelaniem na oślep. Sprawdzamy to jawnie, a nie
+    // przez próg utility - zmiana stałych utility nie może doprowadzić do ataku na budynek -1.
+    if (target < 0) {
+        if (attackers >= required) logDecision(f, "armia gotowa, ale nie zna jeszcze żadnego budynku wroga - czeka na zwiad");
         fs.waveTimer = kArmyNoTargetRecheckSeconds;
         return;
     }
@@ -183,6 +202,7 @@ void AiPlanner::launchAttackWave(int f, float dt) {
     army.erase(army.begin(), army.begin() + defenders);
 
     w_.commandAttackBuilding(army, target);
+    for (int i : army) w_.units[static_cast<size_t>(i)].aiWave = true;
     fs.waveActive = true;
     fs.waveTarget = target;
     fs.waveStartTime = w_.gameTime;

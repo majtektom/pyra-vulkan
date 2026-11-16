@@ -353,7 +353,7 @@ void Renderer::RendererImpl::updateVisibleDepthRange(const RenderScene& scene, c
  */
 void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
     shadowCasters_.clear();
-    if (!shadowsEnabled_) {
+    if (!shadowsEnabled()) {
         // Cienie wyłączone: żadne światło nie ma warstwy w mapie cieni (shader i tak sprawdza shadowsEnabled).
         for (uint32_t i = 0; i < storedLightCount_; ++i) storedLights_[i].position[3] = -1.0f;
         return;
@@ -426,10 +426,11 @@ void Renderer::RendererImpl::createShadowResources() {
         kShadowLayerCount);
     shadowMapView_ = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
 
-    LOG_INFO("Mapy cieni: {} warstw {}x{} (D32) = {} MB VRAM (kaskady słońca: {}, atlas świateł lokalnych: {} x {}^2)",
+    // Pamięć jest rezerwowana na maksimum (preset High); niższe presety po prostu nie rysują części warstw.
+    LOG_INFO("Mapy cieni: {} warstw {}x{} (D32) = {} MB VRAM (maks. kaskad słońca: {}, atlas świateł lokalnych: {} x {}^2)",
              kShadowLayerCount, kShadowMapSize, kShadowMapSize,
              static_cast<uint64_t>(kShadowLayerCount) * kShadowMapSize * kShadowMapSize * 4 / (1024 * 1024),
-             activeShadowCascades_, activeLocalShadowSlots_, kShadowMapSize / 2);
+             kShadowCascades, kLocalShadowSlots, kShadowMapSize / 2);
     shadowMapLayerViews_.resize(kShadowLayerCount);
     for (uint32_t i = 0; i < kShadowLayerCount; i++) {
         shadowMapLayerViews_[i] = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D, i, 1);

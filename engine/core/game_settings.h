@@ -38,9 +38,12 @@ struct GameSettings {
     bool fullscreen = false;
     int presentMode = 0;
     int fpsLimit = 0;
-    bool shadows = true;
-    int shadowQuality = 3;   // 0 wyłączone, 1 niskie, 2 średnie, 3 wysokie
+    // Jedno pole dla cieni: 0 wyłączone, 1 niskie, 2 średnie, 3 wysokie (ShadowQuality).
+    // Starsze pliki z "shadows": false wczytują się jako 0.
+    int shadowQuality = 3;
     bool linearFog = true; // mgła odległościowa, niezależna od mgły wojny
+
+    [[nodiscard]] bool shadowsEnabled() const { return shadowQuality > 0; }
 
     // false = brak pliku albo błąd (ustawienia pozostają bez zmian).
     bool load(const std::string& path);
@@ -53,7 +56,8 @@ struct GameSettings {
     void applyDisplay(Engine& engine, bool startup) const;
     void applyPresentMode(Engine& engine) const;
 
-    // Typowe rozdzielczości okna, które mieszczą się na ekranie.
+    // Rozdzielczości do wyboru: typowe tryby mieszczące się w użytecznym obszarze ekranu
+    // oraz wszystkie tryby pełnoekranowe zgłoszone przez SDL (także natywny, większy od obszaru bez paska zadań).
     static std::vector<std::array<int, 2>> resolutionList(const Engine& engine);
     // Etykieta listy rozdzielczości, np. "2560 x 1080 (21:9)".
     static std::string resolutionLabel(int width, int height);

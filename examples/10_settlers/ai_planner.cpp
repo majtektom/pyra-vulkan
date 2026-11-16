@@ -47,7 +47,7 @@ void AiPlanner::update(int f, float dt) {
     }
 
     scout(f, dt);
-    defendTerritory(f, dt);
+    defendTerritory(f);
     launchAttackWave(f, dt);
 }
 

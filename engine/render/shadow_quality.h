@@ -14,13 +14,13 @@ enum class ShadowQuality : uint8_t {
     Off = 0,      // brak cieni
     Low = 1,      // 2 kaskady, 1 światło lokalne, 1 próbka PCF
     Medium = 2,   // 3 kaskady, 2 światła lokalne, PCF 2x2
-    High = 3,     // 4 kaskady, 4 światła lokalne, PCF 5/4 (domyślne)
+    High = 3,     // 4 kaskady, 4 światła lokalne, PCF 9 w bliskiej kaskadzie, 4 dalej (domyślne)
 };
 
 struct ShadowQualityPreset {
     uint32_t cascades = 4;
     uint32_t localLights = 4;
-    uint32_t pcfLevel = 2;   // 0 = 1 próbka, 1 = 2x2, 2 = 5 blisko / 2x2 daleko
+    uint32_t pcfLevel = 2;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
 };
 
 inline constexpr ShadowQualityPreset shadowQualityPreset(ShadowQuality q) {

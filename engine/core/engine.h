@@ -163,7 +163,8 @@ public:
     bool isLightingEnabled() const;
 
     void setAmbientStrength(float strength);
-    void setAmbientColor(float r, float g, float b);
+    void setAmbientColor(float r, float g, float b);          // otoczenie od nieba
+    void setAmbientGroundColor(float r, float g, float b);    // otoczenie od ziemi (ambient hemisferyczny)
 
     void setFogEnabled(bool enabled);
     bool isFogEnabled() const;

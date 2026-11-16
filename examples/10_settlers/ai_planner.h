@@ -44,7 +44,7 @@ public:
         return planFor(faction, eco_[faction], good);
     }
     // Dla testów: ręczne wywołanie reakcji obronnej bez czekania na pętlę AI.
-    void defendForTest(int faction) { defendTerritory(faction, 0.0f); }
+    void defendForTest(int faction) { defendTerritory(faction); }
 
 private:
     // Wybór budynku w planiście: każda reguła zgłasza kandydata z użytecznością (utility score),
@@ -100,15 +100,18 @@ private:
     // --- Wojsko ---
     void trainArmy(int faction);
     // Po ataku na terytorium frakcji wysyła wolnych żołnierzy w rejon ataku (attackMove).
-    void defendTerritory(int faction, float dt);
+    void defendTerritory(int faction);
     void launchAttackWave(int faction, float dt);
-    // Ocena gotowości bożej: 0-50 za armię, +20/+10 za zwiad i słaby punkt, +20 za bezpieczną gospodarkę.
+    // Ocena gotowości bojowej: 0-50 za armię, +20/+10 za zwiad i słaby punkt, +20 za bezpieczną gospodarkę.
     [[nodiscard]] float calculateArmyUtility(int faction, int attackers, int required, int target, bool weak, bool safe) const;
     // Najbliższy znany budynek wroga, preferując słabe punkty (w budowie, niskie PŻ, pusta wieża).
     int pickAttackTarget(int faction, const Vec3& home, bool& weak) const;
     // Czy warto jeszcze wysyłać zwiadowcę (odkryta mapa, brak wroga, potrzeba celu ataku, zagrożenie).
     [[nodiscard]] float scoutUtility(int faction) const;
+    // Wymagana liczba atakujących: baza wg poziomu + numer fali + kara za porażki, nie więcej niż waveArmyLimit.
     [[nodiscard]] int requiredWaveArmy(int faction) const;
+    [[nodiscard]] int waveArmyBase(int faction) const;    // pierwsza fala wg poziomu trudności
+    [[nodiscard]] int waveArmyLimit(int faction) const;   // górna granica z ludności (kArmyMaxPopulationShare)
     // Zwiad: jeden żołnierz idzie na najbliższy nieodkryty ląd, dopóki AI nie zna wroga i większej części mapy.
     void scout(int faction, float dt);
     bool unexploredTarget(int faction, const Vec3& from, Vec3& target) const;

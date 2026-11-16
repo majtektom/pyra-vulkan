@@ -119,6 +119,11 @@ inline constexpr int kArmyDefendersLargeFrom = 8;
 inline constexpr int kArmyRequiredEasy = 3;
 inline constexpr int kArmyRequiredNormal = 10;
 inline constexpr int kArmyRequiredHard = 15;
+// Wzrost wymaganej armii po porażkach ogranicza ludność: fala nie może wymagać więcej niż
+// taka część osadników frakcji (reszta musi utrzymać gospodarkę). Bez tego kara rosła ponad to,
+// co AI w ogóle mogło wystawić, i AI przestawało atakować do końca gry.
+inline constexpr float kArmyMaxPopulationShare = 0.5f;
+inline constexpr int kArmyPenaltyStep = 3;   // tylu żołnierzy więcej po każdej nieudanej fali
 
 // --- Utility zwiadu: czy warto jeszcze odkrywać mapę ---
 inline constexpr float kScoutUtilityThreshold = 25.0f;

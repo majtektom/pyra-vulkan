@@ -92,7 +92,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     }
     Profiler::get().lap("render.acquire");
     resolveTerrainSurfaces(scene);
-    if (shadowsEnabled_) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
+    if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
     updateUniformBuffer(view);
     Profiler::get().lap("render.przygotowanie");
 
@@ -116,7 +116,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             }
         }
 
-        if (shadowsEnabled_) {
+        if (shadowsEnabled()) {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
             recordShadowPass(cmd, scene);
         }
@@ -350,7 +350,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.fowSize = fowSize_;
     ubo.fowExplored = fowExplored_;
     ubo.fowTextureIndex = fowBindless_[currentFrame_];
-    ubo.shadowsEnabled = shadowsEnabled_ ? 1u : 0u;
+    ubo.shadowsEnabled = shadowsEnabled() ? 1u : 0u;
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
     assignShadowSlots(view.cameraPosition);
@@ -378,6 +378,8 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     }
     std::memcpy(ubo.ambientColor, ambientColor_, sizeof(ambientColor_));
     ubo.ambientColor[3] = 1.0f;
+    std::memcpy(ubo.ambientGroundColor, hemisphereAmbient_ ? ambientGroundColor_ : ambientColor_, sizeof(ambientGroundColor_));
+    ubo.ambientGroundColor[3] = 1.0f;
 
     ubo.fogColor[0] = fogColor_[0];
     ubo.fogColor[1] = fogColor_[1];
@@ -629,6 +631,7 @@ void Renderer::setLightingEnabled(bool e) { impl_->setLightingEnabled(e); }
 bool Renderer::isLightingEnabled() const { return impl_->isLightingEnabled(); }
 void Renderer::setAmbientStrength(float s) { impl_->setAmbientStrength(s); }
 void Renderer::setAmbientColor(float r, float g, float b) { impl_->setAmbientColor(r, g, b); }
+void Renderer::setAmbientGroundColor(float r, float g, float b) { impl_->setAmbientGroundColor(r, g, b); }
 void Renderer::setLights(const std::vector<SceneLight>& lights) { impl_->setLights(lights); }
 
 void Renderer::setFogEnabled(bool enabled) { if (impl_) impl_->setFogEnabled(enabled); }

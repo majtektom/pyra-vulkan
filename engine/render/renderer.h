@@ -139,6 +139,9 @@ public:
     // Sterowanie oświetleniem otoczenia (Ambient light).
     void setAmbientStrength(float strength);
     void setAmbientColor(float r, float g, float b);
+    // Ambient hemisferyczny: setAmbientColor = światło od nieba (powierzchnie ku górze),
+    // setAmbientGroundColor = od ziemi (ku dołowi). Bez wywołania ziemia ma kolor nieba.
+    void setAmbientGroundColor(float r, float g, float b);
 
     // Sterowanie animacją wiatru dla wegetacji
     void setWindTime(float time);

@@ -1883,19 +1883,28 @@ void SettlersApp::aiPlannerTest() {
     LOG_INFO("[uitest] planista AI: 4 drwali + 1 tartak, brak desek -> {}", choice == BuildingType::Count ? "nic" : buildingDef(choice).name);
     uiCheck("przy 4 drwalach i 1 tartaku AI dokłada tartak, a nie drwala", choice == BuildingType::Sawmill);
 
-    // Po nieudanej fali kolejna armia rośnie stopniowo (+3), a nie skokowo ponad możliwości.
+    // Po nieudanej fali kolejna armia rośnie stopniowo (+3), ale najwyżej do połowy ludności frakcji.
     FactionState& ef = w.factions[kEnemy];
-    const int wasPenalty = ef.wavePenalty;
+    const int wasPenalty = ef.wavePenalty, wasPopulation = ef.population, wasWave = ef.waveNumber;
+    ef.waveNumber = 0;
+    ef.population = 200;   // duża osada - limit z ludności (100) daleko
     ef.wavePenalty = 0;
     const int baseWave = w.aiRequiredWaveArmyForTest(kEnemy);
     ef.wavePenalty = 3;
     const int nextWave = w.aiRequiredWaveArmyForTest(kEnemy);
-    ef.wavePenalty = 100;
-    const int largeWave = w.aiRequiredWaveArmyForTest(kEnemy);
-    LOG_INFO("[uitest] fala AI: wymagana armia {} -> {} po karze +3, {} po karze +100", baseWave, nextWave, largeWave);
+    ef.wavePenalty = 1000;
+    const int bigTownWave = w.aiRequiredWaveArmyForTest(kEnemy);
+    ef.population = 40;    // mała osada - limit 20 (albo baza poziomu, jeśli większa)
+    const int smallTownWave = w.aiRequiredWaveArmyForTest(kEnemy);
+    const int smallLimit = std::max(baseWave, 20);
+    LOG_INFO("[uitest] fala AI: wymagana armia {} -> {} po karze +3; kara +1000: {} przy 200 ludności, {} przy 40",
+             baseWave, nextWave, bigTownWave, smallTownWave);
     uiCheck("po nieudanej fali następna armia jest większa o 3", nextWave == baseWave + 3);
-    uiCheck("kara po porażce nie ma górnego limitu", largeWave == baseWave + 100);
+    uiCheck("wymagana armia nie przekracza połowy ludności (200 -> 100)", bigTownWave == 100);
+    uiCheck("mała osada: wymagana armia ograniczona ludnością", smallTownWave == smallLimit);
     ef.wavePenalty = wasPenalty;
+    ef.population = wasPopulation;
+    ef.waveNumber = wasWave;
 }
 
 // Reakcja obronna AI: po ataku na terytorium wolni żołnierze dostają attackMove w rejon ataku.

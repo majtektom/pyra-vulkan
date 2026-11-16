@@ -100,7 +100,8 @@ template <class A> void fields(A& a, Unit& u) {
     a("alive", u.alive);           a("type", u.type);             a("faction", u.faction);
     a("pos", u.pos);               a("yaw", u.yaw);               a("hp", u.hp);
     a("state", u.state);           a("path", u.path);             a("pathIndex", u.pathIndex);
-    a("goal", u.goal);             a("attackMove", u.attackMove); a("repathTimer", u.repathTimer);
+    a("goal", u.goal);             a("attackMove", u.attackMove); a("aiWave", u.aiWave);
+    a("repathTimer", u.repathTimer);
     a("stuckTimer", u.stuckTimer); a("fleeCheck", u.fleeCheck);   a("fleeTo", u.fleeTo);
     a("building", u.building);     a("resourceNode", u.resourceNode);
     a("carry", u.carry);           a("workSpot", u.workSpot);     a("atFlag", u.atFlag);

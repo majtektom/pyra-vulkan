@@ -37,7 +37,9 @@ public:
     };
     using GatherAgents = std::function<void(std::vector<Agent>&)>;
 
-    explicit Crowd(NavGrid& nav) : nav_(nav) {}
+    // cellSize - bok komórki siatki przestrzennej (szukamy par w 3x3 komórkach). Gdy agent ma
+    // większy promień, update sam powiększa komórkę, żeby żadna para nie umknęła.
+    explicit Crowd(NavGrid& nav, float cellSize = 8.0f) : nav_(nav), cellSize_(cellSize) {}
 
     // Wołać raz na krok symulacji. gather jest wywoływane tylko wtedy, gdy wypada rozpychanie
     // (max. 20 razy/s), więc budowa listy agentów nie obciąża każdej klatki.
@@ -48,11 +50,12 @@ private:
     void releaseTrapped(float dt, const std::vector<Agent>& agents);
 
     NavGrid& nav_;
+    float cellSize_;
+    std::vector<Agent> agents_;                   // pole klasy: bez alokacji przy każdym rozpychaniu
     std::vector<std::pair<int64_t, int>> keys_;   // (komórka siatki, indeks agenta)
     float timer_ = 0.0f;
 
     static constexpr float kSeparateInterval = 0.05f;
-    static constexpr float kCellSize = 8.0f;
 };
 
 } // namespace engine3d

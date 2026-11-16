@@ -38,7 +38,6 @@ bool SettlersApp::initialize() {
     loadSettings();
     if (const char* q = std::getenv("SETTLERS_SHADOW_QUALITY")) {
         settings_.shadowQuality = std::clamp(std::atoi(q), 0, 3);
-        settings_.shadows = settings_.shadowQuality > 0;
     }
     setupGui();
     setupAudio();
@@ -571,6 +570,19 @@ void SettlersApp::advanceSimulation(float dt) {
 
 // Pora dnia waha się łagodnie między porankiem a popołudniem (bez nocy - to gra strategiczna).
 // Kierunek i kolor słońca oraz światło otoczenia bierzemy z modelu nieba (skydome).
+namespace {
+// Otoczenie w dzień. Model nieba (skydome) daje ok. 0,3 x (0,35; 0,38; 0,45) ~ 0,11 - przy słońcu 2,2
+// zbocze odwrócone od słońca miało ~1/7 jasności oświetlonego i wyglądało jak czarny cień.
+// Gra RTS potrzebuje czytelnych zboczy, więc otoczenie jest jaśniejsze: niebo chłodne, ziemia ciepła.
+const Vec3 kSkyAmbient{0.70f, 0.78f, 0.95f};
+const Vec3 kGroundAmbient{0.50f, 0.46f, 0.36f};
+float ambientStrengthOverride() {   // SETTLERS_AMBIENT=<siła> - strojenie bez przebudowy
+    static const float v = [] { const char* s = std::getenv("SETTLERS_AMBIENT"); return s ? std::strtof(s, nullptr) : 0.0f; }();
+    return v;
+}
+constexpr float kAmbientDay = 0.45f;   // 0,35 - wyraźna rzeźba, 0,55 - płaski obraz (zrzuty porównawcze)
+} // namespace
+
 void SettlersApp::updateSky(float dt) {
     (void)dt;
     const float tod = 12.5f + 3.2f * std::sin(world_->gameTime * 0.004f);
@@ -585,10 +597,14 @@ void SettlersApp::updateSky(float dt) {
         }
     }
     updateShadowRange();
-    const float amb = std::max(0.3f, skydome_->getAmbientStrength());
-    const Vec3 ac = skydome_->getAmbientColor();
+    // Otoczenie hemisferyczne: od nieba kolor z modelu nieba, od ziemi ciepły, ciemniejszy odblask trawy
+    // i piasku. Silniejsze niż dawne jednolite otoczenie, bo zbocza odwrócone od słońca (N·L <= 0) widzą
+    // głównie niebo - bez tego były płasko ciemne i wyglądały jak cień, także przy wyłączonych cieniach.
+    // Pora dnia waha się tylko między porankiem a popołudniem, więc siła jest stała (bez nocy).
+    const float amb = ambientStrengthOverride() > 0.0f ? ambientStrengthOverride() : kAmbientDay;
     engine_.setAmbientStrength(amb);
-    engine_.setAmbientColor(ac.x, ac.y, ac.z);
+    engine_.setAmbientColor(kSkyAmbient.x, kSkyAmbient.y, kSkyAmbient.z);
+    engine_.setAmbientGroundColor(kGroundAmbient.x, kGroundAmbient.y, kGroundAmbient.z);
     engine_.setFogColor(0.62f, 0.72f, 0.86f);
 }
 

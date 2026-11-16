@@ -66,6 +66,7 @@ struct Unit {
     size_t pathIndex = 0;        // następny punkt trasy
     Vec3 goal{};                 // cel ostatniego setPath
     bool attackMove = false;     // marsz bojowy: atakuje napotkanych wrogów po drodze
+    bool aiWave = false;         // AI: żołnierz należy do trwającej fali ataku (obrońcy z attackMove - nie)
     float repathTimer = 0.0f;    // pościg: kiedy odświeżyć ścieżkę
     float stuckTimer = 0.0f;     // jak długo nie udaje się dojść do celu
     float fleeCheck = 0.0f;      // osadnik: odliczanie do ponownej oceny zagrożenia

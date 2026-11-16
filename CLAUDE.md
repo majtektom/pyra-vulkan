@@ -185,6 +185,8 @@ Tryby uruchomienia (zmienne środowiskowe):
 | `SETTLERS_AIFOG=0` | AI bez mgły wojny (zna całą mapę) |
 | `SETTLERS_NOFOG=1` | bez mgły wojny (zrzuty całej mapy; w pokazie AI i autoplay mgły i tak nie ma) |
 | `SETTLERS_STRESS=<n>` | każda strona dostaje n osadników więcej (wydajność; FPS w logu autoplay) |
+| `SETTLERS_SHADOW_QUALITY=0..3` | preset cieni od startu (0 wyłączone, 3 wysokie) - porównania zrzutów |
+| `SETTLERS_AMBIENT=<siła>` | siła światła otoczenia (domyślnie 0,45) - strojenie jasności zboczy bez przebudowy |
 | `SETTLERS_SELECT=barracks` | z `OPEN=game`: gotowe koszary obok zamku, zaznaczone (zrzut okna koszar) |
 
 Weryfikacja zmian: build bez ostrzeżeń → `SETTLERS_UITEST=1` (kilka razy, mapy są losowe) →

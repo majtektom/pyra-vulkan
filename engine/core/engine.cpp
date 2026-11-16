@@ -520,6 +520,10 @@ void Engine::setAmbientColor(float r, float g, float b) {
     if (renderer) renderer->setAmbientColor(r, g, b);
 }
 
+void Engine::setAmbientGroundColor(float r, float g, float b) {
+    if (renderer) renderer->setAmbientGroundColor(r, g, b);
+}
+
 void Engine::setFogEnabled(bool enabled) {
     if (renderer) renderer->setFogEnabled(enabled);
 }

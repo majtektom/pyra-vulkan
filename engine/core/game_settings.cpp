@@ -32,8 +32,9 @@ bool GameSettings::load(const std::string& path) {
         s.fullscreen = j.value("fullscreen", s.fullscreen);
         s.presentMode = std::clamp(j.value("presentMode", s.presentMode), 0, 2);
         s.fpsLimit = std::clamp(j.value("fpsLimit", s.fpsLimit), 0, 1000);
-        s.shadows = j.value("shadows", s.shadows);
         s.shadowQuality = std::clamp(j.value("shadowQuality", s.shadowQuality), 0, 3);
+        // Migracja: dawny przełącznik "shadows" = false oznaczał brak cieni niezależnie od jakości.
+        if (!j.value("shadows", true)) s.shadowQuality = 0;
         s.linearFog = j.value("linearFog", s.linearFog);
         *this = s;
         LOG_INFO("Wczytano ustawienia z {}", path);
@@ -49,7 +50,7 @@ bool GameSettings::save(const std::string& path) const {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
-        {"fpsLimit", fpsLimit},     {"shadows", shadows}, {"shadowQuality", shadowQuality},
+        {"fpsLimit", fpsLimit},     {"shadowQuality", shadowQuality},
         {"linearFog", linearFog},
     };
     std::error_code ec;
@@ -78,8 +79,7 @@ void GameSettings::applyPresentMode(Engine& engine) const {
 }
 
 void GameSettings::applyDisplay(Engine& engine, bool startup) const {
-    if (!shadows) engine.setShadowsEnabled(false);
-    else engine.setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 1, 3)));
+    engine.setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 0, 3)));
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
     Renderer* r = engine.getRenderer();
@@ -105,13 +105,16 @@ std::vector<std::array<int, 2>> GameSettings::resolutionList(const Engine& engin
     uint32_t dw = 0, dh = 0;
     const bool known = engine.getDisplaySize(dw, dh);
     std::vector<std::array<int, 2>> out;
-    auto add = [&](int w, int h) {
+    auto add = [&](int w, int h, bool fitUsableArea) {
         if (w <= 0 || h <= 0) return;
-        if (known && (static_cast<uint32_t>(w) > dw || static_cast<uint32_t>(h) > dh)) return;
+        if (fitUsableArea && known && (static_cast<uint32_t>(w) > dw || static_cast<uint32_t>(h) > dh)) return;
         if (std::find(out.begin(), out.end(), std::array<int, 2>{w, h}) == out.end()) out.push_back({w, h});
     };
-    for (const auto& m : fallback) add(m[0], m[1]);
-    for (const auto& m : engine.getFullscreenDisplayModes()) add(m[0], m[1]);
+    // Lista zapasowa: tylko to, co zmieści się w oknie obok paska zadań.
+    for (const auto& m : fallback) add(m[0], m[1], true);
+    // Tryby SDL bez filtra: użyteczny obszar (np. 1920x1036 z panelem) jest mniejszy od ekranu,
+    // a natywny tryb 1920x1080 musi zostać na liście dla pełnego ekranu.
+    for (const auto& m : engine.getFullscreenDisplayModes()) add(m[0], m[1], false);
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
         return a[0] == b[0] ? a[1] < b[1] : a[0] < b[0];
     });
@@ -149,7 +152,7 @@ std::string GameSettings::resolutionLabel(int width, int height) {
     // Tolerancja obejmuje 2560x1080 (64:27), które producenci nazywają 21:9.
     if (best > 0.08f) {
         const int divisor = std::gcd(width, height);
-        ratio = nullptr;   // dziwna proporcja - pokaż skróconą postać
+        // Dziwna proporcja - pokaż skróconą postać, np. 1280x1024 -> 5:4 albo 1600x1024 -> 25:16.
         return std::to_string(width) + " x " + std::to_string(height) + " (" +
                std::to_string(width / divisor) + ":" + std::to_string(height / divisor) + ")";
     }

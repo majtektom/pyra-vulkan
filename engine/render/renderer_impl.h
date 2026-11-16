@@ -98,10 +98,11 @@ struct GlobalUBO {
     uint32_t lightingEnabled;
     uint32_t lightCount;
     uint32_t shadowsEnabled;
+    float ambientGroundColor[4];   // ambient hemisferyczny: kolor od ziemi (ambientColor = od nieba)
     LightData lights[kMaxLights];
     float directionalShadowSplits[4];
     uint32_t directionalShadowCascadeCount;
-    uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 2x2, 2 = 5 blisko / 2x2 daleko
+    uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
     float _shadowPadding[2];
     float fogColor[4];
     float fogStart;
@@ -357,20 +358,17 @@ public:
 
     PresentMode presentMode() const { return presentMode_; }
 
+    // Jedyne źródło prawdy to shadowQuality_ (Off = brak cieni). Włączenie po wyłączeniu wraca
+    // do ostatniego używanego presetu (lastShadowQuality_), a nie zawsze do High.
     void setShadowsEnabled(bool enabled) {
-        if (!enabled) {
-            shadowQuality_ = ShadowQuality::Off;
-            shadowsEnabled_ = false;
-            return;
-        }
-        if (shadowQuality_ == ShadowQuality::Off) setShadowQuality(ShadowQuality::High);
-        else shadowsEnabled_ = true;
+        if (enabled == shadowsEnabled()) return;
+        setShadowQuality(enabled ? lastShadowQuality_ : ShadowQuality::Off);
     }
-    bool shadowsEnabled() const { return shadowsEnabled_; }
+    bool shadowsEnabled() const { return shadowQuality_ != ShadowQuality::Off; }
     void setShadowQuality(ShadowQuality quality) {
         const ShadowQualityPreset preset = shadowQualityPreset(quality);
         shadowQuality_ = quality;
-        shadowsEnabled_ = quality != ShadowQuality::Off;
+        if (quality != ShadowQuality::Off) lastShadowQuality_ = quality;
         activeShadowCascades_ = std::max(1u, preset.cascades);
         activeLocalShadowSlots_ = preset.localLights;
         shadowPcfLevel_ = preset.pcfLevel;
@@ -423,6 +421,11 @@ public:
 
     void setAmbientColor(float r, float g, float b) {
         ambientColor_[0] = r; ambientColor_[1] = g; ambientColor_[2] = b;
+    }
+    // Kolor otoczenia od ziemi. Dopóki gra go nie poda, ziemia = niebo (jednolite otoczenie jak dawniej).
+    void setAmbientGroundColor(float r, float g, float b) {
+        ambientGroundColor_[0] = r; ambientGroundColor_[1] = g; ambientGroundColor_[2] = b;
+        hemisphereAmbient_ = true;
     }
 
     void setLights(const std::vector<SceneLight>& lights);
@@ -620,7 +623,8 @@ private:
     bool lightingEnabled_ = false;
     float ambientStrength_ = 0.3f;
     float ambientColor_[3] = {1.0f, 1.0f, 1.0f};
-    bool shadowsEnabled_ = false;
+    float ambientGroundColor_[3] = {1.0f, 1.0f, 1.0f};
+    bool hemisphereAmbient_ = false;   // false = ziemia ma kolor nieba (setAmbientGroundColor włącza)
     bool wireframeEnabled_ = false;
     bool tessellationEnabled_ = true;
     float tessellationLevel_ = 4.0f;
@@ -635,7 +639,8 @@ private:
     uint32_t activeShadowCascades_ = 4;
     uint32_t activeLocalShadowSlots_ = 4;
     uint32_t shadowPcfLevel_ = 2;
-    ShadowQuality shadowQuality_ = ShadowQuality::High;
+    ShadowQuality shadowQuality_ = ShadowQuality::Off;       // domyślnie bez cieni - włącza gra
+    ShadowQuality lastShadowQuality_ = ShadowQuality::High;  // preset przywracany przez setShadowsEnabled(true)
     float dirShadowStart_ = 0.0f;     // od jakiej głębokości widoku zaczynają się kaskady
     float dirShadowLambda_ = 0.6f;    // 0 = podział równomierny, 1 = logarytmiczny
     bool cleanedUp_ = false;

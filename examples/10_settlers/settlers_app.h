@@ -312,6 +312,7 @@ private:
     bool saveGame(const std::string& path = kSavePath, const std::string& displayName = "");
     // Lista zapisów z katalogu save/ (tylko pliki Osadników) i okno wyboru slota.
     [[nodiscard]] std::vector<SaveSlotInfo> listSaveSlots() const;
+    GuiWindow* saveBrowserReturnWindow();
     void refreshSaveBrowser(GuiWindow* window);
     void openSaveBrowser();
     void openLoadBrowser();

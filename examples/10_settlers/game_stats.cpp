@@ -1,8 +1,37 @@
 #include "game_stats.h"
 
+#include <nlohmann/json.hpp>
+
 #include "settlers_world.h"
 
 namespace settlers {
+
+nlohmann::json statsToJson(const std::deque<StatsSample>& samples) {
+    nlohmann::json out = nlohmann::json::array();
+    for (StatsSample s : samples) {   // kopia: fields() przyjmuje referencję niestałą (wspólna z odczytem)
+        nlohmann::json j;
+        auto write = [&j](const char* name, const auto& v) { j[name] = v; };
+        fields(write, s);
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+std::deque<StatsSample> statsFromJson(const nlohmann::json& array) {
+    std::deque<StatsSample> out;
+    if (!array.is_array()) return out;
+    for (const auto& j : array) {
+        if (!j.is_object()) continue;
+        StatsSample s;
+        auto read = [&j](const char* name, auto& v) {
+            auto it = j.find(name);
+            if (it != j.end() && it->is_number()) v = it->get<std::remove_reference_t<decltype(v)>>();
+        };
+        fields(read, s);
+        out.push_back(s);
+    }
+    return out;
+}
 
 StatsSample sampleWorld(const World& world) {
     StatsSample s;

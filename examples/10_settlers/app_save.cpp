@@ -4,6 +4,8 @@
  * Pliki: save/settlers_save_*.json (lista slotów w GUI) oraz save/settlers_save.json ("Szybki zapis").
  *   { "game": "osadnicy", "world": { ...stan świata (World::saveState) }, "app": { kamera, prędkość, pokaz, saveName } }
  * Zapis idzie najpierw do pliku tymczasowego, potem podmienia stary - przerwany zapis nie niszczy poprzedniego.
+ * Obok zapisu leży mały plik <zapis>.json.meta (nazwa, czas gry, poziom) - lista slotów czyta tylko jego,
+ * a nie kilka MB stanu świata. Brak albo starszy plik .meta = odczyt pełnego zapisu (starsze zapisy).
  * Wczytanie najpierw czyta i sprawdza plik, dopiero potem usuwa bieżącą partię.
  */
 #include <algorithm>
@@ -53,6 +55,30 @@ std::string displayNameFromFilename(const std::string& filename) {
     return std::filesystem::path(filename).stem().string();
 }
 
+std::string metaPathFor(const std::string& savePath) {
+    return savePath + ".meta";   // rozszerzenie .meta - lista slotów (tylko *.json) go nie pokaże jako zapisu
+}
+
+// Opis slotu z pliku .meta; false = brak, uszkodzony albo starszy niż sam zapis.
+bool readSlotMeta(const std::filesystem::path& savePath, std::filesystem::file_time_type saveTime, SaveSlotInfo& slot) {
+    std::error_code ec;
+    const std::filesystem::path meta(metaPathFor(savePath.string()));
+    const auto metaTime = std::filesystem::last_write_time(meta, ec);
+    if (ec || metaTime < saveTime) return false;
+    try {
+        std::ifstream in(meta);
+        if (!in) return false;
+        json j;
+        in >> j;
+        slot.name = j.value("name", std::string());
+        slot.gameTime = j.value("gameTime", 0.0f);
+        slot.difficulty = j.value("difficulty", 1);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 }  // namespace
 
 bool SettlersApp::saveExists(const std::string& path) const {
@@ -77,19 +103,7 @@ bool SettlersApp::saveGame(const std::string& path, const std::string& displayNa
         ? displayNameFromFilename(std::filesystem::path(path).filename().string())
         : displayName;
     if (!saveName.empty()) app["saveName"] = saveName;
-    if (!statsTracker_.samples().empty()) {
-        json stats = json::array();
-        for (const auto& s : statsTracker_.samples()) {
-            stats.push_back({{"t", s.time}, {"pop", s.population}, {"cap", s.popCap}, {"set", s.settlers},
-                             {"sw", s.swordsmen}, {"ar", s.archers}, {"idle", s.idleSettlers}, {"work", s.workers},
-                             {"car", s.carriers}, {"bld", s.buildings}, {"built", s.built}, {"prog", s.inProgress},
-                             {"ebld", s.enemyBuilt}, {"epop", s.enemyPopulation}, {"earmy", s.enemyArmy},
-                             {"food", s.food}, {"wood", s.wood}, {"stone", s.stone}, {"planks", s.planks},
-                             {"weap", s.weapons}, {"kills", s.enemiesKilled}, {"lost", s.unitsLost},
-                             {"destroyed", s.buildingsDestroyed}, {"captured", s.towersCaptured}});
-        }
-        app["stats"] = std::move(stats);
-    }
+    if (!statsTracker_.samples().empty()) app["stats"] = statsToJson(statsTracker_.samples());
     root["app"] = std::move(app);
     try {
         const std::filesystem::path p(path);
@@ -102,6 +116,14 @@ bool SettlersApp::saveGame(const std::string& path, const std::string& displayNa
             if (!out) throw std::runtime_error("błąd zapisu na dysk");
         }
         std::filesystem::rename(tmp, path);
+        // Opis dla listy slotów. Zapisany PO zapisie, więc jest nowszy; nieudany zapis .meta nie psuje gry
+        // (lista wróci wtedy do odczytu pełnego pliku).
+        std::ofstream meta(metaPathFor(path));
+        if (meta) {
+            meta << json{{"name", saveName},
+                         {"gameTime", world_->gameTime},
+                         {"difficulty", static_cast<int>(world_->difficulty)}}.dump();
+        }
     } catch (const std::exception& e) {
         world_->pushMessage(std::string("Zapis nie powiódł się: ") + e.what(), {1.0f, 0.5f, 0.4f, 1.0f});
         sfx("ui_error", 0.7f);
@@ -145,37 +167,9 @@ bool SettlersApp::loadGame(const std::string& path) {
         gameSpeed_ = a.value("gameSpeed", 1);
         spectator_ = a.value("spectator", false);
         freePlay_ = a.value("freePlay", false) && world_->winner == kPlayer;
-        if (a.contains("stats") && a["stats"].is_array() && !a["stats"].empty()) {
-            std::deque<StatsSample> loadedStats;
-            for (const auto& j : a["stats"]) {
-                StatsSample s;
-                s.time = j.value("t", 0.0f);
-                s.population = j.value("pop", 0);
-                s.popCap = j.value("cap", 0);
-                s.settlers = j.value("set", 0);
-                s.swordsmen = j.value("sw", 0);
-                s.archers = j.value("ar", 0);
-                s.idleSettlers = j.value("idle", 0);
-                s.workers = j.value("work", 0);
-                s.carriers = j.value("car", 0);
-                s.buildings = j.value("bld", 0);
-                s.built = j.value("built", 0);
-                s.inProgress = j.value("prog", 0);
-                s.enemyBuilt = j.value("ebld", 0);
-                s.enemyPopulation = j.value("epop", 0);
-                s.enemyArmy = j.value("earmy", 0);
-                s.food = j.value("food", 0);
-                s.wood = j.value("wood", 0);
-                s.stone = j.value("stone", 0);
-                s.planks = j.value("planks", 0);
-                s.weapons = j.value("weap", 0);
-                s.enemiesKilled = j.value("kills", 0);
-                s.unitsLost = j.value("lost", 0);
-                s.buildingsDestroyed = j.value("destroyed", 0);
-                s.towersCaptured = j.value("captured", 0);
-                loadedStats.push_back(s);
-            }
-            statsTracker_.replace(std::move(loadedStats), world_->gameTime);
+        if (a.contains("stats")) {
+            std::deque<StatsSample> loadedStats = statsFromJson(a["stats"]);
+            if (!loadedStats.empty()) statsTracker_.replace(std::move(loadedStats), world_->gameTime);
         }
     }
     if (world_->winner >= 0) world_->revealAllFog();   // zapis po zakończeniu gry: mapa bez mgły
@@ -203,30 +197,32 @@ std::vector<SaveSlotInfo> SettlersApp::listSaveSlots() const {
         if (path.extension() != ".json") continue;
         const std::string filename = path.filename().string();
         if (filename.rfind("settlers_", 0) != 0 || filename == "settlers_settings.json") continue;
-        try {
-            std::ifstream in(path);
-            if (!in) continue;
-            json root;
-            in >> root;
-            if (root.value("game", "") != "osadnicy" || !root.contains("world")) continue;
-
-            SaveSlotInfo slot;
-            slot.path = path.string();
-            const json& world = root["world"];
-            slot.gameTime = world.value("gameTime", 0.0f);
-            slot.difficulty = world.value("difficulty", 1);
-            slot.modified = entry.last_write_time(ec);
-            if (root.contains("app") && root["app"].is_object()) {
-                const auto& app = root["app"];
-                if (app.contains("saveName") && app["saveName"].is_string()) {
-                    slot.name = app["saveName"].get<std::string>();
+        SaveSlotInfo slot;
+        slot.path = path.string();
+        slot.modified = entry.last_write_time(ec);
+        if (!readSlotMeta(path, slot.modified, slot)) {
+            // Brak .meta (zapis sprzed tej wersji) - czytamy cały plik, raz na otwarcie okna.
+            try {
+                std::ifstream in(path);
+                if (!in) continue;
+                json root;
+                in >> root;
+                if (root.value("game", "") != "osadnicy" || !root.contains("world")) continue;
+                const json& world = root["world"];
+                slot.gameTime = world.value("gameTime", 0.0f);
+                slot.difficulty = world.value("difficulty", 1);
+                if (root.contains("app") && root["app"].is_object()) {
+                    const auto& app = root["app"];
+                    if (app.contains("saveName") && app["saveName"].is_string()) {
+                        slot.name = app["saveName"].get<std::string>();
+                    }
                 }
+            } catch (const std::exception&) {
+                continue;   // uszkodzony albo niepełny plik - nie pokazujemy go na liście
             }
-            if (slot.name.empty()) slot.name = displayNameFromFilename(filename);
-            slots.push_back(std::move(slot));
-        } catch (const std::exception&) {
-            // Uszkodzony albo niepełny plik - nie pokazujemy go na liście.
         }
+        if (slot.name.empty()) slot.name = displayNameFromFilename(filename);
+        slots.push_back(std::move(slot));
     }
     std::sort(slots.begin(), slots.end(), [](const SaveSlotInfo& a, const SaveSlotInfo& b) {
         return a.modified > b.modified;
@@ -289,38 +285,26 @@ void SettlersApp::refreshSaveBrowser(GuiWindow* window) {
     }
 }
 
+// Okno, do którego wraca przeglądarka zapisów. W trakcie gry najpierw włącza pauzę (pod spodem menu pauzy).
+GuiWindow* SettlersApp::saveBrowserReturnWindow() {
+    switch (mode_) {
+    case Mode::Game: showPause(); return pauseWindow_;
+    case Mode::Pause: return pauseWindow_;
+    case Mode::Menu: return menuWindow_;
+    default: return gameOverWindow_;
+    }
+}
+
 void SettlersApp::openSaveBrowser() {
     if (!gameStarted_ || !world_) {
         if (world_) world_->pushMessage("Nie ma czego zapisać - rozpocznij grę", {1.0f, 0.6f, 0.4f, 1.0f});
         return;
     }
-    GuiWindow* returnTo = nullptr;
-    if (mode_ == Mode::Game) {
-        showPause();
-        returnTo = pauseWindow_;
-    } else if (mode_ == Mode::Pause) {
-        returnTo = pauseWindow_;
-    } else if (mode_ == Mode::Menu) {
-        returnTo = menuWindow_;
-    } else {
-        returnTo = gameOverWindow_;
-    }
-    openSubWindow(saveWindow_, returnTo);
+    openSubWindow(saveWindow_, saveBrowserReturnWindow());
 }
 
 void SettlersApp::openLoadBrowser() {
-    GuiWindow* returnTo = nullptr;
-    if (mode_ == Mode::Game) {
-        showPause();
-        returnTo = pauseWindow_;
-    } else if (mode_ == Mode::Pause) {
-        returnTo = pauseWindow_;
-    } else if (mode_ == Mode::Menu) {
-        returnTo = menuWindow_;
-    } else {
-        returnTo = gameOverWindow_;
-    }
-    openSubWindow(loadWindow_, returnTo);
+    openSubWindow(loadWindow_, saveBrowserReturnWindow());
 }
 
 void SettlersApp::saveToSelectedSlot() {

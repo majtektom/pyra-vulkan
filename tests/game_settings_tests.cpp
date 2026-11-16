@@ -36,10 +36,19 @@ int main() {
     {
         engine3d::GameSettings quality;
         quality.shadowQuality = 1;
-        quality.shadows = true;
         ok = quality.save(path.string()) && ok;
         engine3d::GameSettings restored;
-        ok = restored.load(path.string()) && restored.shadowQuality == 1 && restored.shadows && ok;
+        ok = restored.load(path.string()) && restored.shadowQuality == 1 && restored.shadowsEnabled() && ok;
+    }
+    {
+        // Stary plik: przełącznik "shadows" wyłączony, jakość zapisana osobno -> cienie wyłączone.
+        { std::ofstream file(path); file << R"({"shadows":false,"shadowQuality":3})"; }
+        engine3d::GameSettings legacy;
+        ok = legacy.load(path.string()) && legacy.shadowQuality == 0 && !legacy.shadowsEnabled() && ok;
+        ok = legacy.save(path.string()) && ok;
+        nlohmann::json saved;
+        std::ifstream(path) >> saved;
+        ok = !saved.contains("shadows") && saved.at("shadowQuality") == 0 && ok;
     }
     ok = engine3d::GameSettings::resolutionLabel(2560, 1080) == "2560 x 1080 (21:9)" && ok;
     ok = engine3d::GameSettings::resolutionLabel(1920, 1080) == "1920 x 1080 (16:9)" && ok;

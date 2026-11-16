@@ -264,8 +264,12 @@ duża armia przy granicy nie cofa się po jednym strzale ani nie daje się wybi�
 bez reakcji. Zasięg wieży to 100 j. (wcześniej 120).
 
 Warunek fali AI (`requiredWaveArmy`, kara `wavePenalty` po nieudanej fali)
-rośnie bez górnego limitu: każda nieudana fala zwiększa wymaganą liczebność
-następnej grupy (o 3 żołnierzy za porażkę).
+rośnie z każdą falą i każdą porażką (o 3 żołnierzy), ale górną granicę wyznacza
+ludność: fala nie wymaga więcej niż połowa osadników frakcji (`waveArmyLimit`,
+`kArmyMaxPopulationShare`), choć nigdy mniej niż baza poziomu trudności. Bez tego
+po kilku porażkach AI czekało na armię, której osada nie mogła wystawić. Wynik
+fali oceniają tylko żołnierze z flagą `aiWave` — obrońcy wysłani w rejon ataku
+nie przedłużają jej do timeoutu.
 
 ## 8. Ruch, rozpychanie i wykrywanie braku postępu
 

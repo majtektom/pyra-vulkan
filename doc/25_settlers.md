@@ -96,7 +96,8 @@ statystyki i wykresy są w osobnym oknie F2, żeby nie dublować widoków.
 
 * Komputerowy przeciwnik rozbudowuje osadę i wysyła fale ataku.
 * Fala AI kończy się sukcesem, gdy zniszczy budynek wroga albo zdobędzie wieżę.
-  Po nieudanej fali AI odkłada większą armię na następną (kara rośnie o 3 bez górnego limitu).
+  Po nieudanej fali AI odkłada większą armię na następną (kara rośnie o 3,
+  ale wymagana armia nie przekracza połowy ludności frakcji).
 * Osadnicy nie walczą: gdy w pobliżu pojawi się wrogie wojsko, porzucają pracę i
   uciekają pod najbliższą wieżę albo do zamku. Reagują, gdy są w zasięgu ataku wroga:
   łucznik strzela z dystansu (ok. 55 j.), miecznik dopiero z bliska; żołnierze w wieżach
