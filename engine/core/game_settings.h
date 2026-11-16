@@ -55,6 +55,8 @@ struct GameSettings {
 
     // Typowe rozdzielczości okna, które mieszczą się na ekranie.
     static std::vector<std::array<int, 2>> resolutionList(const Engine& engine);
+    // Etykieta listy rozdzielczości, np. "2560 x 1080 (21:9)".
+    static std::string resolutionLabel(int width, int height);
     // Nazwy do list wyboru w oknie ustawień.
     static const std::vector<std::string>& presentModeNames();
     static const std::vector<std::string>& shadowQualityNames();

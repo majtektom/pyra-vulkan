@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct SDL_Window;
 struct SDL_Cursor;
@@ -41,10 +43,13 @@ public:
     void setFullscreen(bool fullscreen);
     bool isFullscreen() const;
 
-    // Rozmiar okna w trybie okienkowym (okno jest wyśrodkowywane). Swapchain odtworzy się po zdarzeniu resize.
+    // Rozmiar okna w trybie okienkowym; w pełnym ekranie wybiera najbliższy tryb fullscreen
+    // (exclusive, jeśli sterownik go udostępnia) i od razu przebudowuje swapchain.
     void setWindowSize(uint32_t width, uint32_t height);
     // Użyteczny obszar ekranu, na którym jest okno (bez paska zadań).
     bool usableDisplaySize(uint32_t& width, uint32_t& height) const;
+    // Tryby fullscreen zgłoszone przez SDL dla ekranu, na którym jest okno (bez duplikatów).
+    std::vector<std::array<int, 2>> fullscreenDisplayModes() const;
 
 private:
     SDL_Window* window_ = nullptr;
@@ -53,6 +58,9 @@ private:
     bool resized_ = false;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
+    uint32_t preferredWidth_ = 0;    // rozmiar wybrany przez grę (okno / tryb fullscreen)
+    uint32_t preferredHeight_ = 0;
+    bool applyFullscreenMode(uint32_t width, uint32_t height);
 
     InputSnapshot input_;
     bool pointerGrabbed_ = false;

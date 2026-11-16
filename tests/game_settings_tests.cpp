@@ -41,6 +41,8 @@ int main() {
         engine3d::GameSettings restored;
         ok = restored.load(path.string()) && restored.shadowQuality == 1 && restored.shadows && ok;
     }
+    ok = engine3d::GameSettings::resolutionLabel(2560, 1080) == "2560 x 1080 (21:9)" && ok;
+    ok = engine3d::GameSettings::resolutionLabel(1920, 1080) == "1920 x 1080 (16:9)" && ok;
     std::filesystem::remove(path);
     if (!ok) std::cerr << "Legacy settings migration failed\n";
     return ok ? 0 : 1;

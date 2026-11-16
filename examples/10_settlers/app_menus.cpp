@@ -238,15 +238,16 @@ void SettlersApp::setupSettingsWindow() {
     });
     buildResolutionList();
     comboResolution_ = new GuiComboBox(w, "resolution", 12, comboY[0], 300);
-    for (const auto& r : resolutions_) comboResolution_->addItem(std::to_string(r[0]) + " x " + std::to_string(r[1]));
+    for (const auto& r : resolutions_) comboResolution_->addItem(GameSettings::resolutionLabel(r[0], r[1]));
     comboResolution_->setOnSelect([this](const std::string&) {
         const int i = std::clamp(comboResolution_->selectedIdx(), 0, static_cast<int>(resolutions_.size()) - 1);
         settings_.windowW = resolutions_[i][0];
         settings_.windowH = resolutions_[i][1];
-        if (engine_.isFullscreen()) {
-            world_->pushMessage("Rozdzielczość okna zadziała po wyłączeniu pełnego ekranu", {0.9f, 0.9f, 0.6f, 1.0f});
-        }
         engine_.setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
+        if (engine_.isFullscreen()) {
+            world_->pushMessage("Tryb pełnoekranowy: " + std::to_string(settings_.windowW) + "x" + std::to_string(settings_.windowH),
+                                {0.8f, 0.9f, 1.0f, 1.0f});
+        }
     });
 
     label(w, 12, 492, "Jakość cieni");

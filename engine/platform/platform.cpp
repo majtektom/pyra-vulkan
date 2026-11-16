@@ -1,4 +1,5 @@
 #include "platform/platform.h"
+#include "core/logger.h"
 
 #include <SDL3/SDL.h>
 #if ENGINE3D_HAS_TTF
@@ -10,7 +11,7 @@
 namespace engine3d {
 
 Platform::Platform(const std::string& title, uint32_t width, uint32_t height)
-    : width_(width), height_(height) {
+    : width_(width), height_(height), preferredWidth_(width), preferredHeight_(height) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         throw std::runtime_error(std::string("nie udało się uruchomić SDL3: ") + SDL_GetError());
     }
@@ -66,6 +67,10 @@ void Platform::processEvents() {
         case SDL_EVENT_WINDOW_RESIZED:
             width_ = static_cast<uint32_t>(event.window.data1);
             height_ = static_cast<uint32_t>(event.window.data2);
+            if (!fullscreen_) {
+                preferredWidth_ = width_;
+                preferredHeight_ = height_;
+            }
             resized_ = true;
             break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -169,18 +174,72 @@ uint32_t Platform::height() const { return height_; }
 SDL_Window* Platform::nativeWindow() const { return window_; }
 
 void Platform::setFullscreen(bool fullscreen) {
-    if (fullscreen_ == fullscreen) return;
-    fullscreen_ = fullscreen;
-    SDL_SetWindowFullscreen(window_, fullscreen);
+    if (!window_ || fullscreen_ == fullscreen) return;
+    if (fullscreen) {
+        // Przed wejściem ustawiamy tryb wybrany przez grę; bez tego SDL używa rozdzielczości pulpitu.
+        if (!applyFullscreenMode(preferredWidth_, preferredHeight_)) {
+            SDL_SetWindowFullscreenMode(window_, nullptr);   // borderless desktop jako bezpieczny fallback
+        }
+        fullscreen_ = true;
+        SDL_SetWindowFullscreen(window_, true);
+        SDL_SyncWindow(window_);
+    } else {
+        fullscreen_ = false;
+        SDL_SetWindowFullscreen(window_, false);
+        SDL_SetWindowFullscreenMode(window_, nullptr);
+        SDL_SetWindowSize(window_, static_cast<int>(preferredWidth_), static_cast<int>(preferredHeight_));
+        SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        SDL_SyncWindow(window_);
+        width_ = preferredWidth_;
+        height_ = preferredHeight_;
+        resized_ = true;
+    }
+}
+
+// Szuka trybu fullscreen najbliższego żądanemu rozmiarowi. Zwraca false, gdy SDL nie zna trybów
+// (wtedy zostaje borderless fullscreen pulpitu).
+bool Platform::applyFullscreenMode(uint32_t width, uint32_t height) {
+    if (!window_) return false;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+    if (display == 0) display = SDL_GetPrimaryDisplay();
+    if (display == 0) return false;
+
+    SDL_DisplayMode closest{};
+    if (!SDL_GetClosestFullscreenDisplayMode(display, static_cast<int>(width), static_cast<int>(height), 0.0f,
+                                             false, &closest)) {
+        LOG_WARN("[platforma] brak trybu fullscreen dla {}x{}: {}", width, height, SDL_GetError());
+        return false;
+    }
+    if (!SDL_SetWindowFullscreenMode(window_, &closest)) {
+        LOG_WARN("[platforma] nie można ustawić trybu fullscreen {}x{}: {}", closest.w, closest.h, SDL_GetError());
+        return false;
+    }
+    LOG_INFO("[platforma] pełny ekran: żądano {}x{}, wybrano {}x{}", width, height, closest.w, closest.h);
+    width_ = static_cast<uint32_t>(closest.w);
+    height_ = static_cast<uint32_t>(closest.h);
+    resized_ = true;
+    return true;
 }
 
 bool Platform::isFullscreen() const { return fullscreen_; }
 
 void Platform::setWindowSize(uint32_t width, uint32_t height) {
     if (!window_ || width == 0 || height == 0) return;
+    preferredWidth_ = width;
+    preferredHeight_ = height;
+    if (fullscreen_) {
+        // W pełnym ekranie SDL_SetWindowSize nie zmienia trybu wyświetlania - wybieramy tryb fullscreen.
+        if (applyFullscreenMode(width, height)) {
+            SDL_SyncWindow(window_);
+            resized_ = true;
+        }
+        return;
+    }
     SDL_SetWindowSize(window_, static_cast<int>(width), static_cast<int>(height));
     SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     SDL_SyncWindow(window_);
+    width_ = width;
+    height_ = height;
     resized_ = true;
 }
 
@@ -192,6 +251,24 @@ bool Platform::usableDisplaySize(uint32_t& width, uint32_t& height) const {
     width = static_cast<uint32_t>(r.w);
     height = static_cast<uint32_t>(r.h);
     return true;
+}
+
+std::vector<std::array<int, 2>> Platform::fullscreenDisplayModes() const {
+    std::vector<std::array<int, 2>> modes;
+    if (!window_) return modes;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+    if (display == 0) display = SDL_GetPrimaryDisplay();
+    if (display == 0) return modes;
+    int count = 0;
+    SDL_DisplayMode** list = SDL_GetFullscreenDisplayModes(display, &count);
+    if (!list) return modes;
+    for (int i = 0; i < count; ++i) {
+        if (!list[i] || list[i]->w <= 0 || list[i]->h <= 0) continue;
+        const std::array<int, 2> mode{list[i]->w, list[i]->h};
+        if (std::find(modes.begin(), modes.end(), mode) == modes.end()) modes.push_back(mode);
+    }
+    SDL_free(list);
+    return modes;
 }
 
 InputSnapshot Platform::pollInput() {

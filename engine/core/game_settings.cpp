@@ -1,7 +1,9 @@
 #include "core/game_settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <numeric>
 #include <fstream>
 
 #include <nlohmann/json.hpp>
@@ -81,22 +83,38 @@ void GameSettings::applyDisplay(Engine& engine, bool startup) const {
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
     Renderer* r = engine.getRenderer();
-    if (!fullscreen && r &&
-        (static_cast<int>(r->width()) != windowW || static_cast<int>(r->height()) != windowH)) {
-        engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+    const bool sizeDiffers = r && (static_cast<int>(r->width()) != windowW || static_cast<int>(r->height()) != windowH);
+    const bool wasFullscreen = engine.isFullscreen();
+    if (fullscreen) {
+        // Najpierw ustawiamy rozmiar okna (preferowany tryb), potem wchodzimy w pełny ekran.
+        if (!wasFullscreen && sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+        if (!wasFullscreen) engine.setFullscreen(true);
+        else if (sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+    } else {
+        if (wasFullscreen) engine.setFullscreen(false);
+        if (sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
     }
-    if (engine.isFullscreen() != fullscreen) engine.setFullscreen(fullscreen);
 }
 
 std::vector<std::array<int, 2>> GameSettings::resolutionList(const Engine& engine) {
-    static const int modes[][2] = {{1024, 768}, {1280, 720}, {1280, 800}, {1366, 768}, {1440, 900}, {1600, 900},
-                                   {1680, 1050}, {1920, 1080}, {1920, 1200}, {2560, 1440}, {3840, 2160}};
+    // Typowe tryby (w tym 21:9 i 32:9) + tryby zgłoszone przez SDL dla bieżącego ekranu.
+    static const int fallback[][2] = {{1024, 768},   {1280, 720},   {1280, 800},   {1366, 768},  {1440, 900},
+                                      {1600, 900},   {1680, 1050},  {1920, 1080},  {1920, 1200}, {2560, 1080},
+                                      {2560, 1440},  {3440, 1440},  {3840, 1600},  {3840, 2160}, {5120, 1440},
+                                      {5120, 2160}};
     uint32_t dw = 0, dh = 0;
     const bool known = engine.getDisplaySize(dw, dh);
     std::vector<std::array<int, 2>> out;
-    for (const auto& m : modes) {
-        if (!known || (static_cast<uint32_t>(m[0]) <= dw && static_cast<uint32_t>(m[1]) <= dh)) out.push_back({m[0], m[1]});
-    }
+    auto add = [&](int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (known && (static_cast<uint32_t>(w) > dw || static_cast<uint32_t>(h) > dh)) return;
+        if (std::find(out.begin(), out.end(), std::array<int, 2>{w, h}) == out.end()) out.push_back({w, h});
+    };
+    for (const auto& m : fallback) add(m[0], m[1]);
+    for (const auto& m : engine.getFullscreenDisplayModes()) add(m[0], m[1]);
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+        return a[0] == b[0] ? a[1] < b[1] : a[0] < b[0];
+    });
     if (out.empty()) out.push_back({1280, 720});
     return out;
 }
@@ -105,6 +123,37 @@ const std::vector<std::string>& GameSettings::presentModeNames() {
     static const std::vector<std::string> names = {"FIFO - VSync włączony", "Immediate - VSync wyłączony",
                                                     "Mailbox - potrójne buforowanie"};
     return names;
+}
+
+std::string GameSettings::resolutionLabel(int width, int height) {
+    if (width <= 0 || height <= 0) return std::to_string(width) + " x " + std::to_string(height);
+    const float aspect = static_cast<float>(width) / static_cast<float>(height);
+    struct KnownRatio {
+        float value;
+        const char* name;
+    };
+    static const KnownRatio ratios[] = {
+        {16.0f / 9.0f, "16:9"},   {21.0f / 9.0f, "21:9"}, {32.0f / 9.0f, "32:9"},
+        {16.0f / 10.0f, "16:10"}, {4.0f / 3.0f, "4:3"},   {5.0f / 4.0f, "5:4"},
+        {3.0f / 2.0f, "3:2"},     {1.0f, "1:1"},
+    };
+    const char* ratio = nullptr;
+    float best = 1e9f;
+    for (const auto& known : ratios) {
+        const float diff = std::abs(aspect - known.value);
+        if (diff < best) {
+            best = diff;
+            ratio = known.name;
+        }
+    }
+    // Tolerancja obejmuje 2560x1080 (64:27), które producenci nazywają 21:9.
+    if (best > 0.08f) {
+        const int divisor = std::gcd(width, height);
+        ratio = nullptr;   // dziwna proporcja - pokaż skróconą postać
+        return std::to_string(width) + " x " + std::to_string(height) + " (" +
+               std::to_string(width / divisor) + ":" + std::to_string(height / divisor) + ")";
+    }
+    return std::to_string(width) + " x " + std::to_string(height) + " (" + ratio + ")";
 }
 
 const std::vector<std::string>& GameSettings::shadowQualityNames() {

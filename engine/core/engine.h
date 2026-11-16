@@ -137,6 +137,8 @@ public:
     // Rozdzielczość okna (tryb okienkowy) i użyteczny rozmiar ekranu.
     void setWindowSize(uint32_t width, uint32_t height);
     bool getDisplaySize(uint32_t& width, uint32_t& height) const;
+    // Tryby fullscreen dostępne na ekranie okna (21:9, 16:9 itd. - to, co zgłasza SDL).
+    std::vector<std::array<int, 2>> getFullscreenDisplayModes() const;
 
     void setShadowsEnabled(bool enabled);
     // Preset jakości cieni (Off/Low/Medium/High) - wygodne dla ustawień gracza.

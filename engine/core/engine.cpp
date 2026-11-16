@@ -441,6 +441,10 @@ bool Engine::getDisplaySize(uint32_t& width, uint32_t& height) const {
     return platform && platform->usableDisplaySize(width, height);
 }
 
+std::vector<std::array<int, 2>> Engine::getFullscreenDisplayModes() const {
+    return platform ? platform->fullscreenDisplayModes() : std::vector<std::array<int, 2>>{};
+}
+
 void Engine::setShadowsEnabled(bool enabled) {
     if (renderer) renderer->setShadowsEnabled(enabled);
 }

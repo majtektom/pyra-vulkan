@@ -128,7 +128,7 @@ Nie ma akcji na mysz — do myszy używaj `mouseDown/Pressed/Released`.
 engine.setFullscreen(true);
 bool fs = engine.isFullscreen();
 
-engine.setWindowSize(1920, 1080);      // tryb okienkowy, okno wyśrodkowane
+engine.setWindowSize(1920, 1080);      // okno wyśrodkowane albo tryb fullscreen
 uint32_t dw, dh;
 engine.getDisplaySize(dw, dh);         // użyteczny obszar ekranu (bez paska zadań)
 
@@ -138,6 +138,14 @@ engine.setFrameRateLimit(144);
 
 Po `SDL_EVENT_WINDOW_RESIZED` ustawiana jest flaga `resized_`. Renderer sprawdza
 ją na początku klatki i przebudowuje swapchain. Nie rób tego ręcznie.
+
+Lista rozdzielczości (`GameSettings::resolutionList`) zawiera typowe tryby 16:9,
+21:9 i 32:9 oraz tryby zgłoszone przez SDL dla bieżącego ekranu; etykiety z
+`resolutionLabel()` pokazują proporcję, np. `2560 x 1080 (21:9)`
+(`Engine::getFullscreenDisplayModes`). W pełnym ekranie `setWindowSize()` wybiera przez SDL najbliższy tryb fullscreen
+(`SDL_SetWindowFullscreenMode`) i przebudowuje swapchain, więc rozdzielczość
+działa tak samo jak w oknie. `GameSettings::applyDisplay` ustawia najpierw tryb
+okna, a potem wchodzi w fullscreen.
 
 Gdy okno jest zminimalizowane, powierzchnia ma rozmiar 0×0 — renderer **pomija
 klatkę** (`isMinimized()`). Bez tego Vulkan zgłosiłby błąd tworzenia swapchaina.
