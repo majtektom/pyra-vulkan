@@ -65,7 +65,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 
 | Katalog | Zawartość |
 |---|---|
-| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent`, `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach, m.in. `makeQuad`), `math.h` (Vec3: `add/subtract/multiply/normalize/dot/cross/lerp`, dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (`ValueNoise`: value noise + fbm), `random.h` (`randomEngine/seedRandom/randomFloat/randomInt`, `thread_local` mt19937), `container_utils.h` (`deleteAllPointers`), `types.h` (`TimeDelta` w ms jako `double`, `kFramesInFlight=3`), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie/mgła liniowa, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
+| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent`, `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach, m.in. `makeQuad`), `math.h` (Vec3: `add/subtract/multiply/normalize/dot/cross/lerp`, dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (`ValueNoise`: value noise + fbm), `random.h` (`randomEngine/seedRandom/randomFloat/randomInt`, `thread_local` mt19937), `container_utils.h` (`deleteAllPointers`), `arg_min.h` (`ArgMin<T>` - wybór najlepszego kandydata zamiast pętli `best = 1e9f`), `ring_search.h` (`searchRings` - miejsce najbliżej środka, pierścieniami), `types.h` (`TimeDelta` w ms jako `double`, `kFramesInFlight=3`), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie/mgła liniowa, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
 | `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
@@ -135,13 +135,20 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
 - Osadnicy: AI (klasa `AiPlanner`, `ai_planner.h/.cpp`, w World pole `ai_`) zna mapę tylko przez
   `knows(f, p)` (mgła wojny AI, `fog_[f]`) - nowa decyzja AI o surowcach albo
   wrogu musi filtrować przez `knows`, inaczej AI "widzi przez mgłę". Budynki frakcji: `eco_[f].own[typ]`.
+- Osadnicy: terytorium to klasa `Territory` (`territory*.cpp`, pole `territory_`); zmiana granic nie niszczy dróg wroga, tylko je przejmuje (`Territory::takeOverRoadsOnLostLand`)
+  - flaga może zmienić `faction`; kod trzymający indeks flagi (tragarz `atFlag`/`jobFlag`, zlecenie `sourceFlag`)
+  musi sprawdzać frakcję, nie tylko `alive`.
 - Osadnicy: `World::simulate` (stan gry, kilka razy na klatkę) vs `World::present` (modele, mgła, słupki - raz na
   klatkę). Zmiana terytorium → `markTerritoryChanged()` (mapa właścicieli), zmiana flag/dróg → `transport_.roadGraphChanged()`
   (pamięć odległości `networkFrom`) - inaczej zapytania zwrócą stare wyniki.
 
 ## Przykład 10_settlers (gra RTS w stylu Osadników)
 
-Podział: `World` (`settlers_world.h`, pliki `world_*.cpp`) = symulacja, bez wejścia i GUI; wydzielone z niej klasy
+Katalogi = warstwy (include zawsze z katalogiem, np. `"rules/settlers_defs.h"`; mapa w `main.cpp`):
+`model/` dane obiektów bez silnika, `rules/` reguły i balans (biblioteka `settlers_rules`, linkowana też przez testy
+bez okna w `tests/` - nie może zależeć od `World` ani silnika renderującego), `world/` symulacja, `logistics/`
+transport, `territory/` granice, `ai/`, `app/` aplikacja i GUI, `test/` testy UI. Nowy plik .cpp = wpis w `CMakeLists.txt`.
+Podział: `World` (`world/settlers_world.h`, pliki `world_*.cpp`) = symulacja, bez wejścia i GUI; wydzielone z niej klasy
 `AiPlanner` (komputerowy przeciwnik) i `Transport` (trasy po drogach, zlecenia, tragarze - `transport*.cpp`)
 czytają i zmieniają świat przez referencję `w_` (są `friend` World);
 `SettlersApp` (`settlers_app.h`, pliki `app_*.cpp`) = prezentacja, wejście, HUD, dźwięk, debug, testy.
@@ -150,6 +157,10 @@ Dane obiektów: `world_state.h`. Reguły niezależne od GPU: `StockView`/`StockL
 (`road_network.*`). `world_economy.cpp` jest adapterem księgowania, `world_logistics.cpp` obsługuje potrzeby
 warsztatów i zlecenia, `world_jobs.cpp` - ludność i przydział prac. AI: `ai_planner.cpp` koordynuje,
 `ai_economy.cpp` ustala priorytety, `ai_placement.cpp` szuka lokalizacji, `ai_military.cpp` prowadzi wojsko.
+Komunikaty: `pushMessage(tekst, MsgKind::...)` (nie kolor RGB), powtarzane - przez `messageDue(lastTime, kXxxInterval)`.
+Testy UI: scenariusz `app_tests.cpp`, testy symulacji w `tests_economy/military/systems.cpp` (biegną kolejno na jednym
+świecie - test sam przygotowuje warunki i sprząta), dostęp do prywatnych części `World` tylko przez `world_test_access.h`
+(nie dopisywać metod `...Public` do `World`).
 Testy bez okna: `cmake --build build --target settlers_economy_tests` i `ctest --test-dir build --output-on-failure`.
 Przewodnik po odpowiedzialnościach: `doc/31_settlers_architektura_ekonomii.md`.
 Panel budowy to `GuiToolbar` z silnika (`app_buildbar.cpp` dostarcza tylko ikony i treść kart).
@@ -199,5 +210,5 @@ Ustawienia gracza: `save/settlers_settings.json` (w trybach testowych nie są wc
 ## Zasady pracy
 
 - Nie commitować bez wyraźnej prośby.
-- Przy nowych funkcjach gry: dopisać test do `app_tests.cpp`, zaktualizować `README.md`, `changelog.md` i pomoc w grze (`kControls`, `drawHelp`).
+- Przy nowych funkcjach gry: dopisać test do odpowiedniego `tests_*.cpp` (i wywołanie w `runUiTestStep`), zaktualizować `README.md`, `changelog.md` i pomoc w grze (`kControls`, `drawHelp`).
 - Skille projektu: `.agents/skills/` (dowiązane jako `.claude/skills/`).

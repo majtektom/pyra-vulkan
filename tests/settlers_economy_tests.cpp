@@ -4,10 +4,10 @@
 #include <utility>
 #include <vector>
 
-#include "ai_economy_rules.h"
-#include "production_planner.h"
-#include "road_network.h"
-#include "stock_ledger.h"
+#include "rules/ai_economy_rules.h"
+#include "rules/production_planner.h"
+#include "logistics/road_network.h"
+#include "rules/stock_ledger.h"
 
 namespace {
 using namespace settlers;

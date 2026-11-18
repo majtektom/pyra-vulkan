@@ -283,7 +283,7 @@ pokazać nie to. Sprawdź czas/stan.
 ## 8. Zasady pracy z repo
 
 * Komentarze w kodzie i komunikaty gry po polsku.
-* Nowa funkcja gry = test w `app_tests.cpp`, wpis w `README.md`, `changelog.md`
+* Nowa funkcja gry = test w `tests_*.cpp` (wywołany z `runUiTestStep` w `app_tests.cpp`), wpis w `README.md`, `changelog.md`
   i pomoc w grze (`kControls`, `drawHelp`).
 * Nie commituj bez wyraźnej prośby.
 * Zasoby przydatne innym grom (GUI, ustawienia, szum, matematyka) trafiają do

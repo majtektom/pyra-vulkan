@@ -119,7 +119,14 @@ statystyki i wykresy są w osobnym oknie F2, żeby nie dublować widoków.
   starszego zapisu; nie wymagają dodatkowej deski.
 * Wygrywa ten, kto zniszczy wrogi zamek.
 * Wieża przy granicy odbiera wrogowi pas ziemi (granica wypada w połowie
-  nakładania się zasięgów). Budynki na przejętym terenie płoną.
+  nakładania się zasięgów). Budynki na przejętym terenie płoną, a zdobywca
+  zastaje **łup**: połowę kosztu budowy każdego spalonego budynku (z placu budowy -
+  połowę dowiezionych materiałów) i w całości jego zapasy (towary wejściowe
+  warsztatu, zapas magazynu, towary z wrogich flag). Drogi i flagi wroga leżące
+  w całości na przejętym terenie **przechodzą na zdobywcę** (drogi przecinające
+  nową granicę znikają), a łup trafia na te flagi - wystarczy jedną drogą połączyć
+  przejętą sieć z własną, a tragarze zaniosą go do magazynu (AI robi to sama).
+  Nowa flaga z łupem powstaje tylko, gdy w pobliżu nie ma miejsca.
 * Wieża strzela tylko wtedy, gdy ma **załogę** (do 3 żołnierzy). Wolni
   żołnierze obsadzają puste wieże sami; PPM na własnej wieży wysyła zaznaczonych.
 * Wrogiej wieży się nie burzy — **szturmuje się ją** (PPM): obrońcy wychodzą do

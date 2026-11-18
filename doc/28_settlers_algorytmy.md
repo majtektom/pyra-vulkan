@@ -104,7 +104,7 @@ do `dist[B]` jest O(1), a odtworzenie trasy nadal wymaga przejścia jej odcinkó
 zapytanie odtwarza migawkę sąsiedztwa przez `replaceGraph`, zwiększając jej
 własną wersję. Nie przelicza natychmiast wszystkich źródeł — `from` oblicza potrzebny wpis:
 to **leniwe unieważnianie**. Sprawdź wywołania w
-[`world_roads.cpp`](../examples/10_settlers/world_roads.cpp), m.in. dodawanie
+[`world_roads.cpp`](../examples/10_settlers/world/world_roads.cpp), m.in. dodawanie
 i usuwanie dróg oraz usuwanie flag.
 
 Usunięcie B–C z poprzedniego przykładu zmienia dystans A→C z 7 na 12.
@@ -128,7 +128,7 @@ dlaczego zmiana numeru wersji wystarcza bez czyszczenia całej mapy cache.
 
 ## 4. Łączność sieci a odległości
 
-[`World::updateRouting`](../examples/10_settlers/world_roads.cpp) przechodzi
+[`World::updateRouting`](../examples/10_settlers/world/world_roads.cpp) przechodzi
 graf dwukrotnie. Pierwsze przejście zaczyna od flag zamków i ustawia
 `castleLinked`. Drugie zaczyna od flag wszystkich ukończonych magazynów
 i ustawia `connected`. Używa wektora jako stosu i tablicy odwiedzonych flag.
@@ -195,7 +195,7 @@ nie przekroczyło limitu jednocześnie.
 
 Jednostka nie wykonuje całego zadania jednym wywołaniem. Pamięta stan,
 cel, ścieżkę i timer; każdy krok przesuwa ją dalej.
-[`updateSettler`](../examples/10_settlers/world_settlers.cpp) rozdziela stany
+[`updateSettler`](../examples/10_settlers/world/world_settlers.cpp) rozdziela stany
 na osobne funkcje. Tragarz ma własny automat w `Transport`:
 
 ```text
@@ -206,7 +206,7 @@ CarrierWait → GoToRoad (idzie po towar)
 Pracownik warsztatu przechodzi m.in. przez `GoToWork`, `WorkWait`,
 `GoGather`, `Gathering`, `ReturnHome`. Konkretna praca zależy od
 `productionDef` i `WorkKind` w
-[`settlers_defs.cpp`](../examples/10_settlers/settlers_defs.cpp).
+[`settlers_defs.cpp`](../examples/10_settlers/rules/settlers_defs.cpp).
 Tabela określa wejścia, wyjście i czas cyklu; automat realizuje wspólne kroki.
 To pozwala dodać przetwórnię bez kopiowania całego zachowania pracownika.
 
@@ -273,14 +273,14 @@ nie przedłużają jej do timeoutu.
 
 ## 8. Ruch, rozpychanie i wykrywanie braku postępu
 
-[`setPath`](../examples/10_settlers/world_movement.cpp) najpierw próbuje
+[`setPath`](../examples/10_settlers/world/world_movement.cpp) najpierw próbuje
 `lineWalkable`; tylko przy przeszkodzie liczy A* z limitem 30000 rozwinięć
 i dopuszczeniem ścieżki częściowej. `followPath` przesuwa po punktach.
 Trasa omijająca budynki nie rozwiązuje sama konfliktu dwóch ludzi idących
 naprzeciw siebie, więc tłum obsługuje silnikowy
 [`Crowd`](../engine/feature/ai/crowd.h) (rozpychanie, siatka 3×3, wypychanie
 uwięzionych). Gra ma cienki adapter
-[`UnitCrowd`](../examples/10_settlers/unit_crowd.h), który:
+[`UnitCrowd`](../examples/10_settlers/world/unit_crowd.h), który:
 - skraca czasy przeciskania (`ghostTimer`) i ustawia `passThrough`/`stopPassingThrough`,
 - zamienia `Unit` na `Crowd::Agent` (promień, pracujący, idący + `pathTarget`,
   wyjątek dla rolnika na polu).
@@ -306,7 +306,7 @@ nie powinien przerywać poprawnej dostawy.
 
 ## 9. Krok symulacji i prezentacja
 
-[`SettlersApp::advanceSimulation`](../examples/10_settlers/app_core.cpp) liczy
+[`SettlersApp::advanceSimulation`](../examples/10_settlers/app/app_core.cpp) liczy
 `gameDt = realDt × gameSpeed`, dzieli go na kroki o długości **najwyżej 0,05 s**
 i wykonuje maksymalnie **12 kroków na klatkę**. Dopiero potem raz woła
 `World::present(realDt)`.
@@ -361,7 +361,7 @@ Przy przypisywaniu indeksów rejestr slotów musi wskazywać właściwy świat
 
 **Problem:** jeśli każda z N jednostek szuka przeciwnika przez skan N ludzi,
 koszt zbliża się do O(N²).
-[`rebuildUnitBuckets`](../examples/10_settlers/world_queries.cpp) raz na krok
+[`rebuildUnitBuckets`](../examples/10_settlers/world/world_queries.cpp) raz na krok
 wpisuje żywe jednostki do komórek siatki przestrzennej według pozycji XZ.
 
 `findEnemyUnitNear` skanuje tylko kubełki przecinające obszar poszukiwania
@@ -376,7 +376,7 @@ wnioskować, że każda pętla po parach w grze została usunięta.
 
 ## 12. Terytorium: pole wpływu i cache właścicieli
 
-[`territoryOwnerExact`](../examples/10_settlers/world_queries.cpp) dla każdego
+[`territoryOwnerExact`](../examples/10_settlers/world/world_queries.cpp) dla każdego
 źródła wpływu liczy `promień − odległość XZ`. Wśród dodatnich wyników wygrywa
 największy. Dla jednakowych promieni granica dwóch źródeł leży na symetralnej
 łączącego je odcinka; dla różnych promieni jest przesunięta. To nie jest
@@ -398,11 +398,11 @@ Jedna siatka słupków na frakcję ogranicza liczbę encji i draw calli.
 
 ## 13. Przyrostowa mgła wojny
 
-[`FactionFog`](../examples/10_settlers/settlers_world.h) przechowuje dla każdej
+[`FactionFog`](../examples/10_settlers/world/settlers_world.h) przechowuje dla każdej
 frakcji siatkę: `explored` (kiedykolwiek odkryte), `visible` (widoczne teraz),
 `count` (liczba obserwatorów widzących komórkę) oraz poprzednie położenia
 obserwatorów. Implementacja:
-[`world_fog.cpp`](../examples/10_settlers/world_fog.cpp).
+[`world_fog.cpp`](../examples/10_settlers/world/world_fog.cpp).
 
 Dlaczego licznik zamiast boola? Jeśli dwóch łuczników widzi tę samą komórkę,
 odejście jednego nie może jej zasłonić. `stampSight` dodaje albo odejmuje
@@ -430,7 +430,7 @@ widzianych”.
 
 ## 14. Planista potrzeb AI
 
-[`AiPlanner`](../examples/10_settlers/ai_planner.cpp) nie szuka globalnie
+[`AiPlanner`](../examples/10_settlers/ai/ai_planner.cpp) nie szuka globalnie
 optymalnej strategii i nie używa uczenia maszynowego. To planista regułowy:
 buduje podsumowanie gospodarki (`Economy`) i okresowo wybiera najpilniejszą
 decyzję. Ułatwia to zrozumienie powodów rozbudowy i debugowanie przestojów.
@@ -454,7 +454,7 @@ i powód; porównania rób na tym samym `SETTLERS_SEED`.
 
 ## 15. Zapis: stan trwały i dane odtwarzalne
 
-[`world_save.cpp`](../examples/10_settlers/world_save.cpp) używa wspólnych
+[`world_save.cpp`](../examples/10_settlers/world/world_save.cpp) używa wspólnych
 funkcji `fields` dla odczytu i zapisu. Przechowuje kolejność slotów wraz
 z martwymi pozycjami, ponieważ inne obiekty odwołują się indeksami. `Ref`
 zapisuje ważny indeks albo `-1`; przy odczycie generacje startują od zera,
@@ -473,7 +473,7 @@ nie wykryje automatycznie nowego pola, którego w ogóle nie dopisano do `fields
 
 ## 16. Jak sprawdzać algorytmy na istniejących testach
 
-Scenariusze w [`app_tests.cpp`](../examples/10_settlers/app_tests.cpp):
+Scenariusze w [`app_tests.cpp`](../examples/10_settlers/test/app_tests.cpp):
 
 | Scenariusz | Co pomaga zweryfikować |
 |---|---|

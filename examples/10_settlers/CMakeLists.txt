@@ -1,49 +1,66 @@
-# Reguły niezależne od świata i grafiki: wspólne dla gry i testów bez okna.
-add_library(settlers_economy STATIC
-    settlers_defs.cpp
-    production_planner.cpp
+# Osadnicy - układ katalogów (warstwy od najprostszej):
+#   model/      dane obiektów gry (Unit, Building, Flag...) - bez silnika i grafiki
+#   rules/      reguły i balans bez świata i grafiki - biblioteka settlers_rules
+#   world/      symulacja (klasa World), logistics/ - transport towarów, territory/ - granice,
+#   ai/         komputerowy przeciwnik, app/ - aplikacja (wejście, HUD, dźwięk), test/ - testy UI
+# Include zawsze z katalogiem: #include "rules/settlers_defs.h".
+
+# Reguły niezależne od świata i grafiki: wspólne dla gry i testów bez okna (tests/settlers_*_tests.cpp),
+# które dzięki temu kompilują się i działają bez silnika, SDL i Vulkana.
+add_library(settlers_rules STATIC
+    rules/settlers_defs.cpp
+    rules/production_planner.cpp
 )
-target_include_directories(settlers_economy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/engine)
+target_include_directories(settlers_rules PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/engine)
 
 add_executable(10_settlers_example
     main.cpp
-    # Definicje i zasoby
-    settlers_assets.cpp
     # Symulacja świata (klasa World)
-    world_create.cpp
-    world_entities.cpp
-    world_queries.cpp
-    world_movement.cpp
-    unit_crowd.cpp
-    world_update.cpp
-    world_jobs.cpp
-    world_economy.cpp
-    world_logistics.cpp
-    world_settlers.cpp
-    world_combat.cpp
-    ai_planner.cpp
-    ai_economy.cpp
-    ai_placement.cpp
-    ai_military.cpp
-    world_roads.cpp
-    transport.cpp
-    transport_orders.cpp
-    transport_dispatch.cpp
-    transport_carrier.cpp
-    world_save.cpp
-    world_fog.cpp
+    world/world_create.cpp
+    world/world_entities.cpp
+    world/world_queries.cpp
+    world/world_movement.cpp
+    world/world_roads.cpp
+    world/world_save.cpp
+    world/world_fog.cpp
+    world/world_update.cpp
+    world/world_jobs.cpp
+    world/world_economy.cpp
+    world/world_logistics.cpp
+    world/world_settlers.cpp
+    world/world_combat.cpp
+    world/unit_crowd.cpp
+    # Transport towarów (klasa Transport)
+    logistics/transport.cpp
+    logistics/transport_orders.cpp
+    logistics/transport_dispatch.cpp
+    logistics/transport_carrier.cpp
+    # Terytorium (klasa Territory)
+    territory/territory.cpp
+    territory/territory_capture.cpp
+    # Komputerowy przeciwnik (klasa AiPlanner)
+    ai/ai_planner.cpp
+    ai/ai_economy.cpp
+    ai/ai_placement.cpp
+    ai/ai_military.cpp
     # Aplikacja (klasa SettlersApp)
-    app_core.cpp
-    app_menus.cpp
-    app_input.cpp
-    app_hud.cpp
-    app_buildbar.cpp
-    app_audio.cpp
-    app_debug.cpp
-    app_tests.cpp
-    app_save.cpp
-    game_stats.cpp
-    stats_panel.cpp
-    app_economy.cpp
+    app/app_core.cpp
+    app/app_menus.cpp
+    app/app_input.cpp
+    app/app_hud.cpp
+    app/app_buildbar.cpp
+    app/app_audio.cpp
+    app/app_debug.cpp
+    app/app_autoplay.cpp
+    app/app_save.cpp
+    app/app_economy.cpp
+    app/settlers_assets.cpp
+    app/game_stats.cpp
+    app/stats_panel.cpp
+    # Testy UI (SETTLERS_UITEST)
+    test/app_tests.cpp
+    test/tests_economy.cpp
+    test/tests_military.cpp
+    test/tests_systems.cpp
 )
-target_link_libraries(10_settlers_example PRIVATE engine3d settlers_economy)
+target_link_libraries(10_settlers_example PRIVATE engine3d settlers_rules)

@@ -14,11 +14,11 @@ add_test(
 
 # Reguły gospodarki i trasy mają działać bez uruchamiania silnika / SDL / Vulkan.
 add_executable(settlers_economy_tests settlers_economy_tests.cpp)
-target_link_libraries(settlers_economy_tests PRIVATE settlers_economy)
+target_link_libraries(settlers_economy_tests PRIVATE settlers_rules)
 add_test(NAME settlers_economy_tests COMMAND settlers_economy_tests)
 
 add_executable(settlers_repair_tests settlers_repair_tests.cpp)
-target_link_libraries(settlers_repair_tests PRIVATE settlers_economy)
+target_link_libraries(settlers_repair_tests PRIVATE settlers_rules)
 add_test(NAME settlers_repair_tests COMMAND settlers_repair_tests)
 
 # Kontrakt zgłoszeń i odzyskiwania zasobów bez wymagania GPU / okna.

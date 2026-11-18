@@ -8,25 +8,27 @@ reguły i jak utrzymywać ich granice**.
 
 | Plik | Odpowiedzialność | Czego szukać podczas nauki |
 |---|---|---|
-| [`settlers_defs.h/.cpp`](../examples/10_settlers/settlers_defs.h) | typy, koszty, produkcja i balans | `Resources`, `productionDef`, definicje budynków |
-| [`world_state.h`](../examples/10_settlers/world_state.h) | obiekty i stan partii | dane trwałe, `alive`, generacje, rezerwacje |
-| [`stock_ledger.h`](../examples/10_settlers/stock_ledger.h) | polityka zapasów dla silnika | `StockPolicy` → `engine3d::StockViewT`/`StockLedgerT` (płatność, wpłata, naprawa) |
-| [`economy_snapshot.h`](../examples/10_settlers/economy_snapshot.h) | obraz gospodarki na jeden krok AI | liczniki budynków, zatory, potrzeby, dostępne towary |
-| [`production_planner.h/.cpp`](../examples/10_settlers/production_planner.cpp) | wybór brakującego ogniwa | dostawca → przetwórca, żywność kopalni, gotowość producenta |
-| [`ai_economy_rules.h`](../examples/10_settlers/ai_economy_rules.h) | polityka gospodarcza AI w tabelach | proporcje, minimum gospodarki, cele zapasów, utility score |
+| [`settlers_defs.h/.cpp`](../examples/10_settlers/rules/settlers_defs.h) | typy, koszty, produkcja i balans | `Resources`, `productionDef`, definicje budynków |
+| [`world_state.h`](../examples/10_settlers/model/world_state.h) | obiekty i stan partii | dane trwałe, `alive`, generacje, rezerwacje |
+| [`stock_ledger.h`](../examples/10_settlers/rules/stock_ledger.h) | polityka zapasów dla silnika | `StockPolicy` → `engine3d::StockViewT`/`StockLedgerT` (płatność, wpłata, naprawa) |
+| [`economy_snapshot.h`](../examples/10_settlers/rules/economy_snapshot.h) | obraz gospodarki na jeden krok AI | liczniki budynków, zatory, potrzeby, dostępne towary |
+| [`production_planner.h/.cpp`](../examples/10_settlers/rules/production_planner.cpp) | wybór brakującego ogniwa | dostawca → przetwórca, żywność kopalni, gotowość producenta |
+| [`ai_economy_rules.h`](../examples/10_settlers/rules/ai_economy_rules.h) | polityka gospodarcza AI w tabelach | proporcje, minimum gospodarki, cele zapasów, utility score |
 | [`RoadNetwork`](../engine/feature/ai/road_network.h) (silnik) | najkrótsze drogi i pamięć wyników | Dijkstra, wersjonowanie grafu, poprzednie odcinki; `transport.cpp` buduje graf |
-| [`ai_planner.cpp`](../examples/10_settlers/ai_planner.cpp) | rytm i koordynacja AI | zebranie migawki, decyzje okresowe, zwiad, ataki |
-| [`ai_economy.cpp`](../examples/10_settlers/ai_economy.cpp) | wybór budynku po utility score | kandydaci z reguł (pilne, rdzeń, proporcje, wojsko, braki, wzrost) i najwyższy wynik |
-| [`ai_placement.cpp`](../examples/10_settlers/ai_placement.cpp) | geografia decyzji | wiedza we mgle, pozycja budynku, ekspansja i drogi |
-| [`ai_military.cpp`](../examples/10_settlers/ai_military.cpp) | działania wojska AI | utility armii i zwiadu, szkolenie, fale ataków |
-| [`world_economy.cpp`](../examples/10_settlers/world_economy.cpp) | połączenie księgi ze światem | odświeżenie `FactionState::res`, oznaczenie zmian routingu |
-| [`world_jobs.cpp`](../examples/10_settlers/world_jobs.cpp) | ludność i obsada prac | rekrutacja, budowniczowie, warsztaty, minimum tragarzy |
-| [`world_logistics.cpp`](../examples/10_settlers/world_logistics.cpp) | zapotrzebowanie i przepływ towarów | bufor wejść, dostawy, blokady flag, statystyki |
-| [`world_roads.cpp`](../examples/10_settlers/world_roads.cpp) | fizyczna sieć świata | flagi, odcinki, tworzenie geometrii, łączność |
-| [`transport.cpp`](../examples/10_settlers/transport.cpp) | adapter sieci świata do grafu | przebudowa migawki po zmianie dróg, odtworzenie punktów trasy |
-| [`transport_orders.cpp`](../examples/10_settlers/transport_orders.cpp) | finansowanie dostaw | wybór źródła, rezerwacja, zwrot przed odbiorem |
-| [`transport_dispatch.cpp`](../examples/10_settlers/transport_dispatch.cpp) | przydział zadań tragarzom | priorytety odbiorów/dostaw i miejsce w magazynie |
-| [`transport_carrier.cpp`](../examples/10_settlers/transport_carrier.cpp) | wykonanie zlecenia | automat stanów i wspólne sprzątanie po przerwaniu |
+| [`ai_planner.cpp`](../examples/10_settlers/ai/ai_planner.cpp) | rytm i koordynacja AI | zebranie migawki, decyzje okresowe, zwiad, ataki |
+| [`ai_economy.cpp`](../examples/10_settlers/ai/ai_economy.cpp) | wybór budynku po utility score | kandydaci z reguł (pilne, rdzeń, proporcje, wojsko, braki, wzrost) i najwyższy wynik |
+| [`ai_placement.cpp`](../examples/10_settlers/ai/ai_placement.cpp) | geografia decyzji | wiedza we mgle, pozycja budynku, ekspansja i drogi |
+| [`ai_military.cpp`](../examples/10_settlers/ai/ai_military.cpp) | działania wojska AI | utility armii i zwiadu, szkolenie, fale ataków |
+| [`world_economy.cpp`](../examples/10_settlers/world/world_economy.cpp) | połączenie księgi ze światem | odświeżenie `FactionState::res`, oznaczenie zmian routingu |
+| [`world_jobs.cpp`](../examples/10_settlers/world/world_jobs.cpp) | ludność i obsada prac | rekrutacja, budowniczowie, warsztaty, minimum tragarzy |
+| [`world_logistics.cpp`](../examples/10_settlers/world/world_logistics.cpp) | zapotrzebowanie i przepływ towarów | bufor wejść, dostawy, blokady flag, statystyki |
+| [`world_roads.cpp`](../examples/10_settlers/world/world_roads.cpp) | fizyczna sieć świata | flagi, odcinki, tworzenie geometrii, łączność |
+| [`transport.cpp`](../examples/10_settlers/logistics/transport.cpp) | adapter sieci świata do grafu | przebudowa migawki po zmianie dróg, odtworzenie punktów trasy |
+| [`transport_orders.cpp`](../examples/10_settlers/logistics/transport_orders.cpp) | finansowanie dostaw | wybór źródła, rezerwacja, zwrot przed odbiorem |
+| [`transport_dispatch.cpp`](../examples/10_settlers/logistics/transport_dispatch.cpp) | przydział zadań tragarzom | priorytety odbiorów/dostaw i miejsce w magazynie |
+| [`transport_carrier.cpp`](../examples/10_settlers/logistics/transport_carrier.cpp) | wykonanie zlecenia | automat stanów i wspólne sprzątanie po przerwaniu |
+| [`territory.h/.cpp`](../examples/10_settlers/territory/territory.h), `territory_capture.cpp` | terytorium (klasa `Territory`) | właściciel punktu, słupki granic; pożar, przejęcie dróg i łup po zmianie granic |
+| [`world_test_access.h`](../examples/10_settlers/test/world_test_access.h) | wejście testów do wnętrza `World` | jedyne miejsce furtek testowych - interfejs `World` opisuje tylko grę |
 
 `AiPlanner` i `Transport` mają metody rozłożone na kilka plików, ale pozostają
 koordynatorami korzystającymi z tego samego `World`. Podział plików ułatwia

@@ -64,6 +64,7 @@ albo na <https://www.plantuml.com/plantuml>.
 | [29_algorytmy_silnika.md](29_algorytmy_silnika.md) | Ekstrakcja, równoległość, deferred/PBR, cienie, teren, A*, animacje, audio, froxele |
 | [30_audyt_dokumentacji.md](30_audyt_dokumentacji.md) | Zakres przeglądu, mapa pokrycia, poprawione nieścisłości, kolejność nauki |
 | [31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md) | SOLID w praktyce: księgowanie, planowanie produkcji, graf dróg, adaptery świata i rozszerzanie AI |
+| [32_settlers_przeplyw_klatki.md](32_settlers_przeplyw_klatki.md) | Osadnicy krok po kroku: co dzieje się w jednej klatce (simulate / present), budynki, tragarze, granice, komunikaty, testy |
 
 Dodatkowo:
 

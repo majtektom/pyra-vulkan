@@ -1,7 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "building_repair.h"
+#include "rules/building_repair.h"
 
 namespace {
 using namespace settlers;

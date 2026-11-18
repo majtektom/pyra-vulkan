@@ -5,34 +5,35 @@
  * osadnicy samodzielnie budują i pracują, a wojsko walczy z komputerowym przeciwnikiem.
  * Celem jest zniszczenie wrogiego zamku.
  *
- * MAPA PLIKÓW (od czego zacząć czytanie)
- * --------------------------------------
- *   settlers_defs.h/.cpp      - typy i statystyki: budynki, jednostki, surowce (balans gry)
- *   settlers_assets.h/.cpp    - proceduralne modele 3D (MeshBuilder) i materiały
- *   settlers_world.h          - WORLD: cała symulacja gry (opis w nagłówku)
- *     world_create.cpp        -   generowanie terenu, surowców i baz
- *     world_entities.cpp      -   tworzenie/usuwanie jednostek, budynków i encji 3D
- *     world_queries.cpp       -   zapytania: picking, gdzie można budować, wyszukiwanie celów
- *     world_movement.cpp      -   ścieżki, ruch i wykrywanie zawieszeń
- *     unit_crowd.h/.cpp       -   adapter do silnikowego Crowd (rozpychanie, ustępowanie)
- *     world_update.cpp        -   krok symulacji, budynki, efekty i wizualizacja
- *     world_jobs.cpp          -   ludność i obsada prac
- *     world_economy.cpp        -   adapter księgowania zapasów
- *     world_logistics.cpp      -   zapotrzebowanie i przepływ towarów
- *     world_settlers.cpp      -   zachowanie osadników (automat stanów: budowa, praca, transport)
- *     world_combat.cpp        -   walka: żołnierze, strzały, obrażenia, rozkazy wojskowe
- *     ai_planner.cpp/.h       -   koordynacja AI; ai_economy / ai_placement / ai_military - decyzje
- *     production_planner.*    -   czyste reguły łańcuchów produkcji i ai_economy_rules.h - polityka
- *     transport*.cpp/.h       -   adapter tras, finansowanie, przydział i automat tragarza
- *     road_network.h          -   alias do silnikowego RoadNetwork (feature/ai/road_network.h)
- *     stock_ledger.h          -   polityka do silnikowego StockView/StockLedger
- *     world_state.h           -   dane obiektów i frakcji
- *     world_roads.cpp         -   budowa i geometria dróg/flag, spójność sieci
- *   settlers_app.h            - SETTLERSAPP: silnik, sterowanie, interfejs, dźwięk (opis w nagłówku)
- *     app_*.cpp               -   poszczególne części aplikacji
- *     game_stats.*            -   próbki statystyk (silnikowe StatsTracker + pola gry)
- *     stats_panel.*           -   widok statystyk F2 (GuiTabs + GuiGraph)
- *     economy_panel.*         -   okno gospodarki I na zakładkach
+ * MAPA PLIKÓW (od czego zacząć czytanie) - katalogi to warstwy, każda zależy tylko od warstw powyżej
+ * ------------------------------------------------------------------------------------------------
+ *   model/       DANE (bez silnika i grafiki)
+ *     world_state.h          - obiekty gry: Unit, Building, Flag, Road, TransportOrder, FactionState, MsgKind
+ *     slot_ref.h             - Ref<T>: odwołanie indeks + generacja (silnikowe core/slot_ref.h)
+ *   rules/       REGUŁY (biblioteka settlers_rules - gra + testy bez okna w tests/)
+ *     settlers_defs.h/.cpp   - typy i balans: budynki, jednostki, towary, stałe, salvageOf
+ *     production_planner.*   - który budynek brakuje w łańcuchu produkcji; economy_snapshot.h - obraz gospodarki
+ *     ai_economy_rules.h     - polityka gospodarcza AI w tabelach (proporcje, progi)
+ *     stock_ledger.h         - księgowanie zapasów (silnikowe StockView/StockLedger), storeRoom/isStore
+ *     building_repair.h      - reguły napraw
+ *   world/       SYMULACJA - klasa World (opis w settlers_world.h)
+ *     world_create / world_entities / world_queries / world_movement / world_update (krok symulacji, budynki)
+ *     world_jobs (ludność, prace) / world_economy / world_logistics (zapotrzebowanie, flagi)
+ *     world_settlers (automat osadnika) / world_combat / world_roads / world_fog / world_save
+ *     unit_crowd.*           - tłum: adapter do silnikowego Crowd (rozpychanie, ustępowanie)
+ *   logistics/   TRANSPORT - klasa Transport: trasy po drogach, finansowanie zleceń, przydział i automat tragarza
+ *   territory/   TERYTORIUM - klasa Territory: właściciel terenu, słupki granic, pożar, przejęcie dróg, łup
+ *   ai/          KOMPUTEROWY PRZECIWNIK - AiPlanner: koordynacja, ai_economy / ai_placement / ai_military
+ *   app/         APLIKACJA - klasa SettlersApp (opis w settlers_app.h): wejście, HUD, menu, dźwięk, zapis
+ *     settlers_assets.*      - proceduralne modele 3D (MeshBuilder) i materiały
+ *     app_autoplay.cpp       - tryb SETTLERS_AUTOPLAY (AI gra za obie strony)
+ *     game_stats.* / stats_panel.* / economy_panel.h - statystyki F2 i okno gospodarki I
+ *   test/        TESTY UI - app_tests.cpp (scenariusz SETTLERS_UITEST), tests_economy / tests_military /
+ *                tests_systems; world_test_access.h - jedyne wejście testów do wnętrza World i AiPlanner
+ *
+ * Include zawsze z katalogiem warstwy: #include "rules/settlers_defs.h".
+ *
+ * Przepływ jednej klatki (simulate -> present) krok po kroku: doc/32_settlers_przeplyw_klatki.md.
  *
  * Elementy silnika użyte w przykładzie:
  *  - RtsCameraController (kamera strategiczna), screenPointToRay / worldToScreen (picking),
@@ -41,7 +42,7 @@
  *  - GuiMgr::addOverlayRect (HUD, paski życia, minimapa, ramka zaznaczenia),
  *  - AudioSystem (efekty 3D, muzyka), SkydomeRenderer, OceanRenderer, cienie, PBR.
  */
-#include "settlers_app.h"
+#include "app/settlers_app.h"
 
 int main() {
     settlers::SettlersApp app;

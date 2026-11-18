@@ -100,7 +100,7 @@ engine.getMeshManager()->loadMesh("nazwa", b.build());
   (ikona = wiersze tekstu, znak = piksel z palety `defaultPixelPalette()`), skrót w rogu, stan `enabled/active`,
   karta `GuiCard` po najechaniu (tytuł, opis, żetony kosztu, ostrzeżenie, stopka). Co klatkę: `layout`,
   `update(mx, my, klik)` (zwraca KLIKNIĘTY id, najechany: `hoveredId()`), `draw(gui)`; kliknięcia w pasek
-  blokuj dla świata przez `contains(mx, my)`. Wzory: `05_gui_demo` i `10_settlers/app_buildbar.cpp`.
+  blokuj dla świata przez `contains(mx, my)`. Wzory: `05_gui_demo` i `10_settlers/app/app_buildbar.cpp`.
 - Ustawienia gracza: `GameSettings` (`core/game_settings.h`) - `load/save` JSON, `applyDisplay(engine, startup)`,
   `applyAudio(audio)`, `resolutionList(engine)`, nazwy trybów do list wyboru. Nie pisz tego od nowa w grze.
 - Zasada: kod przydatny wielu grom (widgety, ustawienia, szum, matematyka) dodawaj do `engine/`, nie do przykładu.
