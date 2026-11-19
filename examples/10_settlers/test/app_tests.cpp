@@ -18,6 +18,7 @@
 #include <random>
 #include <nlohmann/json.hpp>
 #include "app/settlers_app.h"
+#include "feature/gui/game_settings_window.h"
 #include "test/world_test_access.h"
 
 namespace settlers {
@@ -287,8 +288,8 @@ void SettlersApp::runUiTestStep() {
     } else if (f == 126) {
         // wybór innej rozdzielczości niż obecna
         uiResIdx_ = -1;
-        for (size_t i = 0; i < resolutions_.size(); ++i) {
-            if (resolutions_[i][0] != uiOrigW_ && resolutions_[i][0] <= 1280) uiResIdx_ = static_cast<int>(i);
+        for (size_t i = 0; i < settingsUi_->resolutions().size(); ++i) {
+            if (settingsUi_->resolutions()[i][0] != uiOrigW_ && settingsUi_->resolutions()[i][0] <= 1280) uiResIdx_ = static_cast<int>(i);
         }
         if (uiResIdx_ < 0) uiResIdx_ = 0;
         pushMouseMotion(static_cast<float>(settingsWindow_->x() + 60),
@@ -320,7 +321,7 @@ void SettlersApp::runUiTestStep() {
         uiCheck("checkbox włącza mgłę liniową", settings_.linearFog && engine_.isFogEnabled());
         world_->fogOfWar = uiFogOfWarBefore_;
     } else if (f == 170) {
-        const auto want = resolutions_[uiResIdx_];
+        const auto want = settingsUi_->resolutions()[uiResIdx_];
         LOG_INFO("[uitest] rozdzielczość: wybrano {}x{}, okno {}x{}", want[0], want[1], renderer_->width(), renderer_->height());
         uiCheck("wybór rozdzielczości zmienia rozmiar okna",
                 settings_.windowW == want[0] && static_cast<int>(renderer_->width()) == want[0] &&

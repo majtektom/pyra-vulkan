@@ -54,6 +54,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "feature/gui/game_settings_window.h"
 #include "camera/camera_component.h"
 #include "camera/camera_picking.h"
 #include "camera/rts_camera_controller.h"
@@ -401,7 +402,6 @@ private:
     void setupEconomyWindow();
     // Statystyki: próbka co kilka sekund gry i rysowanie zakładek.
     // Lista rozdzielczości, które mieszczą się na ekranie.
-    void buildResolutionList();
     // Ustawia widgety okna ustawień zgodnie z settings_.
     void syncSettingsWidgets();
 
@@ -727,22 +727,7 @@ private:
 
     // --- Okno ustawień ---
     Settings settings_;
-    std::vector<std::array<int, 2>> resolutions_;
-    GuiCheckBox* checkMusic_ = nullptr;
-    GuiCheckBox* checkSfx_ = nullptr;
-    GuiCheckBox* checkFullscreen_ = nullptr;
-    GuiCheckBox* checkShadows_ = nullptr;
-    GuiCheckBox* checkLinearFog_ = nullptr;
-    GuiTrackBar* barMusicVol_ = nullptr;
-    GuiTrackBar* barSfxVol_ = nullptr;
-    GuiTrackBar* barMasterVol_ = nullptr;
-    GuiStaticText* lblMusicVol_ = nullptr;
-    GuiStaticText* lblSfxVol_ = nullptr;
-    GuiStaticText* lblMasterVol_ = nullptr;
-    GuiComboBox* comboResolution_ = nullptr;
-    GuiComboBox* comboPresent_ = nullptr;
-    GuiComboBox* comboFps_ = nullptr;
-    GuiComboBox* comboShadowQuality_ = nullptr;
+    std::unique_ptr<engine3d::GameSettingsWindow> settingsUi_;   // okno "Ustawienia" (wspólne z silnika)
 
     // --- Debug ---
     int debugMode_ = 0;                       // 0 wył., 1 ścieżki/stany, 2 + siatka kolizji

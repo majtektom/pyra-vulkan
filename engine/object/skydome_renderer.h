@@ -54,7 +54,17 @@ public:
     void configure(const SkydomeConfig& config, const std::string& shaderDir, const std::string& descName);
     void cleanup(VkDevice device);
     void setEnabled(bool e) { enabled_ = e; }
+    // Czas nieba: przesuwa chmury i jednocześnie wyznacza porę dnia (render() liczy godzinę = 11 + t * 0,05).
     void setTime(float t) { time_ = t; }
+    // Ustawia konkretną godzinę (0..24) - przelicza ją na czas nieba z powyższego wzoru, żeby gra z własnym
+    // zegarem nie musiała go znać. Chmury płyną wtedy w tempie upływu godzin.
+    void setTimeOfDay(float hours) {
+        time_ = (hours - 11.0f) / 0.05f;
+        config_.timeOfDay = hours;
+    }
+    // Czas animacji chmur i migotania gwiazd, niezależny od pory dnia (np. sekundy gry). Bez wywołania chmury
+    // płyną z czasem setTime / setTimeOfDay - wtedy ich tempo zależy od tego, jak szybko mija doba.
+    void setCloudTime(float t) { cloudTime_ = t; }
 
     bool isSunLightEnabled() const { return config_.enableSunLight; }
     Vec3 getSunDirection() const;
@@ -76,6 +86,7 @@ private:
     std::string shaderDir_;
     std::string descName_;
     float time_ = 0.0f;
+    float cloudTime_ = -1.0f;   // < 0 - chmury płyną z time_ (jak dawniej)
     Renderer* renderer_ = nullptr;
     bool lastWireframe_ = false;
 

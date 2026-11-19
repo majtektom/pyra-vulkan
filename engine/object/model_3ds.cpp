@@ -399,20 +399,30 @@ void Model3ds::resolveTexturePaths(const std::string& modelPath) {
         return false;
     };
 
-    for (auto& mat : materialList) {
-        if (mat->textureFile.empty()) continue;
-
-        std::string resolved = dir + mat->textureFile;
-        if (tryOpen(resolved)) {
-            mat->texturePath = resolved;
-        } else {
-            std::string lowerName = mat->textureFile;
-            std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::tolower);
-            std::string resolvedLower = dir + lowerName;
-            if (tryOpen(resolvedLower)) {
-                mat->texturePath = resolvedLower;
+    // Stare modele 3DS często wskazują plik, który dziś ma inną końcówkę (DREWNO.BMP -> drewno.dds) albo leży
+    // we wspólnym katalogu tekstur (assets/textures obok assets/models/3ds). Szukamy po kolei:
+    //   katalog modelu: nazwa z pliku, małymi literami, ta sama nazwa z innymi końcówkami;
+    //   ../../textures/ względem modelu: to samo.
+    auto findTexture = [&](const std::string& file) -> std::string {
+        std::string lower = file;
+        std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+        const size_t dot = lower.find_last_of('.');
+        const std::string stem = dot == std::string::npos ? lower : lower.substr(0, dot);
+        for (const std::string& base : {dir, dir + "../../textures/"}) {
+            for (const std::string& name : {file, lower}) {
+                if (tryOpen(base + name)) return base + name;
+            }
+            for (const char* ext : {".dds", ".bmp", ".tga", ".png", ".jpg"}) {
+                if (tryOpen(base + stem + ext)) return base + stem + ext;
             }
         }
+        return {};
+    };
+
+    for (auto& mat : materialList) {
+        if (mat->textureFile.empty()) continue;
+        mat->texturePath = findTexture(mat->textureFile);
+        if (mat->texturePath.empty()) LOG_WARN("3DS {}: brak tekstury {}", modelPath, mat->textureFile);
 
         if (!mat->opacityMapPath.empty()) {
             std::string opResolved = dir + mat->opacityMapPath;

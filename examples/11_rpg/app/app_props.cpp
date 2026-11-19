@@ -1,0 +1,162 @@
+// Proceduralne modele wioski i obozu (MeshBuilder, kolor w wierzchołkach) i encje rekwizytów świata.
+#include "app/rpg_app.h"
+
+#include <cmath>
+
+#include "core/entity.h"
+#include "core/mesh_builder.h"
+#include "core/mesh_component.h"
+#include "render/renderer.h"
+#include "scene/scene.h"
+
+namespace rpg {
+
+using namespace engine3d;
+
+namespace {
+// Nazwa siatki dla rodzaju rekwizytu (skrzynia ma dwie wersje: zamkniętą i otwartą).
+const char* meshName(PropKind kind, bool open) {
+    switch (kind) {
+    case PropKind::House: return "rpg_house";
+    case PropKind::Tent: return "rpg_tent";
+    case PropKind::Campfire: return "rpg_campfire";
+    case PropKind::Chest: return open ? "rpg_chest_open" : "rpg_chest";
+    case PropKind::Totem: return "rpg_totem";
+    case PropKind::Well: return "rpg_well";
+    case PropKind::Tree:
+    case PropKind::PineTree: return "rpg_rock";   // drzewa są modelami (spawnTree) - tu tylko dla kompletności
+    case PropKind::Rock: return "rpg_rock";
+    }
+    return "rpg_rock";
+}
+} // namespace
+
+// Wszystkie modele raz przy starcie. Wymiary w jednostkach świata (postać ma ok. 8 wzrostu).
+// Fundamenty schodzą 2 jednostki pod ziemię - na pochyłym terenie nie widać szczeliny pod ścianą.
+void RpgApp::buildPropMeshes() {
+    MeshManager* mm = engine_.getMeshManager();
+    const Vec3 wood{0.45f, 0.30f, 0.18f}, darkWood{0.30f, 0.19f, 0.11f}, stone{0.52f, 0.50f, 0.47f};
+
+    {   // Dom: ściany z belek, dach dwuspadowy, drzwi i komin.
+        MeshBuilder b;
+        b.box({0.0f, 3.0f, 0.0f}, {15.0f, 10.0f, 12.0f}, {0.78f, 0.70f, 0.55f});
+        b.box({0.0f, 0.2f, 0.0f}, {15.6f, 1.2f, 12.6f}, stone);
+        b.gableRoof({0.0f, 8.0f, 0.0f}, 17.0f, 14.0f, 6.0f, {0.55f, 0.22f, 0.14f});
+        b.box({0.0f, 2.6f, 6.05f}, {3.0f, 5.2f, 0.4f}, darkWood);   // drzwi (od strony +Z)
+        b.box({-4.5f, 4.2f, 6.05f}, {2.2f, 2.0f, 0.3f}, {0.95f, 0.85f, 0.45f});   // okno
+        b.box({4.5f, 4.2f, 6.05f}, {2.2f, 2.0f, 0.3f}, {0.95f, 0.85f, 0.45f});
+        b.box({5.0f, 12.0f, -2.0f}, {1.6f, 5.0f, 1.6f}, stone);       // komin
+        mm->loadMesh("rpg_house", b.build());
+    }
+    {   // Namiot goblinów: czworokątny ostrosłup ze skór na tyczkach.
+        MeshBuilder b;
+        b.pyramid({0.0f, -1.0f, 0.0f}, 11.0f, 11.0f, 10.0f, {0.48f, 0.36f, 0.22f});
+        b.cylinder({0.0f, 8.0f, 0.0f}, 0.25f, 3.5f, 5, darkWood);
+        b.box({0.0f, 1.8f, 5.3f}, {3.0f, 3.6f, 0.3f}, {0.18f, 0.12f, 0.08f});   // wejście
+        mm->loadMesh("rpg_tent", b.build());
+    }
+    {   // Ognisko: krąg kamieni, polana i płomień.
+        MeshBuilder b;
+        for (int i = 0; i < 9; ++i) {
+            const float a = static_cast<float>(i) * 6.2831853f / 9.0f;
+            b.box({std::cos(a) * 2.6f, 0.3f, std::sin(a) * 2.6f}, {1.1f, 0.9f, 1.1f}, stone);
+        }
+        b.box({0.0f, 0.5f, 0.0f}, {4.0f, 0.6f, 0.7f}, darkWood);
+        b.box({0.0f, 0.5f, 0.0f}, {0.7f, 0.6f, 4.0f}, darkWood);
+        b.cone({0.0f, 0.6f, 0.0f}, 1.4f, 3.8f, 7, {1.0f, 0.55f, 0.1f});
+        b.cone({0.0f, 0.6f, 0.0f}, 0.8f, 5.0f, 6, {1.0f, 0.85f, 0.3f});
+        mm->loadMesh("rpg_campfire", b.build());
+    }
+    {   // Skrzynia herszta: zamknięta i otwarta (wieko odchylone do tyłu, w środku złoty blask amuletu).
+        auto chest = [&](bool open) {
+            MeshBuilder b;
+            b.box({0.0f, 1.0f, 0.0f}, {4.4f, 2.4f, 2.8f}, wood);
+            b.box({0.0f, 1.0f, 1.45f}, {4.6f, 0.4f, 0.2f}, {0.7f, 0.6f, 0.2f});   // okucie
+            if (open) {
+                b.box({0.0f, 3.4f, -1.6f}, {4.4f, 2.6f, 0.4f}, wood);
+                b.box({0.0f, 2.3f, 0.0f}, {3.6f, 0.3f, 2.0f}, {1.0f, 0.85f, 0.3f});
+            } else {
+                b.box({0.0f, 2.5f, 0.0f}, {4.5f, 0.7f, 2.9f}, darkWood);
+            }
+            return b.build();
+        };
+        mm->loadMesh("rpg_chest", chest(false));
+        mm->loadMesh("rpg_chest_open", chest(true));
+    }
+    {   // Totem: pal z czaszkami i rogami.
+        MeshBuilder b;
+        b.cylinder({0.0f, -1.0f, 0.0f}, 0.7f, 13.0f, 7, darkWood);
+        b.box({0.0f, 10.5f, 0.0f}, {2.2f, 2.0f, 2.0f}, {0.9f, 0.88f, 0.8f});
+        b.box({0.0f, 7.0f, 0.0f}, {1.8f, 1.6f, 1.6f}, {0.85f, 0.83f, 0.76f});
+        b.cone({-1.4f, 11.2f, 0.0f}, 0.4f, 2.0f, 5, {0.7f, 0.65f, 0.55f});
+        b.cone({1.4f, 11.2f, 0.0f}, 0.4f, 2.0f, 5, {0.7f, 0.65f, 0.55f});
+        mm->loadMesh("rpg_totem", b.build());
+    }
+    {   // Studnia: kamienny krąg, dwa słupki i daszek.
+        MeshBuilder b;
+        b.cylinder({0.0f, -1.0f, 0.0f}, 2.8f, 3.4f, 10, stone);
+        b.disk({0.0f, 2.45f, 0.0f}, 2.2f, 10, {0.15f, 0.25f, 0.35f});
+        b.box({-2.4f, 4.0f, 0.0f}, {0.5f, 5.0f, 0.5f}, darkWood);
+        b.box({2.4f, 4.0f, 0.0f}, {0.5f, 5.0f, 0.5f}, darkWood);
+        b.gableRoof({0.0f, 6.4f, 0.0f}, 6.6f, 4.2f, 2.0f, {0.5f, 0.24f, 0.15f});
+        mm->loadMesh("rpg_well", b.build());
+    }
+    {   // Głaz (drzewa, krzewy i trawa są modelami - app_vegetation.cpp).
+        MeshBuilder b;
+        b.sphere({0.0f, 0.6f, 0.0f}, 3.4f, 4, 6, {0.48f, 0.47f, 0.44f});
+        b.sphere({1.8f, 0.2f, 1.0f}, 2.0f, 3, 5, {0.44f, 0.43f, 0.40f});
+        mm->loadMesh("rpg_rock", b.build());
+    }
+
+    Material solid;
+    solid.name = "rpg_solid";
+    solid.roughnessFactor = 0.85f;
+    solid.metallicFactor = 0.0f;
+    solid.cullMode = CullMode::Back;
+    solidMaterial_ = engine_.getMaterialManager()->add(solid);
+}
+
+// Encje rekwizytów bieżącego świata (przy nowej grze stare są usuwane): budynki i obóz z MeshBuilder, drzewa z modeli
+// (app_vegetation.cpp), a do tego dekoracja - krzewy, kwiaty i trawa bez kolizji. Ognisko dostaje światło punktowe.
+void RpgApp::createPropEntities() {
+    for (Entity* e : propEntities_) {
+        if (e) scene_->removeEntity(e);
+    }
+    for (Entity* e : extraEntities_) scene_->removeEntity(e);
+    propEntities_.clear();
+    extraEntities_.clear();
+    campfireLight_ = nullptr;
+    static int generation = 0;
+    ++generation;
+    const std::string tag = "prop_" + std::to_string(generation) + "_";
+    for (size_t i = 0; i < world_.props.size(); ++i) {
+        const Prop& p = world_.props[i];
+        if (p.kind == PropKind::Tree || p.kind == PropKind::PineTree) {
+            propEntities_.push_back(spawnTree(p, static_cast<int>(i), tag + std::to_string(i)));
+            continue;
+        }
+        Entity* e = scene_->createEntity(tag + std::to_string(i));
+        auto* mc = e->addComponent<MeshComponent>(meshName(p.kind, p.open));
+        mc->materialHandle = solidMaterial_;
+        e->transform().position = p.pos;
+        e->transform().rotation.y = p.yaw;
+        propEntities_.push_back(e);
+        if (p.kind == PropKind::Campfire) {
+            campfireLight_ = scene_->createPointLight("campfire_light_" + std::to_string(generation),
+                                                      {p.pos.x, p.pos.y + 5.0f, p.pos.z}, {1.0f, 0.6f, 0.25f}, 6.0f, 70.0f);
+            extraEntities_.push_back(campfireLight_);
+        }
+    }
+    spawnDecoration(generation);
+}
+
+// Rekwizyty zmieniające wygląd: otwarta skrzynia.
+void RpgApp::syncProps() {
+    for (size_t i = 0; i < world_.props.size() && i < propEntities_.size(); ++i) {
+        const Prop& p = world_.props[i];
+        if (p.kind != PropKind::Chest || !propEntities_[i]) continue;
+        if (auto* mc = propEntities_[i]->getComponent<MeshComponent>()) mc->meshName = meshName(p.kind, p.open);
+    }
+}
+
+} // namespace rpg

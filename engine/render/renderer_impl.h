@@ -68,6 +68,10 @@ constexpr int kShadowCascades = 4;
 // Wcześniej każde z 16 świateł miało 4 warstwy (64 warstwy = ok. 1 GB VRAM), dziś 5 warstw (ok. 80 MB).
 constexpr uint32_t kLocalShadowSlots = 4;
 constexpr uint32_t kLocalShadowLayer = kShadowCascades;
+// Światło punktowe ma kostkę cieni: 6 widoków po 90 stopni w kafelkach 3x2 swojej ćwiartki atlasu
+// (shader: shared/shadow_pcf.hlsl, ta sama bliska płaszczyzna kPointShadowNear w light_types.hlsl).
+constexpr uint32_t kPointShadowFaces = 6;
+constexpr float kPointShadowNear = 0.5f;
 constexpr uint32_t kShadowLayerCount = kShadowCascades + 1;
 
 struct LightData {
@@ -179,6 +183,7 @@ public:
         bool sun = true;
         uint32_t layer = 0;
         int atlasSlot = -1;
+        int cubeFace = -1;             // światło punktowe: ściana kostki 0..5 (kafelek w ćwiartce)
         std::vector<const ShadowDraw*> draws;
     };
     // Culling cieni: każda kaskada/światło lokalne niezależnie, potem nagrywanie w kolejności.
@@ -187,7 +192,7 @@ public:
     void drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw, const Matrix4& lightViewProj,
                           bool sun);
     void beginShadowLayer(VkCommandBuffer cmd, uint32_t layer);
-    void setShadowViewport(VkCommandBuffer cmd, int atlasSlot);
+    void setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace = -1);
 
     // G-Buffer: obiekty nieprzezroczyste zapisują albedo, normalne, materiał i pozycję (oświetlenie - deferred).
     void recordGBufferPass(VkCommandBuffer cmd, const RenderScene& scene, uint32_t imageIndex);
@@ -657,7 +662,9 @@ private:
     std::vector<ShadowCaster> shadowCasters_;   // światła rzucające cień w bieżącej klatce
     uint32_t storedLightCount_ = 0;
     JobSystem* jobSystem_ = nullptr;
-    std::array<ShadowCullTask, kShadowCascades + kLocalShadowSlots> shadowCullTasks_{};
+    std::array<ShadowCullTask, kShadowCascades + kLocalShadowSlots * kPointShadowFaces> shadowCullTasks_{};
+    // Macierze ścian kostki cieni świateł punktowych (tylko CPU - shader liczy ścianę z kierunku).
+    std::array<std::array<Matrix4, kPointShadowFaces>, kLocalShadowSlots> pointFaceViewProj_{};
     size_t shadowCullTaskCount_ = 0;
 
     static constexpr uint32_t kShadowMapSize = 2048;

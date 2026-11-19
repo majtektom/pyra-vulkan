@@ -50,6 +50,8 @@ add_library(engine3d SHARED
     object/model_3ds.cpp
     object/model_md2.cpp
     object/gltf/model_gltf.cpp
+    object/gltf/gltf_animator.cpp
+    object/static_model.cpp
     object/grid_renderer.cpp
     object/skybox_renderer.cpp
     object/skydome_renderer.cpp
@@ -60,6 +62,8 @@ add_library(engine3d SHARED
     object/terrain/terrain_placement_system.cpp
     object/terrain/terrain_system.cpp
     object/terrain/terrain_component.cpp
+    object/terrain/terrain_loader.cpp
+    object/terrain/terrain_layers.cpp
     feature/particle/particle_event.cpp
     feature/particle/emitter.cpp
     feature/particle/system.cpp
@@ -79,6 +83,7 @@ add_library(engine3d SHARED
     feature/gui/gui_scroll_bar.cpp
     feature/gui/gui_pixel_icon.cpp
     feature/gui/gui_toolbar.cpp
+    feature/gui/game_settings_window.cpp
     feature/gui/gui_tabs.cpp
     feature/gui/gui_graph.cpp
     feature/gui/gui_image.cpp

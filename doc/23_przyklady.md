@@ -40,6 +40,7 @@ package "Silnik" {
 | `08_game` | pełna gra: menu, mapy, ECS, GUI, dźwięk | łączysz wszystko |
 | `09_vegetation` | roślinność, wiatr, teren | robisz lasy/trawę |
 | `10_settlers` | RTS: ekonomia, AI, transport, mgła wojny | robisz grę strategiczną |
+| `11_rpg` | RPG akcji: kamera z trzeciej osoby, postać glTF z animacjami zgranymi z ruchem (`GltfAnimator`), walka, misja | robisz grę akcji z jedną postacią |
 
 ### 01 — minimalna aplikacja
 

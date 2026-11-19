@@ -4,6 +4,9 @@
 
 namespace engine3d {
 
+Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range);
+
+
 // Mapy cieni: 4 kaskady słońca (warstwy 0-3) i atlas 2x2 świateł lokalnych (warstwa 4).
 void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene) {
     // Tablica map cieni (5 warstw): z odczytu w shaderze (poprzednia klatka) na cel rysowania głębokości.
@@ -38,15 +41,27 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     }
     for (const ShadowCaster& caster : shadowCasters_) {
         if (caster.atlasSlot < 0) continue;
-        if (shadowCullTaskCount_ >= shadowCullTasks_.size()) break;
         const LightData& l = storedLights_[caster.lightIndex];
-        ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
-        task.lightViewProj = &l.lightViewProj[0];
-        task.cullCenter = Vec3{l.position[0], l.position[1], l.position[2]};
-        task.cullRadius = l.params[2];
-        task.sun = false;
-        task.layer = kLocalShadowLayer;
-        task.atlasSlot = caster.atlasSlot;
+        const Vec3 pos{l.position[0], l.position[1], l.position[2]};
+        const bool point = static_cast<int>(l.direction[3]) == 2;
+        // Reflektor: jeden widok (stożek). Punktowe: 6 ścian kostki - cień we wszystkie strony, także poziomo
+        // od nisko położonego ognia (jeden widok w dół obejmował tylko małe koło pod światłem).
+        const int faces = point ? static_cast<int>(kPointShadowFaces) : 1;
+        for (int face = 0; face < faces && shadowCullTaskCount_ < shadowCullTasks_.size(); ++face) {
+            ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
+            if (point) {
+                pointFaceViewProj_[caster.atlasSlot][face] = pointShadowFaceMatrix(pos, face, l.params[2]);
+                task.lightViewProj = &pointFaceViewProj_[caster.atlasSlot][face];
+            } else {
+                task.lightViewProj = &l.lightViewProj[0];
+            }
+            task.cullCenter = pos;
+            task.cullRadius = l.params[2];
+            task.sun = false;
+            task.layer = kLocalShadowLayer;
+            task.atlasSlot = caster.atlasSlot;
+            task.cubeFace = point ? face : -1;
+        }
     }
 
     auto cullRange = [&](size_t begin, size_t end) {
@@ -78,7 +93,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             beginShadowLayer(cmd, kLocalShadowLayer);
             localLayerOpen = true;
         }
-        setShadowViewport(cmd, task.atlasSlot);
+        setShadowViewport(cmd, task.atlasSlot, task.cubeFace);
         drawShadowCasterList(cmd, task);
     }
     if (localLayerOpen) vkCmdEndRendering(cmd);
@@ -258,13 +273,29 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
     vkCmdBeginRendering(cmd, &info);
 }
 
+// Ściana kostki cieni światła punktowego: widok z pozycji światła wzdłuż osi (+X, -X, +Y, -Y, +Z, -Z),
+// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (shadow_pcf.hlsl).
+Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range) {
+    static const Vec3 forward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static const Vec3 up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+    const Matrix4 view = lookAt(pos, add(pos, forward[face]), up[face]);
+    const Matrix4 proj = perspective(radians(90.0f), 1.0f, kPointShadowNear, std::max(range, kPointShadowNear + 1.0f));
+    return multiply(proj, view);
+}
+
 // Obszar rysowania: cała warstwa (słońce, atlasSlot < 0) albo ćwiartka atlasu (światło lokalne).
-void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlot) {
+void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace) {
     float x = 0.0f, y = 0.0f, size = static_cast<float>(kShadowMapSize);
     if (atlasSlot >= 0) {
         size *= 0.5f;
         x = static_cast<float>(atlasSlot % 2) * size;
         y = static_cast<float>(atlasSlot / 2) * size;
+    }
+    if (cubeFace >= 0) {
+        // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w shared/shadow_pcf.hlsl).
+        size /= 3.0f;
+        x += static_cast<float>(cubeFace % 3) * size;
+        y += static_cast<float>(cubeFace / 3) * size;
     }
     const VkViewport viewport{x, y, size, size, 0.0f, 1.0f};
     const VkRect2D scissor{{static_cast<int32_t>(x), static_cast<int32_t>(y)},

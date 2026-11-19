@@ -7,6 +7,8 @@
  */
 #include "app/settlers_app.h"
 
+#include "feature/gui/game_settings_window.h"
+
 namespace settlers {
 
 // Wczytuje wszystkie efekty dźwiękowe (warianty name_0..N są losowane przy odtwarzaniu)
@@ -120,7 +122,7 @@ void SettlersApp::updateAudio() {
 void SettlersApp::toggleMusic() {
     musicEnabled_ = !musicEnabled_;
     settings_.musicOn = musicEnabled_;
-    if (checkMusic_) checkMusic_->setChecked(musicEnabled_);
+    if (settingsUi_) settingsUi_->setMusicChecked(musicEnabled_);
     saveSettings();
     if (!audio_) return;
     if (!musicEnabled_) {

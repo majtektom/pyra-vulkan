@@ -64,18 +64,50 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
         float slope = sqrt(max(1.0 - ndotl * ndotl, 0.0)) / max(ndotl, 0.2);   // tan(kąta padania), ograniczony
         bias = texelWorld * (0.6 + 0.6 * slope) * length(lightMatrix[2].xyz);
     }
+    else if (light.direction.w == 2.0)
+    {
+        // Światło punktowe: normal offset o ok. 1,5 teksela ściany kostki w odległości piksela od światła
+        // (teksel rośnie z odległością: 2 * d / rozdzielczość ściany przy kącie 90 stopni).
+        float faceRes = float(shadowWidth) * 0.5 / 3.0;
+        float dist = length(light.position.xyz - worldPos);
+        samplePos = worldPos + N * (2.0 * dist / faceRes) * (1.0 + 1.5 * (1.0 - ndotl));
+        bias = max(0.0004, 0.0015 * (1.0 - ndotl));
+    }
     else
     {
-        // Reflektor / światło punktowe (rzut perspektywiczny): stały bias zależny od kąta padania.
+        // Reflektor (rzut perspektywiczny): stały bias zależny od kąta padania.
         bias = max(0.0008, 0.0025 * (1.0 - ndotl));
     }
 
-    // Przeliczenie pozycji świata piksela na przestrzeń projekcji światła (Light Space)
-    float4 shadowPos = mul(lightMatrix, float4(samplePos, 1.0));
-    float3 projCoords = shadowPos.xyz / shadowPos.w; // Dzielenie przez w (perspektywa)
-    
-    // Transformacja współrzędnych NDC [-1.0, 1.0] na zakres tekstury [0.0, 1.0]
-    projCoords.xy = projCoords.xy * 0.5 + 0.5;
+    float3 projCoords;
+    uint cubeFace = 0u;
+    if (light.direction.w == 2.0)
+    {
+        // Kostka cieni: 6 widoków po 90 stopni (ten sam układ co pointShadowFace w renderer_core.cpp).
+        // Ściana = oś, wzdłuż której kierunek od światła do punktu jest najdłuższy; współrzędne jak w lookAt
+        // (bok, góra, -przód) i perspective(90 st., near, far): głębokość = F/(F-n) - F*n / ((F-n) * d).
+        float3 D = samplePos - light.position.xyz;
+        float3 a = abs(D);
+        float3 F, U;
+        if (a.x >= a.y && a.x >= a.z) { cubeFace = D.x > 0.0 ? 0u : 1u; F = float3(D.x > 0.0 ? 1.0 : -1.0, 0, 0); U = float3(0, 1, 0); }
+        else if (a.y >= a.z)          { cubeFace = D.y > 0.0 ? 2u : 3u; F = float3(0, D.y > 0.0 ? 1.0 : -1.0, 0); U = float3(0, 0, 1); }
+        else                          { cubeFace = D.z > 0.0 ? 4u : 5u; F = float3(0, 0, D.z > 0.0 ? 1.0 : -1.0); U = float3(0, 1, 0); }
+        float3 side = normalize(cross(F, U));
+        float3 up = cross(side, F);
+        float d = max(dot(F, D), 1e-4);
+        float farP = light.params.z;
+        float nearP = kPointShadowNear;
+        projCoords = float3(dot(side, D) / d * 0.5 + 0.5, -dot(up, D) / d * 0.5 + 0.5,
+                            farP / (farP - nearP) - farP * nearP / ((farP - nearP) * d));
+    }
+    else
+    {
+        // Przeliczenie pozycji świata piksela na przestrzeń projekcji światła (Light Space)
+        float4 shadowPos = mul(lightMatrix, float4(samplePos, 1.0));
+        projCoords = shadowPos.xyz / shadowPos.w; // Dzielenie przez w (perspektywa)
+        // Transformacja współrzędnych NDC [-1.0, 1.0] na zakres tekstury [0.0, 1.0]
+        projCoords.xy = projCoords.xy * 0.5 + 0.5;
+    }
 
     // Obsługa punktów leżących poza stożkiem widoczności światła (brak cieniowania)
     if (projCoords.z > 1.0) return 1.0;
@@ -101,10 +133,18 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
         layer = light.position.w;
         uint slot = (uint)round(light.params.w);
         float2 atlasOrigin = float2(float(slot % 2u), float(slot / 2u)) * 0.5;
-        uv = atlasOrigin + projCoords.xy * 0.5;
-        // Próbki PCF nie mogą wyjść poza ćwiartkę (tam jest cień innego światła).
-        uvMin = atlasOrigin + texelSize;
-        uvMax = atlasOrigin + 0.5 - texelSize;
+        float2 tileOrigin = atlasOrigin;
+        float tileSize = 0.5;
+        if (light.direction.w == 2.0)
+        {
+            // Punktowe: ćwiartka podzielona na kafelki 3x2 - po jednym na ścianę kostki.
+            tileSize = 0.5 / 3.0;
+            tileOrigin = atlasOrigin + float2(float(cubeFace % 3u), float(cubeFace / 3u)) * tileSize;
+        }
+        uv = tileOrigin + projCoords.xy * tileSize;
+        // Próbki PCF nie mogą wyjść poza swój kafelek (tam jest cień innego światła albo innej ściany).
+        uvMin = tileOrigin + texelSize;
+        uvMax = tileOrigin + tileSize - texelSize;
     }
 
     if (shadowFilterQuality == 0u)

@@ -69,8 +69,8 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
 | `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
-| `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
-| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`), ocean, skydome, roślinność, modele 3ds/md2/gltf |
+| `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `GameSettingsWindow` - gotowe okno "Ustawienia" na `GameSettings` (nowa gra: użyć go, nie pisać własnego); `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
+| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; animacja postaci: `GltfAnimator` - klip po nazwie, przejścia, klipy jednorazowe; `GltfSkinnedInstance::setVisible` ukrywa też części) |
 | `platform/` | SDL3: okno, zdarzenia, rozmiar ekranu, `image_loader` (`ImageRgba`, `loadImageRgba`/`decodeImageRgba` przez SDL3_image) |
 
 Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.md`. Historia zmian: `changelog.md`.
@@ -206,6 +206,17 @@ Testy klikające w menu bywają niestabilne, gdy użytkownik rusza prawdziwą my
 `spectacle -a` łapie AKTYWNE okno - gdy użytkownik gra równolegle, zrzut może pokazać jego grę (sprawdź czas/stan).
 
 Ustawienia gracza: `save/settlers_settings.json` (w trybach testowych nie są wczytywane ani zapisywane).
+
+## Przykład 11_rpg (RPG akcji, kamera z trzeciej osoby)
+
+Warstwy jak w Osadnikach: `rules/rpg_defs.h` (wszystkie liczby, nazwy klipów), `world/` (symulacja bez grafiki,
+teren przez `TerrainQuery`, wejście jako `HeroCommand`), `app/` (`RpgApp`: modele glTF + `GltfAnimator`, kamera,
+HUD), `test/`. Moment trafienia ciosu liczy symulacja (`AttackDef::impact`), animacja dostaje tempo
+`czas klipu / AttackDef::duration`. Menu (`app_menus.cpp`: menu główne, pauza, sterowanie, `GameSettingsWindow`; ustawienia w `save/rpg_settings.json`),
+teren z 8 warstw z reguł (`app_terrain.cpp`). Tryby: `RPG_UITEST=1` (start w menu, klika 'Nowa gra'; testy symulacji na KOPII `World`, bez śladów w grze),
+`RPG_AUTOPLAY=<s>` + `RPG_SPEED=<x>` (bot przechodzi misję, log `[autoplay]`), `RPG_CAMERA=<odl>`, `RPG_OPEN=game|pause|settings|controls`, `RPG_SHOWCASE=1` (modele roślin w rzędzie), `RPG_HOUR=<godzina>` (start o danej porze; zegar `World::clockHours`, pora dnia - `app_daynight.cpp`).
+Roślinność: modele drzew/krzewów/trawy (`app_vegetation.cpp`), drzewa to rekwizyty świata z kolizją, krzewy i trawa - dekoracja aplikacji.
+Teren: `assets/teren/rpg_wyspa/terrain.json` (heightmapa wyspy, gęstsze kafelkowanie tekstur), mapa `assets/maps/rpg_dolina.map`.
 
 ## Zasady pracy
 

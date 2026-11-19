@@ -209,7 +209,7 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     config_.sunAzimuth = std::atan2(std::sin(hourAngle) * std::sin(tiltRad), -std::cos(hourAngle)) * 180.0f / PI;
 
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, view.cameraPosition, time_, cloudDescSet, config_);
+    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_);
 }
 
 void SkydomeRenderer::cleanup(VkDevice device) {

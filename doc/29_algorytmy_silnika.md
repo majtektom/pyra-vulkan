@@ -149,6 +149,17 @@ Kod: [`renderer_shadow_pass.cpp`](../engine/render/renderer_shadow_pass.cpp),
 Ograniczenie: światło punktowe ma tu jedną projekcję, a nie pełne sześć ścian
 cube mapy. Tabela zasobów: [09](09_render_potoki.md).
 
+### Cienie świateł punktowych: kostka w atlasie
+
+Światło punktowe świeci we wszystkie strony, więc jeden widok perspektywiczny (nawet 120 stopni) obejmuje
+tylko część otoczenia - cień od nisko zawieszonego światła (ognisko) urywał się po kilku jednostkach.
+Każde światło punktowe dostaje więc **kostkę**: 6 widoków po 90 stopni (+X, -X, +Y, -Y, +Z, -Z) narysowanych
+w kafelkach 3x2 swojej ćwiartki atlasu świateł lokalnych. Shader nie potrzebuje 6 macierzy: wybiera ścianę
+po osi, wzdłuż której kierunek światło -> punkt jest najdłuższy, i liczy współrzędne jak `lookAt` + `perspective`
+(głębokość `F/(F-n) - F*n/((F-n)*d)`). Koszt: 6 przebiegów cieni na światło punktowe (każdy z własnym cullingiem),
+rozdzielczość ściany = 1/6 ćwiartki. Kod: `pointShadowFaceMatrix` w `renderer_shadow_pass.cpp`,
+`shared/shadow_pcf.hlsl`.
+
 ## 6. Teren: quadtree, LOD i zszywanie
 
 **Heightfield** zapisuje wysokość Y jako funkcję XZ. Jest prostszy i tańszy
@@ -224,6 +235,23 @@ czas życia dla klatek w locie, a przebieg cieni musi wykonać ten sam skinning.
 Kod: [`model_gltf.cpp`](../engine/object/gltf/model_gltf.cpp),
 [`gbuffer_skinned.hlsl`](../assets/shaders/gbuffer/gbuffer_skinned.hlsl).
 API i obsługiwane formaty: [20](20_modele.md).
+
+### Przejścia między klipami: mieszanie póz
+
+Postać w grze nie odtwarza jednego klipu - biegnie, staje, zadaje cios. Przełączenie klipu z klatki na
+klatkę daje skok pozy. Dlatego ocena animacji ma trzy kroki:
+
+1. `sampleAnimationPose` - klip w chwili t daje **pozę**: lokalne T/R/S każdego węzła,
+2. `blendPoses(a, b, w)` - dwie pozy tego samego szkieletu mieszamy: pozycja i skala liniowo, rotacja
+   znormalizowanym lerpem kwaternionów (po krótszej drodze - kwaternion `q` i `-q` to ten sam obrót),
+3. `poseToJointMatrices` - złożenie macierzy świata od korzenia i `świat × inverseBind` dla każdej kości.
+
+Mieszamy pozy lokalne, a nie gotowe macierze kości: liniowa mieszanka dwóch macierzy obrotu nie jest
+obrotem (ściska i skaluje kości), a lerp kwaternionów zostaje obrotem. `GltfAnimator`
+([`gltf_animator.h`](../engine/object/gltf/gltf_animator.h)) trzyma klip bieżący i poprzedni, przez czas
+przejścia (np. 0,2 s) waga rośnie od 0 do 1. Klip jednorazowy (cios) zatrzymuje się na ostatniej klatce
+i zgłasza `finished()`; tempo (`setSpeed`) gra ustawia tak, by kroki pasowały do prędkości postaci
+(prędkość / naturalna prędkość klipu), a cios trwał tyle, ile atak w symulacji. Przykład: `11_rpg`.
 
 ## 9. Audio: kolejka SPSC i bufor pierścieniowy
 

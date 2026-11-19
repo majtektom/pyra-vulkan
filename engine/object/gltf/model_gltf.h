@@ -88,8 +88,27 @@ struct GltfModel {
 };
 
 GltfModel loadGltfModel(const std::string& path);
+
+// Poza szkieletu: lokalne T/R/S każdego węzła w jednej chwili klipu. Kroki animacji szkieletowej:
+//   sampleAnimationPose (klip -> poza) -> [blendPoses (płynne przejście między klipami)] -> poseToJointMatrices.
+struct GltfNodePose {
+    Vec3 t{0, 0, 0};
+    Quaternion r{0, 0, 0, 1};
+    Vec3 s{1, 1, 1};
+    bool animated = false;            // false = węzeł bez kanałów w klipie (zostaje macierz z pliku)
+    bool hasT = false, hasR = false, hasS = false;
+};
+using GltfPose = std::vector<GltfNodePose>;   // indeks = węzeł modelu
+
+void sampleAnimationPose(const GltfModel& model, int animIdx, float time, GltfPose& pose);
+// weight 0 = poza a, 1 = poza b (ten sam szkielet).
+void blendPoses(const GltfPose& a, const GltfPose& b, float weight, GltfPose& out);
+void poseToJointMatrices(const GltfModel& model, const GltfPose& pose, std::vector<Matrix4>& jointMatrices);
+// Wszystkie trzy kroki naraz, bez mieszania.
 void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vector<Matrix4>& jointMatrices);
 float getAnimationDuration(const GltfModel& model, int animIdx);
+// Indeks klipu o tej nazwie (np. "walk_loop"); -1 = brak.
+int findAnimation(const GltfModel& model, const std::string& name);
 
 struct GltfPrimitiveInstanceInfo {
     std::string meshName;
@@ -133,6 +152,11 @@ public:
     void cleanup();
 
     void setAnimationTime(float time) { animTime_ = time; }
+    // Wysyła gotowe macierze kości (np. policzone przez GltfAnimator z mieszania dwóch klipów).
+    void setJointMatrices(const std::vector<Matrix4>& jointMatrices);
+    // Pokazuje / ukrywa cały model: korzeń i wszystkie części (renderer sprawdza aktywność każdej encji osobno,
+    // więc samo wyłączenie korzenia zostawiłoby widoczne części).
+    void setVisible(bool visible);
 
     // Liczba slotów macierzy kości: GPU może jeszcze czytać kMaxFrames poprzednich klatek,
     // więc zapis idzie do slotu, którego żadna klatka w locie nie używa.

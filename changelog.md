@@ -2,6 +2,31 @@
 
 ## 0.8
 
+### Nowy przykład: 11_rpg "Amulet doliny"
+
+- Silnik, cienie świateł punktowych: kostka 6 widoków po 90 stopni (kafelki 3x2 w ćwiartce atlasu świateł lokalnych) zamiast jednego widoku w dół z kątem 120 stopni. Wcześniej cień od nisko zawieszonego światła (ognisko 5 j. nad ziemią) obejmował tylko koło ok. 9 j. i urywał się ostrą krawędzią; teraz sięga do końca zasięgu światła we wszystkie strony. Shader (`shadow_pcf.hlsl`) wybiera ścianę z kierunku światło -> punkt, bez dodatkowych macierzy w UBO; `07_shadows` bez zmian w wyglądzie poza dłuższymi cieniami.
+
+- Czas gry i pory dnia: doba trwa 20 minut (`kDayLengthSeconds`), gra startuje o 9:00; zegar "Dzień N, GG:MM" w prawym górnym rogu. Niebo, słońce (kierunek, barwa, siła), światło otoczenia i mgła idą za zegarem; w nocy słaby, chłodny księżyc i mocniejsze ognisko w obozie. `RPG_HOUR=<godzina>` - start o danej porze.
+- Niebo bez jasnej łaty: kopuła skydome (ok. 12 km) była ucinana przez płaszczyznę odcięcia kamery (9 km) i w niebie widać było kolor tła jeżdżący za kamerą. Shader `skydome` rysuje teraz kopułę na końcu zakresu głębi - niezależnie od `farPlane` gry.
+- Klawisz T: tempo upływu doby x1 / x10 / x60 (walka i ruch bez zmian). Chmury płyną w sekundach gry niezależnie od długości doby - `SkydomeRenderer::setCloudTime`. Test: słońce wschodzi po jednej stronie, w południe jest najwyżej, zachodzi po drugiej; w nocy tylko słaby księżyc.
+- Silnik: `SkydomeRenderer::setTimeOfDay(godzina)` - czas nieba wyznacza też porę dnia (godzina = 11 + t * 0,05), metoda przelicza godzinę gry na ten czas.
+
+- Chód ma własną animację: W - chód (`walk_loop`), Shift - bieg (`jog_fwd_loop`), Spacja - sprint (`sprint_loop`); wcześniej zwykły ruch był truchtem, a chód był schowany pod Ctrl. Test UI sprawdza klip dla każdego tempa z prawdziwych klawiszy. Licznik FPS w prawym górnym rogu (gra i menu).
+
+- Roślinność z modeli zamiast brył z MeshBuilder: drzewa `oaktree.gltf` i `drzewko*.3DS` (wariant i wielkość zależne od miejsca), krzewy i kwiaty `krzaczek.3DS` + zestaw `plants.gltf` (plik bez tekstur - rośliny zabarwione), ok. 900 kęp `trawa.3DS` przy drodze i wokół wioski (bez cieni). `RPG_SHOWCASE=1` - wszystkie modele roślin w rzędzie z podpisami.
+- Silnik: `object/static_model.h` - `loadStaticModel` (3DS / glTF), `loadStaticModelGltfPieces` (każda siatka pliku osobno), `tintStaticModel`, `spawnStaticModel`; granice modelu (`height`, `baseCenter`) do skalowania i stawiania modeli z przesuniętym początkiem układu. Loader map (`static_models_3ds`, `gltf_models`) używa tego samego kodu. Statyczny glTF bierze kolor bazowy z materiału.
+- Silnik, 3DS: obiekty o tym samym materiale scalane w jedną siatkę (drzewko: 90 części -> 2; mapa `przyklad` w `08_game`: 9461 -> 661 encji); tekstura szukana także z inną końcówką (`DREWNO.BMP` -> `drewno.dds`) i w `../../textures/` obok modelu, brak tekstury trafia do logu.
+
+- Menu gry: menu główne (Nowa gra / Kontynuuj / Ustawienia / Sterowanie / Wyjście, w tle kamera krąży nad wioską, własna muzyka), pauza pod ESC (Wróć / Ustawienia / Sterowanie / Menu główne / Wyjście), okno sterowania. Ustawienia jak w Osadnikach, zapisywane w `save/rpg_settings.json` (w trybach testowych nie). `RPG_OPEN=game|pause|settings|controls`.
+- Teren z 8 warstwami tekstur liczonymi z reguł: trawa, łąka, ściółka leśna, plaża przy wodzie, żwirowa ścieżka z wioski do obozu i plac obozu, bruk na placu wioski, skała na stromych zboczach, śnieg na szczytach.
+- Silnik: `GameSettingsWindow` (`feature/gui/game_settings_window.h`) - gotowe okno ustawień (dźwięk, rozdzielczość, pełny ekran, VSync, limit FPS, cienie, mgła) na `GameSettings`; Osadnicy używają go zamiast własnej kopii (ten sam układ - testy UI bez zmian). `applyTerrainLayers` (`object/terrain/terrain_layers.h`) - maski warstw terenu liczone w programie z reguł (wysokość, nachylenie, własne kształty), równolegle na `JobSystem`, bez plików pośrednich; `spawnTerrainFromJson` może zwrócić komponent terenu.
+
+- RPG akcji z kamerą z trzeciej osoby na terenie wyspy (warstwy tekstur jak w `08_game`, gęstsze kafelkowanie w `assets/teren/rpg_wyspa`). Bohater to model glTF `hooded-blade`, przeciwnicy - `goblin` (zwykłe i herszt). Animacje dobierane do ruchu: idle / chód / trucht / sprint z tempem prędkość ÷ naturalna prędkość klipu, ciosy (szybki cios LPM, kopnięcie PPM) zsynchronizowane z momentem trafienia w symulacji, upadek po śmierci.
+- Misja: rozmowa ze starszym wioski, obóz goblinów (5 obrońców + herszt), skrzynia z amuletem, powrót. AI goblinów: straż, patrol, pościg ze wspólnym alarmem, powrót po ucieczce gracza. Mikstury, regeneracja, powrót do wioski po śmierci, muzyka bitewna, liczby obrażeń, znacznik celu.
+- Wioska, obóz i las rozmieszczane deterministycznie na terenie (płaskie miejsca, przejście bez wody i urwisk). Kamera nie wchodzi w budynki.
+- `RPG_UITEST=1` (kamera, sterowanie z prawdziwego wejścia, cała misja i walka na kopii świata, animator), `RPG_AUTOPLAY=<s>` + `RPG_SPEED=<x>` (bot przechodzi misję), `RPG_CAMERA=<odl>`.
+- Silnik: `GltfAnimator` (klipy po nazwie, płynne przejścia przez mieszanie póz, klipy jednorazowe); `sampleAnimationPose` / `blendPoses` / `poseToJointMatrices` / `findAnimation`, `GltfSkinnedInstance::setJointMatrices` i `setVisible` (ukrywa też części modelu). `spawnTerrainFromJson` / `addTerrainSystems` / `mapTerrainPath` (`object/terrain/terrain_loader.h`) - `08_game` korzysta z nich zamiast własnej kopii kodu.
+
 ### Spójny motyw GUI, tekstury i widoczność widgetów
 
 - `GuiTheme` ustawia kolory i grubości wszystkich okien oraz kontrolek; Osadnicy używają złoto-brązowej palety spójnej z HUD. Motyw można podmienić przez `GuiMgr::setTheme`.

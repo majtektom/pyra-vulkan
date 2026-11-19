@@ -34,6 +34,7 @@
 #include "object/terrain/terrain_component.h"
 #include "object/terrain/terrain_system.h"
 #include "object/terrain/terrain_placement_system.h"
+#include "object/terrain/terrain_loader.h"
 #include "render/renderer.h"
 
 using namespace engine3d;
@@ -477,74 +478,11 @@ private:
         }
         engine_.configureScene(*gameScene_);
 
-        // Register ECS Systems for Terrain
-        gameScene_->addSystem(std::make_unique<TerrainSystem>(*engine_.getMeshManager(), *engine_.getMaterialManager(), *engine_.getMaterialSystem()));
-        gameScene_->addSystem(std::make_unique<TerrainPlacementSystem>());
-
+        // Systemy terenu i teren z mapy (silnik: object/terrain/terrain_loader.h) - przed resztą elementów mapy.
+        addTerrainSystems(engine_, *gameScene_);
         gameTerrain_ = nullptr;
-
-        // Teren wczytujemy ręcznie z konfiguracji mapy, przed resztą jej elementów
-        std::ifstream file(mapPath);
-        if (file.is_open()) {
-            nlohmann::json root;
-            try {
-                file >> root;
-                if (root.contains("terrain")) {
-                    auto tnode = root["terrain"];
-                    if (tnode.value("enabled", false)) {
-                        std::string tpath = tnode.value("path", "");
-                        auto terrain = std::make_shared<Terrain>();
-                        bool loaded = terrain->loadFromJson(tpath);
-                        if (loaded) {
-                            // terrain->setScale(15.0f, 2.0f, 20.0f, 6); // Skala w płaszczyźnie XZ - ile jednostek świata na 1 piksel heightmapy
-                            terrain->buildMesh();
-                        } else {
-                            LOG_WARN("Nie udało się wczytać terenu - generuję teren plazmą");
-                            terrain->generatePlasma(256, 1.2f);
-                            terrain->setScale(15.0f, 2.0f, 20.0f, 6); // Skala w płaszczyźnie XZ - ile jednostek świata na 1 piksel heightmapy
-                            terrain->smoothEdges();
-                            terrain->buildMesh();
-                        }
-                        terrain->uploadTo(*engine_.getMeshManager());
-
-                        Material terrainMaterial;
-                        terrainMaterial.name = "map_terrain_mat";
-                        terrainMaterial.shaderProgram = "terrain";
-                        terrainMaterial.cullMode = CullMode::Back;
-                        terrainMaterial.depthWrite = true;
-                        terrainMaterial.depthTest = true;
-                        if (!terrain->layers.empty() && !terrain->layers[0].texturePath.empty()) {
-                            TextureHandle texture = engine_.getRenderer()->loadTexture("map_terrain_mat_tex", terrain->layers[0].texturePath);
-                            terrainMaterial.textureHandle = texture;
-                        }
-                        MaterialHandle terrainMaterialHandle = engine_.getMaterialManager()->add(terrainMaterial);
-
-                        Entity* terrainEntity = gameScene_->createEntity("game_terrain_entity");
-                        terrainEntity->transform().position = terrain->worldOffset();
-                        auto* terrainComp = terrainEntity->addComponent<TerrainComponent>(terrain);
-                        terrainComp->materialHandle = terrainMaterialHandle;
-                        terrainComp->castShadows = true;
-                        terrainComp->layerBlendEnabled = true;
-                        terrainComp->layerCount = std::min<uint32_t>(
-                            static_cast<uint32_t>(terrain->layers.size()), kMaxTerrainLayers);
-                        terrainComp->layerWorldSize = terrain->worldSizeXZ();
-
-                        for (uint32_t i = 0; i < terrainComp->layerCount; ++i) {
-                            std::string texName = "map_terrain_layer_tex_" + std::to_string(i);
-                            terrainComp->layerTextureHandles[i] = engine_.getRenderer()->loadTexture(texName, terrain->layers[i].texturePath);
-                            if (i > 0 && !terrain->layers[i].maskPath.empty()) {
-                                std::string maskName = "map_terrain_layer_mask_" + std::to_string(i);
-                                terrainComp->layerMaskHandles[i] = engine_.getRenderer()->loadTexture(maskName, terrain->layers[i].maskPath);
-                            }
-                        }
-                        terrainComp->heightmapTextureHandle = engine_.getRenderer()->loadTextureFromMemory("map_terrain_heightmap", terrain->getHeightmapData(), terrain->getHeightmapSize(), terrain->getHeightmapSize());
-                        terrainComp->heightmapEnabled = true;
-                        gameTerrain_ = terrain;
-                    }
-                }
-            } catch (const std::exception& e) {
-                LOG_ERROR("Błąd w pliku mapy (JSON) przy wczytywaniu terenu: {}", e.what());
-            }
+        if (const std::string terrainPath = mapTerrainPath(mapPath); !terrainPath.empty()) {
+            gameTerrain_ = spawnTerrainFromJson(engine_, *gameScene_, terrainPath, "map_terrain");
         }
 
         if (!engine_.loadMap(mapPath, gameScene_)) {

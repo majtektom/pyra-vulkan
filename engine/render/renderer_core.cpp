@@ -435,7 +435,8 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             Matrix4 lProj = perspective(outerAngle, 1.0f, 0.1f, l.params[2]);
             l.lightViewProj[0] = multiply(lProj, lView);
         } else if (type == 2) { // Point
-            // Światła punktowe patrzą w dół na środek sceny - lepiej pokrywają podłoże
+            // Cień światła punktowego to kostka 6 widoków (pointShadowFaceMatrix w renderer_shadow_pass.cpp,
+            // shader sam wybiera ścianę). Ta macierz zostaje tylko dla zgodności układu LightData.
             Vec3 target = {lPos.x, 0.0f, lPos.z};
             Matrix4 lView = lookAt(lPos, target, Vec3{0, 0, 1});
             Matrix4 lProj = perspective(radians(120.0f), 1.0f, 0.1f, l.params[2]);

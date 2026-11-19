@@ -477,13 +477,15 @@ GltfModel loadGltfModel(const std::string& path) {
     return result;
 }
 
-void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vector<Matrix4>& jointMatrices) {
-    if (animIdx < 0 || animIdx >= (int)model.animations.size()) return;
+// Próbkuje klip w chwili `time`: lokalne T/R/S każdego węzła poruszanego przez klip (interpolacja liniowa
+// między klatkami kluczowymi, rotacja - znormalizowany lerp kwaternionów). Węzły bez kanałów mają animated=false
+// i zachowują swoją macierz z pliku (nodeLocalTransforms).
+void sampleAnimationPose(const GltfModel& model, int animIdx, float time, GltfPose& pose) {
+    const int ncount = static_cast<int>(model.nodeTransforms.size());
+    pose.assign(ncount, GltfNodePose{});
+    if (animIdx < 0 || animIdx >= static_cast<int>(model.animations.size())) return;
     const auto& anim = model.animations[animIdx];
-    int ncount = (int)model.nodeTransforms.size();
 
-    struct AnimatedLocal { Vec3 t{0,0,0}; Quaternion r{0,0,0,1}; Vec3 s{1,1,1}; bool animated = false; bool hasT=false, hasR=false, hasS=false; };
-    std::vector<AnimatedLocal> local(ncount);
     for (const auto& ch : anim.channels) {
         if (ch.nodeIndex < 0 || ch.nodeIndex >= ncount) continue;
         int count = (int)ch.times.size();
@@ -499,7 +501,7 @@ void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vec
         float frac = (range > 0.0001f) ? (time - ch.times[i0]) / range : 0.0f;
         frac = std::max(0.0f, std::min(1.0f, frac));
 
-        auto& l = local[ch.nodeIndex];
+        auto& l = pose[ch.nodeIndex];
         l.animated = true;
         if (ch.path == "translation") {
             l.hasT = true;
@@ -523,10 +525,44 @@ void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vec
 
     // Węzły animowane: brakujące TRS bierzemy z oryginalnych danych węzła (nie z rozłożonej macierzy!)
     for (int i = 0; i < ncount; ++i) {
-        if (!local[i].animated) continue;
-        if (!local[i].hasT) local[i].t = model.nodeTranslations[i];
-        if (!local[i].hasS) local[i].s = model.nodeScales[i];
+        if (!pose[i].animated) continue;
+        if (!pose[i].hasT) pose[i].t = model.nodeTranslations[i];
+        if (!pose[i].hasS) pose[i].s = model.nodeScales[i];
     }
+}
+
+// Mieszanie dwóch póz tego samego szkieletu: weight = 0 -> a, 1 -> b. Pozycja i skala liniowo, rotacja
+// znormalizowanym lerpem po krótszej drodze. Węzeł animowany tylko w jednej pozie bierzemy z niej.
+void blendPoses(const GltfPose& a, const GltfPose& b, float weight, GltfPose& out) {
+    const size_t n = std::min(a.size(), b.size());
+    out.resize(n);
+    const float w = std::clamp(weight, 0.0f, 1.0f);
+    for (size_t i = 0; i < n; ++i) {
+        const GltfNodePose& pa = a[i];
+        const GltfNodePose& pb = b[i];
+        if (!pa.animated || !pb.animated) {
+            out[i] = pa.animated ? pa : pb;
+            continue;
+        }
+        GltfNodePose r = pa;
+        r.hasT = pa.hasT || pb.hasT;
+        r.hasR = pa.hasR || pb.hasR;
+        r.hasS = pa.hasS || pb.hasS;
+        r.t = lerp(pa.t, pb.t, w);
+        r.s = lerp(pa.s, pb.s, w);
+        Quaternion qb = pb.r;
+        if (pa.r.x * qb.x + pa.r.y * qb.y + pa.r.z * qb.z + pa.r.w * qb.w < 0.0f) qb = {-qb.x, -qb.y, -qb.z, -qb.w};
+        r.r = normalize(Quaternion{pa.r.x + w * (qb.x - pa.r.x), pa.r.y + w * (qb.y - pa.r.y),
+                                   pa.r.z + w * (qb.z - pa.r.z), pa.r.w + w * (qb.w - pa.r.w)});
+        out[i] = r;
+    }
+}
+
+// Poza -> macierze kości dla shadera skinningu: macierz świata każdego węzła (rodzic * lokalna),
+// potem dla każdej kości skóry: świat * odwrotna macierz wiązania.
+void poseToJointMatrices(const GltfModel& model, const GltfPose& pose, std::vector<Matrix4>& jointMatrices) {
+    const int ncount = static_cast<int>(model.nodeTransforms.size());
+    if (static_cast<int>(pose.size()) < ncount) return;
 
     std::vector<Matrix4> worldMats(ncount, Matrix4::identity());
     std::vector<bool> done(ncount, false);
@@ -537,25 +573,21 @@ void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vec
             int p = model.nodeParents[i];
             if (p >= 0 && !done[p]) continue;
             Matrix4 localMat;
-            if (!local[i].animated) {
+            const auto& l = pose[i];
+            if (!l.animated || (!l.hasT && !l.hasR && !l.hasS)) {
                 localMat = model.nodeLocalTransforms[i];
             } else {
-                auto& l = local[i];
-                if (!l.hasT && !l.hasR && !l.hasS) {
-                    localMat = model.nodeLocalTransforms[i];
-                } else {
-                    Matrix4 S = scale(l.s.x, l.s.y, l.s.z);
-                    Matrix4 R = Matrix4::identity();
-                    Vec3 v{1,0,0}; v = rotateVector(l.r, v);
-                    Vec3 v2{0,1,0}; v2 = rotateVector(l.r, v2);
-                    Vec3 v3{0,0,1}; v3 = rotateVector(l.r, v3);
-                    R.values[0]=v.x; R.values[1]=v.y; R.values[2]=v.z;
-                    R.values[4]=v2.x; R.values[5]=v2.y; R.values[6]=v2.z;
-                    R.values[8]=v3.x; R.values[9]=v3.y; R.values[10]=v3.z;
-                    Matrix4 T = translation(l.t.x, l.t.y, l.t.z);
-                    // GLTF: local = T * R * S
-                    localMat = multiply(T, multiply(R, S));
-                }
+                Matrix4 S = scale(l.s.x, l.s.y, l.s.z);
+                Matrix4 R = Matrix4::identity();
+                Vec3 v{1,0,0}; v = rotateVector(l.r, v);
+                Vec3 v2{0,1,0}; v2 = rotateVector(l.r, v2);
+                Vec3 v3{0,0,1}; v3 = rotateVector(l.r, v3);
+                R.values[0]=v.x; R.values[1]=v.y; R.values[2]=v.z;
+                R.values[4]=v2.x; R.values[5]=v2.y; R.values[6]=v2.z;
+                R.values[8]=v3.x; R.values[9]=v3.y; R.values[10]=v3.z;
+                Matrix4 T = translation(l.t.x, l.t.y, l.t.z);
+                // GLTF: local = T * R * S
+                localMat = multiply(T, multiply(R, S));
             }
             worldMats[i] = (p >= 0) ? multiply(worldMats[p], localMat) : localMat;
             done[i] = true;
@@ -574,6 +606,20 @@ void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vec
             jointMatrices[j] = multiply(wm, ibm);
         }
     }
+}
+
+void evaluateAnimation(const GltfModel& model, int animIdx, float time, std::vector<Matrix4>& jointMatrices) {
+    if (animIdx < 0 || animIdx >= (int)model.animations.size()) return;
+    GltfPose pose;
+    sampleAnimationPose(model, animIdx, time, pose);
+    poseToJointMatrices(model, pose, jointMatrices);
+}
+
+int findAnimation(const GltfModel& model, const std::string& name) {
+    for (size_t i = 0; i < model.animations.size(); ++i) {
+        if (model.animations[i].name == name) return static_cast<int>(i);
+    }
+    return -1;
 }
 
 float getAnimationDuration(const GltfModel& model, int animIdx) {
@@ -749,7 +795,10 @@ void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
     
     std::vector<Matrix4> jointMats;
     evaluateAnimation(model_->getModel(), animIdx, animTime_, jointMats);
-    
+    setJointMatrices(jointMats);
+}
+
+void GltfSkinnedInstance::setJointMatrices(const std::vector<Matrix4>& jointMats) {
     if (!jointMats.empty() && boneBuffer_) {
         // Piszemy do kolejnego slotu — poprzednie mogą być jeszcze czytane przez klatki w locie.
         boneSlot_ = (boneSlot_ + 1) % kBoneSlots;
@@ -763,6 +812,11 @@ void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
             }
         }
     }
+}
+
+void GltfSkinnedInstance::setVisible(bool visible) {
+    if (rootEntity_) rootEntity_->setActive(visible);
+    for (Entity* part : partEntities_) part->setActive(visible);
 }
 
 void GltfSkinnedInstance::cleanup() {

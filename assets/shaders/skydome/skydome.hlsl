@@ -127,6 +127,11 @@ VertexOutput vertexMain(VertexInput input)
     float3 worldPos = localPos + float3(cameraPosition.x, -500.0, cameraPosition.z);
 
     output.position = mul(proj, mul(view, float4(worldPos, 1.0)));
+    // Niebo zawsze na końcu zakresu głębi (z = w, czyli głębia 1 po podzieleniu przez w, minus margines):
+    // kopuła ma ok. 12 km promienia, a płaszczyzna odcięcia kamery bywa bliżej (np. 9000) - bez tego dalsza
+    // część kopuły była ucinana i w niebie pojawiała się jasna łata w kolorze tła, jeżdżąca za kamerą.
+    // Teren i obiekty i tak zasłaniają niebo (test głębi LESS_OR_EQUAL, niebo nie zapisuje głębi).
+    output.position.z = output.position.w * 0.999999;
 
     // Rzutowanie współrzędnych w płaszczyźnie poziomej (XZ) dla chmur
     float distX = input.position.x / max(cloudScale0, 1.0);

@@ -1,6 +1,9 @@
 #ifndef SHARED_LIGHT_TYPES_HLSL
 #define SHARED_LIGHT_TYPES_HLSL
 
+// Bliska płaszczyzna kostki cieni światła punktowego (= kPointShadowNear w renderer_impl.h).
+static const float kPointShadowNear = 0.5;
+
 /**
  * @brief Struktura opisująca dane pojedynczego źródła światła (Light Data).
  * 

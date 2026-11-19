@@ -1,0 +1,16 @@
+{
+    "heightMap": "../wyspa/map.bmp",
+    "scaleMap": 20,
+    "scaleHeight": 3.5,
+    "scaleTexture": 620,
+    "layers": [
+        { "mask": "../wyspa/1mask.dds", "texture": "../../textures/piasek.dds" },
+        { "mask": "../wyspa/2mask.dds", "texture": "../../textures/piasek.bmp" },
+        { "mask": "../wyspa/3mask.dds", "texture": "../wyspa/3_rock_y.bmp" },
+        { "mask": "../wyspa/5mask.dds", "texture": "../wyspa/5_pavement.bmp" },
+        { "mask": "../wyspa/6mask.dds", "texture": "../../textures/sand.bmp" },
+        { "mask": "../wyspa/7mask.dds", "texture": "../../textures/sand.bmp" },
+        { "mask": "../wyspa/8mask.dds", "texture": "../../textures/sand.bmp" },
+        { "mask": "../wyspa/4mask.dds", "texture": "../../textures/trawa.dds" }
+    ]
+}

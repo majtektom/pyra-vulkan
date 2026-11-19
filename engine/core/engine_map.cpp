@@ -23,6 +23,7 @@
 #include "object/gltf/model_gltf.h"
 #include "object/model_3ds.h"
 #include "object/model_md2.h"
+#include "object/static_model.h"
 #include "object/ocean_renderer.h"
 #include "object/skydome_renderer.h"
 #include "object/terrain/terrain.h"
@@ -55,12 +56,6 @@ Vec3 readColor(const json& node, const char* key, const Vec3& fallback) {
     return {c.value("r", fallback.x), c.value("g", fallback.y), c.value("b", fallback.z)};
 }
 
-// Część modelu złożonego z wielu siatek (każda z własnym materiałem).
-struct SubMesh {
-    std::string meshName;
-    MaterialHandle material;
-};
-
 // Wspólne ustawienia instancji modelu z mapy: skala i opcjonalne "przyklejenie" do terenu.
 struct InstanceSettings {
     Vec3 scale{1.0f, 1.0f, 1.0f};
@@ -81,24 +76,15 @@ void applyInstanceSettings(Entity* root, const InstanceSettings& settings, const
     root->transform().position = position;
     root->transform().rotation = rotation;
     root->transform().scale = settings.scale;
-    if (settings.snapToTerrain) {
-        root->addComponent<TerrainPlacementComponent>(settings.terrainOffset);
-    }
+    if (settings.snapToTerrain) root->addComponent<TerrainPlacementComponent>(settings.terrainOffset);
 }
 
-// Tworzy instancję modelu: encja-korzeń z transformacją, a pod nią po jednej encji na każdą siatkę.
-void spawnModelInstance(Scene* scene, const std::string& namePrefix, int instanceIndex, const std::string& modelPath,
-                        const std::vector<SubMesh>& subMeshes, const InstanceSettings& settings,
-                        const Vec3& position, const Vec3& rotation) {
-    const std::string suffix = std::to_string(instanceIndex) + "_" + modelPath;
-    Entity* root = scene->createEntity(namePrefix + "_root_" + suffix);
+// Instancja modelu (object/static_model.h) z ustawieniami z mapy: skala i przyklejenie do terenu.
+void spawnMapInstance(Scene* scene, const std::string& namePrefix, int instanceIndex, const std::string& modelPath,
+                      const StaticModel& model, const InstanceSettings& settings, const Vec3& position, const Vec3& rotation) {
+    Entity* root = spawnStaticModel(*scene, model, namePrefix + "_" + std::to_string(instanceIndex) + "_" + modelPath,
+                                    position, rotation, settings.scale);
     applyInstanceSettings(root, settings, position, rotation);
-    for (size_t i = 0; i < subMeshes.size(); ++i) {
-        Entity* part = scene->createEntity(namePrefix + "_part_" + std::to_string(instanceIndex) + "_" +
-                                           std::to_string(i) + "_" + modelPath);
-        scene->setParent(part, root);
-        part->addComponent<MeshComponent>(subMeshes[i].meshName)->materialHandle = subMeshes[i].material;
-    }
 }
 
 std::shared_ptr<Terrain> findTerrain(Scene* scene) {
@@ -291,52 +277,8 @@ void Engine::loadMap3dsModels(const nlohmann::json& root, Scene* scene) {
     if (!root.contains("static_models_3ds")) return;
     for (const json& item : root["static_models_3ds"]) {
         const std::string modelPath = item.value("model_path", "");
-        Model3ds model;
-        if (!model.load(modelPath)) {
-            LOG_WARN("nie udało się wczytać 3DS: {}", modelPath);
-            continue;
-        }
-
-        const std::string fallbackTexture = item.value("texture", "");
-        const bool disableAlpha = item.value("disableAlpha", false);
-        auto makeOpaque = [](Material& m) {
-            m.blendMode = BlendMode::Disabled;
-            m.depthWrite = true;
-            m.cullMode = CullMode::Back;
-        };
-
-        std::vector<MaterialHandle> materials;
-        for (size_t i = 0; i < model.materialList.size(); ++i) {
-            const auto& src = *model.materialList[i];
-            Material material = Convert3dsMaterialToEngineMaterial(src);
-            material.name = "map_3ds_mat_" + std::to_string(i) + "_" + modelPath;
-            if (disableAlpha) makeOpaque(material);
-            const std::string texturePath = src.texturePath.empty() ? fallbackTexture : src.texturePath;
-            if (!texturePath.empty()) {
-                material.textureHandle = renderer->loadTexture(material.name + "_tex", texturePath, false, disableAlpha);
-            }
-            materials.push_back(materialManager.add(material));
-        }
-        if (materials.empty() && !fallbackTexture.empty()) {
-            Material material;
-            material.name = "map_3ds_mat_default_" + modelPath;
-            material.textureHandle = renderer->loadTexture(material.name + "_tex", fallbackTexture, false, disableAlpha);
-            makeOpaque(material);
-            materials.push_back(materialManager.add(material));
-        }
-
-        std::vector<SubMesh> subMeshes;
-        for (size_t i = 0; i < model.objectList.size(); ++i) {
-            const auto& object = *model.objectList[i];
-            const std::string meshName = "map_3ds_mesh_" + std::to_string(i) + "_" + modelPath;
-            meshManager->loadMesh(meshName, object.mesh);
-            MaterialHandle material{};
-            if (!materials.empty()) {
-                const int index = object.materialIndex;
-                material = materials[(index >= 0 && index < static_cast<int>(materials.size())) ? index : 0];
-            }
-            subMeshes.push_back({meshName, material});
-        }
+        const StaticModel model = loadStaticModel3ds(*this, modelPath, item.value("texture", ""), item.value("disableAlpha", false));
+        if (!model.valid()) continue;
 
         std::vector<Vec3> positions;
         const std::shared_ptr<Terrain> terrain = findTerrain(scene);
@@ -351,8 +293,8 @@ void Engine::loadMap3dsModels(const nlohmann::json& root, Scene* scene) {
 
         const InstanceSettings settings = readInstanceSettings(item);
         for (size_t i = 0; i < positions.size(); ++i) {
-            spawnModelInstance(scene, "map_3ds", static_cast<int>(i), modelPath, subMeshes, settings, positions[i],
-                               {0.0f, 0.0f, 0.0f});
+            spawnMapInstance(scene, "map_3ds", static_cast<int>(i), modelPath, model, settings, positions[i],
+                             {0.0f, 0.0f, 0.0f});
         }
     }
 }
@@ -408,43 +350,14 @@ void Engine::loadMapGltfModels(const nlohmann::json& root, Scene* scene) {
     if (!root.contains("gltf_models")) return;
     for (const json& item : root["gltf_models"]) {
         const std::string modelPath = item.value("model_path", "");
-        GltfModel model = loadGltfModel(modelPath);
-        if (model.primitives.empty()) {
-            LOG_WARN("nie udało się wczytać glTF: {}", modelPath);
-            continue;
-        }
-
-        std::vector<SubMesh> subMeshes;
-        for (size_t i = 0; i < model.primitives.size(); ++i) {
-            const auto& primitive = model.primitives[i];
-            const std::string meshName = "map_gltf_mesh_" + std::to_string(i) + "_" + modelPath;
-            const std::string materialName = "map_gltf_mat_" + std::to_string(i) + "_" + modelPath;
-            meshManager->loadMesh(meshName, primitive.mesh);
-
-            Material material;
-            material.name = materialName;
-            material.cullMode = CullMode::Disabled;
-            material.roughnessFactor = 0.5f;
-            // Tekstura z pliku albo osadzona w glTF (pusta = brak tej tekstury w modelu).
-            auto texture = [&](const GltfTextureRef& source, const char* suffix) -> TextureHandle {
-                return source.empty() ? TextureHandle{} : source.load(*renderer, materialName + suffix);
-            };
-            if (!primitive.baseColorTexture.empty()) material.textureHandle = texture(primitive.baseColorTexture, "_tex");
-            if (!primitive.normalTexture.empty()) {
-                material.normalMapHandle = texture(primitive.normalTexture, "_n");
-                material.bumpIntensity = 1.0f;
-            }
-            if (!primitive.ormTexture.empty()) material.metallicRoughnessTextureHandle = texture(primitive.ormTexture, "_orm");
-            if (!primitive.occlusionTexture.empty()) material.occlusionTextureHandle = texture(primitive.occlusionTexture, "_occ");
-            if (!primitive.emissiveTexture.empty()) material.emissiveTextureHandle = texture(primitive.emissiveTexture, "_em");
-            subMeshes.push_back({meshName, materialManager.add(material)});
-        }
+        const StaticModel model = loadStaticModelGltf(*this, modelPath);
+        if (!model.valid()) continue;
 
         if (!item.contains("instances")) continue;
         const InstanceSettings settings = readInstanceSettings(item);
         int index = 0;
         for (const json& instance : item["instances"]) {
-            spawnModelInstance(scene, "map_gltf", index++, modelPath, subMeshes, settings,
+            spawnMapInstance(scene, "map_gltf", index++, modelPath, model, settings,
                                readVec3(instance, "position", {0.0f, 0.0f, 0.0f}),
                                readVec3(instance, "rotation", {0.0f, 0.0f, 0.0f}));
         }

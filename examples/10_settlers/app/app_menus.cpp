@@ -7,6 +7,8 @@
  */
 #include "app/settlers_app.h"
 
+#include "feature/gui/game_settings_window.h"
+
 namespace settlers {
 
 // Tworzy przycisk w oknie GUI. Kliknięcie odtwarza dźwięk i wywołuje przekazaną funkcję.
@@ -152,158 +154,22 @@ GuiStaticText* SettlersApp::label(GuiWindow* w, int x, int y, const std::string&
 }
 
 // Lista rozdzielczości mieszczących się na ekranie (GameSettings z silnika).
-void SettlersApp::buildResolutionList() {
-    resolutions_ = GameSettings::resolutionList(engine_);
-}
-
-// Okno ustawień: dźwięk (pola wyboru i suwaki) oraz grafika (pełny ekran, cienie,
-// listy rozwijane: rozdzielczość, synchronizacja pionowa, synchronizacja GPU-CPU, limit FPS).
-// Każda zmiana działa od razu (lambda w setOnToggle/setOnChange/setOnSelect).
+// Okno ustawień: wspólne okno silnika (feature/gui/game_settings_window.h) na naszym GameSettings.
+// Gra dokłada tylko dźwięk kliknięcia, swoją obsługę muzyki, powrót do menu i komunikat o pełnym ekranie.
 void SettlersApp::setupSettingsWindow() {
-    settingsWindow_ = gui_->addWindow("Ustawienia", 0, 0, 520, 600);
-    GuiWindow* w = settingsWindow_;
-    const Color header{1.0f, 0.9f, 0.6f, 1.0f};
-    int y = 22;
-
-    label(w, 12, y, "DŹWIĘK", header);
-    y += 14;
-    checkMusic_ = new GuiCheckBox(w, "music_on", 12, y);
-    checkMusic_->setText("Muzyka");
-    checkMusic_->setOnToggle([this](bool on) {
-        settings_.musicOn = on;
-        applyAudioSettings();
-    });
-    checkSfx_ = new GuiCheckBox(w, "sfx_on", 262, y);
-    checkSfx_->setText("Efekty dźwiękowe");
-    checkSfx_->setOnToggle([this](bool on) {
-        settings_.sfxOn = on;
-        applyAudioSettings();
-    });
-    y += 46;
-    auto slider = [&](const char* name, int& value, GuiStaticText*& lbl, GuiTrackBar*& bar, const char* caption) {
-        lbl = label(w, 12, y, "");
-        bar = new GuiTrackBar(w, name, 250, y - 15, 250, 0, 100);
-        bar->setOnChange([this, &value, lbl, caption](int v) {
-            value = v;
-            lbl->setText(std::string(caption) + ": " + std::to_string(v) + "%");
-            applyAudioSettings();
-        });
-        y += 34;
+    settingsUi_ = std::make_unique<GameSettingsWindow>(*gui_, engine_, settings_);
+    settingsUi_->onClick = [this]() { sfx("ui_click", 0.7f); };
+    settingsUi_->onAudioChanged = [this]() { applyAudioSettings(); };
+    settingsUi_->onBack = [this]() { closeSubWindow(); };
+    settingsUi_->onMessage = [this](const std::string& text) {
+        if (world_) world_->pushMessage(text, MsgKind::Info);
     };
-    slider("vol_music", settings_.musicVolume, lblMusicVol_, barMusicVol_, "Głośność muzyki");
-    slider("vol_sfx", settings_.sfxVolume, lblSfxVol_, barSfxVol_, "Głośność efektów");
-    slider("vol_master", settings_.masterVolume, lblMasterVol_, barMasterVol_, "Głośność ogólna");
-
-    y += 10;
-    label(w, 12, y, "GRAFIKA", header);
-    y += 14;
-    checkFullscreen_ = new GuiCheckBox(w, "fullscreen", 12, y);
-    checkFullscreen_->setText("Pełny ekran");
-    checkFullscreen_->setOnToggle([this](bool on) {
-        settings_.fullscreen = on;
-        engine_.setFullscreen(on);
-    });
-    checkShadows_ = new GuiCheckBox(w, "shadows", 262, y);
-    checkShadows_->setText("Cienie");
-    checkShadows_->setOnToggle([this](bool on) {
-        // Renderer pamięta ostatni preset - włączenie wraca do niego (np. "Średnie"), nie zawsze do "Wysokie".
-        engine_.setShadowsEnabled(on);
-        settings_.shadowQuality = static_cast<int>(renderer_->shadowQuality());
-        if (comboShadowQuality_) comboShadowQuality_->setSelected(settings_.shadowQuality);
-    });
-    y += 44;
-
-    // Combo boxy od dołu do góry w kolejności tworzenia, żeby rozwinięta lista przykrywała niższe
-    const int comboY[3] = {y + 4, y + 60, y + 116};
-    label(w, 12, comboY[0] - 6, "Rozdzielczość okna");
-    label(w, 12, comboY[1] - 6, "Synchronizacja pionowa");
-    label(w, 12, comboY[2] - 6, "Limit klatek (FPS)");
-
-    comboFps_ = new GuiComboBox(w, "fps", 12, comboY[2], 300);
-    for (const char* s : {"Bez limitu", "30 FPS", "60 FPS", "120 FPS", "144 FPS"}) comboFps_->addItem(s);
-    comboFps_->setOnSelect([this](const std::string&) {
-        static const int limits[] = {0, 30, 60, 120, 144};
-        settings_.fpsLimit = limits[std::clamp(comboFps_->selectedIdx(), 0, 4)];
-        engine_.setFrameRateLimit(settings_.fpsLimit);
-    });
-    comboPresent_ = new GuiComboBox(w, "present", 12, comboY[1], 300);
-    for (const auto& s : GameSettings::presentModeNames()) comboPresent_->addItem(s);
-    comboPresent_->setOnSelect([this](const std::string&) {
-        settings_.presentMode = comboPresent_->selectedIdx();
-        applyPresentMode();
-    });
-    buildResolutionList();
-    comboResolution_ = new GuiComboBox(w, "resolution", 12, comboY[0], 300);
-    for (const auto& r : resolutions_) comboResolution_->addItem(GameSettings::resolutionLabel(r[0], r[1]));
-    comboResolution_->setOnSelect([this](const std::string&) {
-        const int i = std::clamp(comboResolution_->selectedIdx(), 0, static_cast<int>(resolutions_.size()) - 1);
-        settings_.windowW = resolutions_[i][0];
-        settings_.windowH = resolutions_[i][1];
-        engine_.setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
-        if (engine_.isFullscreen()) {
-            world_->pushMessage("Tryb pełnoekranowy: " + std::to_string(settings_.windowW) + "x" + std::to_string(settings_.windowH),
-                                MsgKind::Info);
-        }
-    });
-
-    label(w, 12, 492, "Jakość cieni");
-    comboShadowQuality_ = new GuiComboBox(w, "shadow_quality", 12, 500, 300);
-    for (const auto& name : GameSettings::shadowQualityNames()) comboShadowQuality_->addItem(name);
-    comboShadowQuality_->setOnSelect([this](const std::string&) {
-        const int index = std::clamp(comboShadowQuality_->selectedIdx(), 0, 3);
-        settings_.shadowQuality = index;
-        checkShadows_->setChecked(index > 0);
-        engine_.setShadowQuality(static_cast<ShadowQuality>(index));
-    });
-
-    checkLinearFog_ = new GuiCheckBox(w, "linear_fog", 12, 452);
-    checkLinearFog_->setText("Mgła liniowa");
-    checkLinearFog_->setOnToggle([this](bool on) {
-        settings_.linearFog = on;
-        engine_.setFogEnabled(on);
-    });
-
-    makeButton(w, "defaults", 12, 548, 200, 36, "Domyślne", [this]() {
-        settings_ = Settings{};
-        applySettings(false);
-        syncSettingsWidgets();
-    });
-    makeButton(w, "back", 300, 548, 200, 36, "Wróć (ESC)", [this]() { closeSubWindow(); });
-    w->setVisible(false);
+    settingsWindow_ = settingsUi_->window();
 }
 
 // Ustawia widgety okna ustawień zgodnie z bieżącymi wartościami (przy otwarciu okna).
 void SettlersApp::syncSettingsWidgets() {
-    if (!settingsWindow_) return;
-    checkMusic_->setChecked(settings_.musicOn);
-    checkSfx_->setChecked(settings_.sfxOn);
-    barMusicVol_->setValue(settings_.musicVolume);
-    barSfxVol_->setValue(settings_.sfxVolume);
-    barMasterVol_->setValue(settings_.masterVolume);
-    lblMusicVol_->setText("Głośność muzyki: " + std::to_string(settings_.musicVolume) + "%");
-    lblSfxVol_->setText("Głośność efektów: " + std::to_string(settings_.sfxVolume) + "%");
-    lblMasterVol_->setText("Głośność ogólna: " + std::to_string(settings_.masterVolume) + "%");
-    checkFullscreen_->setChecked(engine_.isFullscreen());
-    checkShadows_->setChecked(settings_.shadowsEnabled());
-    checkLinearFog_->setChecked(settings_.linearFog);
-    comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
-    comboPresent_->setSelected(settings_.presentMode);
-    static const int limits[] = {0, 30, 60, 120, 144};
-    for (int i = 0; i < 5; ++i) {
-        if (limits[i] == settings_.fpsLimit) comboFps_->setSelected(i);
-    }
-    // Rozdzielczość: najbliższa z listy względem aktualnego okna
-    int best = 0;
-    long bestDiff = -1;
-    for (size_t i = 0; i < resolutions_.size(); ++i) {
-        const long d = std::labs(resolutions_[i][0] - static_cast<long>(renderer_->width())) +
-                       std::labs(resolutions_[i][1] - static_cast<long>(renderer_->height()));
-        if (bestDiff < 0 || d < bestDiff) {
-            bestDiff = d;
-            best = static_cast<int>(i);
-        }
-    }
-    comboResolution_->setSelected(best);
+    if (settingsUi_) settingsUi_->sync();
 }
 
 // Okna zapisu i wczytania: lista slotów (GuiListBox) + akcje.
