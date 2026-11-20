@@ -1,3 +1,13 @@
+# Silnik fizyki: własny, zależy tylko od core/math.h - osobna biblioteka, żeby testy (tests/physics_tests)
+# i symulacje gier działały bez okna i Vulkana. engine3d linkuje ją publicznie.
+add_library(engine3d_physics STATIC
+    physics/collision.cpp
+    physics/physics_world.cpp
+    physics/ragdoll.cpp
+)
+set_target_properties(engine3d_physics PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(engine3d_physics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
 add_library(engine3d SHARED
     core/logger.cpp
     core/engine.cpp
@@ -51,6 +61,7 @@ add_library(engine3d SHARED
     object/model_md2.cpp
     object/gltf/model_gltf.cpp
     object/gltf/gltf_animator.cpp
+    object/gltf/gltf_ragdoll.cpp
     object/static_model.cpp
     object/grid_renderer.cpp
     object/skybox_renderer.cpp
@@ -208,6 +219,7 @@ add_shader_bundle(
 target_compile_definitions(engine3d PUBLIC ENGINE3D_HAS_TTF=${ENGINE3D_HAS_TTF})
 target_compile_definitions(engine3d PRIVATE ENGINE3D_HAS_KTX=${ENGINE3D_HAS_KTX})
 target_link_libraries(engine3d PRIVATE PkgConfig::SDL3_TTF PkgConfig::SDL3_IMAGE)
+target_link_libraries(engine3d PUBLIC engine3d_physics)
 if(ENGINE3D_HAS_KTX)
     target_link_libraries(engine3d PRIVATE ${ENGINE3D_KTX_TARGET})
     if(ENGINE3D_KTX_BUNDLED)

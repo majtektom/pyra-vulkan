@@ -42,6 +42,7 @@ struct GameSettings {
     // Starsze pliki z "shadows": false wczytują się jako 0.
     int shadowQuality = 3;
     bool linearFog = true; // mgła odległościowa, niezależna od mgły wojny
+    bool particles = true; // efekty cząsteczkowe (dym, iskry, pył) - gra wyłącza swoje ParticleSystem
 
     [[nodiscard]] bool shadowsEnabled() const { return shadowQuality > 0; }
 

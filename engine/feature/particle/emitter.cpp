@@ -26,8 +26,31 @@ ParticleEmitter::ParticleEmitter() {
 
 ParticleEmitter::~ParticleEmitter() { destroy(); }
 
+void ParticleEmitter::configure(const EmitterSettings& s) {
+    name_ = s.name;
+    numParticles_ = s.maxParticles;
+    emitRate_ = s.emitRate;
+    setLifeTime(s.lifeTime.min, s.lifeTime.max);
+    setSize(s.size.min, s.size.max);
+    hasEndSize_ = s.endSize.has_value();
+    if (s.endSize) setEndSize(s.endSize->min, s.endSize->max);
+    setColor(s.color.min, s.color.max);
+    hasEndColor_ = s.endColor.has_value();
+    if (s.endColor) setEndColor(s.endColor->min, s.endColor->max);
+    setPosition(s.spawnArea.min, s.spawnArea.max);
+    setVelocity(s.velocity.min, s.velocity.max);
+    setRadialSpeed(s.radialSpeed.min, s.radialSpeed.max);
+    setAcceleration(s.acceleration);
+    setOrigin(s.origin);
+    setMass(s.mass.min, s.mass.max);
+    setGravity(s.drift);
+    additive_ = s.additive;
+    createParticles();
+}
+
 bool ParticleEmitter::createParticles() {
     newPartsExcess_ = 0;
+    delete particles_;   // ponowne wywołanie (np. po zmianie limitu) nie gubi starej tablicy
     particles_ = new RecyclingArray<Particle>(numParticles_);
     sortEvents();
     return true;
@@ -54,6 +77,9 @@ void ParticleEmitter::stepParticle(Particle* par, float time, const Vec3& grav) 
     par->pos.x += par->velocity.x * time;
     par->pos.y += par->velocity.y * time;
     par->pos.z += par->velocity.z * time;
+    par->velocity.x += acceleration_.x * par->mass * time;
+    par->velocity.y += acceleration_.y * par->mass * time;
+    par->velocity.z += acceleration_.z * par->mass * time;
     par->pos.x += grav.x * par->mass * time;
     par->pos.y += grav.y * par->mass * time;
     par->pos.z += grav.z * par->mass * time;
@@ -110,6 +136,60 @@ void ParticleEmitter::removeExpired() {
     }
 }
 
+// Jedna nowa cząsteczka wokół center: losowe parametry z zakresów emitera, a gdy podano stan końcowy
+// (setEndColor / setEndSize) - krok zmiany na sekundę, tak by dojść do niego dokładnie na końcu życia.
+bool ParticleEmitter::initParticle(const Vec3& center) {
+    Particle* par = particles_->New();
+    if (!par) return false;
+
+    par->age = par->ageEvent = 0.0f;
+    par->iter_event = beginEvents_;
+    par->lifeTime = randomFloat(minLife_, maxLife_);
+
+    par->pos.x = center.x + randomFloat(minPos_.x, maxPos_.x);
+    par->pos.y = center.y + randomFloat(minPos_.y, maxPos_.y);
+    par->pos.z = center.z + randomFloat(minPos_.z, maxPos_.z);
+    par->pos_step = {0, 0, 0};
+    par->pos_time = 0.0f;
+
+    par->velocity.x = randomFloat(minVel_.x, maxVel_.x);
+    par->velocity.y = randomFloat(minVel_.y, maxVel_.y);
+    par->velocity.z = randomFloat(minVel_.z, maxVel_.z);
+    if (maxRadial_ > 0.0f) {
+        // Kierunek równomiernie na kuli: z = cos(theta) losowe w [-1, 1], kąt wokół osi losowy.
+        const float z = randomFloat(-1.0f, 1.0f);
+        const float a = randomFloat(0.0f, 6.2831853f);
+        const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+        const float speed = randomFloat(minRadial_, maxRadial_);
+        par->velocity.x += r * std::cos(a) * speed;
+        par->velocity.y += z * speed;
+        par->velocity.z += r * std::sin(a) * speed;
+    }
+    par->velocity_step = {0, 0, 0};
+    par->velocity_time = 0.0f;
+
+    par->mass = randomFloat(minMass_, maxMass_);
+    par->mass_step = 0.0f;
+    par->mass_time = 0.0f;
+
+    par->size = randomFloat(minSize_, maxSize_);
+    par->size_step = 0.0f;
+    par->size_time = 0.0f;
+    if (hasEndSize_ && par->lifeTime > 0.0f) {
+        par->size_step = (randomFloat(minEndSize_, maxEndSize_) - par->size) / par->lifeTime;
+        par->size_time = par->lifeTime;
+    }
+
+    for (int c = 0; c < 4; ++c) par->color[c] = randomFloat(minColor_[c], maxColor_[c]);
+    par->color_step = {0, 0, 0, 0};
+    par->color_time = 0.0f;
+    if (hasEndColor_ && par->lifeTime > 0.0f) {
+        for (int c = 0; c < 4; ++c) par->color_step[c] = (randomFloat(minEndColor_[c], maxEndColor_[c]) - par->color[c]) / par->lifeTime;
+        par->color_time = par->lifeTime;
+    }
+    return true;
+}
+
 // Nowe cząsteczki wg tempa emisji (ułamki przechodzą na następne klatki).
 void ParticleEmitter::spawn(float time) {
     int newparticles = static_cast<int>(emitRate_ * time);
@@ -118,43 +198,27 @@ void ParticleEmitter::spawn(float time) {
         newparticles += static_cast<int>(newPartsExcess_);
         newPartsExcess_ -= static_cast<int>(newPartsExcess_);
     }
-
     for (int j = 0; j < newparticles; ++j) {
-        Particle* par = particles_->New();
-        if (!par) break;
-
-        par->age = par->ageEvent = 0.0f;
-        par->iter_event = beginEvents_;
-        par->lifeTime = randomFloat(minLife_, maxLife_);
-
-        par->pos.x = randomFloat(minPos_.x, maxPos_.x);
-        par->pos.y = randomFloat(minPos_.y, maxPos_.y);
-        par->pos.z = randomFloat(minPos_.z, maxPos_.z);
-        par->pos_step = {0, 0, 0};
-        par->pos_time = 0.0f;
-
-        par->velocity.x = randomFloat(minVel_.x, maxVel_.x);
-        par->velocity.y = randomFloat(minVel_.y, maxVel_.y);
-        par->velocity.z = randomFloat(minVel_.z, maxVel_.z);
-        par->velocity_step = {0, 0, 0};
-        par->velocity_time = 0.0f;
-
-        par->mass = randomFloat(minMass_, maxMass_);
-        par->mass_step = 0.0f;
-        par->mass_time = 0.0f;
-
-        par->size = randomFloat(minSize_, maxSize_);
-        par->size_step = 0.0f;
-        par->size_time = 0.0f;
-
-        par->color[0] = randomFloat(minColor_[0], maxColor_[0]);
-        par->color[1] = randomFloat(minColor_[1], maxColor_[1]);
-        par->color[2] = randomFloat(minColor_[2], maxColor_[2]);
-        par->color[3] = randomFloat(minColor_[3], maxColor_[3]);
-        par->color_step = {0, 0, 0, 0};
-        par->color_time = 0.0f;
+        if (!initParticle(origin_)) break;
     }
 }
+
+int ParticleEmitter::burst(int count, const Vec3& center) {
+    if (!particles_) return 0;
+    int made = 0;
+    while (made < count && initParticle(center)) ++made;
+    return made;
+}
+
+void ParticleEmitter::clear() {
+    if (!particles_) return;
+    for (int i = 0; i < particles_->GetTotalElements(); ++i) {
+        if (particles_->IsAlive(i)) particles_->Delete(i);
+    }
+    newPartsExcess_ = 0;
+}
+
+int ParticleEmitter::aliveCount() const { return particles_ ? particles_->GetNumUsedElements() : 0; }
 
 void ParticleEmitter::update(float time) {
     if (!particles_) return;

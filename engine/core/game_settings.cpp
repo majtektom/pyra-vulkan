@@ -36,6 +36,7 @@ bool GameSettings::load(const std::string& path) {
         // Migracja: dawny przełącznik "shadows" = false oznaczał brak cieni niezależnie od jakości.
         if (!j.value("shadows", true)) s.shadowQuality = 0;
         s.linearFog = j.value("linearFog", s.linearFog);
+        s.particles = j.value("particles", s.particles);
         *this = s;
         LOG_INFO("Wczytano ustawienia z {}", path);
         return true;
@@ -51,7 +52,7 @@ bool GameSettings::save(const std::string& path) const {
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
         {"fpsLimit", fpsLimit},     {"shadowQuality", shadowQuality},
-        {"linearFog", linearFog},
+        {"linearFog", linearFog},     {"particles", particles},
     };
     std::error_code ec;
     const auto dir = std::filesystem::path(path).parent_path();

@@ -97,6 +97,26 @@ bool fightEnemy(World& w, int i, float maxSeconds) {
     return w.enemies[i].state == ActorState::Dead;
 }
 
+int firstLoose(const World& w, LooseKind kind) {
+    for (size_t i = 0; i < w.loose.size(); ++i) {
+        if (w.loose[i].kind == kind && w.looseBody(i)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Ragdoll leży: tułów (część 1) nisko nad ziemią w porównaniu ze stojącą postacią, przeguby złączone.
+bool ragdollLying(const World& w, const Enemy& e, float& chestRatio, float& jointError) {
+    chestRatio = 1.0f;
+    jointError = 0.0f;
+    if (!e.ragdoll.active() || w.goblinRagdoll.parts.size() < 2) return false;
+    const auto& part = w.goblinRagdoll.parts[1];
+    const float standing = (part.start.y + part.end.y) * 0.5f * kGoblinScale * e.def->scale;
+    const auto& chest = w.physics.body(e.ragdoll.bodies[1]);
+    chestRatio = (chest.position.y - w.heightAt(chest.position.x, chest.position.z)) / std::max(0.01f, standing);
+    for (auto j : e.ragdoll.joints) jointError = std::max(jointError, w.physics.jointError(j));
+    return chestRatio < 0.5f && jointError < 0.6f;
+}
+
 void advanceDialogue(World& w) {
     for (int i = 0; i < 20 && w.dialogue.active(); ++i) {
         HeroCommand cmd;
@@ -105,6 +125,102 @@ void advanceDialogue(World& w) {
     }
 }
 } // namespace
+
+// Fizyka w grze (world_physics.cpp): przedmioty stoją spokojnie, cios je odrzuca, postać je pcha,
+// pokonany goblin przewraca się, a mikstura z niego wypada i daje się podnieść.
+void RpgApp::runPhysicsTests() {
+    using physics::RigidBody;
+    // Świeży świat na tym samym terenie: w world_ bohater mógł już coś przewrócić (wcześniejsze kroki testu).
+    auto fresh = [this] {
+        World w;
+        w.heroRagdoll = world_.heroRagdoll;   // szablony z modeli - create je zachowuje
+        w.goblinRagdoll = world_.goblinRagdoll;
+        w.create(world_.terrain());
+        return w;
+    };
+    {   // Skrzynie i beczki stoją tam, gdzie je postawiono (nic nie wybucha, nie zapada się w teren).
+        World w = fresh();
+        w.enemies.clear();
+        std::vector<Vec3> start;
+        for (size_t i = 0; i < w.loose.size(); ++i) start.push_back(w.looseBody(i)->position);
+        simulate(w, 3.0f);
+        float maxMove = 0.0f;
+        bool aboveGround = true;
+        for (size_t i = 0; i < w.loose.size(); ++i) {
+            const RigidBody* b = w.looseBody(i);
+            maxMove = std::max(maxMove, distanceXZ(b->position, start[i]) + std::abs(b->position.y - start[i].y));
+            aboveGround &= b->position.y > w.heightAt(b->position.x, b->position.z);
+        }
+        LOG_INFO("[uitest] fizyka: {} przedmiotów, {} ciał, największe przesunięcie w spoczynku {:.2f}", w.loose.size(),
+                 w.physics.bodyCount(), maxMove);
+        uiCheck("fizyka: skrzynie i beczki stoją spokojnie", w.loose.size() >= 8 && maxMove < 0.5f && aboveGround);
+    }
+    {   // Kopnięcie (ciężki atak) odrzuca skrzynię, która potem spada na ziemię i zasypia; górna skrzynia ze
+        // sterty spada, gdy kopniemy dolną.
+        World w = fresh();
+        w.enemies.clear();
+        const int crate = firstLoose(w, LooseKind::Crate);
+        const Vec3 before = w.looseBody(crate)->position;
+        const float topBefore = w.looseBody(crate + 2)->position.y;
+        placeHeroAt(w, before, 5.0f);
+        HeroCommand kick;
+        kick.heavyAttack = true;
+        simulate(w, 0.6f, kick);
+        const float flight = w.looseBody(crate)->position.y - before.y;
+        simulate(w, 5.0f);
+        const RigidBody* b = w.looseBody(crate);
+        const float moved = distanceXZ(b->position, before);
+        const float ground = w.heightAt(b->position.x, b->position.z);
+        LOG_INFO("[uitest] kopnięcie: skrzynia {:.1f} j. dalej (w locie +{:.1f}), wys. nad ziemią {:.1f}, górna {:.1f} -> {:.1f}",
+                 moved, flight, b->position.y - ground, topBefore, w.looseBody(crate + 2)->position.y);
+        uiCheck("fizyka: kopnięcie odrzuca skrzynię", moved > 6.0f && flight > 0.5f);
+        uiCheck("fizyka: skrzynia spada na ziemię i zasypia", b->position.y - ground < kCrateHalf * 1.9f && b->sleeping);
+        uiCheck("fizyka: górna skrzynia ze sterty spada", w.looseBody(crate + 2)->position.y < topBefore - 0.5f);
+    }
+    {   // Postać wchodząca w beczkę pcha ją przed sobą.
+        World w = fresh();
+        w.enemies.clear();
+        const int barrel = firstLoose(w, LooseKind::Barrel);
+        const Vec3 before = w.looseBody(barrel)->position;
+        placeHeroAt(w, before, 9.0f);
+        HeroCommand walk;
+        walk.moveDir = normalize(Vec3{before.x - w.hero.pos.x, 0.0f, before.z - w.hero.pos.z});
+        walk.run = true;
+        simulate(w, 1.5f, walk);
+        const float pushed = distanceXZ(w.looseBody(barrel)->position, before);
+        LOG_INFO("[uitest] pchanie: beczka przesunięta o {:.1f} j.", pushed);
+        uiCheck("fizyka: bohater pcha beczkę", pushed > 2.0f);
+    }
+    {   // Pokonany goblin przewraca się (kapsuła leży), mikstura z herszta wypada i bohater ją podnosi.
+        World w = fresh();
+        w.heroInvulnerable = true;
+        int chief = -1;
+        for (size_t i = 0; i < w.enemies.size(); ++i) {
+            if (w.enemies[i].def == &kChief) chief = static_cast<int>(i);
+        }
+        const int potionsBefore = w.hero.potions;
+        const bool killed = fightEnemy(w, chief, 40.0f);
+        int potionsOnGround = 0;
+        for (size_t i = 0; i < w.loose.size(); ++i) potionsOnGround += w.loose[i].kind == LooseKind::Potion ? 1 : 0;
+        simulate(w, 2.5f);
+        float chestRatio = 1.0f, jointError = 0.0f;
+        const bool lying = ragdollLying(w, w.enemies[chief], chestRatio, jointError);
+        LOG_INFO("[uitest] upadek: ragdoll {} części, tułów na {:.0f}% wysokości stojącego, rozjechanie przegubów {:.2f}, mikstur {}",
+                 w.enemies[chief].ragdoll.bodies.size(), chestRatio * 100.0f, jointError, potionsOnGround);
+        uiCheck("ragdoll: pokonany herszt pada jako ciało z 11 części", killed && w.enemies[chief].ragdoll.bodies.size() == 11);
+        uiCheck("ragdoll: herszt leży, części złączone przegubami", lying);
+        // Mikstura mogła już wpaść pod nogi bohatera (podnosi się sama) - jeśli nie, podchodzimy do niej.
+        // Herszt i co drugi goblin z jego obrońców (jeśli zginęli w walce) zostawiają mikstury - zbieramy wszystkie.
+        for (int k = 0; k < 8; ++k) {
+            const int potion = firstLoose(w, LooseKind::Potion);
+            if (potion < 0) break;
+            placeHeroAt(w, w.looseBody(potion)->position, 3.0f);
+            simulate(w, 0.3f);
+        }
+        uiCheck("fizyka: herszt zostawia miksturę, bohater ją podnosi",
+                potionsOnGround >= 1 && w.hero.potions == potionsBefore + potionsOnGround && firstLoose(w, LooseKind::Potion) < 0);
+    }
+}
 
 void RpgApp::uiCheck(const char* name, bool ok) {
     if (!ok) ++uiErrors_;
@@ -289,6 +405,7 @@ void RpgApp::runSimulationTests() {
         uiCheck("oczyszczony obóz: zadanie 'zabierz amulet'", w.quest == QuestStage::TakeRelic);
 
         placeHeroAt(w, w.props[w.chest].pos, 6.0f);
+        simulate(w, 0.6f);   // mikstura z herszta leży obok skrzyni - podniesie się sama, zanim liczymy
         const int potions = w.hero.potions;
         simulate(w, 0.1f, talk);
         uiCheck("skrzynia daje amulet i mikstury", w.props[w.chest].open && w.hero.hasRelic && w.hero.potions == potions + 2);
@@ -296,12 +413,64 @@ void RpgApp::runSimulationTests() {
         placeHeroAt(w, w.elder.pos, 6.0f);
         simulate(w, 0.1f, talk);
         advanceDialogue(w);
-        uiCheck("powrót z amuletem kończy misję", w.quest == QuestStage::Done && !w.hero.hasRelic);
+        uiCheck("amulet oddany: starszy daje misję 2 (skład prochu)", w.quest == QuestStage::DestroyPowder && !w.hero.hasRelic);
+
+        // Misja 2: kopnięcie beczki z prochem od zewnątrz w stronę środka składu (tam stoją strażnicy).
+        const int barrel = firstLoose(w, LooseKind::PowderBarrel);
+        const Vec3 bp = w.looseBody(barrel)->position;
+        const Vec3 out = normalize(Vec3{bp.x - w.depot.x, 0.0f, bp.z - w.depot.z});
+        w.hero.pos = {bp.x + out.x * 5.5f, 0.0f, bp.z + out.z * 5.5f};
+        w.hero.pos.y = w.heightAt(w.hero.pos.x, w.hero.pos.z);
+        w.hero.yaw = std::atan2(-out.x, -out.z);
+        w.hero.state = ActorState::Idle;
+        HeroCommand kick;
+        kick.heavyAttack = true;
+        simulate(w, 0.6f, kick);
+        uiCheck("misja 2: kopnięcie zapala lont beczki", w.loose[barrel].fuse >= 0.0f || !w.loose[barrel].alive);
+        w.hero.pos = w.heroSpawn;   // bohater ucieka daleko od wybuchu
+        w.hero.pos.y = w.heightAt(w.hero.pos.x, w.hero.pos.z);
+        // Strażnicy ruszyli w pościg - w teście wracają na posterunki przy beczkach (sprawdzamy sam wybuch).
+        for (auto& e : w.enemies) {
+            if (!e.inDepot) continue;
+            e.mind = EnemyMind::Guard;
+            e.pos = e.home;
+            e.state = ActorState::Idle;
+        }
+        for (int i = 0; i < 80 && w.powderLeft() > 0; ++i) simulate(w, 0.1f);
+        int guardsAlive = 0;
+        int ragdollGuard = -1;
+        for (size_t i = 0; i < w.enemies.size(); ++i) {
+            const Enemy& e = w.enemies[i];
+            if (!e.inDepot) continue;
+            if (e.state != ActorState::Dead) ++guardsAlive;
+            else ragdollGuard = static_cast<int>(i);
+        }
+        LOG_INFO("[uitest] wybuch: beczek zostało {}, strażników żywych {}", w.powderLeft(), guardsAlive);
+        uiCheck("misja 2: wybuch odpala wszystkie beczki (reakcja łańcuchowa)", w.powderLeft() == 0);
+        uiCheck("misja 2: wybuch pokonuje strażników składu", guardsAlive == 0);
+        uiCheck("misja 2: zniszczony skład - powrót do starszego", w.quest == QuestStage::ReportPowder);
+        simulate(w, 4.0f);
+        if (ragdollGuard >= 0) {
+            float chestRatio = 1.0f, jointError = 0.0f;
+            const bool lying = ragdollLying(w, w.enemies[ragdollGuard], chestRatio, jointError);
+            LOG_INFO("[uitest] ragdoll po wybuchu: tułów {:.0f}% wysokości, przeguby {:.2f}, odrzut {:.0f} j.", chestRatio * 100.0f,
+                     jointError, distanceXZ(w.enemies[ragdollGuard].pos, w.enemies[ragdollGuard].home));
+            uiCheck("ragdoll: strażnik odrzucony wybuchem leży w jednym kawałku", lying);
+        } else {
+            uiCheck("ragdoll: strażnik odrzucony wybuchem leży w jednym kawałku", false);
+        }
+        placeHeroAt(w, w.elder.pos, 6.0f);
+        simulate(w, 0.1f, talk);
+        advanceDialogue(w);
+        uiCheck("raport o wysadzonym składzie kończy grę", w.quest == QuestStage::Done);
 
         simulate(w, kCorpseSeconds + 1.0f);
-        int bodies = 0;
-        for (const auto& e : w.enemies) bodies += e.inCamp && e.alive ? 1 : 0;
-        uiCheck("ciała goblinów znikają po czasie", bodies == 0);
+        int bodies = 0, ragdolls = 0;
+        for (const auto& e : w.enemies) {
+            bodies += (e.inCamp || e.inDepot) && e.alive ? 1 : 0;
+            ragdolls += e.ragdoll.active() ? 1 : 0;
+        }
+        uiCheck("ciała goblinów (ragdolle) znikają po czasie", bodies == 0 && ragdolls == 0);
     }
     {   // Goblin atakuje bohatera, który stoi obok; po śmierci bohater wraca do wioski z pełnym życiem.
         World w = world_;
@@ -353,6 +522,74 @@ void RpgApp::runSimulationTests() {
                 noon.y > morning.y && noon.y > evening.y && morning.x * evening.x < 0.0f);
         uiCheck("w nocy świeci tylko słaby księżyc", nightI < 0.5f && nightI < noonI * 0.3f);
     }
+    runPhysicsTests();
+    {   // A*: trasa z wioski do składu omija domy (każdy odcinek trasy przechodzi tylko przez wolne komórki).
+        std::vector<Vec3> path;
+        const bool found = world_.nav().findPath(world_.heroSpawn, world_.depot, path, false);
+        bool clear = found && !path.empty();
+        Vec3 prev = world_.heroSpawn;
+        for (const Vec3& p : path) {
+            clear &= world_.nav().lineWalkable(prev, p);
+            prev = p;
+        }
+        LOG_INFO("[uitest] A*: trasa wioska -> skład: {} punktów, siatka {}x{}", path.size(), world_.nav().width(), world_.nav().height());
+        uiCheck("A*: trasa z wioski do składu prochu omija przeszkody", clear && distanceXZ(prev, world_.depot) < kNavCellSize * 2.0f);
+    }
+    {   // A*: goblin za domem obchodzi go i dochodzi do bohatera (wprost wpierałby się w ścianę).
+        World w = world_;
+        w.heroInvulnerable = true;
+        int house = -1;
+        for (size_t i = 0; i < w.props.size() && house < 0; ++i) {
+            if (w.props[i].kind == PropKind::House) house = static_cast<int>(i);
+        }
+        const Vec3 hp = w.props[house].pos;
+        const Vec3 out = normalize(Vec3{hp.x - w.village.x, 0.0f, hp.z - w.village.z});   // od placu na zewnątrz
+        Enemy& g = w.enemies[0];
+        g.pos = {hp.x + out.x * 22.0f, 0.0f, hp.z + out.z * 22.0f};
+        g.pos.y = w.heightAt(g.pos.x, g.pos.z);
+        g.home = g.pos;
+        g.mind = EnemyMind::Chase;
+        placeHeroAt(w, {hp.x - out.x * 22.0f, 0.0f, hp.z - out.z * 22.0f}, 0.0f);
+        float closest = 1e9f;
+        for (int i = 0; i < 80; ++i) {
+            simulate(w, 0.1f);
+            closest = std::min(closest, distanceXZ(w.enemies[0].pos, w.hero.pos));
+        }
+        LOG_INFO("[uitest] A*: goblin za domem - najbliżej bohatera {:.1f} j.", closest);
+        uiCheck("A*: goblin obchodzi dom i dochodzi do bohatera", closest < 14.0f);
+    }
+    {   // Światło ogniska migocze (jasność zmienia się w czasie, bez skoków do zera) i ma krótki zasięg.
+        auto* light = campfireLight_ ? campfireLight_->getComponent<LightComponent>() : nullptr;
+        const float savedTime = world_.time;
+        float lo = 1e9f, hi = 0.0f, maxJump = 0.0f, prev = -1.0f;
+        for (int i = 0; i < 300 && light; ++i) {
+            world_.time = savedTime + static_cast<float>(i) / 60.0f;   // 5 s co klatkę 60 Hz
+            updateCampfireLight(0.0f);                                  // noc
+            lo = std::min(lo, light->intensity);
+            hi = std::max(hi, light->intensity);
+            if (prev >= 0.0f) maxJump = std::max(maxJump, std::abs(light->intensity - prev));
+            prev = light->intensity;
+        }
+        world_.time = savedTime;
+        LOG_INFO("[uitest] ognisko: jasność {:.1f}..{:.1f}, największa zmiana na klatkę {:.2f}, zasięg {:.0f}", lo, hi, maxJump,
+                 light ? light->range : 0.0f);
+        uiCheck("światło ogniska migocze płynnie i ma krótki zasięg",
+                light && hi - lo > kCampfireNightIntensity * 0.3f && lo > 0.0f && maxJump < kCampfireNightIntensity * 0.15f &&
+                    light->range <= kCampfireLightRange);
+    }
+    {   // Cząsteczki: ognisko pali się cały czas, wybuch wyrzuca ogień, iskry i dym.
+        auto alive = [this](const char* name) {
+            auto* e = effects_.findEmitter(name);
+            return e ? e->aliveCount() : -1;
+        };
+        const int before = alive("blast_fire");
+        spawnBlast({world_.depot.x, world_.depot.y + 2.0f, world_.depot.z});
+        LOG_INFO("[uitest] cząsteczki: ognisko {}, wybuch +{} ognia, {} iskier", alive("campfire_fire"), alive("blast_fire") - before,
+                 alive("blast_sparks"));
+        uiCheck("cząsteczki: ognisko płonie", alive("campfire_fire") > 10);
+        uiCheck("cząsteczki: wybuch wyrzuca ogień, iskry i dym",
+                alive("blast_fire") - before >= 200 && alive("blast_sparks") > 0 && alive("blast_smoke") > 0);
+    }
     {   // Mikstura leczy i ubywa jej.
         World w = world_;
         w.enemies.clear();
@@ -396,6 +633,59 @@ HeroCommand RpgApp::autoplayCommand() {
     }
     if (w.hero.hp < 35.0f && w.hero.potions > 0) cmd.drinkPotion = true;
 
+    // Misja 2: podejść do beczki z prochem od zewnątrz składu, kopnąć ją do środka (lont) i uciekać w stronę
+    // wioski, zanim wybuchnie (wybuch odpali też pozostałe beczki).
+    static float fleeUntil = -1.0f;
+    if (w.time < fleeUntil) {
+        if (w.hero.state != ActorState::Attack) {
+            cmd.moveDir = w.steer(botPath_, w.hero.pos, w.village, 1.0f / 30.0f);
+            cmd.sprint = true;
+        }
+        return cmd;
+    }
+    if (w.quest == QuestStage::DestroyPowder) {
+        int barrel = -1;
+        float best = 1e30f;
+        bool burning = false;
+        for (size_t i = 0; i < w.loose.size(); ++i) {
+            const auto* b = w.looseBody(i);
+            if (!b || w.loose[i].kind != LooseKind::PowderBarrel) continue;
+            const float d = distanceXZ(b->position, w.hero.pos);
+            if (w.loose[i].fuse >= 0.0f && d < kBlastRadius + 10.0f) burning = true;
+            if (d < best) {
+                best = d;
+                barrel = static_cast<int>(i);
+            }
+        }
+        if (burning) {
+            fleeUntil = w.time + 2.0f;   // pali się coś obok - uciekamy
+            return cmd;
+        }
+        if (barrel >= 0) {
+            const Vec3 bp = w.looseBody(barrel)->position;
+            Vec3 out{bp.x - w.depot.x, 0.0f, bp.z - w.depot.z};
+            if (out.x * out.x + out.z * out.z < 1.0f) out = Vec3{w.hero.pos.x - bp.x, 0.0f, w.hero.pos.z - bp.z};
+            out = normalize(out);
+            const Vec3 spot{bp.x + out.x * 5.5f, 0.0f, bp.z + out.z * 5.5f};
+            const Vec3 toBarrel = normalize(Vec3{bp.x - w.hero.pos.x, 0.0f, bp.z - w.hero.pos.z});
+            const float facing = std::sin(w.hero.yaw) * toBarrel.x + std::cos(w.hero.yaw) * toBarrel.z;
+            if (distanceXZ(w.hero.pos, spot) < 2.5f) {
+                if (facing > 0.95f && w.hero.state != ActorState::Attack) {
+                    cmd.heavyAttack = true;
+                    fleeUntil = w.time + 5.0f;
+                } else {
+                    cmd.moveDir = multiply(toBarrel, 0.2f);   // tylko obrót w stronę beczki (wolny krok)
+                }
+                return cmd;
+            }
+            if (distanceXZ(w.hero.pos, bp) < 60.0f) {
+                cmd.moveDir = w.steer(botPath_, w.hero.pos, spot, 1.0f / 30.0f);
+                cmd.run = distanceXZ(w.hero.pos, spot) > 8.0f;
+                return cmd;
+            }
+        }
+    }
+
     Vec3 goal = w.objectivePos();
     bool fight = false;
     const int enemy = w.nearestEnemy(w.hero.pos, 45.0f);
@@ -412,13 +702,31 @@ HeroCommand RpgApp::autoplayCommand() {
         return cmd;
     }
     const bool talkTarget = w.quest == QuestStage::TalkToElder || w.quest == QuestStage::ReturnToElder ||
-                            w.quest == QuestStage::TakeRelic;
+                            w.quest == QuestStage::TakeRelic || w.quest == QuestStage::ReportPowder;
     if (!fight && talkTarget && d < kInteractRange - 3.0f) {
         cmd.interact = true;
         return cmd;
     }
     if (w.quest == QuestStage::Done && d < 20.0f) return cmd;
-    cmd.moveDir = normalize(Vec3{goal.x - w.hero.pos.x, 0.0f, goal.z - w.hero.pos.z});
+    // Trasa A* do celu (dookoła domów, drzew i urwisk).
+    cmd.moveDir = w.steer(botPath_, w.hero.pos, goal, 1.0f / 30.0f);
+    // Utknięcie (rzadkie przy A* - np. skrzynia albo inna postać na trasie): bohater "biegnie", ale od 1,5 s
+    // stoi w miejscu - przez chwilę obchodzi przeszkodę bokiem, w lewo albo w prawo na zmianę.
+    static Vec3 lastPos{};
+    static float lastCheck = 0.0f, sidestepUntil = -1.0f;
+    static int sidestepSide = 1;
+    if (w.time - lastCheck > 1.5f) {
+        // Stoi mimo polecenia ruchu (Idle: przed nim urwisko albo woda; Move: wpiera się w przeszkodę).
+        if (distanceXZ(lastPos, w.hero.pos) < 2.0f && w.hero.state != ActorState::Attack) {
+            sidestepUntil = w.time + 1.2f;
+            sidestepSide = -sidestepSide;
+        }
+        lastPos = w.hero.pos;
+        lastCheck = w.time;
+    }
+    if (w.time < sidestepUntil) {
+        cmd.moveDir = Vec3{cmd.moveDir.z * sidestepSide, 0.0f, -cmd.moveDir.x * sidestepSide};
+    }
     cmd.run = true;
     cmd.sprint = !fight && d > 80.0f;
     // Kamera powoli ustawia się za bohaterem (ładniejsze zrzuty ekranu z autoplay).

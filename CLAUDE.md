@@ -69,8 +69,10 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
 | `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
-| `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `GameSettingsWindow` - gotowe okno "Ustawienia" na `GameSettings` (nowa gra: użyć go, nie pisać własnego); `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
+| `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `particle/` (`ParticleSystem` + `ParticleEmitter`; nowy emiter z kodu: `addEmitter(EmitterSettings{.name=..., .emitRate=..., ...})` - pola po nazwach, nie listy liczb; dym/pył `.additive = false`;
+opcja gracza `GameSettings::particles` + `GameSettingsWindow::onParticlesChanged` -> `ParticleSystem::setEnabled`; emisja ciągła wokół `origin`, wyrzut `burst`; emitery dodać przed `initialize`), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `gui/` (okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `GameSettingsWindow` - gotowe okno "Ustawienia" na `GameSettings` (nowa gra: użyć go, nie pisać własnego); `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
 | `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; animacja postaci: `GltfAnimator` - klip po nazwie, przejścia, klipy jednorazowe; `GltfSkinnedInstance::setVisible` ukrywa też części) |
+| `physics/` | własny silnik fizyki (biblioteka `engine3d_physics`, tylko `core/math.h`): `PhysicsWorld` (ciała statyczne/kinematyczne/dynamiczne, `step(dt)` stały krok 1/60, `raycast`, `overlapSphere`, `contactEvents`, warstwy `layer`/`collidesWith`), `collision.h` (kula/kapsuła/pudło OBB/teren jako `HeightFunction`), `quaternionToEuler` (kolejność `TransformComponent`), przeguby `createJoint` (stożek + opór), `collisionGroup`, `ragdoll.h` (`spawnRagdoll`); ragdoll ze szkieletu Mixamo: `object/gltf/gltf_ragdoll.h` (`buildHumanoidRagdollRig`, `computeRagdollPose`); testy `tests/physics_tests.cpp` |
 | `platform/` | SDL3: okno, zdarzenia, rozmiar ekranu, `image_loader` (`ImageRgba`, `loadImageRgba`/`decodeImageRgba` przez SDL3_image) |
 
 Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.md`. Historia zmian: `changelog.md`.
@@ -81,6 +83,9 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
 - Bias/normal-offset cieni skalowany rozmiarem teksela kaskady (`assets/shaders/shared/shadow_pcf.hlsl`).
 - Teren teselowany rzuca cień potokiem `terrain_shadow` (ta sama teselacja i `shared/terrain_height.hlsl` co ekran) -
   zmiana wysokości terenu w shaderze musi iść przez tę wspólną funkcję, inaczej wrócą "cienie znikąd".
+- Światło lokalne: `range` = odległość połowy jasności; światło i jego mapa cieni sięgają `range * kLightReachFactor`
+  (2,5 - stała w `renderer_impl.h` i `light_types.hlsl`, muszą być równe). Okno w `light_eval.hlsl` gasi światło do zera
+  na tej odległości, cień zanika w ostatnich 20% (`shadow_pcf.hlsl`). Światło sięgające dalej niż mapa cieni = ucięte cienie.
 - `depthClamp` tylko dla kaskad słońca (ortho); w mapach cieni świateł lokalnych (perspektywa) psuje obcinanie.
 - Cienie słońca poruszają się płynnie (bez kwantyzacji kierunku - użytkownik woli płynne niż skokowe); zasięg ustawia gra `configureDirectionalShadow`
   (Osadnicy dopasowują go do kamery co klatkę). Gdy gra nie poda `startDistance`, renderer sam zaczyna kaskady
@@ -157,6 +162,8 @@ Dane obiektów: `world_state.h`. Reguły niezależne od GPU: `StockView`/`StockL
 (`road_network.*`). `world_economy.cpp` jest adapterem księgowania, `world_logistics.cpp` obsługuje potrzeby
 warsztatów i zlecenia, `world_jobs.cpp` - ludność i przydział prac. AI: `ai_planner.cpp` koordynuje,
 `ai_economy.cpp` ustala priorytety, `ai_placement.cpp` szuka lokalizacji, `ai_military.cpp` prowadzi wojsko.
+Efekty pracy warsztatów: `app_particles.cpp` (`workshopEffects` - punkty komina/piły/kowadła w układzie modelu z
+`settlers_assets.cpp`; system budowany od nowa w `newWorld`, bo każda partia ma nową scenę).
 Komunikaty: `pushMessage(tekst, MsgKind::...)` (nie kolor RGB), powtarzane - przez `messageDue(lastTime, kXxxInterval)`.
 Testy UI: scenariusz `app_tests.cpp`, testy symulacji w `tests_economy/military/systems.cpp` (biegną kolejno na jednym
 świecie - test sam przygotowuje warunki i sprząta), dostęp do prywatnych części `World` tylko przez `world_test_access.h`
@@ -189,7 +196,7 @@ Tryby uruchomienia (zmienne środowiskowe):
 | `SETTLERS_PLACE=<n>` | z `OPEN=game`: od razu tryb stawiania n-tego budynku (podgląd na środku ekranu) |
 | `SETTLERS_HOVERBAR=<n>` | kursor nad n-tym przyciskiem paska budowy (0-8, -1 droga) - do zrzutów karty informacji |
 | `SETTLERS_CAMERA=<odl>` | odległość kamery (do zrzutów ekranu) |
-| `SETTLERS_SHOWCASE=1` | wszystkie budynki obok siebie |
+| `SETTLERS_SHOWCASE=1` | wszystkie budynki obok siebie (warsztaty "pracują" - zrzuty efektów cząsteczkowych) |
 | `SETTLERS_SAVEAT=<s>` | z autoplay: zapis w tej chwili gry do `save/settlers_autoplay_save.json` |
 | `SETTLERS_OPEN=load` (+ `SETTLERS_LOAD=<plik>`) | start od wczytania zapisu (domyślnie `save/settlers_save.json`) |
 | `SETTLERS_SEED=<n>` | stała mapa (ziarno w logu "Nowa gra: ziarno mapy") - porównania AI przed/po zmianie |
@@ -217,6 +224,12 @@ teren z 8 warstw z reguł (`app_terrain.cpp`). Tryby: `RPG_UITEST=1` (start w me
 `RPG_AUTOPLAY=<s>` + `RPG_SPEED=<x>` (bot przechodzi misję, log `[autoplay]`), `RPG_CAMERA=<odl>`, `RPG_OPEN=game|pause|settings|controls`, `RPG_SHOWCASE=1` (modele roślin w rzędzie), `RPG_HOUR=<godzina>` (start o danej porze; zegar `World::clockHours`, pora dnia - `app_daynight.cpp`).
 Roślinność: modele drzew/krzewów/trawy (`app_vegetation.cpp`), drzewa to rekwizyty świata z kolizją, krzewy i trawa - dekoracja aplikacji.
 Teren: `assets/teren/rpg_wyspa/terrain.json` (heightmapa wyspy, gęstsze kafelkowanie tekstur), mapa `assets/maps/rpg_dolina.map`.
+Fizyka (`world/world_physics.cpp`): rekwizyty statyczne, żywe postacie = kinematyczne kapsuły (ruch liczy gra), skrzynie/beczki/mikstury
+dynamiczne (`World::loose`), pokonana postać = ragdoll (`Actor::ragdoll`, szablony `World::heroRagdoll/goblinRagdoll` ustawia app przed `create`,
+które je zachowuje), app rysuje go w `syncRagdoll`. Misja 2 (`DestroyPowder`/`ReportPowder`): skład `World::depot`, beczki `LooseKind::PowderBarrel`
+(lont `fuse`, `explode`). Ruch goblinów i bota: `World::steer` (A* na `nav_`, `world_nav.cpp`) zamiast kierunku wprost. Efekty: `app_effects.cpp`
+(jeden `ParticleSystem effects_`, emitery po nazwie). Studnia/starszy po stronie placu bez dróg (`plazaYaw_`) - nowe rekwizyty wioski nie mogą stać na drogach do obozu i składu.
+Stałe porównywane po adresie (`AttackDef`, `EnemyDef`) muszą być `inline constexpr` w nagłówku.
 
 ## Zasady pracy
 

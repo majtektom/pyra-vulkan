@@ -34,7 +34,7 @@ void GameSettingsWindow::applyAudio() {
 }
 
 // Okno: dźwięk (pola wyboru i suwaki) oraz grafika (pełny ekran, cienie, listy rozwijane: rozdzielczość,
-// synchronizacja pionowa, limit FPS, jakość cieni; mgła liniowa). Każda zmiana działa od razu.
+// synchronizacja pionowa, limit FPS, jakość cieni; mgła liniowa, cząsteczki). Każda zmiana działa od razu.
 GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings& settings)
     : gui_(gui), engine_(engine), settings_(settings) {
     window_ = gui_.addWindow("Ustawienia", 0, 0, 520, 600);
@@ -138,6 +138,14 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         engine_.setFogEnabled(on);
     });
 
+    // Efekty cząsteczkowe należą do gry (własne ParticleSystem) - okno tylko zmienia ustawienie i daje znać.
+    checkParticles_ = new GuiCheckBox(w, "particles", 262, 452);
+    checkParticles_->setText("Cząsteczki");
+    checkParticles_->setOnToggle([this](bool on) {
+        settings_.particles = on;
+        if (onParticlesChanged) onParticlesChanged(on);
+    });
+
     auto button = [this, w](const std::string& name, int x, const std::string& text, std::function<void()> fn) {
         auto* b = new GuiButton(w, name, x, 548, 200, 36);
         b->setText(text);
@@ -161,6 +169,7 @@ void GameSettingsWindow::applyAll(bool startup) {
     applyAudio();
     settings_.applyDisplay(engine_, startup);
     engine_.setFogEnabled(settings_.linearFog);
+    if (onParticlesChanged) onParticlesChanged(settings_.particles);
 }
 
 void GameSettingsWindow::setMusicChecked(bool on) {
@@ -179,6 +188,7 @@ void GameSettingsWindow::sync() {
     checkFullscreen_->setChecked(engine_.isFullscreen());
     checkShadows_->setChecked(settings_.shadowsEnabled());
     checkLinearFog_->setChecked(settings_.linearFog);
+    checkParticles_->setChecked(settings_.particles);
     comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
     comboPresent_->setSelected(settings_.presentMode);
     for (int i = 0; i < 5; ++i) {

@@ -69,3 +69,13 @@ add_executable(gpu_profiler_tests gpu_profiler_tests.cpp
 target_include_directories(gpu_profiler_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
 target_link_libraries(gpu_profiler_tests PRIVATE Vulkan::Headers)
 add_test(NAME gpu_profiler_tests COMMAND gpu_profiler_tests)
+
+# Własny silnik fizyki - bez okna i GPU.
+add_executable(physics_tests physics_tests.cpp)
+target_link_libraries(physics_tests PRIVATE engine3d_physics)
+add_test(NAME physics_tests COMMAND physics_tests)
+
+# Emiter cząsteczek (CPU) - bez okna i GPU.
+add_executable(particle_tests particle_tests.cpp)
+target_link_libraries(particle_tests PRIVATE engine3d)
+add_test(NAME particle_tests COMMAND particle_tests)

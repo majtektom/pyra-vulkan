@@ -76,6 +76,7 @@ void RpgApp::setupMenus() {
     };
     settingsUi_->onAudioChanged = [this]() { applyAudioSettings(); };
     settingsUi_->onBack = [this]() { closeSubWindow(); };
+    settingsUi_->onParticlesChanged = [this](bool on) { effects_.setEnabled(on); };   // ognisko, wybuchy, iskry
     settingsUi_->onMessage = [this](const std::string& text) { world_.messages.push_back({text, world_.time}); };
 
     for (GuiWindow* w : {menuWindow_, pauseWindow_, controlsWindow_}) w->setVisible(false);

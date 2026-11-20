@@ -17,7 +17,8 @@ class GuiTrackBar;
 struct GameSettings;
 
 /**
- * @brief Gotowe okno "Ustawienia" dla gier: dźwięk, ekran, synchronizacja pionowa, limit FPS, cienie, mgła.
+ * @brief Gotowe okno "Ustawienia" dla gier: dźwięk, ekran, synchronizacja pionowa, limit FPS, cienie, mgła,
+ *        efekty cząsteczkowe.
  *
  * Każda zmiana działa od razu (na Engine i AudioSystem) i trafia do wspólnego GameSettings gry - gra tylko
  * zapisuje je do pliku przy zamknięciu okna. Wspólne dla 10_settlers i 11_rpg, żeby każda gra nie pisała
@@ -50,6 +51,8 @@ public:
     std::function<void()> onClick;                        // każdy przycisk okna (dźwięk kliknięcia)
     std::function<void()> onAudioChanged;                 // po zmianie dźwięku (domyślnie: settings.applyAudio)
     std::function<void(const std::string&)> onMessage;   // komunikat dla gracza (np. nowy tryb pełnoekranowy)
+    // Przełączenie efektów cząsteczkowych (pole "Cząsteczki") - gra włącza/wyłącza swoje ParticleSystem.
+    std::function<void(bool)> onParticlesChanged;
 
 private:
     void applyAudio();
@@ -65,6 +68,7 @@ private:
     GuiCheckBox* checkFullscreen_ = nullptr;
     GuiCheckBox* checkShadows_ = nullptr;
     GuiCheckBox* checkLinearFog_ = nullptr;
+    GuiCheckBox* checkParticles_ = nullptr;
     GuiTrackBar* barMusicVol_ = nullptr;
     GuiTrackBar* barSfxVol_ = nullptr;
     GuiTrackBar* barMasterVol_ = nullptr;

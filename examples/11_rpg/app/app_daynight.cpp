@@ -6,6 +6,7 @@
 
 #include "core/entity.h"
 #include "core/light_component.h"
+#include "core/noise.h"
 #include "object/ocean_renderer.h"
 #include "object/skydome_renderer.h"
 
@@ -70,9 +71,32 @@ void RpgApp::updateDayNight() {
     const Vec3 fog = mix({0.05f, 0.07f, 0.13f}, {0.62f, 0.72f, 0.88f}, daylight);
     engine_.setFogColor(fog.x, fog.y, fog.z);
 
-    if (campfireLight_) {
-        if (auto* light = campfireLight_->getComponent<LightComponent>()) light->intensity = 5.0f + 9.0f * (1.0f - daylight);
-    }
+    updateCampfireLight(daylight);
+}
+
+// Ogień nie świeci równo jak żarówka. Jasność = baza (dzień / noc) x migotanie z szumu wartości:
+//   wolna fala (~1,5 Hz) - płomień rośnie i opada,
+//   szybkie drganie (~9 Hz) - języki ognia,
+//   rzadkie przygaśnięcia - podmuch wiatru kładzie płomień.
+// Przygaszony ogień jest też bardziej czerwony, a środek światła drga o kilka dziesiątych jednostki -
+// cienie postaci przy ognisku lekko tańczą.
+void RpgApp::updateCampfireLight(float daylight) {
+    if (!campfireLight_) return;
+    auto* light = campfireLight_->getComponent<LightComponent>();
+    if (!light) return;
+    static const ValueNoise noise{1337u};
+    const float t = world_.time;
+    const float slow = noise.value(t * 1.5f, 0.5f);           // -1..1
+    const float fast = noise.value(t * 9.0f, 7.5f);
+    const float gust = std::max(0.0f, noise.value(t * 0.4f, 21.5f) - 0.45f) * 1.6f;   // zwykle 0, czasem do ~0,9
+    const float flicker = std::clamp(1.0f + 0.22f * slow + 0.12f * fast - 0.45f * gust, 0.35f, 1.4f);
+    const float base = kCampfireDayIntensity + (kCampfireNightIntensity - kCampfireDayIntensity) * (1.0f - daylight);
+    light->intensity = base * flicker;
+    const float warm = std::clamp(flicker, 0.5f, 1.2f);
+    light->color = {1.0f, 0.38f + 0.22f * warm, 0.12f + 0.12f * warm};
+    campfireLight_->transform().position = {campfireLightPos_.x + 0.35f * noise.value(t * 3.0f, 40.5f),
+                                            campfireLightPos_.y + 0.5f * slow,
+                                            campfireLightPos_.z + 0.35f * noise.value(t * 3.0f, 60.5f)};
 }
 
 } // namespace rpg

@@ -150,6 +150,7 @@ bool RpgApp::setupWorld() {
     if (!loadCharacterModels()) return false;
     buildPropMeshes();
     loadVegetationModels();
+    setupEffects();   // emitery przed newGame - ognisko ustawia na nich swoje źródło
     newGame();
     applyTerrainTextures();   // warstwy zależą od położenia wioski i obozu (ścieżka, plac) - po rozmieszczeniu świata
     return true;
@@ -187,7 +188,11 @@ void RpgApp::setupAudio() {
     for (const char* s : {"complete", "victory", "defeat", "deliver", "select", "ui_click"}) {
         audio->loadSound(s, std::string(kSfxDir) + s + ".ogg");
     }
+    for (int i = 0; i < 3; ++i) audio->loadSound("thud", std::string(kSfxDir) + "hit_building_" + std::to_string(i) + ".ogg");
     audio->setSoundLimits("sword", 4, 0.05f);
+    audio->setSoundLimits("thud", 3, 0.08f);
+    for (int i = 0; i < 3; ++i) audio->loadSound("boom", std::string(kSfxDir) + "collapse_" + std::to_string(i) + ".ogg");
+    audio->setSoundLimits("boom", 3, 0.06f);
     audio->setDistanceModel(40.0f, 600.0f);
 }
 
@@ -233,6 +238,8 @@ void RpgApp::update(float dt, Engine& e) {
     else updateCamera(in, dt);
     syncCharacters(paused_ ? 0.0f : dt * (autoplaySeconds_ > 0.0f ? autoplaySpeed_ : 1.0f));
     syncProps();
+    syncLooseObjects();
+    updateEffects(paused_ ? 0.0f : dt * (autoplaySeconds_ > 0.0f ? autoplaySpeed_ : 1.0f));
     if (AudioSystem* audio = engine_.getAudio()) {
         const Vec3 f = cameraForward();
         audio->setListener(camPos_, normalize(Vec3{-f.z, 0.0f, f.x}));
@@ -255,6 +262,7 @@ void RpgApp::handleEvents() {
             break;
         case EventKind::Hit:
             if (audio) audio->play3D("hit", ev.pos, 0.9f);
+            hitSparks({ev.pos.x, ev.pos.y + 5.0f, ev.pos.z});
             floating_.push_back({head, std::to_string(static_cast<int>(ev.amount)), {1.0f, 0.95f, 0.5f, 1.0f}});
             break;
         case EventKind::HeroHurt:
@@ -270,6 +278,24 @@ void RpgApp::handleEvents() {
         case EventKind::Potion:
             if (audio) audio->play("deliver", 0.7f);
             floating_.push_back({head, "+" + std::to_string(static_cast<int>(ev.amount)), {0.5f, 1.0f, 0.5f, 1.0f}});
+            break;
+        case EventKind::PotionPicked:
+            if (audio) audio->play("select", 0.8f);
+            floating_.push_back({head, "+1 mikstura", {0.6f, 0.8f, 1.0f, 1.0f}});
+            break;
+        case EventKind::Thud:
+            // Głośność od siły uderzenia: lekkie trącenie cicho, kopnięcie skrzyni głośno.
+            if (audio) audio->play3D("thud", ev.pos, std::clamp(ev.amount / 35.0f, 0.15f, 0.8f), 0.15f);
+            dustEffect(ev.pos, ev.amount);
+            break;
+        case EventKind::FuseLit:
+            if (audio) audio->play3D("sword", ev.pos, 0.5f, 0.3f);   // syk krzesiwa
+            floating_.push_back({{ev.pos.x, ev.pos.y + 6.0f, ev.pos.z}, "lont!", {1.0f, 0.75f, 0.3f, 1.0f}});
+            break;
+        case EventKind::Explosion:
+            if (audio) audio->play3D("boom", ev.pos, 1.0f, 0.1f);
+            spawnBlast(ev.pos);
+            floating_.push_back({{ev.pos.x, ev.pos.y + 12.0f, ev.pos.z}, "BUM!", {1.0f, 0.55f, 0.2f, 1.0f}});
             break;
         case EventKind::QuestStep:
         case EventKind::ChestOpened:

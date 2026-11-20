@@ -32,10 +32,12 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 | `07_shadows` | światła i cienie |
 | `09_vegetation` | roślinność i wiatr |
 | `10_settlers` | pełna gra RTS z AI, ekonomią i mgłą wojny |
-| `11_rpg` | RPG akcji z kamerą z trzeciej osoby: postać glTF z animacjami zgranymi z ruchem, walka z goblinami, misja |
+| `11_rpg` | RPG akcji z kamerą z trzeciej osoby: postać glTF z animacjami zgranymi z ruchem, walka z goblinami, dwie misje (druga z wybuchami beczek z prochem), własna fizyka (skrzynie, beczki, ragdolle z kości modelu) |
 
 W Osadnikach zamek zapewnia 30 miejsc dla ludności, a każdy ukończony dom
 zwiększa limit o 15 (maksymalnie 500 osób na stronę).
+Pracujące warsztaty Osadników widać po efektach cząsteczkowych (wióry z tartaku, dym huty i kuźni, pył kopalń);
+efekty w obu grach wyłącza pole **Ustawienia → Grafika → Cząsteczki**.
 W Osadnikach mgła wolumetryczna jest wyłączona na stałe. Mgłę liniową można przełączać
 w **Ustawienia → Grafika → Mgła liniowa** (także podczas pauzy).
 Domyślnie jest włączona; wybór jest zapisywany. Mgła wojny działa niezależnie.

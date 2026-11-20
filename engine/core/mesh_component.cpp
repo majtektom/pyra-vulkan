@@ -17,6 +17,9 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
 
     auto gpuMesh = meshManager.getMesh(meshName);
     if (!gpuMesh) return;
+    // Siatka instancjonowana bez instancji (np. emiter cząsteczek, który akurat nic nie wyrzuca) - nic do
+    // narysowania. Bez tego rysowanie z liczbą instancji 1 pokazałoby starą cząsteczkę z bufora.
+    if (gpuMesh->instanceBuffer && gpuMesh->instanceCount == 0) return;
 
     RenderPacket packet;
     packet.vertexBuffer = gpuMesh->vertexBuffer ? gpuMesh->vertexBuffer->handle() : VK_NULL_HANDLE;

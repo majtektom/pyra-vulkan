@@ -72,6 +72,10 @@ constexpr uint32_t kLocalShadowLayer = kShadowCascades;
 // (shader: shared/shadow_pcf.hlsl, ta sama bliska płaszczyzna kPointShadowNear w light_types.hlsl).
 constexpr uint32_t kPointShadowFaces = 6;
 constexpr float kPointShadowNear = 0.5f;
+// Światło lokalne sięga do range * kLightReachFactor (range = połowa jasności; shader light_eval.hlsl wygasza
+// je do zera na tej odległości). Na tyle samo sięgają mapy cieni - inaczej cienie urywałyby się wcześniej
+// niż światło (= kLightReachFactor w light_types.hlsl).
+constexpr float kLightReachFactor = 2.5f;
 constexpr uint32_t kShadowLayerCount = kShadowCascades + 1;
 
 struct LightData {

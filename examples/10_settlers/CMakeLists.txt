@@ -50,6 +50,7 @@ add_executable(10_settlers_example
     app/app_hud.cpp
     app/app_buildbar.cpp
     app/app_audio.cpp
+    app/app_particles.cpp
     app/app_debug.cpp
     app/app_autoplay.cpp
     app/app_save.cpp

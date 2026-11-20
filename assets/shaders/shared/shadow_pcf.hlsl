@@ -12,6 +12,8 @@
  *   0 - 1 próbka (twarda krawędź),
  *   1 - 4 próbki w ±0,5 teksela = filtr namiotowy 3x3 teksele,
  *   2 - bliska kaskada słońca: 9 próbek w ±1 teksel (szerszy namiot 4x4), reszta jak 1.
+ * Światła lokalne (punktowe, reflektory) przy jakości >= 1: 9 próbek, a rozstaw rośnie z odległością od
+ * źródła - cień przy ognisku jest ostry, dalej coraz bardziej miękki (jak półcień od dużego płomienia).
  * 
  * @param shadowMaps Tablica tekstur map cieni 2D (Texture2DArray).
  * @param shadowSampler Sampler porównujący (zwraca 1.0 jeśli punkt jest oświetlony, 0.0 jeśli w cieniu).
@@ -95,7 +97,7 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
         float3 side = normalize(cross(F, U));
         float3 up = cross(side, F);
         float d = max(dot(F, D), 1e-4);
-        float farP = light.params.z;
+        float farP = light.params.z * kLightReachFactor;   // tak daleko sięga kostka cieni
         float nearP = kPointShadowNear;
         projCoords = float3(dot(side, D) / d * 0.5 + 0.5, -dot(up, D) / d * 0.5 + 0.5,
                             farP / (farP - nearP) - farP * nearP / ((farP - nearP) * d));
@@ -117,6 +119,13 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
     float totalWeight = 0.0;
     float2 texelSize = 1.0 / float2(shadowWidth, shadowHeight);
     float filterRadius = 1.0;   // odstęp próbek w tekselach (sampler sprzętowo uśrednia jeszcze 2x2)
+    const bool localLight = light.direction.w != 1.0;
+    if (localLight)
+    {
+        // 0 przy źródle, 1 tam, gdzie światło gaśnie (params.z * kLightReachFactor).
+        float rangeFrac = saturate(length(light.position.xyz - worldPos) / max(light.params.z * kLightReachFactor, 0.001));
+        filterRadius = lerp(0.75, 2.0, rangeFrac);
+    }
     float layer;
     float2 uv = projCoords.xy;
     float2 uvMin = float2(0.0, 0.0);
@@ -154,10 +163,12 @@ float sampleShadowCascade(Texture2DArray<float> shadowMaps,
             shadowSampler, float3(clamp(uv, uvMin, uvMax), layer), projCoords.z - bias);
         totalWeight = 1.0;
     }
-    else if (shadowFilterQuality >= 2u && highQuality)
+    else if ((shadowFilterQuality >= 2u && highQuality) || localLight)
     {
         // Wysokie, bliska kaskada słońca: 3x3 próbki z wagami namiotu (1-2-1) - najmiększa krawędź
         // tam, gdzie kamera widzi cień z bliska. Pozostałe kaskady nie potrzebują tylu próbek.
+        // Światła lokalne zawsze tu trafiają: szeroki rozstaw (daleko od źródła) przy 4 próbkach dawałby
+        // kilka poprzesuwanych kopii cienia zamiast miękkiej krawędzi.
         for (int x = -1; x <= 1; ++x)
         {
             for (int y = -1; y <= 1; ++y)
@@ -241,6 +252,14 @@ float sampleShadowPcf(Texture2DArray<float> shadowMaps,
         float shadowEnd = directionalShadowSplits[min(cascadeCount, directionalShadowCascadeCount) - 1u];
         float fade = saturate((viewDepth - shadowEnd * 0.85) / max(shadowEnd * 0.15, 0.001));
         shadow = lerp(shadow, 1.0, fade);
+    }
+
+    // Światło lokalne: cień pełny prawie do końca zasięgu, w ostatnich 20% płynnie zanika - razem ze światłem
+    // (light_eval.hlsl), zamiast urwać się na krawędzi mapy cieni.
+    if (light.direction.w != 1.0)
+    {
+        float rangeFrac = saturate(length(light.position.xyz - worldPos) / max(light.params.z * kLightReachFactor, 0.001));
+        shadow = lerp(shadow, 1.0, smoothstep(0.8, 1.0, rangeFrac));
     }
 
     return shadow;

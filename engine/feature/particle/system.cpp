@@ -173,6 +173,13 @@ ParticleSystem::ParticleSystem() {}
 ParticleSystem::~ParticleSystem() { destroy(); }
 
 bool ParticleSystem::destroy() {
+    // Siatki instancji tego systemu (nazwy unikalne dla systemu) - bez zwolnienia każdy nowy system
+    // (np. nowa partia gry) zostawiałby w VRAM bufory poprzedniego.
+    if (meshManager_) {
+        for (const auto& name : meshNames_) meshManager_->removeMesh(name);
+    }
+    meshNames_.clear();
+    initialized_ = false;
     deleteAllPointers(emitters_);
     emittersBegin_ = emitters_.begin();
     emittersEnd_ = emitters_.end();
@@ -194,6 +201,20 @@ void ParticleSystem::update(float time, const Vec3&, const Vec3&) {
 
 void ParticleSystem::updateParallel(float time) {
     for (auto* e : emitters_) e->updateParallel(time, jobSystem_);
+}
+
+ParticleEmitter* ParticleSystem::findEmitter(const std::string& name) {
+    for (auto* e : emitters_) {
+        if (e && e->name() == name) return e;
+    }
+    return nullptr;
+}
+
+ParticleEmitter* ParticleSystem::addEmitter(const EmitterSettings& settings) {
+    auto* e = new ParticleEmitter();
+    e->configure(settings);
+    emitters_.push_back(e);
+    return e;
 }
 
 ParticleEmitter* ParticleSystem::addEmitter(const std::string& name) {
@@ -369,6 +390,9 @@ void ParticleSystem::initialize(Scene& scene,
 
     meshNames_.clear();
     jobSystem_ = jobSystem;
+    // Każdy system ma własne nazwy siatek i encji - kilka systemów (np. pogoda i efekty gry) się nie nadpisuje.
+    static int systemCounter = 0;
+    const std::string prefix = systemCounter++ == 0 ? std::string{} : "s" + std::to_string(systemCounter - 1) + "_";
 
     for (int ei = 0; ei < static_cast<int>(emitters_.size()); ei++) {
         auto* e = emitters_[ei];
@@ -377,14 +401,14 @@ void ParticleSystem::initialize(Scene& scene,
         int numP = e->numParticles();
         if (numP <= 0) continue;
 
-        std::string meshName = "particles_" + std::to_string(ei);
+        std::string meshName = "particles_" + prefix + std::to_string(ei);
         meshNames_.push_back(meshName);
 
         auto textureHandle = e->textureHandle();
         if (!textureHandle.isValid()) {
             std::string texPath = e->texturePath();
             if (texPath.empty()) texPath = "assets/textures/particles/particle.dds";
-            std::string texName = "particle_tex_" + std::to_string(ei);
+            std::string texName = "particle_tex_" + prefix + std::to_string(ei);
             textureHandle = renderer_->loadTexture(texName, texPath);
             e->setTextureHandle(textureHandle);
         }
@@ -393,7 +417,8 @@ void ParticleSystem::initialize(Scene& scene,
         mat.name = "particleMat_" + std::to_string(ei);
         mat.textureHandle = textureHandle;
         mat.shaderProgram = "particle";
-        mat.blendMode = BlendMode::Additive;
+        // Ogień i iskry świecą (addytywnie), dym i pył przesłaniają tło (przezroczystość wg alfy).
+        mat.blendMode = e->additive() ? BlendMode::Additive : BlendMode::Alpha;
         mat.renderPriority = 1;
         mat.depthWrite = false;
         mat.cullMode = CullMode::Disabled;
@@ -406,7 +431,7 @@ void ParticleSystem::initialize(Scene& scene,
         VkDeviceSize instBufSize = static_cast<VkDeviceSize>(numP) * sizeof(ParticleInstanceData);
         meshManager_->loadInstanceBuffer(meshName, instBufSize);
 
-        auto* entity = scene_->createEntity("emitter_" + std::to_string(ei));
+        auto* entity = scene_->createEntity("emitter_" + prefix + std::to_string(ei));
         auto* mc = entity->addComponent<MeshComponent>(meshName);
         mc->materialHandle = materialHandle;
         mc->materialInstance = matInst;
@@ -417,6 +442,13 @@ void ParticleSystem::initialize(Scene& scene,
 
 void ParticleSystem::update(float dt) {
     if (!initialized_) return;
+    if (!enabled_) {
+        for (size_t ei = 0; ei < meshNames_.size(); ++ei) {
+            emitters_[ei]->clear();
+            meshManager_->updateInstanceBuffer(meshNames_[ei], nullptr, 0, 0);
+        }
+        return;
+    }
 
     updateParallel(dt);
 

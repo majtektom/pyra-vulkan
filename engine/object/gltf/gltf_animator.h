@@ -46,6 +46,8 @@ public:
     [[nodiscard]] float progress() const;
     [[nodiscard]] float duration() const { return current_.duration; }
     [[nodiscard]] bool hasClip(const std::string& clip) const;
+    // Poza z ostatniego update() (np. punkt wyjścia ragdolla - płynne przejście z animacji w fizykę).
+    [[nodiscard]] const GltfPose& pose() const { return mixed_; }
 
 private:
     struct Track {

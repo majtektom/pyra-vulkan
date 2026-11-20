@@ -11,7 +11,9 @@
  *   world/                SYMULACJA bez grafiki (klasa World, opis w rpg_world.h)
  *     world_core.cpp      -   rozmieszczenie wioski i obozu na terenie, krok symulacji, ruch, kolizje
  *     world_combat.cpp    -   ataki z momentem trafienia, obrażenia, AI goblinów
- *     world_quest.cpp     -   etapy misji, rozmowy, skrzynia
+ *     world_quest.cpp     -   etapy obu misji (amulet, skład prochu), rozmowy, skrzynia
+ *     world_nav.cpp       -   siatka A* (NavGrid z silnika) i podążanie trasą: gobliny i bot obchodzą domy i drzewa
+ *     world_physics.cpp   -   fizyka (engine/physics): skrzynie i beczki, ragdolle pokonanych, proch i wybuchy, mikstury
  *   app/                  APLIKACJA (klasa RpgApp, opis w rpg_app.h): silnik, modele, kamera, HUD, dźwięk
  *   test/app_tests.cpp    RPG_UITEST=1 (test automatyczny) i RPG_AUTOPLAY=<s> (bot przechodzi misję)
  *

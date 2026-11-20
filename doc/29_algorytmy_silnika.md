@@ -295,3 +295,62 @@ wiedzę frakcji o mapie. Kod:
 [`fog_volume.hlsl`](../assets/shaders/fog/fog_volume.hlsl),
 [`fog_composite.hlsl`](../assets/shaders/fog/fog_composite.hlsl).
 Konfiguracja: [17](17_mgly.md).
+
+## 11. Fizyka ciał sztywnych: kontakty i impulsy sekwencyjne
+
+Silnik ma własną fizykę (`engine/physics`, osobna biblioteka `engine3d_physics` - zależy
+tylko od `core/math.h`, więc testy i symulacje gier działają bez okna). Kształty: kula,
+kapsuła (odcinek "obleczony" kulą - typowa postać) i pudło obracające się z ciałem (OBB);
+teren to funkcja wysokości. Ciała są **statyczne** (ściany), **kinematyczne** (porusza je
+gra, mają nieskończoną masę - np. postać, która pcha skrzynie) albo **dynamiczne**.
+
+Jeden krok ma stałą długość 1/60 s (`step(dt)` zbiera czas i robi tyle kroków, ile trzeba) -
+wynik nie zależy od FPS. Kolejno:
+
+1. **Prędkości**: grawitacja i siły, tłumienie `v *= 1 / (1 + c*h)`.
+2. **Faza szeroka**: prostopadłościany otaczające (AABB) posortowane po minimum X. Dla
+   każdego ciała sprawdzamy tylko następne, dopóki ich początek leży przed jego końcem
+   (*sort and sweep*). Pary dwóch ciał, które się nie ruszają, pomijamy.
+3. **Faza wąska** (`collision.cpp`) daje *manifold*: normalną od A do B i do 4 punktów
+   z głębokością przenikania. Kula/kapsuła - najbliższe punkty odcinków, potem test dwóch
+   kul. Pudło-kula - punkt pudła najbliższy środkowi kuli (zaciśnięcie w układzie pudła).
+   Pudło-pudło - **SAT**: dwa pudła są rozdzielone, jeśli istnieje oś, na której ich
+   rzuty się nie nakładają; wystarczy sprawdzić 15 osi (3 ściany A, 3 ściany B, 9
+   iloczynów krawędzi). Oś najmniejszego nałożenia to normalna kontaktu, a punkty to
+   wierzchołki jednego pudła wewnątrz drugiego.
+4. **Solver** (*Sequential Impulses*): dla każdego punktu liczymy masę efektywną
+   `1 / (1/mA + 1/mB + udział obrotu)` - ile impulsu zmienia prędkość względną o 1. W 10
+   iteracjach: impuls tarcia ograniczony stożkiem Coulomba `|t| <= mu * n`, potem impuls
+   normalny, który zatrzymuje zbliżanie się (z odbiciem `-e * vn` dla szybkich zderzeń).
+   Impulsy są **sumowane** w punkcie i obcinane jako suma (`max(suma + delta, 0)`),
+   nie każdy osobno - dlatego stos skrzyń zbiega do spoczynku zamiast drgać.
+5. **Pozycje**: `x += v*h`, obrót przez kwaternion `q += 0,5 * h * (w,0) * q` i
+   normalizację. Impulsy usuwają prędkość zbliżania, ale nie przenikanie, które już jest -
+   ciała rozsuwamy o część głębokości ponad tolerancję (`penetrationSlop`) w proporcji do
+   odwrotności mas.
+6. **Usypianie**: ciało wolniejsze od progu przez 0,5 s zasypia (nie liczy się wcale).
+   Budzi je impuls albo ruchomy sąsiad, którego AABB je dotyka.
+
+**Przeguby i ragdoll.** Przegub kulowy wiąże punkt ciała A z punktem ciała B. Warunek "prędkości
+obu punktów są równe" to trzy równania naraz, więc zamiast liczby masy efektywnej jest macierz 3x3
+`K = (1/mA + 1/mB) I - [rA]x IA^-1 [rA]x - [rB]x IB^-1 [rB]x`. Solver odwraca ją raz na krok i w każdej
+iteracji daje impuls `P = K^-1 * -(v_wzgl + beta/h * rozjechanie)`. Stożek wychylenia: gdy osie
+zapamiętane w obu ciałach rozeszły się ponad limit, dochodzi ograniczenie kątowe wokół `n = a x b`,
+które pozwala tylko wracać. Opór stawu to tarcie obrotu względnego, bez niego lalka wiotczeje jak lina.
+Ciała połączone przegubem budzą się i zasypiają razem.
+
+Ragdoll (`physics/ragdoll.h`) to 11 kapsuł (miednica, tułów, głowa, ramiona, przedramiona, uda, łydki)
+z przegubami w stawach. Szablon liczy `object/gltf/gltf_ragdoll.h` ze szkieletu Mixamo. Z powrotem:
+każda sterowana kość dostaje obrót `ciało * offset`, gdzie `offset = ciało^-1 * kość` jest zapamiętany
+w pozie spoczynkowej. Poza lokalna to `obrót_rodzica^-1 * obrót_świata`. Przez 0,2 s poza z fizyki
+miesza się z ostatnią klatką animacji (`blendPoses`), więc postać nie przeskakuje do pozy spoczynkowej.
+
+Zapytania: `raycast` (kula i kapsuła - równanie kwadratowe, pudło - metoda płyt w układzie
+pudła, teren - marsz i bisekcja), `overlapSphere`, zdarzenia zderzeń z prędkością uderzenia
+(dźwięki). `PhysicsWorld` jest zwykłą wartością - gra RPG kopiuje cały świat razem z
+fizyką do testów. Kąty dla `TransformComponent` z kwaternionu: `quaternionToEuler`.
+
+Kod: [`physics_world.cpp`](../engine/physics/physics_world.cpp),
+[`collision.cpp`](../engine/physics/collision.cpp), testy
+[`physics_tests.cpp`](../tests/physics_tests.cpp); użycie w grze:
+[`world_physics.cpp`](../examples/11_rpg/world/world_physics.cpp).

@@ -344,8 +344,14 @@ void readNodeHierarchy(const tinygltf::Model& model, GltfModel& result) {
     result.nodeLocalTransforms.assign(count, Matrix4::identity());
     result.nodeTranslations.assign(count, {0, 0, 0});
     result.nodeScales.assign(count, {1, 1, 1});
+    result.nodeRotations.assign(count, Quaternion{});
+    result.nodeNames.assign(count, std::string{});
     for (int ni = 0; ni < count; ++ni) {
         const auto& node = model.nodes[ni];
+        result.nodeNames[ni] = node.name;
+        if (node.rotation.size() == 4) {
+            result.nodeRotations[ni] = {(float)node.rotation[0], (float)node.rotation[1], (float)node.rotation[2], (float)node.rotation[3]};
+        }
         for (int c : node.children) result.nodeParents[c] = ni;
         result.nodeLocalTransforms[ni] = localTRS(node);
         if (!node.translation.empty()) {
@@ -533,6 +539,19 @@ void sampleAnimationPose(const GltfModel& model, int animIdx, float time, GltfPo
 
 // Mieszanie dwóch póz tego samego szkieletu: weight = 0 -> a, 1 -> b. Pozycja i skala liniowo, rotacja
 // znormalizowanym lerpem po krótszej drodze. Węzeł animowany tylko w jednej pozie bierzemy z niej.
+int findNodeBySuffix(const GltfModel& model, const std::string& suffix) {
+    for (size_t i = 0; i < model.nodeNames.size(); ++i) {
+        const std::string& n = model.nodeNames[i];
+        if (n.size() >= suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            // Cała nazwa albo część po ':' / '_' (żeby "Arm" nie pasował do "ForeArm").
+            if (n.size() == suffix.size()) return static_cast<int>(i);
+            const char before = n[n.size() - suffix.size() - 1];
+            if (before == ':' || before == '_' || before == '|') return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 void blendPoses(const GltfPose& a, const GltfPose& b, float weight, GltfPose& out) {
     const size_t n = std::min(a.size(), b.size());
     out.resize(n);

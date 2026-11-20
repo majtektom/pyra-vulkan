@@ -243,6 +243,7 @@ bool SettlersApp::newWorld(uint32_t seed, Difficulty diff, const nlohmann::json*
         LOG_INFO("Nowa gra: ziarno mapy {} (powtórzenie: SETTLERS_SEED={})", seed, seed);
         world_->create(scene_, seed, diff);
     }
+    setupParticles();   // emitery należą do sceny partii - przy nowej grze budowane od nowa
     // SETTLERS_AIFOG=0: AI zna całą mapę (bez mgły wojny AI) - do porównań.
     if (const char* aiFog = std::getenv("SETTLERS_AIFOG")) world_->aiFogOfWar = std::atoi(aiFog) != 0;
     // Decyzje AI do logu ("[ai] ... buduje Tartak - ..."): w autoplayu albo z SETTLERS_AILOG=1.
@@ -455,6 +456,7 @@ void SettlersApp::update(float dt, Engine& e) {
     cam_.update(dt, *camera_);
     if (uiTest_) runUiTestStep();
     updateSky(dt);
+    updateParticles(mode_ == Mode::Pause ? 0.0f : dt);   // przed updateAudio - czyta zdarzenia "collapse"
     updateAudio();
 
     // 5. Interfejs rysowany od nowa w każdej klatce.

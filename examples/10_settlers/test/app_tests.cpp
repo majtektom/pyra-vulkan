@@ -320,6 +320,22 @@ void SettlersApp::runUiTestStep() {
     } else if (f == 159) {
         uiCheck("checkbox włącza mgłę liniową", settings_.linearFog && engine_.isFogEnabled());
         world_->fogOfWar = uiFogOfWarBefore_;
+        // Cząsteczki: domyślnie włączone; pole "Cząsteczki" (obok mgły) wyłącza cały system efektów.
+        uiCheck("cząsteczki domyślnie włączone (10 emiterów efektów pracy)",
+                settings_.particles && particles_ && particles_->enabled() && particles_->emitterCount() == 10);
+        if (auto* e = particles_ ? particles_->findEmitter("smoke") : nullptr) e->burst(20, cam_.focus());
+        pushMouseMotion(static_cast<float>(settingsWindow_->x() + 272), static_cast<float>(settingsWindow_->y() + 462));
+    } else if (f == 161) {
+        pushMouseButton(SDL_BUTTON_LEFT, true);
+    } else if (f == 163) {
+        pushMouseButton(SDL_BUTTON_LEFT, false);
+    } else if (f == 166) {
+        auto* smoke = particles_ ? particles_->findEmitter("smoke") : nullptr;
+        uiCheck("checkbox 'Cząsteczki' wyłącza efekty i czyści cząsteczki",
+                !settings_.particles && particles_ && !particles_->enabled() && smoke && smoke->aliveCount() == 0);
+        settings_.particles = true;   // przywrócenie (kolejne kroki testu i zrzuty z efektami)
+        if (settingsUi_->onParticlesChanged) settingsUi_->onParticlesChanged(true);
+        settingsUi_->sync();
     } else if (f == 170) {
         const auto want = settingsUi_->resolutions()[uiResIdx_];
         LOG_INFO("[uitest] rozdzielczość: wybrano {}x{}, okno {}x{}", want[0], want[1], renderer_->width(), renderer_->height());

@@ -161,6 +161,9 @@ void SettlersApp::setupSettingsWindow() {
     settingsUi_->onClick = [this]() { sfx("ui_click", 0.7f); };
     settingsUi_->onAudioChanged = [this]() { applyAudioSettings(); };
     settingsUi_->onBack = [this]() { closeSubWindow(); };
+    settingsUi_->onParticlesChanged = [this](bool on) {
+        if (particles_) particles_->setEnabled(on);
+    };
     settingsUi_->onMessage = [this](const std::string& text) {
         if (world_) world_->pushMessage(text, MsgKind::Info);
     };

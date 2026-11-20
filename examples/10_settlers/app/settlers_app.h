@@ -21,6 +21,8 @@
  *   app_hud.cpp    - rysowanie HUD: górny pasek, komunikaty, paski życia, minimapa, panel, pomoc
  *   app_buildbar.cpp - dolny pasek budowy: ikony budynków (pixel-art), karta informacji, kliknięcia
  *   app_audio.cpp  - efekty dźwiękowe i muzyka zależna od sytuacji w grze
+ *   app_particles.cpp - cząsteczki: wióry z tartaku i spod siekiery, dym hut, kuźni i piekarni, iskry, pył kopalń,
+ *                    mąka z młyna, kurz walącego się budynku (opcja "Cząsteczki" w ustawieniach)
  *   app_debug.cpp  - tryb debug (F3): ścieżki, stany, siatka kolizji; zrzut stanu (F9)
  *   app_save.cpp   - zapis / wczytanie gry: plik, kamera, przyciski i klawisze (F5 / F8)
  *   app_tests.cpp  - testy automatyczne (SETTLERS_UITEST) i rozgrywka AI z logami (SETTLERS_AUTOPLAY)
@@ -66,6 +68,7 @@
 #include "core/mesh_builder.h"
 #include "core/mesh_component.h"
 #include "core/mesh_manager.h"
+#include "feature/particle/system.h"
 #include "feature/audio/audio_system.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_button.h"
@@ -559,6 +562,11 @@ private:
     void playMusicTrack(const std::string& file, bool loop, float fade = 2.5f);
     // Odtwarza dźwięki zgłoszone przez symulację i wybiera muzykę (menu / spokój / bitwa).
     void updateAudio();
+    // app_particles.cpp
+    void setupParticles();                    // emitery dla nowej sceny (nowa partia)
+    void updateParticles(float dt);
+    void emitParticles(const char* emitter, float perSecond, float dt, const Vec3& pos);
+    void workshopEffects(const Building& b, float dt);   // efekt pracującego warsztatu (komin, piła, kowadło...)
     // Klawisz M - włącza/wyłącza muzykę.
     void toggleMusic();
 
@@ -727,6 +735,7 @@ private:
 
     // --- Okno ustawień ---
     Settings settings_;
+    std::unique_ptr<engine3d::particles::ParticleSystem> particles_;   // efekty pracy warsztatów (app_particles.cpp)
     std::unique_ptr<engine3d::GameSettingsWindow> settingsUi_;   // okno "Ustawienia" (wspólne z silnika)
 
     // --- Debug ---

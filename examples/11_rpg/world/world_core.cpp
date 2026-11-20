@@ -78,7 +78,12 @@ void World::snapToGround(Actor& a) const { a.pos.y = heightAt(a.pos.x, a.pos.z);
 // =====================================================================================
 
 bool World::create(const TerrainQuery& terrain) {
-    *this = World{};          // czysty stan (nowa gra)
+    // Czysty stan (nowa gra) - z wyjątkiem szablonów ragdolli, które pochodzą z modeli aplikacji.
+    auto heroTemplate = std::move(heroRagdoll);
+    auto goblinTemplate = std::move(goblinRagdoll);
+    *this = World{};
+    heroRagdoll = std::move(heroTemplate);
+    goblinRagdoll = std::move(goblinTemplate);
     terrain_ = terrain;
     const bool ok = placeVillageAndCamp();
     placeProps();
@@ -89,6 +94,8 @@ bool World::create(const TerrainQuery& terrain) {
     snapToGround(hero);
     elder.hp = elder.maxHp = 1.0f;
     snapToGround(elder);
+    buildNavGrid();
+    createPhysics();
     setStage(QuestStage::TalkToElder);
     pushMessage("Wioska prosi o pomoc - porozmawiaj ze starszym (E)");
     return ok;
@@ -155,14 +162,33 @@ void World::placeProps() {
         return Vec3{p.x, heightAt(p.x, p.z), p.z};
     };
 
-    // Wioska: 5 domów na okręgu (drzwiami do placu), wolny przesmyk w stronę obozu.
+    // Skład prochu wcześniej niż domy - wioska zostawia przesmyk także w jego stronę.
+    placeDepot();
+    const float depotYaw = std::atan2(depot.x - village.x, depot.z - village.z);
+
+    // Wioska: 5 domów na okręgu (drzwiami do placu), wolne przesmyki w stronę obozu i składu prochu.
     for (int i = 0; i < 5; ++i) {
-        const float a = campYaw + 0.9f + static_cast<float>(i) * 1.12f;
+        float a = campYaw + 0.9f + static_cast<float>(i) * 1.12f;
+        const float off = std::remainder(a - depotYaw, kTwoPi);   // kąt od kierunku składu (-pi..pi)
+        if (std::abs(off) < 0.5f) a = depotYaw + (off < 0.0f ? -0.5f : 0.5f);
         const Vec3 p = at(village, a, 46.0f);
         props.push_back({PropKind::House, p, a + 3.14159f, 11.0f, false});
     }
-    props.push_back({PropKind::Well, at(village, campYaw + 3.14159f, 10.0f), 0.0f, 3.5f, false});
-    elder.pos = at(village, campYaw + 2.4f, 12.0f);
+    // Studnia, starszy i beczki stoją po tej stronie placu, przez którą nie biegnie żadna droga (do obozu ani
+    // do składu): kierunek najdalszy od obu. Wcześniej studnia i starszy stali w poprzek drogi do składu,
+    // każde odpychało bohatera w inną stronę i postać klinowała się między nimi.
+    plazaYaw_ = campYaw;
+    float bestGap = -1.0f;
+    for (int k = 0; k < 32; ++k) {
+        const float a = static_cast<float>(k) * kTwoPi / 32.0f;
+        const float gap = std::min(std::abs(std::remainder(a - campYaw, kTwoPi)), std::abs(std::remainder(a - depotYaw, kTwoPi)));
+        if (gap > bestGap) {
+            bestGap = gap;
+            plazaYaw_ = a;
+        }
+    }
+    props.push_back({PropKind::Well, at(village, plazaYaw_ + 0.45f, 16.0f), 0.0f, 3.5f, false});
+    elder.pos = at(village, plazaYaw_ - 0.75f, 13.0f);
     elder.yaw = std::atan2(village.x - elder.pos.x, village.z - elder.pos.z);
     heroSpawn = at(village, campYaw, 14.0f);
 
@@ -178,6 +204,33 @@ void World::placeProps() {
     placeTrees();
 }
 
+// Skład prochu (misja 2): płaskie miejsce w innym kierunku niż obóz, do którego da się dojść z wioski.
+// Dwa namioty z boku - środek zostaje wolny na beczki (world_physics.cpp).
+void World::placeDepot() {
+    const float campYaw = std::atan2(camp.x - village.x, camp.z - village.z);
+    bool found = false;
+    for (float r = kDepotMinDistance; r <= kDepotMaxDistance && !found; r += 40.0f) {
+        for (int k = 0; k < 32 && !found; ++k) {
+            // Zaczynamy od kierunku przeciwnego do obozu i oddalamy się od niego na zmianę w obie strony.
+            const float offset = static_cast<float>((k + 1) / 2) * (k % 2 ? 1.0f : -1.0f) * kTwoPi / 32.0f;
+            const float a = campYaw + 3.14159f + offset;
+            const Vec3 c{village.x + std::sin(a) * r, 0.0f, village.z + std::cos(a) * r};
+            if (distanceXZ(c, camp) > 300.0f && flatArea(c, 45.0f) && walkable(village, c)) {
+                depot = c;
+                found = true;
+            }
+        }
+    }
+    if (!found) depot = {village.x - (camp.x - village.x) * 0.8f, 0.0f, village.z - (camp.z - village.z) * 0.8f};
+    depot.y = heightAt(depot.x, depot.z);
+    const float toVillage = std::atan2(village.x - depot.x, village.z - depot.z);
+    for (float side : {-1.0f, 1.0f}) {
+        const float a = toVillage + 3.14159f + side * 1.1f;
+        const Vec3 p{depot.x + std::sin(a) * 24.0f, 0.0f, depot.z + std::cos(a) * 24.0f};
+        props.push_back({PropKind::Tent, {p.x, heightAt(p.x, p.z), p.z}, a, 7.0f, false});
+    }
+}
+
 // Las wokół drogi z wioski do obozu: drzewa liściaste, świerki i głazy w pasie +-160 jednostek od drogi,
 // ale nie na placu wioski, w obozie ani na samej drodze (wolna ścieżka szeroka na 28 jednostek).
 void World::placeTrees() {
@@ -191,7 +244,7 @@ void World::placeTrees() {
         const float s = (random01() * 2.0f - 1.0f) * 170.0f;
         const Vec3 p{village.x + dir.x * len * t + side.x * s, 0.0f, village.z + dir.z * len * t + side.z * s};
         if (std::abs(s) < 14.0f && t > 0.0f && t < 1.0f) continue;                // droga
-        if (distanceXZ(p, village) < 70.0f || distanceXZ(p, camp) < 55.0f) continue;
+        if (distanceXZ(p, village) < 70.0f || distanceXZ(p, camp) < 55.0f || distanceXZ(p, depot) < 50.0f) continue;
         if (!standable(p.x, p.z)) continue;
         bool crowded = false;
         for (const auto& q : props) crowded |= distanceXZ(q.pos, p) < q.radius + 6.0f;
@@ -225,6 +278,12 @@ void World::spawnEnemies() {
     }
     const Vec3 chestPos = props[chest].pos;
     add(kChief, {chestPos.x + (camp.x - chestPos.x) * 0.3f, 0.0f, chestPos.z + (camp.z - chestPos.z) * 0.3f}, true);
+    // Straż składu prochu: stoją wokół beczek (wybuch rozrzuci ich ciała).
+    for (int i = 0; i < kDepotGoblins; ++i) {
+        const float a = static_cast<float>(i) * kTwoPi / static_cast<float>(kDepotGoblins) + 0.6f;
+        const int id = add(kGoblin, {depot.x + std::sin(a) * 13.0f, 0.0f, depot.z + std::cos(a) * 13.0f}, false);
+        enemies[id].inDepot = true;
+    }
     for (int i = 0; i < kPatrolGoblins; ++i) {
         const float t0 = 0.40f + 0.12f * static_cast<float>(i);
         const Vec3 a{village.x + (camp.x - village.x) * t0, 0.0f, village.z + (camp.z - village.z) * t0};
@@ -255,6 +314,7 @@ void World::update(float dt, const HeroCommand& cmd) {
     updateHero(dt, cmd);
     updateEnemies(dt);
     separateActors();
+    updatePhysics(dt);
     updateQuest();
     while (!messages.empty() && time - messages.front().time > 8.0f) messages.pop_front();
     if (events.size() > 256) events.erase(events.begin(), events.begin() + 128);   // nikt nie odbiera (testy)
@@ -271,6 +331,7 @@ void World::updateHero(float dt, const HeroCommand& cmd) {
             h.hp = h.maxHp;
             h.pos = heroSpawn;
             snapToGround(h);
+            standUpActor(h);
             pushMessage("Budzisz się w wiosce. Spróbuj jeszcze raz!");
         }
         return;

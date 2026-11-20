@@ -1,5 +1,37 @@
 # changelog
 
+## 0.9
+
+
+### Cząsteczki w Osadnikach, opcja "Cząsteczki"
+
+- Osadnicy (`app_particles.cpp`): pracujące warsztaty widać - tartak sypie wiórami i trocinami, drwal wiórami spod siekiery, kamieniarz odpryskami, huta dymi gęstym ciemnym dymem i sypie iskrami z żaru, kuźnia dymi z komina i sypie iskrami spod młota, piekarnia dymi, młyn pyli mąką, kopalnie pylą z wejścia (kopalnia węgla na czarno), zawalony budynek wzbija chmurę kurzu. Efekty tylko przy pracy (pracownik w stanie `Gathering`), w okolicy kamery i tam, gdzie gracz widzi przez mgłę wojny. `SETTLERS_SHOWCASE=1` - wszystkie warsztaty "pracują" na pokaz.
+- Silnik: `GameSettings::particles` (zapis w JSON) i pole "Cząsteczki" w `GameSettingsWindow` (obok mgły liniowej, `onParticlesChanged`) - Osadnicy i RPG wyłączają nim swoje efekty. `ParticleSystem::setEnabled` (wyłączony nic nie rysuje i czyści cząsteczki), `ParticleEmitter::clear`. `EmitterSettings::additive` - `false` = zwykła przezroczystość zamiast mieszania addytywnego, więc dym i pył mogą być ciemniejsze od tła (RPG: dym ogniska i wybuchu, kurz). `ParticleSystem::destroy` zwalnia siatki instancji (nowa partia Osadników tworzy nowy system - bez tego wyciek VRAM).
+- Testy: test UI Osadników sprawdza 10 emiterów i wyłączenie efektów polem "Cząsteczki".
+
+### 11_rpg "Amulet doliny" z silnikiem fizyki
+
+- Silnik: własny silnik fizyki `engine/physics` (biblioteka `engine3d_physics`, bez gotowych bibliotek): kule, kapsuły, obracane pudła i teren jako pole wysokości; faza szeroka sort-and-sweep, SAT dla pudeł, solver impulsów sekwencyjnych z tarciem Coulomba i odbiciem, stały krok 1/60 s, usypianie, ciała statyczne / kinematyczne / dynamiczne, warstwy kolizji, `raycast`, `overlapSphere`, zdarzenia zderzeń, `quaternionToEuler`. Testy bez okna: `physics_tests` (spoczynek, stos skrzyń, odbicie, tarcie, zderzenie czołowe, promienie, kapsuła na zboczu, przewracanie). Opis algorytmu: doc/29, rozdz. 11.
+- RPG z fizyką: skrzynie i beczki w wiosce i obozie - postać je pcha, cios trąca, kopnięcie (PPM) odrzuca, sterta skrzyń się rozsypuje, beczki toczą się po przewróceniu. Pokonane postacie przewracają się fizycznie od ciosu (zamiast stałej animacji upadku). Co drugi goblin i herszt zostawiają miksturę, która wylatuje, odbija się i daje się podnieść; stuknięcia przedmiotów mają dźwięk zależny od siły uderzenia. Budynki, namioty, drzewa i głazy blokują przedmioty.
+- Poprawka 11_rpg: definicje ataków i przeciwników są `inline constexpr` - zwykła stała w nagłówku miała osobny adres w każdym pliku .cpp, przez co porównania `def == &kChief` zawodziły (m.in. brak komunikatu o pokonaniu herszta).
+
+- Silnik, cząsteczki: `ParticleEmitter::burst` (jednorazowy wyrzut w punkcie), `setOrigin` (źródło w świecie), `setAcceleration` (prawdziwe przyspieszenie - iskry lecą łukiem; `setGravity` to stały dryf), `setRadialSpeed` (rozprysk we wszystkich kierunkach), `setEndColor` / `setEndSize` (wygaszanie bez pliku zdarzeń), `aliveCount`, `ParticleSystem::findEmitter`; każdy system ma własne nazwy siatek (kilka systemów w programie). Poprawka: siatka instancjonowana bez instancji nie jest rysowana (wcześniej pusty emiter rysował jedną starą cząsteczkę). Testy bez okna: `particle_tests`.
+- RPG, cząsteczki: ognisko (płomienie, żar lecący łukiem, dym), wybuch beczki (ogień, iskry, dym + błysk światła zamiast bryły kuli ognia), iskry z lontu palącej się beczki, iskry trafień, pył od uderzeń skrzyń i kopnięć (`app_effects.cpp`).
+- RPG, A*: siatka nawigacji (`NavGrid` z silnika) nad wioską, obozem i składem - woda i urwiska zablokowane, domy, namioty, drzewa i głazy jako przeszkody powiększone o promień postaci. Gobliny (pościg, powrót, patrol) i bot autoplay idą wprost, gdy droga jest wolna, a inaczej trasą A* (`World::steer`, `world_nav.cpp`). Testy: trasa wioska -> skład omija przeszkody, goblin obchodzi dom.
+
+
+- Silnik, światła punktowe i reflektory: `range` to odległość połowy jasności (jak dotąd), a światło gaśnie płynnie do zera na `range * kLightReachFactor` (2,5) - okno `(1 - (d/R)^4)^2` w `light_eval.hlsl`. Tak samo daleko sięgają mapy cieni (kostka punktowego, rzut reflektora, wybór i culling rzucających cień) - wcześniej światło świeciło bez końca, a cień kończył się na `range`, więc urywał się ostrą krawędzią. Cień mięknie z odległością od źródła (PCF 3x3, rozstaw 0,75 -> 2 teksele) i w ostatnich 20% zasięgu płynnie zanika. RPG: ognisko `range` 22 (światło i cień do ~55 j.).
+
+- Silnik, cząsteczki: `EmitterSettings` - wszystkie ustawienia emitera w jednej strukturze z nazwanymi polami (`name`, `maxParticles`, `emitRate`, `lifeTime`, `size`/`endSize`, `color`/`endColor`, `spawnArea`, `velocity`, `radialSpeed`, `acceleration`, `origin`, `mass`, `drift`), wypełnianej po nazwach (C++20): `particles.addEmitter({.name = "...", .emitRate = 55, ...})`. `ParticleEmitter::configure` od razu tworzy bufor cząsteczek; `createParticles` wywołane ponownie nie gubi starej tablicy. Efekty RPG (`app_effects.cpp`) opisane w ten sposób zamiast długich list liczb.
+
+- RPG, ognisko: światło migocze jak ogień - jasność z szumu wartości (wolna fala, szybkie drganie, rzadkie przygaśnięcia od wiatru), przygaszone jest bardziej czerwone, a środek światła drga (tańczące cienie). Zasięg 70 -> 38 j. (~8 m), w nocy jaśniej, w dzień ledwie widać (`updateCampfireLight`, stałe `kCampfire*` w `rpg_defs.h`). Test: jasność zmienia się płynnie, zasięg krótki.
+
+- Silnik, fizyka: przeguby kulowe (`createJoint`: punkt + stożek wychylenia + opór stawu, macierz masy 3x3), grupy kolizji (`collisionGroup` - części jednego ciała się nie zderzają), wspólne usypianie i budzenie ciał połączonych przegubem. `physics/ragdoll.h` - szablon ragdolla, `spawnRagdoll` / `destroyRagdoll`. Test: ragdoll pada, leży, nie rozpada się i zasypia; impuls w nogę budzi całe ciało.
+- Silnik, glTF: `gltf_ragdoll.h` - `buildHumanoidRagdollRig` (szkielet Mixamo -> 11 kapsuł), `computeRagdollPose` (ciała fizyki -> poza kości), `completePose`; `GltfModel::nodeNames` / `nodeRotations`, `findNodeBySuffix`, `GltfAnimator::pose()`.
+- RPG, ragdoll: pokonane gobliny i bohater padają jako ciała z kości modelu - ręce i nogi układają się na terenie, wybuch odrzuca ciała w powietrze, leżące ciało da się kopnąć. Przejście z ostatniej klatki animacji w fizykę trwa 0,2 s.
+- RPG, misja 2 "Skład prochu": po oddaniu amuletu starszy wysyła bohatera do składu prochu goblinów (4 strażników, 5 beczek). Cios zapala lont beczki (3 s, beczka miga), kopnięcie posyła ją w stronę wrogów; wybuch rani postacie, odrzuca ciała, skrzynie i beczki, odpala sąsiednie beczki (reakcja łańcuchowa); beczka w wodzie zamaka. Kula ognia, błysk światła, dźwięk. Soft aim nie odwraca bohatera od beczki w zasięgu ciosu.
+- RPG, poprawka: studnia, starszy i beczki stoją po stronie placu bez dróg - bohater klinował się między studnią a starszym w drodze do składu; bot autoplay obchodzi przeszkody, gdy utknie.
+
 ## 0.8
 
 ### Nowy przykład: 11_rpg "Amulet doliny"

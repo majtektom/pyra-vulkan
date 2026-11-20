@@ -11,8 +11,8 @@ using namespace engine3d;
 namespace {
 constexpr float kDegToRad = 0.01745329f;
 Vec3 forwardOf(float yaw) { return {std::sin(yaw), 0.0f, std::cos(yaw)}; }
+} // namespace
 
-// Czy cel stoi w stożku ciosu: w zasięgu (od środka atakującego, plus promień celu) i w kącie arc od kierunku patrzenia.
 bool inStrikeCone(const Actor& attacker, const AttackDef& atk, const Vec3& target) {
     const float dx = target.x - attacker.pos.x, dz = target.z - attacker.pos.z;
     const float d = std::sqrt(dx * dx + dz * dz);
@@ -22,7 +22,6 @@ bool inStrikeCone(const Actor& attacker, const AttackDef& atk, const Vec3& targe
     const float cosAngle = (f.x * dx + f.z * dz) / d;
     return cosAngle >= std::cos(atk.arcDegrees * kDegToRad);
 }
-} // namespace
 
 // =====================================================================================
 // Ataki
@@ -54,6 +53,7 @@ void World::updateAttack(Actor& a, bool isHero, float dt) {
                     damageEnemy(static_cast<int>(i), atk.damage, a.pos, atk.knockback);
                 }
             }
+            strikeObjects(a, atk);   // skrzynie, beczki i leżące ciała odlatują od ciosu
         } else if (hero.state != ActorState::Dead && inStrikeCone(a, atk, hero.pos)) {
             damageHero(atk.damage, a.pos, atk.knockback);
         }
@@ -65,7 +65,12 @@ void World::updateAttack(Actor& a, bool isHero, float dt) {
 }
 
 // Przed ciosem bohater obraca się do najbliższego wroga przed sobą - walka bez celowania co do stopnia.
+// Wyjątek: beczka z prochem w zasięgu ciosu przed bohaterem - gracz celuje w nią (kopnięcie beczki).
 void World::softAim(Actor& a) {
+    for (size_t i = 0; i < loose.size(); ++i) {
+        const auto* b = looseBody(i);
+        if (b && loose[i].kind == LooseKind::PowderBarrel && inStrikeCone(a, kHeroHeavy, b->position)) return;
+    }
     const int target = nearestEnemy(a.pos, kSoftAimRange);
     if (target < 0) return;
     const Vec3& p = enemies[target].pos;
@@ -99,7 +104,7 @@ static void knockBack(Actor& a, const Vec3& from, float amount, const std::funct
     }
 }
 
-void World::damageEnemy(int index, float amount, const Vec3& from, float knockback) {
+void World::damageEnemy(int index, float amount, const Vec3& from, float knockback, float deathPush) {
     Enemy& e = enemies[index];
     e.hp -= amount;
     e.lastDamageTime = time;
@@ -114,10 +119,13 @@ void World::damageEnemy(int index, float amount, const Vec3& from, float knockba
     e.speed = 0.0f;
     e.deathTime = time;
     events.push_back({EventKind::EnemyDied, e.pos, 0.0f});
+    toppleActor(e, from, deathPush >= 0.0f ? deathPush : kDeathPushSpeed + knockback);
+    // Co kPotionDropEvery-ty pokonany goblin (i zawsze herszt) zostawia miksturę.
+    if (e.def == &kChief || ++potionDrops_ % kPotionDropEvery == 0) dropPotion(e.pos);
     if (e.def == &kChief) pushMessage("Herszt goblinów pada! Skrzynia jest wolna.");
 }
 
-void World::damageHero(float amount, const Vec3& from, float knockback) {
+void World::damageHero(float amount, const Vec3& from, float knockback, float deathPush) {
     if (heroInvulnerable) amount = 0.0f;
     hero.hp -= amount;
     hero.lastDamageTime = time;
@@ -130,6 +138,7 @@ void World::damageHero(float amount, const Vec3& from, float knockback) {
     hero.attack = nullptr;
     hero.deathTime = time;
     hero.respawnTimer = kRespawnDelay;
+    toppleActor(hero, from, deathPush >= 0.0f ? deathPush : kDeathPushSpeed + knockback);
     ++hero.deaths;
     dialogue = {};
     events.push_back({EventKind::HeroDied, hero.pos, 0.0f});
@@ -233,8 +242,8 @@ void World::updateEnemy(Enemy& e, int index, float dt) {
         if (distanceXZ(e.pos, goal) > 2.0f) targetSpeed = kEnemyPatrolSpeed * 0.7f;
         break;
     }
-    const Vec3 dir{goal.x - e.pos.x, 0.0f, goal.z - e.pos.z};
-    if (targetSpeed > 0.0f) faceTowards(e, dir, dt, 6.0f);
+    // Trasa A* (world_nav.cpp): wprost, gdy droga wolna, inaczej dookoła domów, namiotów i drzew.
+    if (targetSpeed > 0.0f) faceTowards(e, steer(e.path, e.pos, goal, dt), dt, 6.0f);
     moveActor(e, targetSpeed, dt, 40.0f);
     e.state = e.speed > 0.5f ? ActorState::Move : ActorState::Idle;
 }

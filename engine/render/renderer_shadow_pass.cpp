@@ -50,13 +50,13 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
         for (int face = 0; face < faces && shadowCullTaskCount_ < shadowCullTasks_.size(); ++face) {
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
             if (point) {
-                pointFaceViewProj_[caster.atlasSlot][face] = pointShadowFaceMatrix(pos, face, l.params[2]);
+                pointFaceViewProj_[caster.atlasSlot][face] = pointShadowFaceMatrix(pos, face, l.params[2] * kLightReachFactor);
                 task.lightViewProj = &pointFaceViewProj_[caster.atlasSlot][face];
             } else {
                 task.lightViewProj = &l.lightViewProj[0];
             }
             task.cullCenter = pos;
-            task.cullRadius = l.params[2];
+            task.cullRadius = l.params[2] * kLightReachFactor;
             task.sun = false;
             task.layer = kLocalShadowLayer;
             task.atlasSlot = caster.atlasSlot;
@@ -410,7 +410,7 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
             }
             continue;
         }
-        const float range = l.params[2];
+        const float range = l.params[2] * kLightReachFactor;   // dokąd sięga światło i jego cień
         if (range <= 0.0f) continue;
         const Vec3 d{l.position[0] - cameraPos.x, l.position[1] - cameraPos.y, l.position[2] - cameraPos.z};
         const float distanceToRange = std::sqrt(dot(d, d)) - range;   // < 0: kamera w zasięgu światła

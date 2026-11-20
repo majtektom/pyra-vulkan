@@ -27,6 +27,10 @@ namespace particles {
  * Umożliwia ładowanie skryptów cząsteczek z plików tekstowych (np. definicje dymu, ognia, iskier)
  * i symulację ich zachowania w przestrzeni 3D.
  *
+ * Efekty z kodu: addEmitter(EmitterSettings{...}) - pola opisu po nazwach (emitter.h), potem initialize(). Ciągłe źródło (ognisko) - setEmitRate; jednorazowy efekt
+ * (wybuch, iskry trafienia) - setEmitRate(0) i burst(liczba, punkt). Wszystkie emitery muszą powstać
+ * przed initialize (każdy dostaje własną siatkę instancji).
+ *
  * Cząsteczki są renderowane jako tzw. billboardy (płaskie kwadraty z teksturą), 
  * które w każdej klatce są obracane przodem do obiektywu kamery (na podstawie wektorów kamery `camRight` i `camUp`).
  */
@@ -78,10 +82,17 @@ public:
     void update(float dt);
 
     void setCameraPosition(const Vec3& pos) { camPos_ = pos; }
+    // Wyłączony system (ustawienie gracza "Cząsteczki") nic nie rysuje, nie liczy i czyści cząsteczki;
+    // burst() na wyłączonym systemie można wołać - cząsteczki znikną w najbliższym update.
+    void setEnabled(bool enabled) { enabled_ = enabled; }
+    [[nodiscard]] bool enabled() const { return enabled_; }
     
     // Dodawanie i pobieranie emiterów cząsteczek (ParticleEmitter).
     ParticleEmitter* addEmitter(const std::string& name);
+    // Emiter skonfigurowany od razu z opisu (bufor cząsteczek gotowy - bez osobnego createParticles).
+    ParticleEmitter* addEmitter(const EmitterSettings& settings);
     ParticleEmitter* getEmitter(int index);
+    ParticleEmitter* findEmitter(const std::string& name);   // nullptr = brak
     int emitterCount() const { return static_cast<int>(emitters_.size()); }
     
     // Pozycja w przestrzeni 3D, z której emitowane są cząsteczki.
@@ -120,6 +131,7 @@ private:
     Renderer* renderer_ = nullptr;
     AssetRegistry* assetRegistry_ = nullptr;
     bool initialized_ = false;
+    bool enabled_ = true;
 };
 
 } // namespace particles

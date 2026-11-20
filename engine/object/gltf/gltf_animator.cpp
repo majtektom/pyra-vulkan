@@ -68,10 +68,10 @@ void GltfAnimator::update(float dt) {
     if (fade_ > 0.0f && fadeTime_ < fade_ && previous_.clip >= 0) {
         sampleAnimationPose(*model_, previous_.clip, sampleTime(previous_), poseA_);
         blendPoses(poseA_, poseB_, fadeTime_ / fade_, mixed_);
-        poseToJointMatrices(*model_, mixed_, joints_);
     } else {
-        poseToJointMatrices(*model_, poseB_, joints_);
+        mixed_ = poseB_;
     }
+    poseToJointMatrices(*model_, mixed_, joints_);
     instance_->setJointMatrices(joints_);
 }
 

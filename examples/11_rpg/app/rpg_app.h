@@ -7,8 +7,10 @@
  *
  * PLIKI
  *   app_core.cpp       - inicjalizacja (silnik, mapa, teren, światło), pętla klatki, pauza, dźwięki zdarzeń
- *   app_characters.cpp - postacie: instancje glTF, wybór klipu i tempa animacji do ruchu, upadek po śmierci
- *   app_props.cpp      - proceduralne modele wioski i obozu (MeshBuilder) i ich encje
+ *   app_characters.cpp - postacie: instancje glTF, wybór klipu i tempa animacji do ruchu, ragdoll po śmierci
+ *                        (kości modelu idą za ciałami fizyki - engine/object/gltf/gltf_ragdoll.h)
+ *   app_props.cpp      - proceduralne modele wioski i obozu (MeshBuilder) i ich encje, przedmioty fizyki
+ *   app_effects.cpp    - cząsteczki: ogień i dym ogniska, wybuchy (ogień, iskry, dym), iskry lontu, pył uderzeń
  *   app_camera.cpp     - kamera z trzeciej osoby (mysz obraca, kółko przybliża) i sterowanie bohaterem
  *   app_hud.cpp        - pasek życia, misja i znacznik celu, paski wrogów, liczby obrażeń, rozmowa, pomoc
  *   app_menus.cpp      - menu główne, pauza, sterowanie, ustawienia (GameSettingsWindow z silnika)
@@ -26,7 +28,9 @@
 #include "core/engine.h"
 #include "core/game_settings.h"
 #include "feature/gui/game_settings_window.h"
+#include "feature/particle/system.h"
 #include "object/gltf/gltf_animator.h"
+#include "object/gltf/gltf_ragdoll.h"
 #include "object/gltf/model_gltf.h"
 #include "object/static_model.h"
 #include "world/rpg_world.h"
@@ -55,6 +59,21 @@ struct CharacterView {
     float scale = 1.0f;
     float footOffset = 0.0f;     // podniesienie modelu, którego środek nie leży w stopach
     int lastAttackSerial = 0;
+    // Ragdoll: rig (z kości modelu) i stan przejścia z animacji w fizykę.
+    const engine3d::GltfModel* model = nullptr;
+    const engine3d::GltfRagdollRig* rig = nullptr;
+    bool ragdollOn = false;
+    float ragdollStart = 0.0f;
+    Vec3 lifePos{};               // gdzie stała encja w ostatniej klatce "życia" (układ pozy przy przejściu)
+    float lifeYaw = 0.0f;
+    engine3d::GltfPose deathPose, ragdollPose, mixedPose;
+    std::vector<engine3d::Matrix4> joints;
+};
+
+// Błysk światła wybuchu (gaśnie w ułamku sekundy; ogień i dym to cząsteczki - app_effects.cpp).
+struct BlastView {
+    Entity* light = nullptr;
+    float age = 0.0f;
 };
 
 // Model rośliny z docelową wysokością w świecie (skala liczona z granic modelu).
@@ -108,6 +127,7 @@ private:
 
     // app_daynight.cpp
     void updateDayNight();
+    void updateCampfireLight(float daylight);
 
     // app_characters.cpp
     bool loadCharacterModels();
@@ -119,6 +139,16 @@ private:
     void buildPropMeshes();
     void createPropEntities();
     void syncProps();
+    void syncLooseObjects();   // skrzynie, beczki, mikstury - pozycja i obrót z fizyki
+
+    // app_effects.cpp - cząsteczki (engine/feature/particle): ognisko, wybuchy, lont, pył uderzeń
+    void setupEffects();
+    void placeCampfireEffects(const Vec3& campfire);
+    void updateEffects(float dt);
+    void spawnBlast(const Vec3& pos);
+    void dustEffect(const Vec3& pos, float strength);
+    void hitSparks(const Vec3& pos);
+    bool syncRagdoll(CharacterView& view, const Actor& a);
 
     // app_vegetation.cpp
     void loadVegetationModels();
@@ -151,6 +181,7 @@ private:
     void runUiTest(float dt);
     void uiCheck(const char* name, bool ok);
     void runSimulationTests();
+    void runPhysicsTests();
     HeroCommand autoplayCommand();
     void updateAutoplay(float dt);
 
@@ -162,13 +193,18 @@ private:
     engine3d::TerrainComponent* terrainComponent_ = nullptr;
     Entity* sun_ = nullptr;
     Entity* campfireLight_ = nullptr;
+    Vec3 campfireLightPos_{};        // środek, wokół którego drga migoczące światło ogniska
     World world_;
     float waterLevel_ = 20.0f;
 
     engine3d::GltfSkinnedModel heroModel_, goblinModel_;
+    engine3d::GltfRagdollRig heroRig_, goblinRig_;   // szkielet -> ragdoll (szablony trafiają do World)
+    std::vector<BlastView> blasts_;
+    engine3d::particles::ParticleSystem effects_;   // wszystkie emitery efektów gry
     std::unique_ptr<CharacterView> heroView_, elderView_;
     std::vector<std::unique_ptr<CharacterView>> enemyViews_;
     std::vector<Entity*> propEntities_;    // indeks = rekwizyt świata (world_.props)
+    std::vector<Entity*> looseEntities_;   // indeks = ruchomy przedmiot (world_.loose), nullptr = zniknął
     std::vector<Entity*> extraEntities_;   // światła, krzewy, trawa - dekoracja bez odpowiednika w świecie
     engine3d::MaterialHandle solidMaterial_{};
     std::vector<PlantModel> treeModels_, bushModels_, grassModels_;
@@ -210,6 +246,7 @@ private:
     float autoplaySeconds_ = 0.0f;
     float autoplaySpeed_ = 1.0f;
     float autoplayLog_ = 0.0f;
+    PathFollower botPath_;           // trasa A* bota autoplay
 };
 
 } // namespace rpg

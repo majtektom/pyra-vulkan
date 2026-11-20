@@ -1,4 +1,5 @@
-// Misja "Amulet doliny": etapy, rozmowy ze starszym wioski, skrzynia herszta, znacznik celu.
+// Misje: 1. "Amulet doliny" (obóz goblinów, skrzynia herszta), 2. "Skład prochu" (wysadzenie beczek
+// z prochem - fizyka: lont, kopnięcie beczki, wybuch). Etapy, rozmowy ze starszym, znacznik celu.
 #include "world/rpg_world.h"
 
 #include <cmath>
@@ -32,6 +33,8 @@ void World::setStage(QuestStage stage) {
     case QuestStage::ClearCamp: pushMessage("Obóz goblinów! Pokonaj jego obrońców"); break;
     case QuestStage::TakeRelic: pushMessage("Obóz oczyszczony - zabierz amulet ze skrzyni herszta"); break;
     case QuestStage::ReturnToElder: pushMessage("Masz amulet. Wróć do starszego wioski"); break;
+    case QuestStage::DestroyPowder: pushMessage("Nowe zadanie: wysadź skład prochu goblinów"); break;
+    case QuestStage::ReportPowder: pushMessage("Skład prochu zniszczony! Wróć do starszego"); break;
     case QuestStage::Done: pushMessage("Misja ukończona!"); break;
     case QuestStage::TalkToElder: break;
     }
@@ -51,6 +54,7 @@ void World::updateQuest() {
         setStage(QuestStage::ClearCamp);
     }
     if (quest == QuestStage::ClearCamp && campGoblinsLeft() == 0) setStage(QuestStage::TakeRelic);
+    if (quest == QuestStage::DestroyPowder && powderLeft() == 0) setStage(QuestStage::ReportPowder);
 }
 
 bool World::canInteract() const {
@@ -87,9 +91,22 @@ void World::interact() {
             break;
         case QuestStage::ReturnToElder:
             startDialogue({"Starszy: Amulet! Naprawdę go odzyskałeś!",
+                           "Starszy: Ale to nie koniec kłopotów. Zwiadowcy widzieli gobliny, które znoszą beczki z prochem.",
+                           "Starszy: Ich skład leży na " + directionName(village, depot) + " stąd. Z takim prochem zrównają wioskę z ziemią.",
+                           "Starszy: Wysadź go! Uderz beczkę, a lont się zapali - masz chwilę, żeby ją odkopnąć.",
+                           "Starszy: Kopnij ją w stronę strażników i uciekaj. Wybuch odpali też sąsiednie beczki."});
+            hero.hasRelic = false;
+            hero.potions += 1;
+            setStage(QuestStage::DestroyPowder);
+            break;
+        case QuestStage::DestroyPowder:
+            startDialogue({"Starszy: Skład prochu jest na " + directionName(village, depot) +
+                           ". Uderz beczkę, kopnij ją w strażników i uciekaj, zanim wybuchnie!"});
+            break;
+        case QuestStage::ReportPowder:
+            startDialogue({"Starszy: Słyszeliśmy huk aż tutaj! Skład goblinów przestał istnieć.",
                            "Starszy: Dolina znów jest bezpieczna. Cała wioska ma u ciebie dług.",
                            "Starszy: Zostań, ile chcesz - drzwi każdego domu stoją dla ciebie otworem."});
-            hero.hasRelic = false;
             setStage(QuestStage::Done);
             events.push_back({EventKind::QuestDone, hero.pos, 0.0f});
             break;
@@ -121,7 +138,23 @@ Vec3 World::objectivePos() const {
     switch (quest) {
     case QuestStage::TalkToElder:
     case QuestStage::ReturnToElder:
+    case QuestStage::ReportPowder:
     case QuestStage::Done: return elder.pos;
+    case QuestStage::DestroyPowder: {
+        // Najbliższa beczka z prochem (gdy wszystkie już lecą w powietrzu - skład).
+        Vec3 best = depot;
+        float bestD = 1e30f;
+        for (size_t i = 0; i < loose.size(); ++i) {
+            const auto* b = looseBody(i);
+            if (!b || loose[i].kind != LooseKind::PowderBarrel) continue;
+            const float d = distanceXZ(hero.pos, b->position);
+            if (d < bestD) {
+                bestD = d;
+                best = {b->position.x, heightAt(b->position.x, b->position.z), b->position.z};
+            }
+        }
+        return best;
+    }
     case QuestStage::ReachCamp: return camp;
     case QuestStage::ClearCamp: {
         int best = -1;
@@ -149,6 +182,9 @@ std::string World::objectiveText() const {
     case QuestStage::ClearCamp: return "Pokonaj gobliny w obozie (zostało: " + std::to_string(campGoblinsLeft()) + ")";
     case QuestStage::TakeRelic: return "Zabierz amulet ze skrzyni herszta";
     case QuestStage::ReturnToElder: return "Wróć z amuletem do starszego wioski";
+    case QuestStage::DestroyPowder:
+        return "Wysadź skład prochu (" + directionName(hero.pos, depot) + ", beczek: " + std::to_string(powderLeft()) + ")";
+    case QuestStage::ReportPowder: return "Wróć do starszego wioski";
     case QuestStage::Done: return "Misja ukończona - dolina jest bezpieczna";
     }
     return {};

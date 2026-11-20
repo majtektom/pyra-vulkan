@@ -3,6 +3,9 @@
 
 // Bliska płaszczyzna kostki cieni światła punktowego (= kPointShadowNear w renderer_impl.h).
 static const float kPointShadowNear = 0.5;
+// Światło lokalne (punktowe, reflektor): "range" to odległość połowy jasności, a światło i jego cień sięgają
+// do range * kLightReachFactor (= kLightReachFactor w renderer_impl.h - zasięg mapy cieni).
+static const float kLightReachFactor = 2.5;
 
 /**
  * @brief Struktura opisująca dane pojedynczego źródła światła (Light Data).

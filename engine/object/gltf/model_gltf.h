@@ -85,7 +85,12 @@ struct GltfModel {
     std::vector<int> nodeParents;
     std::vector<Vec3> nodeTranslations;
     std::vector<Vec3> nodeScales;
+    std::vector<Quaternion> nodeRotations;   // obrót lokalny z pliku (węzły bez kanału obrotu w klipie)
+    std::vector<std::string> nodeNames;      // np. "mixamorig:LeftArm" - wyszukiwanie kości po nazwie
 };
+
+// Indeks węzła o nazwie kończącej się na `suffix` (np. "LeftArm" pasuje do "mixamorig:LeftArm"); -1 = brak.
+int findNodeBySuffix(const GltfModel& model, const std::string& suffix);
 
 GltfModel loadGltfModel(const std::string& path);
 

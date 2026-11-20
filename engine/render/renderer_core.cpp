@@ -432,14 +432,14 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             Vec3 up = std::abs(lDir.y) > 0.99f ? Vec3{1,0,0} : Vec3{0,1,0};
             Matrix4 lView = lookAt(lPos, target, up);
             float outerAngle = std::acos(l.params[1]) * 2.0f;
-            Matrix4 lProj = perspective(outerAngle, 1.0f, 0.1f, l.params[2]);
+            Matrix4 lProj = perspective(outerAngle, 1.0f, 0.1f, l.params[2] * kLightReachFactor);
             l.lightViewProj[0] = multiply(lProj, lView);
         } else if (type == 2) { // Point
             // Cień światła punktowego to kostka 6 widoków (pointShadowFaceMatrix w renderer_shadow_pass.cpp,
             // shader sam wybiera ścianę). Ta macierz zostaje tylko dla zgodności układu LightData.
             Vec3 target = {lPos.x, 0.0f, lPos.z};
             Matrix4 lView = lookAt(lPos, target, Vec3{0, 0, 1});
-            Matrix4 lProj = perspective(radians(120.0f), 1.0f, 0.1f, l.params[2]);
+            Matrix4 lProj = perspective(radians(120.0f), 1.0f, 0.1f, l.params[2] * kLightReachFactor);
             l.lightViewProj[0] = multiply(lProj, lView);
         } else {
             l.lightViewProj[0] = Matrix4::identity();

@@ -29,7 +29,7 @@ const std::vector<std::pair<std::string, std::string>>& RpgApp::controlsList() {
         {"Spacja", "sprint"},
         {"mysz", "obrót kamery, kółko - przybliżenie"},
         {"LPM / J", "szybki cios"},
-        {"PPM / K", "kopnięcie (mocne, odrzuca)"},
+        {"PPM / K", "kopnięcie (odrzuca wrogów i skrzynie)"},
         {"E", "rozmowa, skrzynia, dalej w rozmowie"},
         {"Q", "mikstura (+50 życia)"},
         {"T", "szybszy upływ doby (x1 / x10 / x60)"},
@@ -62,7 +62,8 @@ void RpgApp::drawHud() {
     // Misja (u góry na środku).
     const float cx = screenW_ * 0.5f;
     gui_->addOverlayRect(cx - 330, 14, 660, 64, kPanel, 0.96f);
-    textCentered("Misja: Amulet doliny", cx, 22, 0.5f, kGold);
+    const bool powderMission = world_.quest == QuestStage::DestroyPowder || world_.quest == QuestStage::ReportPowder;
+    textCentered(powderMission ? "Misja: Skład prochu" : "Misja: Amulet doliny", cx, 22, 0.5f, kGold);
     textCentered(world_.objectiveText(), cx, 50, 0.46f, kWhite);
 
     drawEnemyBars();

@@ -60,10 +60,12 @@ struct AttackDef {
     float arcDegrees;
     float knockback;   // odrzut trafionego (jednostki)
 };
-constexpr AttackDef kHeroLight{clip::kPunch, 0.62f, 0.42f, 20.0f, 10.0f, 65.0f, 2.0f};
-constexpr AttackDef kHeroHeavy{clip::kKick, 0.95f, 0.45f, 34.0f, 11.0f, 55.0f, 7.0f};
-constexpr AttackDef kGoblinSword{clip::kSwordAttack, 1.25f, 0.52f, 13.0f, 9.5f, 60.0f, 1.5f};
-constexpr AttackDef kChiefSword{clip::kSwordAttack, 1.45f, 0.52f, 22.0f, 11.5f, 70.0f, 4.0f};
+// inline: jeden obiekt na cały program - gra porównuje adresy (&atk == &kHeroHeavy, def == &kChief), a zwykła
+// stała constexpr w nagłówku miałaby osobną kopię (i inny adres) w każdym pliku .cpp.
+inline constexpr AttackDef kHeroLight{clip::kPunch, 0.62f, 0.42f, 20.0f, 10.0f, 65.0f, 2.0f};
+inline constexpr AttackDef kHeroHeavy{clip::kKick, 0.95f, 0.45f, 34.0f, 11.0f, 55.0f, 7.0f};
+inline constexpr AttackDef kGoblinSword{clip::kSwordAttack, 1.25f, 0.52f, 13.0f, 9.5f, 60.0f, 1.5f};
+inline constexpr AttackDef kChiefSword{clip::kSwordAttack, 1.45f, 0.52f, 22.0f, 11.5f, 70.0f, 4.0f};
 constexpr float kSoftAimRange = 18.0f;       // atak obraca bohatera do najbliższego wroga w tym zasięgu
 
 // --- Gobliny ---
@@ -77,8 +79,8 @@ struct EnemyDef {
     const AttackDef* attack;
     float scale;          // względem kGoblinScale
 };
-constexpr EnemyDef kGoblin{"Goblin", 70.0f, 15.0f, 60.0f, 170.0f, 0.7f, &kGoblinSword, 1.0f};
-constexpr EnemyDef kChief{"Herszt goblinów", 230.0f, 13.0f, 70.0f, 200.0f, 0.9f, &kChiefSword, kChiefScale};
+inline constexpr EnemyDef kGoblin{"Goblin", 70.0f, 15.0f, 60.0f, 170.0f, 0.7f, &kGoblinSword, 1.0f};
+inline constexpr EnemyDef kChief{"Herszt goblinów", 230.0f, 13.0f, 70.0f, 200.0f, 0.9f, &kChiefSword, kChiefScale};
 constexpr float kEnemyPatrolSpeed = 6.0f;
 constexpr float kCorpseSeconds = 25.0f;      // po tylu sekundach martwy goblin znika
 
@@ -91,6 +93,52 @@ constexpr int kCampGoblins = 5;              // + herszt przy skrzyni
 constexpr int kPatrolGoblins = 2;            // patrol na drodze między wioską a obozem
 constexpr float kMaxWalkSlope = 0.62f;       // nachylenie (dy/dx), powyżej którego nie da się wejść
 constexpr float kShoreMargin = 2.0f;         // tyle nad poziomem wody kończy się ląd
+
+// --- Fizyka (engine/physics) - te same jednostki co świat (~4,5 j. = 1 m) ---
+constexpr float kGravity = 44.0f;            // 9,81 m/s^2 x 4,5
+constexpr float kActorCapsuleRadius = 1.8f;  // kapsuła postaci: promień i połowa odcinka (razem ~8 j. wzrostu)
+constexpr float kActorCapsuleHalf = 2.2f;
+constexpr float kCorpseMass = 35.0f;         // pokonana postać pada jak bezwładne ciało tej masy
+constexpr float kCrateHalf = 2.0f;           // skrzynia 4 x 4 x 4 (~90 cm)
+constexpr float kCrateMass = 25.0f;
+constexpr float kBarrelRadius = 1.6f;        // beczka: kapsuła stojąca pionowo
+constexpr float kBarrelHalf = 1.1f;
+constexpr float kBarrelMass = 18.0f;
+constexpr float kPotionRadius = 0.8f;
+constexpr float kPotionMass = 1.0f;
+constexpr float kPotionPickupRange = 7.0f;
+constexpr int kPotionDropEvery = 2;          // co który pokonany goblin zostawia miksturę (herszt - zawsze)
+// Prędkość nadawana przedmiotom trafionym ciosem: lekki cios ich trąca, kopnięcie odrzuca daleko.
+constexpr float kLightStrikeSpeed = 14.0f;
+constexpr float kHeavyStrikeSpeed = 34.0f;
+constexpr float kDeathPushSpeed = 9.0f;      // pchnięcie ciała przy śmierci (przewraca się od ciosu)
+constexpr float kThudSpeed = 9.0f;           // od tej prędkości zderzenia słychać stuknięcie
+constexpr float kRagdollBlendSeconds = 0.2f; // przejście z ostatniej klatki animacji w pozę ragdolla
+
+// --- Misja 2: skład prochu ---
+constexpr float kDepotMinDistance = 330.0f;  // skład prochu tyle-tyle od wioski (w innym kierunku niż obóz)
+constexpr float kDepotMaxDistance = 600.0f;
+constexpr int kDepotGoblins = 4;
+constexpr int kPowderBarrels = 5;
+constexpr float kPowderFuse = 3.0f;          // lont po uderzeniu beczki (sekundy)
+constexpr float kPowderChainFuse = 0.3f;     // beczka w zasięgu wybuchu odpala się prawie od razu
+constexpr float kPowderImpactSpeed = 45.0f;  // tak mocne uderzenie odpala beczkę (odrzut z wybuchu, upadek z urwiska)
+constexpr float kBlastRadius = 34.0f;
+constexpr float kBlastDamage = 120.0f;       // obrażenia w środku wybuchu (maleją liniowo do brzegu)
+constexpr float kBlastHeroFactor = 0.5f;     // bohater dostaje połowę (ostrzeżenie, nie natychmiastowa śmierć)
+constexpr float kBlastSpeed = 38.0f;         // prędkość nadawana ciałom w środku wybuchu
+
+// --- Nawigacja (A*) ---
+constexpr float kNavCellSize = 5.0f;         // komórka siatki ~ średnica postaci
+constexpr float kNavMargin = 220.0f;         // siatka obejmuje wioskę, obóz i skład z takim zapasem
+constexpr float kRepathSeconds = 0.7f;       // co ile szukać trasy od nowa (cel w ruchu)
+
+// --- Światło ogniska ---
+// range = odległość połowy jasności; światło i cień sięgają 2,5 x dalej (55 j. ~ 12 m - krąg obozu, nie pół doliny),
+// cień jest pełny do ~80% tego (44 j.).
+constexpr float kCampfireLightRange = 22.0f;
+constexpr float kCampfireDayIntensity = 3.0f;  // w dzień ledwie widać
+constexpr float kCampfireNightIntensity = 9.0f;
 
 // --- Czas gry: doba i pory dnia ---
 constexpr float kDayLengthSeconds = 1200.0f;   // pełna doba (24 h gry) trwa 20 minut

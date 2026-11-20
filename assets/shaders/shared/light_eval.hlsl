@@ -42,10 +42,16 @@ void unpackDirectLight(LightData light, float3 worldPos, out float3 L, out float
     {
         float3 Lvec = pos - worldPos; // Wektor od piksela do źródła światła
         float dist = length(Lvec);    // Odległość piksela od światła
-        float range = max(par.z, 0.001); // Zasięg maksymalny światła (zapobiegamy dzieleniu przez zero)
-        
-        // Tłumienie odległości (Attenuation) - formuła dopasowana do gier (odwrotny kwadrat odległości)
-        float attenuation = 1.0 / (1.0 + (dist * dist) / (range * range));
+        float range = max(par.z, 0.001); // odległość, na której światło ma połowę jasności
+
+        // Tłumienie odległości (Attenuation): 1 / (1 + (d/range)^2) - na odległości range połowa jasności,
+        // razy "okno" (1 - (d/R)^4)^2, które płynnie sprowadza światło do zera na R = range * kLightReachFactor.
+        // Tak daleko sięga też mapa cieni - bez okna światło świeciło dalej niż cienie i te urywały się
+        // ostrą krawędzią.
+        float x = dist / range;
+        float reach = dist / (range * kLightReachFactor);
+        float window = saturate(1.0 - reach * reach * reach * reach);
+        float attenuation = window * window / (1.0 + x * x);
         
         L = Lvec / dist; // Normalizacja wektora światła
         radiance = col * intensity * attenuation;
