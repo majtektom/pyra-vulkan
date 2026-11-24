@@ -7,7 +7,7 @@
  */
 #include "app/settlers_app.h"
 
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 
 namespace settlers {
 

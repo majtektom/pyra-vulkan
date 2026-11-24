@@ -7,7 +7,7 @@
  */
 #include "world/world_internal.h"
 
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 
 namespace settlers {
 

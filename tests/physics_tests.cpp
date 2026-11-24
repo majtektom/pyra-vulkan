@@ -1,11 +1,22 @@
 // Testy własnego silnika fizyki (engine/physics) - bez okna, bez GPU.
 // Każdy test buduje mały świat, symuluje kilka sekund i sprawdza wynik, który da się przewidzieć.
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 
 #include "core/math.h"
 #include "physics/physics_world.h"
+#include "physics/aabb_tree.h"
+#include "physics/character_controller.h"
 #include "physics/ragdoll.h"
+#include "physics/triangle_mesh.h"
+#include "physics/compound_shape.h"
+#include "physics/convex_hull.h"
+#include "physics/gjk.h"
+#include "physics/collision.h"
+#include "physics/vehicle.h"
 
 using namespace engine3d;
 using namespace engine3d::physics;
@@ -310,6 +321,1494 @@ void ragdollFallsAndRests() {
     destroyRagdoll(w, r);
     check(w.bodyCount() == 0 && r.bodies.empty(), "destroyRagdoll usuwa ciała i przeguby");
 }
+
+// --- Rzut kształtu ---
+void shapeCasts() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    BodyDesc d;
+    d.type = BodyType::Static;
+    d.shape = Shape::box({1.0f, 1.0f, 1.0f});
+    d.position = {0.0f, 3.0f, 0.0f};
+    const BodyId box = w.createBody(d);
+    const ShapeCastHit s = w.sphereCast({-10.0f, 3.0f, 0.0f}, 0.5f, {20.0f, 0.0f, 0.0f});
+    check(s.hit && s.body == box && std::abs(s.distance - 8.5f) < 0.02f && s.normal.x < -0.95f,
+          "sphereCast: kula zatrzymuje się na ścianie pudła (8,5 j., normalna do kuli)");
+    const Shape capsule = Shape::capsule(0.4f, 0.5f);
+    const ShapeCastHit t = w.shapeCast(capsule, {5.0f, 5.0f, 0.0f}, {0, 0, 0, 1}, {0.0f, -10.0f, 0.0f});
+    check(t.hit && t.body == kTerrainBody && std::abs(t.distance - 4.1f) < 0.02f && t.normal.y > 0.99f,
+          "shapeCast: kapsuła spadająca na teren (dół kapsuły na wysokości 0)");
+    const ShapeCastHit miss = w.sphereCast({-10.0f, 3.0f, 5.0f}, 0.5f, {20.0f, 0.0f, 0.0f}, ~0u, false);
+    check(!miss.hit, "sphereCast obok pudła nic nie trafia");
+    const ShapeCastHit out = w.sphereCast({0.0f, 3.0f, 1.2f}, 0.5f, {0.0f, 0.0f, 3.0f}, ~0u, false);
+    check(!out.hit, "kształt w przeszkodzie może z niej wyjść (ruch od przeszkody nie jest blokowany)");
+}
+
+// --- Kontroler postaci ---
+void characterController() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    CharacterSettings cs;
+    cs.radius = 0.4f;
+    cs.halfHeight = 0.5f;
+    const float standY = 0.9f + cs.skinWidth;   // środek kapsuły stojącej na ziemi
+    BodyDesc wall;
+    wall.type = BodyType::Static;
+    wall.shape = Shape::box({0.5f, 3.0f, 10.0f});
+    wall.position = {2.0f, 3.0f, 0.0f};
+    w.createBody(wall);
+    {   // Ślizg wzdłuż ściany: ruch po skosie w ścianę zamienia się w ruch wzdłuż niej.
+        Vec3 p{0.0f, standY, 0.0f};
+        for (int i = 0; i < 30; ++i) p = moveCharacter(w, cs, p, {0.1f, 0.0f, 0.1f}).position;
+        std::printf("  ślizg: x=%.2f z=%.2f\n", p.x, p.z);
+        check(p.x < 2.0f - 0.5f - 0.4f + 0.01f && p.x > 1.0f && p.z > 2.9f, "kontroler: ślizg wzdłuż ściany zamiast zatrzymania");
+    }
+    BodyDesc step = wall;
+    step.shape = Shape::box({1.0f, 0.125f, 3.0f});
+    step.position = {-4.0f, 0.125f, 0.0f};
+    w.createBody(step);
+    BodyDesc tall = step;
+    tall.shape = Shape::box({1.0f, 0.5f, 3.0f});
+    tall.position = {-4.0f, 0.5f, 8.0f};
+    w.createBody(tall);
+    {   // Niski stopień (0,25 < stepHeight 0,3) - postać na niego wchodzi.
+        Vec3 p{-6.5f, standY, 0.0f};
+        for (int i = 0; i < 25; ++i) p = moveCharacter(w, cs, p, {0.1f, -0.2f, 0.0f}).position;
+        std::printf("  stopień 0,25: x=%.2f y=%.2f\n", p.x, p.y);
+        check(p.x > -4.5f && std::abs(p.y - (standY + 0.25f)) < 0.05f, "kontroler: wchodzi na niski stopień");
+    }
+    {   // Schody (4 stopnie po 0,25 m) przy różnej liczbie klatek na sekundę - krótki krok na klatkę (144 FPS)
+        // nie może przeszkadzać we wchodzeniu (kapsuła opiera się wtedy o krawędź stopnia, nie o jego górę).
+        PhysicsWorld st;
+        st.setTerrain([](float, float) { return 0.0f; });
+        for (int i = 0; i < 4; ++i) {
+            const float h = 0.25f * static_cast<float>(i + 1);
+            BodyDesc d;
+            d.type = BodyType::Static;
+            d.shape = Shape::box({0.35f, h * 0.5f, 1.5f});
+            d.position = {0.7f * static_cast<float>(i), h * 0.5f, 0.0f};
+            st.createBody(d);
+        }
+        bool all = true;
+        for (float fps : {30.0f, 75.0f, 144.0f}) {
+            Vec3 p{-3.0f, standY, 0.0f};
+            float vy = 0.0f;
+            for (int i = 0; i < static_cast<int>(fps * 2.0f); ++i) {
+                const float dt = 1.0f / fps;
+                vy -= 9.81f * dt;
+                const CharacterMove m = moveCharacter(st, cs, p, {3.0f * dt, vy * dt, 0.0f});
+                p = m.position;
+                if (m.onGround && vy < 0.0f) vy = 0.0f;
+                if (p.x > 2.0f) break;
+            }
+            std::printf("  schody przy %.0f FPS: x=%.2f y=%.2f\n", fps, p.x, p.y);
+            all &= p.y > standY + 0.9f;
+        }
+        check(all, "kontroler: wchodzi po schodach przy 30, 75 i 144 FPS");
+    }
+    {   // Ruchoma platforma: kontroler zwraca ciało podłoża i jego prędkość, a gra może nieść postać.
+        PhysicsWorld mp;
+        mp.setTerrain([](float, float) { return 0.0f; });
+        BodyDesc plat;
+        plat.type = BodyType::Kinematic;
+        plat.shape = Shape::box({2.0f, 0.25f, 2.0f});
+        plat.position = {0.0f, 1.0f, 0.0f};
+        const BodyId platform = mp.createBody(plat);
+        mp.setVelocity(platform, {1.5f, 0.0f, 0.0f});   // platformę przesuwa gra; prędkość jest dla kontaktu
+        const float top = 1.25f;
+        Vec3 p{0.0f, top + cs.halfHeight + cs.radius + cs.skinWidth, 0.0f};
+        CharacterMove m = moveCharacter(mp, cs, p, {0.0f, -0.05f, 0.0f});
+        std::printf("  platforma: podłoże=%d (platforma %d), prędkość %.2f\n", m.groundBody, platform, m.groundVelocity.x);
+        check(m.onGround && m.groundBody == platform && std::abs(m.groundVelocity.x - 1.5f) < 0.01f,
+              "kontroler: zwraca ruchomą platformę i jej prędkość jako podłoże");
+        for (int i = 0; i < 60; ++i) {   // 1 s: platforma jedzie +X, postać jedzie razem z nią
+            const float dt = 1.0f / 60.0f;
+            plat.position.x += 1.5f * dt;
+            mp.setTransform(platform, plat.position, {0, 0, 0, 1});
+            mp.setVelocity(platform, {1.5f, 0.0f, 0.0f});
+            m = moveCharacter(mp, cs, m.position, {m.groundVelocity.x * dt, -0.02f * dt, 0.0f});
+        }
+        std::printf("  platforma: po 1 s x=%.2f, na ziemi=%d\n", m.position.x, m.onGround ? 1 : 0);
+        check(std::abs(m.position.x - 1.5f) < 0.15f && m.onGround, "kontroler: postać jedzie na ruchomej platformie");
+    }
+    {   // Wysoki stopień (1,0) - zatrzymuje.
+        Vec3 p{-6.5f, standY, 8.0f};
+        for (int i = 0; i < 25; ++i) p = moveCharacter(w, cs, p, {0.1f, -0.2f, 0.0f}).position;
+        check(p.x < -5.0f + 0.01f - 0.4f + 0.05f && std::abs(p.y - standY) < 0.05f, "kontroler: wysoki stopień zatrzymuje");
+    }
+    {   // Grawitacja: spadek z wysoka i lądowanie na ziemi.
+        Vec3 p{8.0f, 6.0f, 0.0f};
+        float vy = 0.0f;
+        bool landed = false;
+        for (int i = 0; i < 120 && !landed; ++i) {
+            vy -= 9.81f / 60.0f;
+            const CharacterMove m = moveCharacter(w, cs, p, {0.0f, vy / 60.0f, 0.0f});
+            p = m.position;
+            landed = m.onGround;
+        }
+        check(landed && std::abs(p.y - standY) < 0.03f, "kontroler: spada i ląduje na ziemi");
+    }
+    {   // Wypchnięcie: postać wewnątrz ściany (np. po odrzucie) wychodzi z niej.
+        const CharacterMove m = moveCharacter(w, cs, {1.7f, standY, 0.0f}, {});
+        check(m.position.x < 1.1f + 0.02f, "kontroler: wypycha postać z przeszkody");
+    }
+    {   // Zbocza: łagodne (0,3) da się wejść, strome (2,0 = 63 st.) nie.
+        PhysicsWorld gentle;
+        gentle.setTerrain([](float x, float) { return 0.3f * x; });
+        PhysicsWorld steep;
+        steep.setTerrain([](float x, float) { return x > 0.0f ? 2.0f * x : 0.0f; });
+        Vec3 a{-2.0f, -0.6f + standY + 0.1f, 0.0f}, b{-2.0f, standY, 0.0f};
+        for (int i = 0; i < 60; ++i) {
+            a = moveCharacter(gentle, cs, a, {0.1f, -0.2f, 0.0f}).position;
+            b = moveCharacter(steep, cs, b, {0.1f, -0.2f, 0.0f}).position;
+        }
+        std::printf("  zbocza: łagodne x=%.2f, strome x=%.2f\n", a.x, b.x);
+        check(a.x > 3.5f && std::abs(a.y - (0.3f * a.x + 0.9f)) < 0.3f, "kontroler: wchodzi na łagodne zbocze");
+        check(b.x < 0.6f, "kontroler: strome zbocze jest ścianą");
+    }
+    {   // Tryb "tylko ściany" (wysokość ustala gra): ruch poziomy z poślizgiem, y bez zmian.
+        CharacterSettings ws = cs;
+        ws.wallsOnly = true;
+        ws.includeTerrain = false;
+        Vec3 p{0.0f, 2.0f, 0.0f};
+        for (int i = 0; i < 30; ++i) p = moveCharacter(w, ws, p, {0.1f, 0.0f, 0.1f}).position;
+        check(p.x < 1.12f && p.z > 2.9f && p.y == 2.0f, "kontroler: tryb tylko ściany - ślizg, wysokość bez zmian");
+    }
+}
+
+// --- CCD: szybka kula i cienka ściana ---
+void continuousCollision() {
+    auto shoot = [](bool ccd) {
+        PhysicsWorld w;
+        w.setGravity({0.0f, 0.0f, 0.0f});
+        w.continuousCollision = ccd;
+        BodyDesc wall;
+        wall.type = BodyType::Static;
+        wall.shape = Shape::box({0.05f, 2.0f, 2.0f});
+        w.createBody(wall);
+        BodyDesc d;
+        d.shape = Shape::sphere(0.1f);
+        d.position = {-5.0f, 0.0f, 0.0f};
+        d.linearVelocity = {300.0f, 0.0f, 0.0f};   // 5 j. na krok - dużo więcej niż grubość ściany
+        d.linearDamping = 0.0f;
+        d.restitution = 0.0f;
+        const BodyId id = w.createBody(d);
+        for (int i = 0; i < 30; ++i) w.step(PhysicsWorld::kFixedStep);
+        return w.body(id).position.x;
+    };
+    const float without = shoot(false), with = shoot(true);
+    std::printf("  CCD: bez x=%.2f, z x=%.2f\n", without, with);
+    check(without > 1.0f, "bez CCD szybka kula przelatuje przez cienką ścianę");
+    check(with < -0.1f, "CCD zatrzymuje szybką kulę na cienkiej ścianie");
+}
+
+// --- Ciepły start: wysoki stos przy małej liczbie iteracji ---
+void warmStartStack() {
+    constexpr int kBoxes = 5;
+    auto stack = [](bool warm) {
+        PhysicsWorld w;
+        w.substeps = 1;   // bez podkroków - widać sam wpływ ciepłego startu
+        w.solverIterations = 4;
+        w.warmStarting = warm;
+        BodyDesc g;
+        g.type = BodyType::Static;
+        g.shape = Shape::box({20.0f, 1.0f, 20.0f});
+        g.position = {0.0f, -1.0f, 0.0f};
+        w.createBody(g);
+        BodyId top = -1;
+        for (int i = 0; i < kBoxes; ++i) {
+            BodyDesc d;
+            d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+            d.position = {0.0f, 0.5f + 1.0f * static_cast<float>(i), 0.0f};
+            d.mass = 5.0f;
+            d.canSleep = false;
+            top = w.createBody(d);
+        }
+        for (int i = 0; i < 60 * 5; ++i) w.step(PhysicsWorld::kFixedStep);
+        const Vec3 p = w.body(top).position;
+        return std::array<float, 3>{std::abs(p.y - (0.5f + kBoxes - 1)), std::hypot(p.x, p.z), static_cast<float>(w.warmStartedPoints())};
+    };
+    const auto cold = stack(false), warm = stack(true);
+    std::printf("  stos %d skrzyń (4 iteracje): bez ciepłego startu zapadnięcie %.3f, z: %.3f, dryf %.3f (dopasowane punkty %.0f)\n",
+                kBoxes, cold[0], warm[0], warm[1], warm[2]);
+    check(warm[2] >= 4.0f * (kBoxes - 1), "ciepły start dopasowuje kontakty z poprzedniego kroku (4 punkty na parę)");
+    check(warm[0] < 0.05f && warm[1] < 0.3f, "ciepły start: stos 5 skrzyń stoi przy 4 iteracjach");
+    check(cold[0] > 1.0f, "bez ciepłego startu ten sam stos się wali (4 iteracje to za mało)");
+}
+
+// --- Punkty kontaktu skrzynia-skrzynia: 4 narożniki także przy lekkim przechyle ---
+void boxContactPoints() {
+    const Shape box = Shape::box({0.5f, 0.5f, 0.5f});
+    Manifold m;
+    collideShapes({&box, {0.0f, 0.5f, 0.0f}, {0, 0, 0, 1}}, {&box, {0.0f, 1.49f, 0.0f}, {0, 0, 0, 1}}, m);
+    check(m.count == 4, "skrzynia na skrzyni: 4 punkty kontaktu (narożniki na krawędzi obcinania nie giną)");
+    const Quaternion tilt = quaternionFromAxisAngle({1.0f, 0.0f, 0.0f}, 0.02f);
+    collideShapes({&box, {0.0f, 0.5f, 0.0f}, {0, 0, 0, 1}}, {&box, {0.0f, 1.49f, 0.0f}, tilt}, m);
+    check(m.count == 4, "lekko przechylona skrzynia nadal ma 4 punkty podparcia (obcinanie ścian)");
+}
+
+// --- Zgniatanie: ciało kinematyczne wciska skrzynię w ścianę ---
+// Nieskończona masa z obu stron - problem bez rozwiązania. Skrzynia ma zostać przyciśnięta, a nie wystrzelona
+// (ciepły start przenosił rosnący impuls z kroku na krok: w grze RPG goblin wciskał beczkę w namiot i ta
+// "wybuchała" z prędkością setek m/s).
+void kinematicCrush() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    BodyDesc wall;
+    wall.type = BodyType::Static;
+    wall.shape = Shape::box({0.5f, 2.0f, 3.0f});
+    wall.position = {2.0f, 2.0f, 0.0f};
+    w.createBody(wall);
+    BodyDesc crate;
+    crate.shape = Shape::box({0.5f, 0.5f, 0.5f});
+    crate.position = {1.0f, 0.5f, 0.0f};
+    crate.mass = 10.0f;
+    const BodyId box = w.createBody(crate);
+    BodyDesc pusher;
+    pusher.type = BodyType::Kinematic;
+    pusher.shape = Shape::capsule(0.4f, 0.5f);
+    pusher.position = {0.2f, 0.9f, 0.0f};
+    const BodyId kin = w.createBody(pusher);
+    float maxSpeed = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        // Postać "idzie" w skrzynię i dalej w ścianę (kod gry przesuwa ją, choć skrzynia nie ma dokąd uciec).
+        const float x = std::min(0.2f + 0.02f * static_cast<float>(i), 0.6f);
+        w.setTransform(kin, {x, 0.9f, 0.0f}, {0, 0, 0, 1});
+        w.setVelocity(kin, {1.2f, 0.0f, 0.0f});
+        w.step(PhysicsWorld::kFixedStep);
+        maxSpeed = std::max(maxSpeed, length(w.body(box).linearVelocity) + length(w.body(box).angularVelocity));
+    }
+    std::printf("  zgniatanie: największa prędkość skrzyni %.2f\n", maxSpeed);
+    check(maxSpeed < 15.0f, "zgniatanie przez ciało kinematyczne nie wystrzeliwuje skrzyni");
+}
+
+// --- Wyspy: stos zasypia razem i budzi się razem ---
+void islands() {
+    PhysicsWorld w;
+    BodyDesc g;
+    g.type = BodyType::Static;
+    g.shape = Shape::box({20.0f, 1.0f, 20.0f});
+    g.position = {0.0f, -1.0f, 0.0f};
+    w.createBody(g);
+    BodyId ids[3];
+    for (int i = 0; i < 3; ++i) {
+        BodyDesc d;
+        d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+        d.position = {0.0f, 0.5f + 1.01f * static_cast<float>(i), 0.0f};
+        ids[i] = w.createBody(d);
+    }
+    BodyDesc far;
+    far.shape = Shape::sphere(0.5f);
+    far.position = {8.0f, 0.5f, 0.0f};
+    w.createBody(far);
+    for (int i = 0; i < 20; ++i) w.step(PhysicsWorld::kFixedStep);   // skrzynie osiadają na sobie
+    check(w.islandCount() == 2, "wyspy: stos skrzyń to jedna wyspa, samotna kula - druga");
+    for (int i = 0; i < 60 * 3; ++i) w.step(PhysicsWorld::kFixedStep);
+    check(w.body(ids[0]).sleeping && w.body(ids[1]).sleeping && w.body(ids[2]).sleeping && w.islandCount() == 0,
+          "wyspy: cały stos zasypia");
+    w.applyImpulse(ids[0], {0.0f, 0.0f, 3.0f});   // pchnięcie dolnej skrzyni
+    for (int i = 0; i < 3; ++i) w.step(PhysicsWorld::kFixedStep);
+    check(!w.body(ids[1]).sleeping && !w.body(ids[2]).sleeping, "wyspy: pchnięcie dolnej skrzyni budzi cały stos");
+}
+
+// --- Wyzwalacze ---
+void triggers() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    BodyDesc t;
+    t.type = BodyType::Static;
+    t.shape = Shape::box({2.0f, 1.0f, 2.0f});
+    t.position = {0.0f, 4.0f, 0.0f};
+    t.isTrigger = true;
+    const BodyId zone = w.createBody(t);
+    BodyDesc d;
+    d.shape = Shape::sphere(0.3f);
+    d.position = {0.0f, 8.0f, 0.0f};
+    const BodyId ball = w.createBody(d);
+    bool entered = false, left = false, inside = false;
+    for (int i = 0; i < 180; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        for (const TriggerEvent& e : w.triggerEvents()) {
+            if (e.trigger == zone && e.other == ball) (e.entered ? entered : left) = true;
+        }
+        const auto in = w.triggerOverlaps(zone);
+        inside |= std::find(in.begin(), in.end(), ball) != in.end();
+    }
+    check(entered && left && inside, "wyzwalacz zgłasza wejście i wyjście kuli");
+    check(std::abs(w.body(ball).position.y - 0.3f) < 0.05f, "wyzwalacz nie zatrzymuje ciała (kula spada na ziemię)");
+    // Śpiące ciało w strefie nadal w niej jest (brak fałszywego "wyjścia").
+    BodyDesc ground = t;
+    ground.position = {10.0f, 0.5f, 0.0f};
+    const BodyId zone2 = w.createBody(ground);
+    BodyDesc box;
+    box.shape = Shape::box({0.3f, 0.3f, 0.3f});
+    box.position = {10.0f, 0.3f, 0.0f};
+    const BodyId crate = w.createBody(box);
+    for (int i = 0; i < 120; ++i) w.step(PhysicsWorld::kFixedStep);
+    const auto in = w.triggerOverlaps(zone2);
+    check(w.body(crate).sleeping && std::find(in.begin(), in.end(), crate) != in.end(), "uśpione ciało zostaje w wyzwalaczu");
+    check(!w.raycast({10.0f, 5.0f, 0.0f}, {0, -1, 0}, 10.0f, ~0u, false).hit || w.raycast({10.0f, 5.0f, 0.0f}, {0, -1, 0}, 10.0f, ~0u, false).body == crate,
+          "promień przechodzi przez wyzwalacz");
+}
+
+// --- Woda: wypór, prostowanie, tonięcie, nurt ---
+void buoyancy() {
+    auto pool = [](float crateMass, const Quaternion& q, const Vec3& current, Vec3 half = {0.5f, 0.5f, 0.5f}) {
+        PhysicsWorld w;
+        w.setTerrain([](float, float) { return -10.0f; });
+        WaterVolume water;
+        water.level = 0.0f;
+        water.current = current;
+        w.addWater(water);
+        BodyDesc d;
+        d.shape = Shape::box(half);   // sześcian 1 x 1 x 1: objętość 1 - gęstość = masa
+        d.mass = crateMass;
+        d.position = {0.0f, 1.0f, 0.0f};
+        d.orientation = q;
+        const BodyId id = w.createBody(d);
+        for (int i = 0; i < 60 * 8; ++i) w.step(PhysicsWorld::kFixedStep);
+        return w.body(id);
+    };
+    const RigidBody light = pool(0.5f, {0, 0, 0, 1}, {});
+    const RigidBody heavy = pool(2.0f, {0, 0, 0, 1}, {});
+    std::printf("  woda: lekka skrzynia y=%.2f, ciężka y=%.2f\n", light.position.y, heavy.position.y);
+    check(std::abs(light.position.y) < 0.1f, "skrzynia o gęstości 0,5 pływa zanurzona do połowy");
+    check(heavy.position.y < -9.0f, "skrzynia o gęstości 2 tonie");
+    // Deska (szeroka i płaska) przechylona o 35 st. prostuje się: wypór działa w środku zanurzonej części,
+    // a ta przesuwa się w stronę zanurzonego brzegu - moment obrotowy kładzie deskę płasko. (Sześcian o
+    // gęstości 0,5 płasko NIE pływa - stabilnie układa się krawędzią do góry, i tak też robi w symulacji.)
+    const RigidBody tilted = pool(0.4f * 0.5f, quaternionFromAxisAngle({0.0f, 0.0f, 1.0f}, 0.6f), {}, {1.0f, 0.1f, 1.0f});
+    const Vec3 up = rotateVector(tilted.orientation, {0.0f, 1.0f, 0.0f});
+    check(std::abs(up.y) > 0.98f, "przechylona deska prostuje się na wodzie (moment wyporu)");
+    const RigidBody drifting = pool(0.5f, {0, 0, 0, 1}, {1.0f, 0.0f, 0.0f});
+    check(drifting.position.x > 3.0f, "nurt niesie pływającą skrzynię");
+}
+
+// Analityczne zanurzenie: kula i pudło mają dokładną część objętości pod płaszczyzną wody (bez
+// skoków próbkowania). Płaszczyzna przez środek bryły centralnie symetrycznej zawsze dzieli ją na pół.
+void analyticBuoyancy() {
+    PhysicsWorld w;
+    w.setGravity({0.0f, 0.0f, 0.0f});
+    WaterVolume water;
+    water.level = 0.0f;
+    water.min = {-10.0f, -10.0f, -10.0f};
+    water.max = {10.0f, 0.0f, 10.0f};
+    w.addWater(water);
+    BodyDesc sphere;
+    sphere.shape = Shape::sphere(0.5f);
+    sphere.position = {0.0f, 0.0f, 0.0f};
+    const BodyId ball = w.createBody(sphere);
+    std::printf("  zanurzenie kuli: %.4f (środek na poziomie wody)\n", w.submergedFraction(ball));
+    check(std::abs(w.submergedFraction(ball) - 0.5f) < 1e-4f, "wypór analityczny: kula do połowy zanurzona ma dokładnie 0,5");
+    w.setTransform(ball, {0.0f, -2.0f, 0.0f}, {0, 0, 0, 1});
+    check(w.submergedFraction(ball) > 0.9999f, "wypór analityczny: kula cała pod wodą ma 1,0");
+    w.setTransform(ball, {0.0f, 2.0f, 0.0f}, {0, 0, 0, 1});
+    check(w.submergedFraction(ball) < 1e-6f, "wypór analityczny: kula nad wodą ma 0,0");
+
+    BodyDesc box;
+    box.shape = Shape::box({0.5f, 0.5f, 0.5f});
+    box.position = {3.0f, 0.0f, 0.0f};
+    box.orientation = quaternionFromAxisAngle(normalize(Vec3{0.3f, 0.5f, 0.8f}), 0.7f);
+    const BodyId tilted = w.createBody(box);
+    std::printf("  zanurzenie przechylonego pudła: %.4f\n", w.submergedFraction(tilted));
+    check(std::abs(w.submergedFraction(tilted) - 0.5f) < 2e-3f,
+          "wypór analityczny: płaszczyzna przez środek przechylonego pudła dzieli je na pół");
+    w.setTransform(tilted, {3.0f, -1.0f, 0.0f}, {0, 0, 0, 1});
+    check(w.submergedFraction(tilted) > 0.9999f, "wypór analityczny: pudło całe pod wodą ma 1,0");
+}
+
+// --- Zawias, suwak, pręt, lina, sprężyna ---
+void jointTypes() {
+    auto staticAnchor = [](PhysicsWorld& w, const Vec3& p) {
+        BodyDesc a;
+        a.type = BodyType::Static;
+        a.shape = Shape::box({0.1f, 0.1f, 0.1f});
+        a.position = p;
+        return w.createBody(a);
+    };
+    {   // Drzwi: pudło na zawiasie pionowym przy krawędzi. Pchnięte - obracają się tylko wokół osi.
+        PhysicsWorld w;
+        w.setGravity({0.0f, -9.81f, 0.0f});
+        const BodyId post = staticAnchor(w, {0.0f, 1.0f, 0.0f});
+        BodyDesc d;
+        d.shape = Shape::box({0.5f, 1.0f, 0.05f});
+        d.position = {0.5f, 1.0f, 0.0f};
+        const BodyId door = w.createBody(d);
+        JointDesc j;
+        j.type = JointType::Hinge;
+        j.a = post;
+        j.b = door;
+        j.anchor = {0.0f, 1.0f, 0.0f};
+        j.axis = {0.0f, 1.0f, 0.0f};
+        j.enableLimit = true;
+        j.lower = -1.2f;
+        j.upper = 1.2f;
+        const JointId hinge = w.createJoint(j);
+        w.applyImpulseAt(door, {0.0f, 0.0f, 4.0f}, {1.0f, 1.0f, 0.0f});
+        float maxAngle = 0.0f, maxErr = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            w.step(PhysicsWorld::kFixedStep);
+            maxAngle = std::max(maxAngle, std::abs(w.jointPosition(hinge)));
+            maxErr = std::max(maxErr, w.jointError(hinge));
+        }
+        const Vec3 up = rotateVector(w.body(door).orientation, {0.0f, 1.0f, 0.0f});
+        std::printf("  zawias: największy kąt %.2f, rozjechanie %.3f, oś drzwi y=%.3f\n", maxAngle, maxErr, up.y);
+        check(up.y > 0.995f && maxErr < 0.05f, "zawias: drzwi obracają się tylko wokół osi (nie opadają mimo grawitacji)");
+        check(maxAngle > 0.8f && maxAngle < 1.3f, "zawias: limit kąta zatrzymuje drzwi przy 1,2 rad");
+        w.setJointMotor(hinge, true, -1.0f, 50.0f);
+        for (int i = 0; i < 60; ++i) w.step(PhysicsWorld::kFixedStep);
+        const float a0 = w.jointPosition(hinge);
+        for (int i = 0; i < 30; ++i) w.step(PhysicsWorld::kFixedStep);
+        const float speed = (w.jointPosition(hinge) - a0) * 2.0f;
+        check(std::abs(speed + 1.0f) < 0.1f || w.jointPosition(hinge) < -1.1f, "zawias: silnik obraca drzwi z zadaną prędkością");
+    }
+    {   // Winda: skrzynia na suwaku pionowym z limitem [-2, 0] - opada do -2 i staje; silnik ją podnosi.
+        PhysicsWorld w;
+        const BodyId base = staticAnchor(w, {0.0f, 5.0f, 0.0f});
+        BodyDesc d;
+        d.shape = Shape::box({0.5f, 0.2f, 0.5f});
+        d.position = {0.0f, 5.0f, 0.0f};
+        d.mass = 5.0f;
+        const BodyId cab = w.createBody(d);
+        JointDesc j;
+        j.type = JointType::Slider;
+        j.a = base;
+        j.b = cab;
+        j.anchor = {0.0f, 5.0f, 0.0f};
+        j.axis = {0.0f, 1.0f, 0.0f};
+        j.enableLimit = true;
+        j.lower = -2.0f;
+        j.upper = 0.0f;
+        const JointId slider = w.createJoint(j);
+        w.applyImpulseAt(cab, {3.0f, 0.0f, 2.0f}, {0.5f, 5.0f, 0.0f});   // pchnięcie w bok i skrętne
+        for (int i = 0; i < 120; ++i) w.step(PhysicsWorld::kFixedStep);
+        const Vec3 p = w.body(cab).position;
+        std::printf("  suwak: y=%.2f x=%.3f z=%.3f obrót w=%.4f\n", p.y, p.x, p.z, w.body(cab).orientation.w);
+        check(std::abs(p.y - 3.0f) < 0.05f && std::hypot(p.x, p.z) < 0.05f && w.body(cab).orientation.w > 0.999f,
+              "suwak: ruch tylko wzdłuż osi, bez obrotu, zatrzymany limitem");
+        w.setJointMotor(slider, true, 1.0f, 500.0f);
+        for (int i = 0; i < 60; ++i) w.step(PhysicsWorld::kFixedStep);
+        check(w.jointPosition(slider) > -1.1f, "suwak: silnik podnosi windę");
+    }
+    {   // Pręt (wahadło), lina i sprężyna.
+        PhysicsWorld w;
+        const BodyId top = staticAnchor(w, {0.0f, 10.0f, 0.0f});
+        auto hang = [&](const Vec3& start, bool rope, float freq) {
+            BodyDesc d;
+            d.shape = Shape::sphere(0.2f);
+            d.position = start;
+            d.mass = 2.0f;
+            d.linearDamping = 0.0f;
+            const BodyId ball = w.createBody(d);
+            JointDesc j;
+            j.type = JointType::Distance;
+            j.a = top;
+            j.b = ball;
+            j.anchor = {0.0f, 10.0f, 0.0f};
+            j.anchorB = start;
+            j.length = 3.0f;
+            j.rope = rope;
+            j.frequencyHz = freq;
+            j.dampingRatio = 0.7f;
+            return std::pair{ball, w.createJoint(j)};
+        };
+        const auto rod = hang({3.0f, 10.0f, 0.0f}, false, 0.0f);       // poziomo - spadnie po łuku
+        const auto rope = hang({0.0f, 9.0f, 3.0f}, true, 0.0f);        // lina luźna (1 m od zaczepu) - najpierw swobodny spadek
+        const auto spring = hang({0.0f, 7.0f, -3.0f}, false, 1.0f);    // sprężyna 1 Hz
+        float rodErr = 0.0f, ropeMax = 0.0f;
+        for (int i = 0; i < 60 * 6; ++i) {
+            w.step(PhysicsWorld::kFixedStep);
+            rodErr = std::max(rodErr, std::abs(w.jointPosition(rod.second) - 3.0f));
+            ropeMax = std::max(ropeMax, w.jointPosition(rope.second));
+        }
+        const float springLen = w.jointPosition(spring.second);
+        const float expected = 3.0f + 9.81f / std::pow(2.0f * 3.14159265f, 2.0f);   // k = m w^2 -> wydłużenie g / w^2
+        std::printf("  pręt: rozjechanie %.3f; lina: najdłużej %.2f; sprężyna: %.2f (oczekiwana %.2f)\n", rodErr, ropeMax, springLen, expected);
+        check(rodErr < 0.08f, "pręt: wahadło trzyma długość 3 m");
+        check(ropeMax < 3.1f && w.jointPosition(rope.second) > 2.9f, "lina: luźna nie działa, napięta trzyma 3 m");
+        check(std::abs(springLen - expected) < 0.05f, "sprężyna: w spoczynku wydłużenie g / w^2 (1 Hz)");
+    }
+}
+
+// --- Drzewo AABB: zapytania zgodne z przeglądaniem wszystkiego, balans, przesuwanie i usuwanie ---
+// Drzewo AABB jako faza szeroka świata: dużo ciał (wiele śpiących), ciało przestawione ręcznie
+// (setTransform) jest od razu widoczne dla zapytań, usunięte - znika z drzewa.
+void broadphaseTree() {
+    PhysicsWorld w;
+    addGroundBox(w);
+    // 20 x 20 skrzyń w rozstawie 2 m - leżą, szybko zasypiają.
+    for (int x = 0; x < 20; ++x) {
+        for (int z = 0; z < 20; ++z) {
+            BodyDesc d;
+            d.shape = Shape::box({0.4f, 0.4f, 0.4f});
+            d.position = {-19.0f + 2.0f * x, 0.4f, -19.0f + 2.0f * z};
+            w.createBody(d);
+        }
+    }
+    // Kilka kul spada na skrzynie - budzą tylko sąsiadów.
+    std::vector<BodyId> balls;
+    for (int i = 0; i < 10; ++i) {
+        BodyDesc d;
+        d.shape = Shape::sphere(0.3f);
+        d.position = {-19.0f + 4.0f * i, 3.0f, -19.0f + 4.0f * i};
+        balls.push_back(w.createBody(d));
+    }
+    simulate(w, 1.0f);
+    const auto t0 = std::chrono::steady_clock::now();
+    simulate(w, 2.0f);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 120.0;
+    std::printf("  faza szeroka: %d ciał, wysokość drzewa %d, %.3f ms na krok\n", w.bodyCount(),
+                w.broadphaseTree().height(), ms);
+    bool settled = true;
+    for (BodyId b : balls) settled = settled && w.body(b).position.y > 0.5f && w.body(b).position.y < 1.2f;
+    check(settled, "drzewo AABB w świecie: kule leżą na skrzyniach (nic nie przeleciało)");
+    check(w.broadphaseTree().leafCount() == w.bodyCount(), "drzewo AABB w świecie: liść na każde ciało");
+
+    // Statyczna przeszkoda przestawiona ręcznie - promień trafia ją w nowym miejscu.
+    BodyDesc wall;
+    wall.type = BodyType::Static;
+    wall.shape = Shape::box({1.0f, 1.0f, 1.0f});
+    wall.position = {0.0f, 10.0f, 0.0f};
+    const BodyId wallId = w.createBody(wall);
+    w.setTransform(wallId, {100.0f, 10.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f});
+    const RaycastHit moved = w.raycast({90.0f, 10.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 20.0f);
+    const RaycastHit old = w.raycast({-10.0f, 10.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 20.0f);
+    check(moved.hit && moved.body == wallId && !old.hit, "drzewo AABB w świecie: setTransform przenosi liść");
+    w.destroyBody(wallId);
+    check(!w.raycast({90.0f, 10.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 20.0f).hit, "drzewo AABB w świecie: usunięte ciało znika");
+}
+
+// Wysoka wieża (8 skrzyń) przy domyślnych ustawieniach: stoi pionowo i zasypia. Przy jednym kroku
+// 1/60 s i 10 iteracjach chwiała się i po kilku sekundach przewracała sama z siebie.
+void tallTower() {
+    PhysicsWorld w;
+    addGroundBox(w);
+    BodyId top = kInvalidBody;
+    for (int i = 0; i < 8; ++i) {
+        BodyDesc d;
+        d.mass = 2.0f;
+        d.shape = Shape::box({0.4f, 0.4f, 0.4f});
+        d.position = {0.0f, 0.4f + i * 0.8f, 0.0f};
+        top = w.createBody(d);
+    }
+    simulate(w, 10.0f);
+    const RigidBody& b = w.body(top);
+    std::printf("  wieża 8 skrzyń po 10 s: góra x=%.3f y=%.3f z=%.3f\n", b.position.x, b.position.y, b.position.z);
+    check(std::hypot(b.position.x, b.position.z) < 0.05f && b.position.y > 5.9f, "wieża 8 skrzyń stoi po 10 s (podkroki)");
+    check(b.sleeping, "wieża 8 skrzyń zasypia");
+}
+
+// --- Siatka trójkątów jako kształt kolizji ---
+
+// Siatka n x n kwadratów (po 2 trójkąty) o boku size, wysokość z funkcji h(x, z), środek w (0, 0).
+template <class H>
+std::shared_ptr<const TriangleMesh> gridMesh(int n, float size, H h) {
+    std::vector<Vec3> v;
+    std::vector<uint32_t> idx;
+    for (int iz = 0; iz <= n; ++iz) {
+        for (int ix = 0; ix <= n; ++ix) {
+            const float x = -size * 0.5f + size * static_cast<float>(ix) / static_cast<float>(n);
+            const float z = -size * 0.5f + size * static_cast<float>(iz) / static_cast<float>(n);
+            v.push_back({x, h(x, z), z});
+        }
+    }
+    for (int iz = 0; iz < n; ++iz) {
+        for (int ix = 0; ix < n; ++ix) {
+            const uint32_t a = static_cast<uint32_t>(iz * (n + 1) + ix), b = a + 1, c = a + static_cast<uint32_t>(n + 1), d = c + 1;
+            idx.insert(idx.end(), {a, c, b, b, c, d});
+        }
+    }
+    return TriangleMesh::create(std::move(v), idx);
+}
+
+BodyId addMeshBody(PhysicsWorld& w, std::shared_ptr<const TriangleMesh> mesh, const Vec3& pos = {},
+                   const Quaternion& q = {0.0f, 0.0f, 0.0f, 1.0f}) {
+    BodyDesc d;
+    d.type = BodyType::Static;
+    d.shape = Shape::triangleMesh(std::move(mesh));
+    d.position = pos;
+    d.orientation = q;
+    return w.createBody(d);
+}
+
+void triangleMeshes() {
+    const auto flat = gridMesh(20, 40.0f, [](float, float) { return 0.0f; });
+    {
+        // Kula, pudło i kapsuła na płaskiej siatce: leżą na wysokości kształtu i zasypiają.
+        PhysicsWorld w;
+        addMeshBody(w, flat);
+        BodyDesc d;
+        d.shape = Shape::sphere(0.5f);
+        d.position = {0.3f, 2.0f, 0.7f};
+        const BodyId ball = w.createBody(d);
+        d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+        d.position = {4.0f, 2.0f, 4.0f};   // narożnik kwadratu siatki pod środkiem
+        const BodyId box = w.createBody(d);
+        d.shape = Shape::capsule(0.3f, 0.6f);
+        d.position = {-4.0f, 2.0f, 1.0f};
+        d.orientation = quaternionFromAxisAngle({0.0f, 0.0f, 1.0f}, 1.5708f);   // leży
+        const BodyId cap = w.createBody(d);
+        simulate(w, 3.0f);
+        std::printf("  siatka płaska: kula y=%.3f, pudło y=%.3f w=%.4f, kapsuła y=%.3f\n", w.body(ball).position.y,
+                    w.body(box).position.y, w.body(box).orientation.w, w.body(cap).position.y);
+        check(std::abs(w.body(ball).position.y - 0.5f) < 0.03f && w.body(ball).sleeping, "siatka: kula leży na płaskiej siatce i zasypia");
+        check(std::abs(w.body(box).position.y - 0.5f) < 0.03f && std::abs(w.body(box).orientation.w) > 0.999f && w.body(box).sleeping,
+              "siatka: pudło stoi na styku 4 trójkątów, prosto, i zasypia");
+        check(std::abs(w.body(cap).position.y - 0.3f) < 0.03f, "siatka: leżąca kapsuła na siatce");
+    }
+    {
+        // Kula tocząca się po siatce 2 m kwadratów: na szwach między trójkątami nie podskakuje
+        // (normalna krawędzi wewnętrznej przyciągana do normalnej trójkąta).
+        PhysicsWorld w;
+        addMeshBody(w, flat);
+        BodyDesc d;
+        d.shape = Shape::sphere(0.4f);
+        d.position = {-15.0f, 0.4f, 0.37f};
+        d.linearVelocity = {8.0f, 0.0f, 3.0f};
+        d.friction = 0.0f;   // bez tarcia - ślizga się, więc każdy "garb" od razu widać w prędkości pionowej
+        d.linearDamping = 0.0f;
+        const BodyId ball = w.createBody(d);
+        float maxVy = 0.0f, minY = 10.0f, maxY = -10.0f;
+        for (int i = 0; i < 180; ++i) {
+            w.step(PhysicsWorld::kFixedStep);
+            maxVy = std::max(maxVy, std::abs(w.body(ball).linearVelocity.y));
+            minY = std::min(minY, w.body(ball).position.y);
+            maxY = std::max(maxY, w.body(ball).position.y);
+        }
+        std::printf("  kula po szwach siatki: x=%.2f, |vy| max %.4f, y %.3f..%.3f\n", w.body(ball).position.x, maxVy, minY, maxY);
+        check(maxVy < 0.05f && maxY - minY < 0.02f && w.body(ball).position.x > 5.0f, "siatka: kula sunie po szwach trójkątów bez podskoków");
+    }
+    {
+        // Rowek w kształcie V (zbocza 45 st.): skrzynia dotyka obu zboczy naraz - dwa kontakty z różnymi
+        // normalnymi. Ląduje w rowku, nie przelatuje.
+        PhysicsWorld w;
+        addMeshBody(w, gridMesh(10, 20.0f, [](float x, float) { return std::abs(x); }));
+        BodyDesc d;
+        d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+        d.position = {0.0f, 3.0f, 0.0f};
+        d.orientation = quaternionFromAxisAngle({0.0f, 0.0f, 1.0f}, 0.7854f);   // krawędzią w dół - pasuje do V
+        const BodyId box = w.createBody(d);
+        simulate(w, 3.0f);
+        int groups = 0;
+        for (const ContactInfo& c : w.contactInfos()) groups += (c.a == box || c.b == box) && c.point.x > 0.05f;
+        const Vec3 p = w.body(box).position;
+        std::printf("  rowek V: pudło x=%.3f y=%.3f (oczekiwane ~0.707), punkty na prawym zboczu %d\n", p.x, p.y, groups);
+        check(std::abs(p.x) < 0.05f && std::abs(p.y - 0.7071f) < 0.05f, "siatka: skrzynia leży w rowku V na obu zboczach");
+    }
+    {
+        // Obrócona siatka (rampa 20 st.): pudło bez tarcia zsuwa się w dół.
+        PhysicsWorld w;
+        addGroundBox(w);
+        const float angle = 0.349f;
+        addMeshBody(w, gridMesh(4, 10.0f, [](float, float) { return 0.0f; }), {0.0f, 3.0f, 0.0f},
+                    quaternionFromAxisAngle({0.0f, 0.0f, 1.0f}, angle));
+        BodyDesc d;
+        d.shape = Shape::box({0.3f, 0.3f, 0.3f});
+        d.orientation = quaternionFromAxisAngle({0.0f, 0.0f, 1.0f}, angle);
+        d.position = Vec3{2.0f * std::cos(angle), 3.0f + 2.0f * std::sin(angle), 0.0f} +
+                     Vec3{-std::sin(angle), std::cos(angle), 0.0f} * 0.32f;
+        d.friction = 0.0f;
+        const BodyId box = w.createBody(d);
+        const Vec3 start = w.body(box).position;
+        simulate(w, 0.5f);
+        const Vec3 p = w.body(box).position;
+        std::printf("  rampa z siatki: pudło z x=%.2f do x=%.2f\n", start.x, p.x);
+        check(p.x < start.x - 0.3f && p.y > 2.5f, "siatka: obrócona siatka (rampa) - pudło zsuwa się po niej");
+        // Promień w dół na rampę: trafia siatkę, normalna prostopadła do rampy.
+        const RaycastHit hit = w.raycast({-1.0f, 10.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 20.0f);
+        const float expectY = 3.0f - std::tan(angle);
+        std::printf("  promień w rampę: y=%.3f (oczekiwane %.3f), normalna %.3f %.3f\n", hit.point.y, expectY, hit.normal.x, hit.normal.y);
+        check(hit.hit && std::abs(hit.point.y - expectY) < 0.01f && std::abs(hit.normal.x + std::sin(angle)) < 0.01f,
+              "siatka: promień trafia obróconą siatkę z prawidłową normalną");
+    }
+    {
+        // Misa (paraboloida z siatki): kule wrzucone przy brzegu staczają się na dno.
+        PhysicsWorld w;
+        addMeshBody(w, gridMesh(24, 16.0f, [](float x, float z) { return 0.08f * (x * x + z * z); }));
+        std::vector<BodyId> balls;
+        for (int i = 0; i < 6; ++i) {
+            BodyDesc d;
+            d.shape = Shape::sphere(0.3f);
+            const float a = static_cast<float>(i) * 1.047f;
+            d.position = {5.0f * std::cos(a), 3.5f, 5.0f * std::sin(a)};
+            d.angularDamping = 1.0f;
+            d.linearDamping = 0.3f;
+            balls.push_back(w.createBody(d));
+        }
+        simulate(w, 12.0f);
+        float worst = 0.0f;
+        for (BodyId b : balls) worst = std::max(worst, std::hypot(w.body(b).position.x, w.body(b).position.z));
+        std::printf("  misa: najdalsza kula %.2f od środka\n", worst);
+        check(worst < 1.5f, "siatka: kule staczają się na dno misy");
+    }
+    {
+        // Kontroler postaci na rampie z siatki (15 st.): wchodzi na górę.
+        PhysicsWorld w;
+        addMeshBody(w, gridMesh(8, 16.0f, [](float x, float) { return std::max(0.0f, x) * 0.268f; }));
+        CharacterSettings cs;
+        cs.includeTerrain = false;
+        Vec3 pos{-4.0f, 0.4f + 0.5f + 0.05f, 0.0f};
+        for (int i = 0; i < 150; ++i) {   // 10 m: z x = -4 na x = 6 (rampa kończy się na x = 8)
+            const CharacterMove m = moveCharacter(w, cs, pos, {4.0f / 60.0f, -9.81f / 60.0f / 60.0f * 5.0f, 0.0f});
+            pos = m.position;
+        }
+        const float ground = std::max(0.0f, pos.x) * 0.268f;
+        std::printf("  postać na rampie z siatki: x=%.2f y=%.2f (ziemia %.2f)\n", pos.x, pos.y, ground);
+        check(pos.x > 5.5f && pos.y - 0.9f - ground > -0.05f && pos.y - 0.9f - ground < 0.15f,
+              "siatka: kontroler postaci wchodzi po rampie z siatki");
+    }
+    {
+        // Duża siatka (80 000 trójkątów) i 100 ciał: drzewo trójkątów - koszt zależy od trójkątów w pobliżu.
+        PhysicsWorld w;
+        const auto big = gridMesh(200, 200.0f, [](float x, float z) { return 0.5f * std::sin(x * 0.3f) * std::cos(z * 0.3f); });
+        addMeshBody(w, big);
+        for (int i = 0; i < 100; ++i) {
+            BodyDesc d;
+            d.shape = (i % 2) ? Shape::sphere(0.4f) : Shape::box({0.4f, 0.4f, 0.4f});
+            d.position = {-45.0f + 9.0f * static_cast<float>(i % 10), 3.0f, -45.0f + 9.0f * static_cast<float>(i / 10)};
+            w.createBody(d);
+        }
+        simulate(w, 0.5f);
+        const auto t0 = std::chrono::steady_clock::now();
+        simulate(w, 1.0f);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60.0;
+        int above = 0;
+        for (const RigidBody& b : w.bodies()) above += b.isDynamic() && b.position.y > -1.0f;
+        std::printf("  duża siatka: %d trójkątów, 100 ciał, %.3f ms na krok, nad siatką %d\n", big->triangleCount(), ms, above);
+        check(above == 100, "siatka: na dużej siatce żadne ciało nie przelatuje");
+    }
+}
+
+// --- Otoczka wypukła, GJK/EPA, kształt złożony ---
+
+std::vector<Vec3> cubePoints(float h, const Vec3& center = {}) {
+    std::vector<Vec3> p;
+    for (int i = 0; i < 8; ++i) p.push_back(center + Vec3{(i & 1) ? h : -h, (i & 2) ? h : -h, (i & 4) ? h : -h});
+    return p;
+}
+
+void convexHulls() {
+    {
+        // Sześcian z punktów (+ punkty w środku i na ścianach, które otoczka ma pominąć).
+        auto pts = cubePoints(1.0f, {5.0f, 0.0f, 0.0f});
+        pts.push_back({5.0f, 0.0f, 0.0f});
+        pts.push_back({5.3f, 0.2f, -0.1f});
+        pts.push_back({5.0f, 1.0f, 0.0f});   // środek górnej ściany
+        const auto hull = ConvexHull::create(pts);
+        const bool ok = hull && hull->faces().size() == 6 && hull->vertices().size() == 8;
+        std::printf("  otoczka sześcianu: ściany %zu, wierzchołki %zu, objętość %.3f, I/m %.3f, środek %.2f %.2f %.2f\n",
+                    hull ? hull->faces().size() : 0, hull ? hull->vertices().size() : 0, hull ? hull->volume() : 0.0f,
+                    hull ? hull->inertiaPerMass().x : 0.0f, hull ? hull->centerOffset().x : 0.0f, hull ? hull->centerOffset().y : 0.0f,
+                    hull ? hull->centerOffset().z : 0.0f);
+        check(ok, "otoczka: sześcian ma 6 ścian (kwadraty z 2 trójkątów) i 8 wierzchołków");
+        check(hull && std::abs(hull->volume() - 8.0f) < 1e-3f && std::abs(hull->inertiaPerMass().y - 2.0f / 3.0f) < 1e-3f &&
+                  std::abs(hull->centerOffset().x - 5.0f) < 1e-4f,
+              "otoczka: objętość, bezwładność i środek masy sześcianu");
+        check(!ConvexHull::create({{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {1, 0, 1}, {0.5f, 0, 0.5f}}), "otoczka: punkty w jednej płaszczyźnie - brak bryły");
+    }
+    {
+        // Losowe punkty na kuli: każdy leży w otoczce, objętość mniejsza niż kuli.
+        std::vector<Vec3> pts;
+        unsigned seed = 7;
+        auto rnd = [&]() {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<float>(seed >> 8) / static_cast<float>(1u << 24) * 2.0f - 1.0f;
+        };
+        while (pts.size() < 200) {
+            const Vec3 p{rnd(), rnd(), rnd()};
+            if (lengthSq(p) > 0.05f) pts.push_back(normalize(p) * 2.0f);
+        }
+        const auto hull = ConvexHull::create(pts);
+        bool allInside = hull != nullptr;
+        if (hull) {
+            for (const Vec3& p : pts) {
+                for (const auto& f : hull->faces()) allInside &= dot(f.normal, p - hull->centerOffset()) <= f.offset + 1e-3f;
+            }
+        }
+        const float sphereV = 4.0f / 3.0f * 3.14159f * 8.0f;
+        std::printf("  otoczka 200 punktów kuli: %zu ścian, objętość %.2f (kula %.2f)\n", hull ? hull->faces().size() : 0,
+                    hull ? hull->volume() : 0.0f, sphereV);
+        check(allInside && hull->volume() < sphereV && hull->volume() > 0.85f * sphereV, "otoczka: obejmuje wszystkie punkty kuli");
+    }
+    {
+        // GJK: odległość dwóch pudeł (otoczka i zwykłe) i kuli od otoczki.
+        const auto hull = ConvexHull::create(cubePoints(0.5f));
+        const Shape hullShape = Shape::convex(hull), box = Shape::box({0.5f, 0.5f, 0.5f}), ball = Shape::sphere(0.5f);
+        Manifold m;
+        const bool apart = collideShapes({&hullShape, {0, 0, 0}}, {&box, {1.2f, 0, 0}}, m);
+        const bool touch = collideShapes({&hullShape, {0, 0, 0}}, {&box, {0.9f, 0.3f, 0}}, m);
+        std::printf("  GJK: pudło 0,2 obok - styk %d; nachodzi 0,1 - styk %d, głębokość %.3f, normalna %.2f %.2f %.2f, punktów %d\n",
+                    apart, touch, m.count ? m.points[0].depth : 0.0f, m.normal.x, m.normal.y, m.normal.z, m.count);
+        check(!apart && touch && std::abs(m.points[0].depth - 0.1f) < 0.01f && m.normal.x > 0.99f && m.count == 4,
+              "GJK/EPA: otoczka-pudło - głębokość, normalna i 4 punkty z obcinania ścian");
+        const bool sphereHit = collideShapes({&ball, {0, 0.9f, 0}}, {&hullShape, {0, 0, 0}}, m);
+        check(sphereHit && std::abs(m.points[0].depth - 0.1f) < 0.01f && m.normal.y < -0.99f, "GJK: kula nad otoczką - odległość rdzeni minus promień");
+        // EPA przy głębokim przenikaniu: rdzenie nachodzą o 0,4.
+        const bool deep = collideShapes({&hullShape, {0, 0, 0}}, {&hullShape, {0.0f, 0.6f, 0.0f}}, m);
+        check(deep && std::abs(m.points[0].depth - 0.4f) < 0.02f && m.normal.y > 0.99f, "EPA: głębokie przenikanie dwóch otoczek");
+    }
+    {
+        // Otoczki w świecie: sześcian stoi prosto, ostrosłup ląduje na podstawie, stos 3 sześcianów stoi.
+        PhysicsWorld w;
+        addGroundBox(w);
+        const auto cube = ConvexHull::create(cubePoints(0.5f));
+        BodyDesc d;
+        d.shape = Shape::convex(cube);
+        d.position = {0.0f, 0.5f, 0.0f};
+        const BodyId c0 = w.createBody(d);
+        d.position = {0.0f, 1.5f, 0.0f};
+        w.createBody(d);
+        d.position = {0.0f, 2.5f, 0.0f};
+        const BodyId c2 = w.createBody(d);
+        const auto pyramid = ConvexHull::create({{-0.6f, 0, -0.6f}, {0.6f, 0, -0.6f}, {0.6f, 0, 0.6f}, {-0.6f, 0, 0.6f}, {0, 1.0f, 0}});
+        d.shape = Shape::convex(pyramid);
+        d.position = Vec3{4.0f, 2.0f, 0.0f};
+        d.orientation = quaternionFromAxisAngle(normalize(Vec3{1, 0, 1}), 2.5f);   // prawie do góry nogami
+        const BodyId pyr = w.createBody(d);
+        simulate(w, 5.0f);
+        const RigidBody& top = w.body(c2);
+        const Vec3 up = rotateVector(w.body(pyr).orientation, {0, 1, 0});
+        std::printf("  otoczki: stos góra y=%.3f x=%.3f, dół w=%.4f; ostrosłup oś y=%.2f, śpi %d\n", top.position.y, top.position.x,
+                    w.body(c0).orientation.w, up.y, w.body(pyr).sleeping);
+        check(std::abs(top.position.y - 2.5f) < 0.05f && std::abs(top.position.x) < 0.05f && top.sleeping,
+              "otoczki: stos 3 sześcianów stoi i zasypia");
+        check(w.body(pyr).sleeping && (up.y > 0.95f || up.y < -0.2f), "otoczki: ostrosłup przewraca się i leży stabilnie na ścianie");
+        // Promień w otoczkę: trafienie w górną ścianę stosu.
+        const RaycastHit hit = w.raycast({0.0f, 10.0f, 0.1f}, {0, -1, 0}, 20.0f);
+        check(hit.hit && hit.body == c2 && std::abs(hit.point.y - 3.0f) < 0.05f && hit.normal.y > 0.99f, "otoczki: promień trafia górną ścianę");
+    }
+    {
+        // Graniastosłup 16-kątny (prawie walec) na pochylni z siatki (27 st.) - toczy się w dół. Wielokąt o n
+        // bokach toczy się dopiero na zboczu stromszym niż 180/n stopni (12 boków - 15 st.).
+        PhysicsWorld w;
+        addMeshBody(w, gridMesh(4, 20.0f, [](float x, float) { return -0.5f * x; }));
+        std::vector<Vec3> pts;
+        for (int i = 0; i < 16; ++i) {
+            const float a = static_cast<float>(i) * 0.3927f;
+            for (float z : {-0.6f, 0.6f}) pts.push_back({0.5f * std::cos(a), 0.5f * std::sin(a), z});
+        }
+        BodyDesc d;
+        d.shape = Shape::convex(ConvexHull::create(pts));
+        d.position = {-5.0f, 2.5f + 1.0f, 0.0f};
+        const BodyId wheel = w.createBody(d);
+        simulate(w, 1.5f);
+        const RigidBody& b = w.body(wheel);
+        std::printf("  walec z otoczki na pochylni z siatki: x=%.2f, prędkość kątowa %.2f\n", b.position.x, length(b.angularVelocity));
+        // Toczenie: a = 2/3 g sin(27 st.) ~ 2,9 m/s^2 - w 1,5 s ok. 3 m po zboczu (start x = -5, spadek 1 m).
+        check(b.position.x > -3.5f && length(b.angularVelocity) > 3.0f, "otoczka: walec toczy się po pochylni z siatki trójkątów");
+    }
+    {
+        // Otoczka na terenie (funkcja wysokości).
+        PhysicsWorld w;
+        w.setTerrain([](float, float) { return 0.0f; });
+        BodyDesc d;
+        d.shape = Shape::convex(ConvexHull::create(cubePoints(0.5f)));
+        d.position = {0.0f, 1.0f, 0.0f};
+        const BodyId c = w.createBody(d);
+        simulate(w, 3.0f);
+        check(std::abs(w.body(c).position.y - 0.5f) < 0.03f && w.body(c).sleeping, "otoczka: sześcian leży na terenie");
+    }
+}
+
+void compoundShapes() {
+    // Stół: blat 2 x 0,1 x 1 na wysokości 1 m, 4 nogi 0,1 x 1 x 0,1.
+    std::vector<CompoundShape::Child> parts;
+    parts.push_back({Shape::box({1.0f, 0.05f, 0.5f}), {0.0f, 1.0f, 0.0f}, {0, 0, 0, 1}});
+    for (int i = 0; i < 4; ++i) {
+        parts.push_back({Shape::box({0.05f, 0.475f, 0.05f}), {(i & 1) ? 0.9f : -0.9f, 0.475f, (i & 2) ? 0.4f : -0.4f}, {0, 0, 0, 1}});
+    }
+    const auto table = CompoundShape::create(parts);
+    const float expectCom = (0.2f * 1.0f + 4.0f * 0.0095f * 0.475f) / (0.2f + 4.0f * 0.0095f);
+    std::printf("  stół: środek masy y=%.3f (oczekiwany %.3f), objętość %.4f\n", table->centerOffset().y, expectCom, table->volume());
+    check(std::abs(table->centerOffset().y - expectCom) < 1e-3f && std::abs(table->volume() - 0.238f) < 1e-3f,
+          "kształt złożony: środek masy i objętość stołu z części");
+    PhysicsWorld w;
+    addGroundBox(w);
+    BodyDesc d;
+    d.shape = Shape::compoundOf(table);
+    d.position = Vec3{0.0f, 0.2f, 0.0f} + table->centerOffset();   // nogi 20 cm nad podłogą
+    d.mass = 10.0f;
+    const BodyId t = w.createBody(d);
+    // Skrzynia spada na blat.
+    BodyDesc crate;
+    crate.shape = Shape::box({0.2f, 0.2f, 0.2f});
+    crate.position = {0.5f, 2.0f, 0.0f};
+    const BodyId c = w.createBody(crate);
+    simulate(w, 0.4f);   // jeszcze nie śpi (śpiące ciała nie mają kontaktów)
+    int legGroups = 0;
+    for (const ContactInfo& ci : w.contactInfos()) legGroups += ci.a == 0 && ci.b == t && ci.point.y < 0.05f;
+    simulate(w, 3.6f);
+    const RigidBody& tb = w.body(t);
+    const float topY = tb.position.y - table->centerOffset().y + 1.05f;
+    std::printf("  stół na podłodze: góra blatu y=%.3f, w=%.4f, punkty nóg %d, skrzynia y=%.3f, śpi %d\n", topY, tb.orientation.w,
+                legGroups, w.body(c).position.y, tb.sleeping);
+    check(std::abs(topY - 1.05f) < 0.03f && std::abs(tb.orientation.w) > 0.9995f && tb.sleeping, "kształt złożony: stół stoi prosto na 4 nogach i zasypia");
+    check(legGroups >= 8, "kształt złożony: każda noga ma własne punkty podparcia");
+    check(std::abs(w.body(c).position.y - 1.25f) < 0.03f, "kształt złożony: skrzynia leży na blacie");
+    // Promień między nogami trafia w spód blatu, promień w nogę - w nogę.
+    const RaycastHit under = w.raycast({0.0f, 0.3f, 0.0f}, {0, 1, 0}, 5.0f);
+    const RaycastHit leg = w.raycast({-3.0f, 0.5f, -0.4f}, {1, 0, 0}, 5.0f);
+    check(under.hit && under.body == t && std::abs(under.point.y - 0.95f) < 0.02f && leg.hit && std::abs(leg.point.x + 0.95f) < 0.02f,
+          "kształt złożony: promień trafia blat od spodu i nogę");
+    // Kształt złożony ze sobą: hantla (2 kule + drążek) spada na stół - toczy się / leży, nie przenika.
+    std::vector<CompoundShape::Child> db;
+    db.push_back({Shape::sphere(0.15f), {-0.35f, 0, 0}, {0, 0, 0, 1}});
+    db.push_back({Shape::sphere(0.15f), {0.35f, 0, 0}, {0, 0, 0, 1}});
+    db.push_back({Shape::capsule(0.04f, 0.3f), {0, 0, 0}, quaternionFromAxisAngle({0, 0, 1}, 1.5708f)});
+    BodyDesc dd;
+    dd.shape = Shape::compoundOf(CompoundShape::create(db));
+    dd.position = {-0.5f, 2.5f, 0.0f};
+    dd.angularDamping = 0.5f;
+    const BodyId bell = w.createBody(dd);
+    simulate(w, 3.0f);
+    std::printf("  hantla na stole: y=%.3f\n", w.body(bell).position.y);
+    check(w.body(bell).position.y > 1.1f && w.body(bell).position.y < 1.35f, "kształt złożony: hantla leży na blacie (część-część)");
+}
+
+// --- Pojazd na promieniach ---
+
+// Auto 1200 kg: nadwozie 1,8 x 0,6 x 4 m, koła r = 0,35 na sprężynach 0,35 m, napęd na tył.
+Vehicle makeCar(PhysicsWorld& w, const Vec3& pos, const Quaternion& q = {0, 0, 0, 1}) {
+    BodyDesc d;
+    d.shape = Shape::box({0.9f, 0.3f, 2.0f});
+    d.position = pos;
+    d.orientation = q;
+    d.mass = 1200.0f;
+    d.canSleep = false;
+    const BodyId chassis = w.createBody(d);
+    std::vector<WheelDesc> wheels;
+    for (int i = 0; i < 4; ++i) {
+        WheelDesc wd;
+        const bool front = i < 2;
+        wd.attach = {(i % 2) ? -0.85f : 0.85f, -0.1f, front ? 1.4f : -1.4f};
+        wd.restLength = 0.35f;
+        wd.radius = 0.35f;
+        wd.steer = front;
+        wd.drive = !front;
+        wd.handbrake = !front;
+        wheels.push_back(wd);
+    }
+    return Vehicle(chassis, VehicleDesc{}, wheels);
+}
+
+void drive(PhysicsWorld& w, Vehicle& car, float seconds, float throttle, float steer, float brake = 0.0f, bool handbrake = false) {
+    car.setInput(throttle, steer, brake, handbrake);
+    const int steps = static_cast<int>(seconds * 60.0f + 0.5f);
+    for (int i = 0; i < steps; ++i) {
+        car.update(w, PhysicsWorld::kFixedStep);
+        w.step(PhysicsWorld::kFixedStep);
+    }
+}
+
+void vehicles() {
+    {
+        PhysicsWorld w;
+        w.setTerrain([](float, float) { return 0.0f; });
+        Vehicle car = makeCar(w, {0.0f, 1.0f, 0.0f});
+        drive(w, car, 2.0f, 0.0f, 0.0f);
+        const RigidBody& b = w.body(car.chassis());
+        // Ugięcie w spoczynku: m g / (4 k); środek nadwozia = promień koła + (długość - ugięcie) - mocowanie (-0,1).
+        const float sag = 1200.0f * 9.81f / (4.0f * VehicleDesc{}.suspensionStiffness);
+        const float expectY = 0.35f + (0.35f - sag) + 0.1f;
+        std::printf("  auto w spoczynku: y=%.3f (oczekiwane %.3f), ugięcie %.3f, koła na ziemi %d\n", b.position.y, expectY,
+                    car.wheel(0).compression, car.wheelsOnGround());
+        check(car.wheelsOnGround() == 4 && std::abs(b.position.y - expectY) < 0.02f && std::abs(b.orientation.w) > 0.999f,
+              "pojazd: zawieszenie ugina się o m*g/4k, nadwozie poziomo");
+        // Gaz: przyspiesza wzdłuż osi Z bez znoszenia w bok.
+        drive(w, car, 4.0f, 1.0f, 0.0f);
+        const float speed = car.forwardSpeed(w);
+        const Vec3 p = b.position;
+        std::printf("  gaz 4 s: prędkość %.1f m/s, z=%.1f, x=%.3f, odchylenie w=%.4f\n", speed, p.z, p.x, b.orientation.w);
+        check(speed > 12.0f && speed < 22.0f && p.z > 20.0f && std::abs(p.x) < 0.2f, "pojazd: przyspiesza prosto (napęd, bez znoszenia)");
+        // Skręt w lewo: kierunek jazdy obraca się w stronę +X.
+        const Vec3 before = rotateVector(b.orientation, {0, 0, 1});
+        drive(w, car, 1.5f, 0.3f, 1.0f);
+        const Vec3 after = rotateVector(b.orientation, {0, 0, 1});
+        const float turned = std::atan2(cross(before, after).y, dot(before, after));
+        const Vec3 vl = rotateVector(conjugate(b.orientation), b.linearVelocity);
+        std::printf("  skręt 1,5 s: obrót %.0f st., prędkość boczna %.2f m/s, koła na ziemi %d\n", turned * 57.3f, vl.x, car.wheelsOnGround());
+        check(turned > 0.5f && car.wheelsOnGround() >= 3, "pojazd: skręca w lewo i się nie przewraca");
+        // Hamowanie: zatrzymuje się.
+        drive(w, car, 4.0f, 0.0f, 0.0f, 1.0f);
+        std::printf("  hamowanie 4 s: prędkość %.2f m/s\n", length(b.linearVelocity));
+        check(length(b.linearVelocity) < 0.3f, "pojazd: hamulec zatrzymuje auto");
+    }
+    {
+        // Pochylnia 10 st. z siatki: na ręcznym stoi, bez hamulca stacza się.
+        auto slope = gridMesh(8, 80.0f, [](float, float z) { return -0.176f * z; });
+        for (bool handbrake : {true, false}) {
+            PhysicsWorld w;
+            addMeshBody(w, slope);
+            Vehicle car = makeCar(w, {0.0f, 1.1f, 0.0f}, quaternionFromAxisAngle({1, 0, 0}, 0.1745f));
+            drive(w, car, 1.0f, 0.0f, 0.0f, 0.0f, true);   // osiadanie
+            const Vec3 start = w.body(car.chassis()).position;
+            drive(w, car, 3.0f, 0.0f, 0.0f, handbrake ? 1.0f : 0.0f, handbrake);
+            const float moved = length(w.body(car.chassis()).position - start);
+            std::printf("  pochylnia 10 st., %s: przesunięcie %.2f m\n", handbrake ? "hamulec" : "luz", moved);
+            check(handbrake ? moved < 0.15f : moved > 3.0f, handbrake ? "pojazd: na hamulcu stoi na pochylni z siatki" : "pojazd: na luzie stacza się");
+        }
+    }
+    {
+        // Wyboje (siatka z sinusem): auto jedzie dalej i się nie przewraca.
+        PhysicsWorld w;
+        addMeshBody(w, gridMesh(80, 160.0f, [](float x, float z) { return 0.15f * std::sin(z * 1.3f) * std::cos(x * 0.9f); }));
+        Vehicle car = makeCar(w, {0.0f, 1.3f, -60.0f});
+        float minUp = 1.0f;
+        for (int i = 0; i < 6 * 60; ++i) {
+            drive(w, car, 1.0f / 60.0f, 0.6f, 0.0f);
+            minUp = std::min(minUp, rotateVector(w.body(car.chassis()).orientation, {0, 1, 0}).y);
+        }
+        const Vec3 p = w.body(car.chassis()).position;
+        std::printf("  wyboje: z=%.1f, najmniejsze 'w górę' %.3f\n", p.z, minUp);
+        check(p.z > -35.0f && minUp > 0.9f, "pojazd: przejeżdża przez wyboje, nadwozie stabilne");
+    }
+}
+
+// --- Split impulse: wypychanie z przenikania bez dodawania energii ---
+void splitImpulse() {
+    PhysicsWorld w;
+    addGroundBox(w);
+    BodyDesc d;
+    d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+    d.position = {0.0f, 0.35f, 0.0f};   // 15 cm w podłodze
+    const BodyId sunk = w.createBody(d);
+    d.position = {3.0f, 0.45f, 0.0f};
+    d.orientation = quaternionFromAxisAngle({0, 0, 1}, 0.3f);   // przechylona, narożnik głęboko w podłodze
+    const BodyId tilted = w.createBody(d);
+    float maxUp = 0.0f, maxY = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        maxUp = std::max(maxUp, w.body(sunk).linearVelocity.y);
+        maxY = std::max(maxY, w.body(sunk).position.y);
+    }
+    std::printf("  split impulse: wypchnięta skrzynia y=%.3f (najwyżej %.3f), prędkość w górę najwyżej %.3f; przechylona w=%.4f\n",
+                w.body(sunk).position.y, maxY, maxUp, w.body(tilted).orientation.w);
+    check(std::abs(w.body(sunk).position.y - 0.5f) < 0.02f && maxUp < 0.05f && maxY < 0.52f,
+          "split impulse: skrzynia wypchnięta z podłogi nie podskakuje (korekta bez prawdziwej prędkości)");
+    check(std::abs(w.body(tilted).orientation.w) > 0.999f, "split impulse: przechylona skrzynia w podłodze prostuje się (korekta z obrotem)");
+}
+
+// Zerwanie przeciążonego przegubu: lina trzyma ciężar poniżej limitu, a impuls rozrywa ją; zawias
+// z silnikiem zrywa się od momentu. Sprawdzamy też zdarzenia i to, że ciała lecą dalej swobodnie.
+void breakableJoints() {
+    PhysicsWorld w;
+    BodyDesc anchor;
+    anchor.type = BodyType::Static;
+    anchor.shape = Shape::box({0.2f, 0.2f, 0.2f});
+    anchor.position = {0.0f, 10.0f, 0.0f};
+    const BodyId hook = w.createBody(anchor);
+    BodyDesc load;
+    load.shape = Shape::box({0.3f, 0.3f, 0.3f});
+    load.position = {0.0f, 7.0f, 0.0f};
+    load.mass = 5.0f;
+    load.canSleep = false;   // reakcja przegubu jest liczona tylko dla ciał, które solver naprawdę trzyma
+    const BodyId crate = w.createBody(load);
+    JointDesc rope;
+    rope.type = JointType::Distance;
+    rope.a = hook;
+    rope.b = crate;
+    rope.anchor = {0.0f, 10.0f, 0.0f};
+    rope.anchorB = {0.0f, 7.3f, 0.0f};
+    rope.breakForce = 60.0f;   // ciężar 5 * 9,81 = 49 N - poniżej progu
+    const JointId ropeId = w.createJoint(rope);
+    simulate(w, 1.0f);
+    std::printf("  zerwanie: lina trzyma, reakcja %.1f N (limit 60)\n", w.jointForce(ropeId));
+    check(w.validJoint(ropeId) && std::abs(w.jointForce(ropeId) - 49.05f) < 6.0f,
+          "przegub: reakcja liny równa ciężarowi, poniżej breakForce nie pęka");
+    w.applyImpulse(crate, {0.0f, -500.0f, 0.0f});   // szarpnięcie: 100 m/s w dół
+    bool broke = false;
+    for (int i = 0; i < 20 && !broke; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        for (const JointBreakEvent& e : w.jointBreakEvents()) broke |= e.joint == ropeId && e.force > 60.0f;
+    }
+    std::printf("  zerwanie: lina pękła=%d, w świecie=%d, zdarzeń %zu\n", broke ? 1 : 0, w.validJoint(ropeId) ? 1 : 0,
+                w.jointBreakEvents().size());
+    check(broke && !w.validJoint(ropeId), "przegub: przekroczenie breakForce zrywa linę i zgłasza zdarzenie");
+    simulate(w, 1.0f);
+    check(w.body(crate).position.y < 6.0f, "przegub: po zerwaniu ciało spada swobodnie");
+
+    // Zawias z silnikiem: reakcja momentu powyżej breakTorque zrywa przegub.
+    BodyDesc base;
+    base.type = BodyType::Static;
+    base.shape = Shape::box({0.2f, 0.2f, 0.2f});
+    base.position = {5.0f, 5.0f, 0.0f};
+    const BodyId post = w.createBody(base);
+    BodyDesc door;
+    door.shape = Shape::box({1.0f, 0.15f, 0.1f});
+    door.position = {6.0f, 5.0f, 0.0f};
+    door.mass = 2.0f;
+    const BodyId arm = w.createBody(door);
+    JointDesc hinge;
+    hinge.type = JointType::Hinge;
+    hinge.a = post;
+    hinge.b = arm;
+    hinge.anchor = {5.0f, 5.0f, 0.0f};
+    hinge.axis = {0.0f, 1.0f, 0.0f};
+    hinge.enableMotor = true;
+    hinge.motorSpeed = 4.0f;
+    hinge.maxMotorForce = 10.0f;
+    hinge.breakTorque = 0.5f;
+    const JointId hingeId = w.createJoint(hinge);
+    w.step(PhysicsWorld::kFixedStep);
+    std::printf("  zerwanie: moment zawiasu %.2f N*m (limit 0.5), przegub żyje=%d\n", w.jointTorque(hingeId),
+                w.validJoint(hingeId) ? 1 : 0);
+    check(!w.validJoint(hingeId), "przegub: przekroczenie breakTorque zrywa zawias z silnikiem");
+}
+
+// Kołyska Newtona: 5 kul na przegubach. Środkowe kule po uderzeniu powinny stać i zasnąć; sen
+// zamraża drobny szum solvera, przez który rząd z czasem przesuwał się i psół kolejne odbicia.
+// Skrajne kule nie zasypiają i mają dalej odbijać się na przemian także po wielu sekundach.
+void newtonsCradle() {
+    PhysicsWorld w;
+    w.setGravity({0.0f, -9.81f, 0.0f});
+    BodyDesc bar;
+    bar.type = BodyType::Static;
+    bar.shape = Shape::box({7.0f, 0.1f, 0.1f});
+    bar.position = {0.0f, 4.0f, 0.0f};
+    const BodyId barId = w.createBody(bar);
+    constexpr float r = 0.5f, rodLength = 2.5f, gap = 0.005f;
+    std::vector<BodyId> balls;
+    std::vector<float> restX;
+    for (int i = 0; i < 5; ++i) {
+        const float x = (static_cast<float>(i) - 2.0f) * (2.0f * r + gap);
+        BodyDesc d;
+        d.shape = Shape::sphere(r);
+        d.position = {x, 4.0f - rodLength, 0.0f};
+        d.mass = 2.0f;
+        d.restitution = 1.0f;
+        d.friction = 0.0f;
+        d.linearDamping = 0.0f;
+        d.angularDamping = 0.0f;
+        d.canSleep = i > 0 && i < 4;
+        if (i == 0) {
+            const float a = 0.87f;
+            d.position = {x - std::sin(a) * rodLength, 4.0f - std::cos(a) * rodLength, 0.0f};
+        }
+        balls.push_back(w.createBody(d));
+        restX.push_back(x);
+        JointDesc j;
+        j.a = barId;
+        j.b = balls.back();
+        j.anchor = {x, 4.0f, 0.0f};
+        w.createJoint(j);
+    }
+    float middleDrift = 0.0f, middleSpeed = 0.0f, outerSpeed = 0.0f, lateOuterSpeed = 0.0f;
+    const int steps = 30 * 60;
+    for (int s = 0; s < steps; ++s) {
+        w.step(PhysicsWorld::kFixedStep);
+        for (int i = 1; i <= 3; ++i) {
+            middleDrift = std::max(middleDrift, std::abs(w.body(balls[i]).position.x - restX[i]));
+            middleSpeed = std::max(middleSpeed, length(w.body(balls[i]).linearVelocity));
+        }
+        for (int i : {0, 4}) {
+            const float v = length(w.body(balls[i]).linearVelocity);
+            outerSpeed = std::max(outerSpeed, v);
+            if (s > steps - 5 * 60) lateOuterSpeed = std::max(lateOuterSpeed, v);
+        }
+    }
+    std::printf("  kołyska 30 s: dryf środka %.3f, max v środka %.2f, skrajne %.2f, ostatnie 5 s %.2f\n",
+                middleDrift, middleSpeed, outerSpeed, lateOuterSpeed);
+    check(middleDrift < 0.12f, "kołyska: środkowe kule nie przesuwają się z czasem (bez dryfu)");
+    check(outerSpeed > 3.0f && lateOuterSpeed > 1.0f, "kołyska: skrajne kule odbijają się także po 25 s");
+}
+
+// Kołyska na dwóch linach: dwie liny do dwóch belek trzymają kulę w płaszczyźnie X-Y, więc boczne
+// pchnięcie nie rozhuśta jej na boki (tak jak w prawdziwej kołysce Newtonsa z podwójnym zawieszeniem).
+void doubleRopeCradle() {
+    PhysicsWorld w;
+    w.setGravity({0.0f, -9.81f, 0.0f});
+    BodyDesc beam;
+    beam.type = BodyType::Static;
+    beam.shape = Shape::box({1.0f, 0.1f, 0.08f});
+    const Vec3 top{0.0f, 2.0f, 0.0f};
+    const float ropeLength = std::sqrt(2.0f * 2.0f + 1.4f * 1.4f);
+    BodyDesc ball;
+    ball.shape = Shape::sphere(0.5f);
+    ball.position = {0.0f, 1.5f, 0.0f};
+    ball.mass = 2.0f;
+    ball.restitution = 1.0f;
+    ball.friction = 0.0f;
+    ball.linearDamping = 0.0f;
+    ball.angularDamping = 0.0f;
+    ball.lockRotation = true;
+    ball.canSleep = false;
+    const BodyId ballId = w.createBody(ball);
+    for (float z : {-1.4f, 1.4f}) {
+        beam.position = {0.0f, 4.0f, z};
+        const BodyId beamId = w.createBody(beam);
+        JointDesc j;
+        j.type = JointType::Distance;
+        j.a = beamId;
+        j.b = ballId;
+        j.anchor = {0.0f, 4.0f, z};
+        j.anchorB = top;
+        j.length = ropeLength;
+        j.rope = true;
+        w.createJoint(j);
+    }
+    for (int i = 0; i < 30; ++i) w.step(PhysicsWorld::kFixedStep);
+    w.applyImpulse(ballId, {0.0f, 0.0f, 4.0f});   // pchnięcie w bok
+    float side = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        side = std::max(side, std::abs(w.body(ballId).position.z));
+    }
+    w.applyImpulse(ballId, {4.0f, 0.0f, 0.0f});   // pchnięcie wzdłuż rzędu
+    float forward = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        forward = std::max(forward, std::abs(w.body(ballId).position.x));
+        side = std::max(side, std::abs(w.body(ballId).position.z));
+    }
+    std::printf("  dwie liny: max |z| %.3f, max |x| %.2f\n", side, forward);
+    check(side < 0.2f, "dwie liny tłumią boczne drgania kuli");
+    check(forward > 0.5f, "kula na dwóch linach huśta się wzdłuż rzędu");
+}
+
+// Rzut ukośny: zasięg z równania paraboli. Sprawdzamy, gdzie kula pierwszy raz dotknie ziemi.
+void projectileMotion() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    constexpr float v0 = 12.0f, angle = 0.7853982f, y0 = 1.0f, r = 0.25f;
+    BodyDesc d;
+    d.shape = Shape::sphere(r);
+    d.position = {0.0f, y0, 0.0f};
+    d.mass = 1.0f;
+    d.restitution = 0.2f;
+    d.friction = 0.5f;
+    d.linearDamping = 0.0f;
+    d.angularDamping = 0.0f;
+    d.canSleep = false;
+    d.linearVelocity = {v0 * std::cos(angle), v0 * std::sin(angle), 0.0f};
+    const BodyId ball = w.createBody(d);
+    float hitX = 0.0f;
+    bool hit = false;
+    for (int i = 0; i < 300 && !hit; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        if (w.body(ball).position.y <= r + 0.1f) {
+            hitX = w.body(ball).position.x;
+            hit = true;
+        }
+    }
+    const float vx = v0 * std::cos(angle), vy = v0 * std::sin(angle);
+    const float t = (vy + std::sqrt(vy * vy + 2.0f * 9.81f * (y0 - r))) / 9.81f;
+    const float expected = vx * t;
+    std::printf("  rzut 45°: zasięg %.2f, teoria %.2f\n", hitX, expected);
+    check(hit && std::abs(hitX - expected) < 0.8f, "rzut ukośny: zasięg zgodny z równaniem paraboli");
+}
+
+// Wahadło proste: okres T = 2π√(L/g), mierzymy odstęp między przejściami przez środek.
+void pendulumPeriod() {
+    PhysicsWorld w;
+    w.setGravity({0.0f, -9.81f, 0.0f});
+    BodyDesc anchor;
+    anchor.type = BodyType::Static;
+    anchor.shape = Shape::box({0.1f, 0.1f, 0.1f});
+    anchor.position = {0.0f, 4.0f, 0.0f};
+    const BodyId hook = w.createBody(anchor);
+    constexpr float L = 2.5f, theta = 0.15f;
+    BodyDesc ball;
+    ball.shape = Shape::sphere(0.2f);
+    ball.position = {std::sin(theta) * L, 4.0f - std::cos(theta) * L, 0.0f};
+    ball.mass = 1.0f;
+    ball.restitution = 0.0f;
+    ball.friction = 0.0f;
+    ball.linearDamping = 0.0f;
+    ball.angularDamping = 0.0f;
+    ball.lockRotation = true;
+    ball.canSleep = false;
+    const BodyId bob = w.createBody(ball);
+    JointDesc j;
+    j.type = JointType::Distance;
+    j.a = hook;
+    j.b = bob;
+    j.anchor = anchor.position;
+    j.anchorB = ball.position;
+    j.length = L;
+    w.createJoint(j);
+    std::vector<float> crossings;
+    float prevX = ball.position.x;
+    float time = 0.0f;
+    for (int i = 0; i < 60 * 12; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        time += PhysicsWorld::kFixedStep;
+        const float x = w.body(bob).position.x;
+        if (prevX < 0.0f && x >= 0.0f && w.body(bob).linearVelocity.x > 0.0f) crossings.push_back(time);
+        prevX = x;
+    }
+    float period = 0.0f;
+    int count = 0;
+    for (size_t i = 1; i < crossings.size(); ++i) {
+        period += crossings[i] - crossings[i - 1];
+        ++count;
+    }
+    period = count > 0 ? period / static_cast<float>(count) : 0.0f;
+    const float expected = 2.0f * 3.14159265f * std::sqrt(L / 9.81f);
+    std::printf("  wahadło: okres %.3f s, teoria %.3f s (L=%.2f)\n", period, expected, L);
+    check(count >= 2 && std::abs(period - expected) < 0.1f, "wahadło proste: okres T=2π√(L/g)");
+}
+
+// Sprężyna: okres drgań T = 1/frequencyHz (masa na sprężynie, bez grawitacji).
+void springPeriod() {
+    PhysicsWorld w;
+    w.setGravity({0.0f, 0.0f, 0.0f});
+    BodyDesc anchor;
+    anchor.type = BodyType::Static;
+    anchor.shape = Shape::box({0.1f, 0.1f, 0.1f});
+    anchor.position = {0.0f, 4.0f, 0.0f};
+    const BodyId hook = w.createBody(anchor);
+    constexpr float restLength = 2.0f, freq = 0.5f;
+    BodyDesc mass;
+    mass.shape = Shape::sphere(0.3f);
+    mass.position = {0.0f, 4.0f - (restLength + 0.5f), 0.0f};   // naciągnięta o 0,5 j.
+    mass.mass = 1.0f;
+    mass.friction = 0.0f;
+    mass.linearDamping = 0.0f;
+    mass.angularDamping = 0.0f;
+    mass.lockRotation = true;
+    mass.canSleep = false;
+    const BodyId bob = w.createBody(mass);
+    JointDesc j;
+    j.type = JointType::Distance;
+    j.a = hook;
+    j.b = bob;
+    j.anchor = anchor.position;
+    j.anchorB = mass.position;
+    j.length = restLength;
+    j.frequencyHz = freq;
+    j.dampingRatio = 0.0f;
+    w.createJoint(j);
+    const float equilibriumY = 4.0f - restLength;
+    std::vector<float> crossings;
+    float prevY = mass.position.y;
+    float time = 0.0f;
+    for (int i = 0; i < 60 * 12; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        time += PhysicsWorld::kFixedStep;
+        const float y = w.body(bob).position.y;
+        if (prevY < equilibriumY && y >= equilibriumY && w.body(bob).linearVelocity.y > 0.0f) crossings.push_back(time);
+        prevY = y;
+    }
+    float period = 0.0f;
+    int count = 0;
+    for (size_t i = 1; i < crossings.size(); ++i) {
+        period += crossings[i] - crossings[i - 1];
+        ++count;
+    }
+    period = count > 0 ? period / static_cast<float>(count) : 0.0f;
+    const float expected = 1.0f / freq;
+    std::printf("  sprężyna: okres %.3f s, teoria %.3f s (f=%.2f Hz)\n", period, expected, freq);
+    check(count >= 2 && std::abs(period - expected) < 0.12f, "sprężyna: okres drgań 1/frequencyHz");
+}
+
+// Odbicie: wysokość pierwszego odbicia = r + (h - r) * e².
+void bounceRestitution() {
+    for (float e : {0.3f, 0.6f, 0.9f}) {
+        PhysicsWorld w;
+        w.setTerrain([](float, float) { return 0.0f; });
+        BodyDesc d;
+        d.shape = Shape::sphere(0.3f);
+        d.position = {0.0f, 3.0f, 0.0f};
+        d.mass = 1.0f;
+        d.restitution = e;
+        d.friction = 0.0f;
+        d.linearDamping = 0.0f;
+        d.angularDamping = 0.0f;
+        d.lockRotation = true;
+        d.canSleep = false;
+        const BodyId ball = w.createBody(d);
+        bool bounced = false;
+        float apex = 0.0f;
+        float prevVy = 0.0f;
+        for (int i = 0; i < 400; ++i) {
+            w.step(PhysicsWorld::kFixedStep);
+            const float vy = w.body(ball).linearVelocity.y;
+            if (!bounced && prevVy < 0.0f && vy > 0.0f) bounced = true;
+            if (bounced) {
+                apex = std::max(apex, w.body(ball).position.y);
+                if (vy < 0.0f) break;
+            }
+            prevVy = vy;
+        }
+        const float expected = 0.3f + (3.0f - 0.3f) * e * e;
+        std::printf("  odbicie e=%.1f: szczyt %.2f, teoria %.2f\n", e, apex, expected);
+        check(bounced && std::abs(apex - expected) < 0.12f, "odbicie: wysokość szczytu rośnie jak e²");
+    }
+}
+
+void aabbTree() {
+    std::vector<std::pair<Vec3, Vec3>> boxes;
+    unsigned seed = 12345;
+    auto rnd = [&](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * static_cast<float>(seed >> 8) / static_cast<float>(1u << 24);
+    };
+    AabbTree tree;
+    std::vector<int> proxies;
+    for (int i = 0; i < 1000; ++i) {
+        const Vec3 c{rnd(-100, 100), rnd(-10, 10), rnd(-100, 100)};
+        const Vec3 e{rnd(0.2f, 2.0f), rnd(0.2f, 2.0f), rnd(0.2f, 2.0f)};
+        boxes.push_back({c - e, c + e});
+        proxies.push_back(tree.insert(c - e, c + e, i));
+    }
+    auto brute = [&](const Vec3& lo, const Vec3& hi) {
+        std::vector<int> out;
+        for (int i = 0; i < static_cast<int>(boxes.size()); ++i) {
+            if (proxies[i] >= 0 && AabbTree::overlap(boxes[i].first, boxes[i].second, lo, hi)) out.push_back(i);
+        }
+        return out;
+    };
+    auto viaTree = [&](const Vec3& lo, const Vec3& hi) {
+        std::vector<int> out;
+        tree.query(lo, hi, [&](int id) { out.push_back(id); return true; });
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    bool same = true;
+    for (int q = 0; q < 200; ++q) {
+        const Vec3 c{rnd(-100, 100), rnd(-10, 10), rnd(-100, 100)};
+        const Vec3 e{rnd(1, 10), rnd(1, 10), rnd(1, 10)};
+        same &= brute(c - e, c + e) == viaTree(c - e, c + e);
+    }
+    std::printf("  drzewo AABB: 1000 liści, wysokość %d\n", tree.height());
+    check(same, "drzewo AABB: zapytania zgodne z przeglądaniem wszystkich");
+    check(tree.height() <= 24, "drzewo AABB: zbalansowane (wysokość ~ 2 log2 N)");
+    // Przesunięcie połowy obiektów i usunięcie co dziesiątego.
+    for (int i = 0; i < 1000; i += 2) {
+        const Vec3 d{rnd(-20, 20), 0.0f, rnd(-20, 20)};
+        boxes[i] = {boxes[i].first + d, boxes[i].second + d};
+        tree.move(proxies[i], boxes[i].first, boxes[i].second, 0.5f, d);
+    }
+    for (int i = 0; i < 1000; i += 10) {
+        tree.remove(proxies[i]);
+        proxies[i] = -1;
+    }
+    same = true;
+    for (int q = 0; q < 200; ++q) {
+        const Vec3 c{rnd(-100, 100), rnd(-10, 10), rnd(-100, 100)};
+        const Vec3 e{rnd(1, 10), rnd(1, 10), rnd(1, 10)};
+        // Gruby AABB po przesunięciu jest większy - drzewo może zwrócić więcej, ale nigdy mniej.
+        const auto b = brute(c - e, c + e), t = viaTree(c - e, c + e);
+        same &= std::includes(t.begin(), t.end(), b.begin(), b.end());
+        for (int id : t) same &= proxies[id] >= 0;
+    }
+    check(same && tree.leafCount() == 900, "drzewo AABB: po przesunięciu i usunięciu nic nie ginie");
+    // Promień: drzewo znajduje wszystkie pudła na drodze (te same co przegląd).
+    same = true;
+    for (int q = 0; q < 100; ++q) {
+        const Vec3 o{rnd(-100, 100), rnd(-10, 10), -120.0f};
+        const Vec3 d = normalize(Vec3{rnd(-0.3f, 0.3f), 0.0f, 1.0f});
+        const Vec3 inv{std::abs(d.x) > 1e-12f ? 1.0f / d.x : 1e12f, 1e12f, 1.0f / d.z};
+        std::vector<int> t, b;
+        tree.raycast(o, d, 300.0f, [&](int id, float maxT) { t.push_back(id); return maxT; });
+        for (int i = 0; i < 1000; ++i) {
+            if (proxies[i] >= 0 && AabbTree::rayHitsBox(o, inv, boxes[i].first, boxes[i].second, 300.0f)) b.push_back(i);
+        }
+        std::sort(t.begin(), t.end());
+        same &= std::includes(t.begin(), t.end(), b.begin(), b.end());
+    }
+    check(same, "drzewo AABB: promień znajduje wszystkie pudła na drodze");
+}
 } // namespace
 
 int main() {
@@ -325,6 +1824,32 @@ int main() {
     impulseAtPointSpins();
     capsuleTopples();
     ragdollFallsAndRests();
+    shapeCasts();
+    characterController();
+    continuousCollision();
+    warmStartStack();
+    boxContactPoints();
+    islands();
+    kinematicCrush();
+    triggers();
+    buoyancy();
+    analyticBuoyancy();
+    jointTypes();
+    breakableJoints();
+    newtonsCradle();
+    doubleRopeCradle();
+    projectileMotion();
+    pendulumPeriod();
+    springPeriod();
+    bounceRestitution();
+    aabbTree();
+    broadphaseTree();
+    tallTower();
+    triangleMeshes();
+    convexHulls();
+    compoundShapes();
+    vehicles();
+    splitImpulse();
     std::printf("physics_tests: błędów %d\n", failures);
     return failures == 0 ? 0 : 1;
 }

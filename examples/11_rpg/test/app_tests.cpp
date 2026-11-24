@@ -155,6 +155,26 @@ void RpgApp::runPhysicsTests() {
                  w.physics.bodyCount(), maxMove);
         uiCheck("fizyka: skrzynie i beczki stoją spokojnie", w.loose.size() >= 8 && maxMove < 0.5f && aboveGround);
     }
+    {   // Beczki stoją na ziemi (nie wiszą), a strażnicy spacerujący przy składzie przez 40 s nie zapalają żadnej
+        // (gobliny trącały beczki, ciepły start rozkręcał je przy zgniataniu i beczki "same" wybuchały).
+        World w = fresh();
+        float gap = 0.0f;
+        for (size_t i = 0; i < w.loose.size(); ++i) {
+            const auto* b = w.looseBody(i);
+            if (!b || (w.loose[i].kind != LooseKind::Barrel && w.loose[i].kind != LooseKind::PowderBarrel)) continue;
+            const float bottom = b->position.y - (kBarrelHalf + kBarrelRadius);
+            gap = std::max(gap, bottom - w.heightAt(b->position.x, b->position.z));
+        }
+        int lit = 0;
+        for (int i = 0; i < 400; ++i) {
+            simulate(w, 0.1f);
+            for (const auto& o : w.loose) lit += o.kind == LooseKind::PowderBarrel && o.fuse >= 0.0f ? 1 : 0;
+        }
+        LOG_INFO("[uitest] beczki: największa szczelina pod spodem {:.2f} j., beczek z prochem {}, zapalonych klatek {}", gap,
+                 w.powderLeft(), lit);
+        uiCheck("beczki stoją na ziemi (nie wiszą w powietrzu)", gap < 0.1f);
+        uiCheck("strażnicy nie zapalają beczek z prochem (40 s bez gracza)", lit == 0 && w.powderLeft() == kPowderBarrels);
+    }
     {   // Kopnięcie (ciężki atak) odrzuca skrzynię, która potem spada na ziemię i zasypia; górna skrzynia ze
         // sterty spada, gdy kopniemy dolną.
         World w = fresh();
@@ -534,6 +554,56 @@ void RpgApp::runSimulationTests() {
         }
         LOG_INFO("[uitest] A*: trasa wioska -> skład: {} punktów, siatka {}x{}", path.size(), world_.nav().width(), world_.nav().height());
         uiCheck("A*: trasa z wioski do składu prochu omija przeszkody", clear && distanceXZ(prev, world_.depot) < kNavCellSize * 2.0f);
+    }
+    {   // Kontroler postaci: bohater idący skosem (45 st.) w ścianę domu ślizga się wzdłuż niej - nie staje
+        // w miejscu i nie wchodzi do środka (dom to pudło 7,6 x 6,2 w świecie fizyki).
+        World w = world_;
+        w.enemies.clear();
+        int house = -1;
+        for (size_t i = 0; i < w.props.size() && house < 0; ++i) {
+            if (w.props[i].kind == PropKind::House) house = static_cast<int>(i);
+        }
+        const Prop& hp = w.props[house];
+        const Vec3 n = rotateY({0.0f, 0.0f, 1.0f}, hp.yaw);   // ściana frontowa (od strony placu)
+        const Vec3 t = rotateY({1.0f, 0.0f, 0.0f}, hp.yaw);   // wzdłuż ściany
+        w.hero.pos = {hp.pos.x + n.x * 11.0f, 0.0f, hp.pos.z + n.z * 11.0f};
+        w.hero.pos.y = w.heightAt(w.hero.pos.x, w.hero.pos.z);
+        w.hero.yaw = std::atan2(t.x - n.x, t.z - n.z);
+        HeroCommand walk;
+        walk.moveDir = normalize(Vec3{t.x - n.x, 0.0f, t.z - n.z});
+        simulate(w, 1.2f, walk);
+        const Vec3 rel{w.hero.pos.x - hp.pos.x, 0.0f, w.hero.pos.z - hp.pos.z};
+        const float along = dot(rel, t), out = dot(rel, n);
+        LOG_INFO("[uitest] kontroler: wzdłuż ściany {:.1f} j., od środka domu {:.1f} j.", along, out);
+        uiCheck("kontroler postaci: ślizg wzdłuż ściany domu (bez wejścia do środka)", along > 3.0f && out > 6.2f + kActorCapsuleRadius - 0.3f);
+    }
+    {   // Kamera za domem: rzut kuli zatrzymuje ją przed ścianą (wcześniej okręgi wokół rekwizytów).
+        int house = -1;
+        for (size_t i = 0; i < world_.props.size() && house < 0; ++i) {
+            if (world_.props[i].kind == PropKind::House) house = static_cast<int>(i);
+        }
+        const Prop& hp = world_.props[house];
+        const Vec3 n = rotateY({0.0f, 0.0f, 1.0f}, hp.yaw);
+        const Vec3 savedPos = world_.hero.pos;
+        const float savedYaw = camYaw_, savedPitch = camPitch_, savedDist = camDistance_;
+        world_.hero.pos = {hp.pos.x + n.x * 12.0f, 0.0f, hp.pos.z + n.z * 12.0f};
+        world_.hero.pos.y = world_.heightAt(world_.hero.pos.x, world_.hero.pos.z);
+        camYaw_ = std::atan2(n.x, n.z);   // kamera za bohaterem = w stronę domu
+        camPitch_ = 0.15f;
+        camDistance_ = 40.0f;
+        camInitialized_ = false;
+        updateCamera(InputSnapshot{}, 1.0f / 60.0f);
+        const Vec3 cam = camPos_;
+        const Vec3 rel{cam.x - hp.pos.x, 0.0f, cam.z - hp.pos.z};
+        const bool inside = std::abs(dot(rel, n)) < 6.2f && std::abs(dot(rel, rotateY({1.0f, 0.0f, 0.0f}, hp.yaw))) < 7.6f &&
+                            cam.y < hp.pos.y + 11.0f;
+        LOG_INFO("[uitest] kamera przy domu: {:.1f} j. od bohatera (chciała 40), w domu: {}", distanceXZ(cam, world_.hero.pos), inside);
+        uiCheck("kamera nie wchodzi w dom (rzut kuli w świecie fizyki)", !inside && distanceXZ(cam, world_.hero.pos) < 12.0f);
+        world_.hero.pos = savedPos;
+        camYaw_ = savedYaw;
+        camPitch_ = savedPitch;
+        camDistance_ = savedDist;
+        camInitialized_ = false;
     }
     {   // A*: goblin za domem obchodzi go i dochodzi do bohatera (wprost wpierałby się w ścianę).
         World w = world_;

@@ -53,6 +53,11 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [ ] Dalsze sortowanie paczek po pipeline/materiale — mniej rebindów.
 - [ ] Nagrywanie komend z wielu wątków (secondary command buffers, osobna pula
   komend na wątek).
+- [ ] Fizyka: równoległe rozwiązywanie niezależnych wysp (kontakty i przeguby
+  podzielone po wyspach, rozwiązywane na `JobSystem`). Biblioteka
+  `engine3d_physics` jest dziś jednowątkowa i zależy tylko od `core/math.h` —
+  trzeba jej podać opcjonalny interfejs puli wątków (domyślnie jeden wątek),
+  żeby nie wciągać zależności od silnika do testów bez okna.
 
 ---
 

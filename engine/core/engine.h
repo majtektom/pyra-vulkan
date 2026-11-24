@@ -27,6 +27,7 @@
 #include "render/shadow_quality.h"
 
 namespace engine3d {
+namespace physics { class PhysicsWorld; }
 class SkydomeRenderer;
 class OceanRenderer;
 struct Md2ModelData;
@@ -94,6 +95,8 @@ public:
     MeshManager* getMeshManager() { return meshManager.get(); }
     // Pula wątków silnika - do równoległych obliczeń gry (parallelFor) zamiast tworzenia wątków co klatkę.
     JobSystem& getJobSystem() { return jobSystem_; }
+    // Wstrzykuje silnikowi fizyki wspólną pulę wątków (jedna pula na Engine, bez adapterów w grach).
+    void attachPhysics(physics::PhysicsWorld& world);
     CameraController* getCameraController() { return &cameraController; }
     // System dźwięku (zawsze dostępny; gdy brak urządzenia audio - wywołania są no-op).
     AudioSystem* getAudio() { return audio_.get(); }

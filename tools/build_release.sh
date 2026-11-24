@@ -10,6 +10,8 @@
 #     uruchom.sh                    start gry (przechodzi do katalogu gry - ścieżki assets/ są względne)
 #     bin/10_settlers_example       gra (libstdc++ i libgcc wkompilowane statycznie: -DENGINE3D_PORTABLE=ON)
 #     bin/libengine3d.so            silnik - szukany obok binarki (RUNPATH $ORIGIN)
+#     bin/libengine3d_physics.so    silnik fizyki (osobny moduł)
+#     bin/libengine3d_profiling.so  Profiler/PROFILE_SCOPE (osobny moduł)
 #     bin/assets/shaders/           skompilowane shadery SPIR-V
 #     assets/...                    tylko katalogi używane przez grę
 #
@@ -46,7 +48,7 @@ podman run --rm -v "$ROOT":/src:Z -w /src "$IMAGE" bash -euc "
 echo "== Składanie paczki w $PKG =="
 rm -rf "$PKG"
 mkdir -p "$PKG/bin/assets" "$PKG/assets/sound"
-cp "$ROOT/$OUT_BIN/$EXAMPLE" "$ROOT/$OUT_BIN/libengine3d.so" "$PKG/bin/"
+cp "$ROOT/$OUT_BIN/$EXAMPLE" "$ROOT/$OUT_BIN/libengine3d.so" "$ROOT/$OUT_BIN/libengine3d_physics.so" "$ROOT/$OUT_BIN/libengine3d_profiling.so" "$PKG/bin/"
 cp -r "$ROOT/$OUT_BIN/assets/shaders" "$PKG/bin/assets/"
 # Assety używane przez Osadników (reszta katalogu assets/ to modele i tekstury innych przykładów).
 for d in fonts textures woda skydome; do cp -r "$ROOT/assets/$d" "$PKG/assets/"; done

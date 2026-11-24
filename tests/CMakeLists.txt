@@ -79,3 +79,8 @@ add_test(NAME physics_tests COMMAND physics_tests)
 add_executable(particle_tests particle_tests.cpp)
 target_link_libraries(particle_tests PRIVATE engine3d)
 add_test(NAME particle_tests COMMAND particle_tests)
+
+# Gra 13_space: mechanika orbitalna, lot w silniku fizyki, autopilot - bez okna i GPU.
+add_executable(space_tests space_tests.cpp)
+target_link_libraries(space_tests PRIVATE space_sim)
+add_test(NAME space_tests COMMAND space_tests)

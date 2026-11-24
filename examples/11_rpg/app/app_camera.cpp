@@ -52,23 +52,16 @@ void RpgApp::updateCamera(const InputSnapshot& in, float dt) {
     const Vec3 f = cameraForward();
     Vec3 pos{target.x - f.x * std::cos(camPitch_) * camDistance_, target.y + std::sin(camPitch_) * camDistance_,
              target.z - f.z * std::cos(camPitch_) * camDistance_};
-    // Kamera nie wchodzi w budynki ani namioty: przysuwamy ją do bohatera tuż przed pierwszą przeszkodą
-    // na odcinku głowa -> kamera (rekwizyty to walce o promieniu kolizji i wysokości ok. 16 jednostek).
-    float allowed = 1.0f;
-    for (const Prop& p : world_.props) {
-        if (p.radius < 3.0f || (p.kind != PropKind::House && p.kind != PropKind::Tent && p.kind != PropKind::Well)) continue;
-        if (pos.y > p.pos.y + 17.0f && target.y > p.pos.y + 17.0f) continue;   // ponad dachem
-        const float r = p.radius + 2.0f;
-        for (float t = 0.1f; t <= 1.0f; t += 0.05f) {
-            const float x = target.x + (pos.x - target.x) * t, z = target.z + (pos.z - target.z) * t;
-            const float y = target.y + (pos.y - target.y) * t;
-            if ((x - p.pos.x) * (x - p.pos.x) + (z - p.pos.z) * (z - p.pos.z) < r * r && y < p.pos.y + 17.0f) {
-                allowed = std::min(allowed, std::max(0.15f, t - 0.08f));
-                break;
-            }
-        }
+    // Kamera nie wchodzi w budynki, namioty, drzewa ani wzgórza: rzut kuli (promień ~ bliska płaszczyzna
+    // kamery z zapasem) w świecie fizyki od głowy bohatera do kamery - przy trafieniu kamera staje tuż przed
+    // przeszkodą. Ruchome przedmioty i postacie nie zasłaniają (nie przyciągają kamery).
+    const Vec3 toCam = subtract(pos, target);
+    const auto hit = world_.physics.sphereCast(target, kCamCollisionRadius, toCam, layer::kStatic, true);
+    if (hit.hit) {
+        const float len = std::max(0.001f, physics::length(toCam));
+        const float keep = std::max(kCamMinDistance * 0.4f, hit.distance - 0.3f);
+        pos = add(target, multiply(toCam, std::min(1.0f, keep / len)));
     }
-    pos = lerp(target, pos, allowed);
     const float ground = world_.heightAt(pos.x, pos.z) + 2.5f;
     if (pos.y < ground) pos.y = ground;
 

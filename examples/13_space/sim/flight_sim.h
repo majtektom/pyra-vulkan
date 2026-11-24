@@ -1,0 +1,271 @@
+#pragma once
+/**
+ * flight_sim.h - lot statku: silnik fizyki (PhysicsWorld) w ruchomym układzie odniesienia + dokładne orbity (double).
+ *
+ * SKALA. Silnik fizyki liczy na floatach i dobrze działa w promieniu ok. kilometra od (0, 0, 0). Dlatego świat fizyki jest
+ * "bańką" wokół statku: jego początek `origin_` (double, względem środka planety) przesuwa się razem ze statkiem.
+ *
+ * TRZY TRYBY RUCHU:
+ *   Surface  - blisko powierzchni. Bańka stoi względem planety, PhysicsWorld ma zwykłą grawitację (w dół planety), a pod
+ *              statkiem są kolidery: siatki trójkątów z kafli terenu, wyrzutnia, wieża. Tu działają kontakty, tarcie,
+ *              przeguby zaczepów, rozbicie.
+ *   FreeFall - w locie. Bańka SPADA SWOBODNIE po orbicie razem ze statkiem (wzór Keplera w double). W spadającym układzie
+ *              nie ma grawitacji - jak w stacji kosmicznej - więc fizyka liczy tylko ciąg, opór powietrza, obroty i
+ *              zderzenia z odrzuconymi stopniami. Orbita bez ciągu nie traci dokładności ani trochę.
+ *   Rails    - przyspieszenie czasu: sam wzór Keplera, fizyka stoi ("na szynach").
+ *
+ * W każdym stałym kroku (1/60 s): siły (ciąg, opór, moment sterujący) -> PhysicsWorld::step -> przesunięcie bańki.
+ *
+ * PLIKI: flight_sim.cpp (krok, układy odniesienia, strefy wpływu), flight_vessel.cpp (bryły statku, stopnie, wyrzutnia,
+ * kolidery terenu, rozbicie), flight_control.cpp (stabilizacja, siły, opór).
+ */
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "physics/physics_world.h"
+#include "sim/bodies.h"
+#include "sim/planet_terrain.h"
+#include "sim/trajectory.h"
+#include "sim/vessel.h"
+
+namespace space {
+
+using engine3d::Quaternion;
+using engine3d::Vec3;
+using engine3d::physics::BodyId;
+using engine3d::physics::JointId;
+using engine3d::physics::PhysicsWorld;
+using engine3d::physics::kInvalidBody;
+// Działania na Vec3 (float) z silnika fizyki - obok działań na DVec3 (double) z dvec3.h.
+using engine3d::physics::operator+;
+using engine3d::physics::operator-;
+using engine3d::physics::operator*;
+using engine3d::physics::operator+=;
+using engine3d::physics::operator-=;
+using engine3d::physics::length;
+
+enum class MotionMode { Surface, FreeFall };
+
+// Tryby stabilizacji (SAS): co ma wskazywać dziób.
+enum class SasMode { Off, Hold, Prograde, Retrograde, Normal, AntiNormal, RadialOut, RadialIn, Maneuver, Target, SurfaceUp };
+const char* sasModeName(SasMode m);
+
+struct FlightControls {
+    double throttle = 0.0;       // 0..1
+    Vec3 rotation{};             // ręczne sterowanie: x - pochylenie, y - obrót wokół osi, z - odchylenie (-1..1)
+    SasMode sas = SasMode::Hold;
+    // Kierunek zadany przez autopilota (gdy useDirection) - ważniejszy od SAS.
+    bool useDirection = false;
+    DVec3 direction{};
+};
+
+enum class FlightEventType { Info, Good, Warning, Stage, Liftoff, Touchdown, Crash, SoiChange, ClampRelease, LegsDeployed, Chute };
+struct FlightEvent {
+    FlightEventType type;
+    std::string text;
+    Vec3 position{};     // miejsce w układzie bańki (efekty)
+    float strength = 0.0f;
+};
+
+// Luźne bryły: odrzucone stopnie i odłamki.
+struct Debris {
+    BodyId id = kInvalidBody;
+    int stage = -1;        // numer stopnia (model) albo -1 - odłamek
+    Vec3 size{};           // odłamek: wymiary
+    Vec3 centerOffset{};   // środek masy względem dołu stopnia
+    double age = 0.0;
+};
+
+// Stałe elementy wyrzutni (grafika rysuje je w tych samych miejscach).
+struct PadBody {
+    BodyId id = kInvalidBody;
+    DVec3 position{};       // względem środka planety
+    Vec3 halfExtents{};
+    bool arm = false;       // ruchome ramię (dynamiczne, na zawiasie)
+};
+
+class FlightSim {
+public:
+    FlightSim();
+
+    // Statek na wyrzutni, paliwo pełne.
+    void resetToPad();
+    // Do testów i trybów pokazowych: statek na orbicie kołowej (wysokość nad poziomem 0), z podanym aktywnym stopniem.
+    void placeInOrbit(int body, double altitude, int activeStage);
+    // Statek nad powierzchnią, lecący ze zadaną prędkością względem powierzchni.
+    void placeAbove(int body, const DVec3& dir, double heightAboveGround, const DVec3& velocity, int activeStage);
+
+    // Upływ czasu rzeczywistego dt (s); mnożnik czasu w `warp`.
+    void update(double dt);
+
+    FlightControls controls;
+    std::vector<ManeuverNode> nodes;
+    int targetBody = kTarget;
+
+    // --- Czas ---
+    static const std::vector<double>& warpRates();    // 1, 2, 4 (fizyka), 10 ... 100000 (na szynach)
+    void setWarpIndex(int i);
+    [[nodiscard]] int warpIndex() const { return warpIndex_; }
+    [[nodiscard]] double warp() const { return warpRates()[static_cast<size_t>(warpIndex_)]; }
+    [[nodiscard]] bool canUseRails(std::string* why = nullptr) const;
+    // Przyspiesz do chwili t (zwalnia samo tuż przed); 0 = wyłącz.
+    void warpTo(double t) { warpStop_ = t; }
+    [[nodiscard]] double warpTarget() const { return warpStop_; }
+
+    // --- Stan lotu ---
+    [[nodiscard]] double time() const { return time_; }
+    [[nodiscard]] int refBody() const { return refBody_; }
+    [[nodiscard]] MotionMode mode() const { return mode_; }
+    [[nodiscard]] bool onRails() const { return rails_; }
+    [[nodiscard]] bool landed() const { return landed_; }
+    [[nodiscard]] bool destroyed() const { return destroyed_; }
+    [[nodiscard]] bool launched() const { return launched_; }
+    [[nodiscard]] OrbitState state() const;              // względem refBody
+    [[nodiscard]] DVec3 up() const;                      // od środka planety
+    [[nodiscard]] double altitude() const;               // nad poziomem 0
+    [[nodiscard]] double groundHeight() const;           // teren pod statkiem nad poziomem 0
+    [[nodiscard]] double heightAboveGround() const;      // od dołu statku do terenu
+    [[nodiscard]] double verticalSpeed() const;
+    [[nodiscard]] double horizontalSpeed() const;
+    [[nodiscard]] DVec3 forward() const;                 // dziób statku
+    [[nodiscard]] double currentThrust() const { return thrust_; }
+    [[nodiscard]] double dynamicPressure() const { return dynamicPressure_; }
+    [[nodiscard]] double gForce() const { return gForce_; }
+    [[nodiscard]] double pressure() const;
+    [[nodiscard]] double landingTimeUniversal() const { return landTime_; }
+    [[nodiscard]] const CelestialBody& ref() const { return system_.body(refBody_); }
+
+    // Pozostała zmiana prędkości pierwszego węzła (układ świata); zero, gdy brak węzłów.
+    [[nodiscard]] DVec3 nodeRemaining() const;
+    void removeNode() { if (!nodes.empty()) nodes.erase(nodes.begin()); nodeLocked_ = false; }
+    [[nodiscard]] double nodeBurnStart() const;           // chwila, w której trzeba zacząć zapłon
+
+    // --- Rozkazy ---
+    void stage();
+    void toggleLegs();
+    void deployChute();
+
+    // --- Dla grafiki i HUD ---
+    [[nodiscard]] const SolarSystem& system() const { return system_; }
+    [[nodiscard]] const PlanetTerrain& terrain(int body) const { return *terrains_[static_cast<size_t>(body)]; }
+    [[nodiscard]] const Vessel& vessel() const { return vessel_; }
+    [[nodiscard]] Vessel& vessel() { return vessel_; }
+    [[nodiscard]] PhysicsWorld& physics() { return physics_; }
+    [[nodiscard]] const PhysicsWorld& physics() const { return physics_; }
+    [[nodiscard]] BodyId shipBody() const { return ship_; }
+    [[nodiscard]] Vec3 shipCenterOffset() const { return shipOffset_; }   // środek masy względem dołu aktywnego stopnia
+    [[nodiscard]] const DVec3& origin() const { return origin_; }          // początek bańki względem refBody
+    // Fizyka liczy stałymi krokami 1/60 s, ekran odświeża się inaczej: ile sekund obraz wyprzedza ostatni krok
+    // (do wygładzania ruchu) i gdzie jest wtedy początek bańki.
+    [[nodiscard]] double renderLead() const { return rails_ || destroyed_ ? 0.0 : accumulator_; }
+    [[nodiscard]] DVec3 renderOrigin() const { return origin_ + frameVel_ * renderLead(); }
+    // Szybki zapis / wczytanie: cały lot (z fizyką) to zwykła wartość - wystarczy kopia obiektu.
+    [[nodiscard]] const std::vector<Debris>& debris() const { return debris_; }
+    [[nodiscard]] const std::vector<PadBody>& pad() const { return pad_; }
+    [[nodiscard]] std::vector<FlightEvent>& events() { return events_; }
+    [[nodiscard]] int colliderTiles() const { return static_cast<int>(tiles_.size()); }
+    [[nodiscard]] double padTopHeight() const;
+    // Opór lądownika lecącego tyłem (Cd * pole) i spadochronu [m^2] - dla autopilota.
+    [[nodiscard]] static double landerDragArea();
+    static constexpr double kChuteDragArea = 1500.0;        // lądownik opada na Modrej 4-7 m/s
+    static constexpr double kChuteOpenPressure = 7000.0;    // powyżej tego q czasza się nie otworzy [Pa]
+    // Czy na tym ciele spadochron wystarcza do lądowania (dość gęste powietrze)?
+    [[nodiscard]] bool chuteLands(int body) const;
+    // Stan statku przyjęty przez prognozę toru.
+    [[nodiscard]] std::vector<TrajectorySegment> predict(bool withNodes = true, int maxSegments = 6) const;
+
+    static constexpr double kFixed = static_cast<double>(PhysicsWorld::kFixedStep);
+
+private:
+    void fixedStep();
+    void advanceRails(double dt);
+    void computeRailsLimits();
+    void checkSoi();
+    void setRefBody(int body, const OrbitState& s);
+    void enterFreeFall();
+    void enterSurface();
+    void shiftOrigin(const Vec3& localShift);
+    void recenterFreeFall();
+    void createWorld();
+
+    // flight_vessel.cpp
+    [[nodiscard]] engine3d::physics::Shape stackShape(int activeStage, bool legs, Vec3& offset) const;
+    [[nodiscard]] engine3d::physics::Shape stageShape(int stage, Vec3& offset) const;
+    void createShip(const DVec3& basePosition, const Quaternion& q, const Vec3& velocity, const Vec3& angular);
+    void rebuildShip();          // nowa bryła (nogi, stopień) w tym samym miejscu
+    void updateMass();
+    void createPad();
+    void destroyPad();
+    void createClamps();
+    void updateClamps();
+    void checkImpact(const OrbitState& before);
+    void updateTerrainColliders();
+    void clearTerrainColliders();
+    void clearDebris();
+    void updateDebris(double dt);
+    void processContacts();
+    void destroyShip(const std::string& reason);
+
+    // flight_control.cpp
+    void applyForces(double dt);
+    void applyAttitude();
+    [[nodiscard]] bool desiredDirection(DVec3& dir) const;
+    void applyAerodynamics(double dt);
+
+    void event(FlightEventType t, const std::string& text, float strength = 0.0f);
+    void event(FlightEventType t, const std::string& text, const Vec3& pos, float strength);
+
+    SolarSystem system_;
+    std::vector<std::shared_ptr<const PlanetTerrain>> terrains_;
+    Vessel vessel_;
+    PhysicsWorld physics_;
+
+    double time_ = 0.0;
+    int refBody_ = kHome;
+    MotionMode mode_ = MotionMode::Surface;
+    DVec3 origin_{};          // początek bańki względem refBody
+    DVec3 frameVel_{};        // prędkość bańki (FreeFall)
+
+    BodyId ship_ = kInvalidBody;
+    Vec3 shipOffset_{};
+    Vec3 inertiaPerMass_{};
+    Quaternion holdAttitude_{};
+    bool holdValid_ = false;
+
+    std::vector<Debris> debris_;
+    std::vector<PadBody> pad_;
+    std::vector<JointId> clamps_;
+    JointId armHinge_ = -1;
+    BodyId anchor_ = kInvalidBody;
+    struct TileBody {
+        BodyId id = kInvalidBody;
+        DVec3 position{};
+    };
+    std::unordered_map<uint64_t, TileBody> tiles_;
+
+    double accumulator_ = 0.0;
+    int warpIndex_ = 0;
+    double warpStop_ = 0.0;
+    bool rails_ = false;
+    double railsEventTime_ = 0.0;
+    SegmentEnd railsEvent_ = SegmentEnd::None;
+    int railsNextBody_ = -1;
+    double railsStopTime_ = 0.0;     // atmosfera / ziemia / węzeł - tu kończą się szyny
+
+    bool landed_ = false, destroyed_ = false, launched_ = false;
+    double restTimer_ = 0.0, landTime_ = 0.0;
+    double thrust_ = 0.0, dynamicPressure_ = 0.0, gForce_ = 0.0;
+    bool nodeLocked_ = false;
+    DVec3 nodeRemaining_{};
+
+    std::vector<FlightEvent> events_;
+};
+
+// Obrót przenoszący oś +Y statku na kierunek dir (najkrótszą drogą).
+Quaternion rotationTo(const DVec3& dir);
+// Obrót przenoszący oś from na to.
+Quaternion rotationBetween(const Vec3& from, const Vec3& to);
+
+} // namespace space

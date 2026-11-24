@@ -131,6 +131,8 @@ public:
     // zaczynają się kaskady (np. kamera RTS widzi teren dopiero z daleka), splitLambda = rozkład kaskad
     // (0 = równomierny, 1 = logarytmiczny - gęściej blisko kamery).
     void configureDirectionalShadow(float halfSize, float startDistance = 0.0f, float splitLambda = 0.6f);
+    // false: cienie także od światła skierowanego w górę (kosmos - oś Y nie jest "górą"). Domyślnie true.
+    void setSunHorizonEnabled(bool enabled);
 
     // Włączanie/wyłączanie oświetlenia dynamicznego na scenie.
     void setLightingEnabled(bool enabled);

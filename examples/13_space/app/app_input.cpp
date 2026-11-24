@@ -1,0 +1,137 @@
+// Wejście: stery, ciąg, stopnie, stabilizacja, czas, autopilot, szybki zapis.
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "app/space_app.h"
+
+namespace space {
+
+using namespace engine3d;
+
+namespace {
+constexpr const char *kPitchUp = "ship.pitch_up", *kPitchDown = "ship.pitch_down", *kYawLeft = "ship.yaw_left", *kYawRight = "ship.yaw_right",
+                     *kRollLeft = "ship.roll_left", *kRollRight = "ship.roll_right", *kThrottleUp = "ship.throttle_up", *kThrottleDown = "ship.throttle_down";
+const Color kInfo{0.75f, 0.88f, 1.0f, 1.0f}, kWarn{1.0f, 0.78f, 0.30f, 1.0f}, kGood{0.5f, 1.0f, 0.6f, 1.0f};
+} // namespace
+
+void SpaceApp::setupInput() {
+    auto& m = engine_.inputActions();
+    m.bindKey(kPitchUp, SDL_SCANCODE_S);
+    m.bindKey(kPitchDown, SDL_SCANCODE_W);
+    m.bindKey(kYawLeft, SDL_SCANCODE_A);
+    m.bindKey(kYawRight, SDL_SCANCODE_D);
+    m.bindKey(kRollLeft, SDL_SCANCODE_Q);
+    m.bindKey(kRollRight, SDL_SCANCODE_E);
+    m.bindKey(kThrottleUp, SDL_SCANCODE_LSHIFT);
+    m.bindKey(kThrottleDown, SDL_SCANCODE_LCTRL);
+    m.bindKey(kCamLeft, SDL_SCANCODE_LEFT);
+    m.bindKey(kCamRight, SDL_SCANCODE_RIGHT);
+    m.bindKey(kCamUp, SDL_SCANCODE_UP);
+    m.bindKey(kCamDown, SDL_SCANCODE_DOWN);
+    m.bindKey(kCamIn, SDL_SCANCODE_PAGEUP);
+    m.bindKey(kCamOut, SDL_SCANCODE_PAGEDOWN);
+}
+
+void SpaceApp::toggleAutopilot(AutoTask task) {
+    if (autopilot_.task() == task) {
+        autopilot_.stop();
+        message("Autopilot wyłączony", kInfo);
+        return;
+    }
+    autopilot_.stop();
+    autopilot_.start(task);
+    if (autopilot_.active()) message("Autopilot: " + autopilot_.status(), kGood);
+}
+
+void SpaceApp::cycleTarget() {
+    int t = sim_.targetBody;
+    do {
+        t = t % (sim_.system().count() - 1) + 1;   // bez gwiazdy
+    } while (t == sim_.refBody() && sim_.system().count() > 2);
+    sim_.targetBody = t;
+    approach_ = {};
+    pathTimer_ = 0.0f;
+    message("Cel: " + sim_.system().body(t).name, kInfo);
+}
+
+void SpaceApp::planTransfer() {
+    if (sim_.landed() || sim_.destroyed()) {
+        message("Przelot planuje się z orbity", kWarn);
+        return;
+    }
+    std::string why;
+    const auto plan = planner_.transfer(sim_.state(), sim_.refBody(), sim_.time(), sim_.targetBody, why);
+    if (!plan) {
+        message(why, kWarn);
+        return;
+    }
+    sim_.removeNode();
+    sim_.nodes.assign(1, plan->node);
+    pathTimer_ = 0.0f;
+    message("Zaplanowano przelot: " + sim_.system().body(sim_.targetBody).name, kGood);
+}
+
+void SpaceApp::handleFlightInput(float dt) {
+    FlightControls& c = sim_.controls;
+    auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };
+    c.rotation = {key(kPitchUp) - key(kPitchDown), key(kRollRight) - key(kRollLeft), key(kYawLeft) - key(kYawRight)};
+    const bool steering = std::abs(c.rotation.x) + std::abs(c.rotation.y) + std::abs(c.rotation.z) > 0.0f;
+    const float th = key(kThrottleUp) - key(kThrottleDown);
+    // Ruszenie sterów albo przepustnicy wyłącza autopilota - gracz zawsze może przejąć stery.
+    if (autopilot_.active() && (steering || th != 0.0f)) toggleAutopilot(autopilot_.task());
+    if (!autopilot_.active()) {
+        if (steering && c.sas != SasMode::Off && c.sas != SasMode::Hold) c.sas = SasMode::Hold;
+        if (th != 0.0f) c.throttle = std::clamp(c.throttle + th * dt * 0.6, 0.0, 1.0);
+        if (engine_.keyPressed(SDL_SCANCODE_Z)) c.throttle = 1.0;
+        if (engine_.keyPressed(SDL_SCANCODE_X)) c.throttle = 0.0;
+        if (engine_.keyPressed(SDL_SCANCODE_SPACE)) sim_.stage();
+        if (engine_.keyPressed(SDL_SCANCODE_T)) c.sas = c.sas == SasMode::Off ? SasMode::Hold : SasMode::Off;
+        const SasMode modes[9] = {SasMode::Prograde, SasMode::Retrograde, SasMode::Normal, SasMode::AntiNormal, SasMode::RadialOut,
+                                  SasMode::RadialIn, SasMode::Maneuver, SasMode::Target, SasMode::SurfaceUp};
+        for (int i = 0; i < 9; ++i) {
+            if (engine_.keyPressed(SDL_SCANCODE_1 + i)) c.sas = modes[i];
+        }
+    } else if (engine_.keyPressed(SDL_SCANCODE_X)) {
+        toggleAutopilot(autopilot_.task());
+        c.throttle = 0.0;
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_G)) sim_.toggleLegs();
+    if (engine_.keyPressed(SDL_SCANCODE_P)) sim_.deployChute();
+    if (engine_.keyPressed(SDL_SCANCODE_PERIOD)) sim_.setWarpIndex(sim_.warpIndex() + 1);
+    if (engine_.keyPressed(SDL_SCANCODE_COMMA)) {
+        sim_.warpTo(0.0);
+        sim_.setWarpIndex(sim_.warpIndex() - 1);
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_M)) {
+        map_ = !map_;
+        if (map_) openMap();
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_TAB)) cycleTarget();
+    if (engine_.keyPressed(SDL_SCANCODE_O)) planTransfer();
+    if (engine_.keyPressed(SDL_SCANCODE_N)) toggleAutopilot(AutoTask::ExecuteNode);
+    if (engine_.keyPressed(SDL_SCANCODE_L)) toggleAutopilot(AutoTask::Launch);
+    if (engine_.keyPressed(SDL_SCANCODE_K)) toggleAutopilot(AutoTask::Land);
+    if (engine_.keyPressed(SDL_SCANCODE_J)) toggleAutopilot(AutoTask::Mission);
+    if (engine_.keyPressed(SDL_SCANCODE_C)) camLocked_ = !camLocked_;
+    if (engine_.keyPressed(SDL_SCANCODE_F2)) showHud_ = !showHud_;
+    if (engine_.keyPressed(SDL_SCANCODE_F3)) showDebug_ = !showDebug_;
+    if (engine_.keyPressed(SDL_SCANCODE_F5)) {
+        quickSave_ = std::make_unique<FlightSim>(sim_);
+        message("Zapisano lot", kGood);
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_F9)) {
+        if (quickSave_) {
+            autopilot_.stop();
+            sim_ = *quickSave_;
+            pathTimer_ = 0.0f;
+            message("Wczytano lot", kGood);
+        } else {
+            message("Brak zapisu (F5)", kWarn);
+        }
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_R)) newGame();
+}
+
+} // namespace space

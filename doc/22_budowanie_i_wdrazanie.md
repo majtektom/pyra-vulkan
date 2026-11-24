@@ -16,7 +16,7 @@ assets/                 — shadery, tekstury, modele, dźwięki, mapy
 tests/                  — testy sceny, reguł gospodarki i ustawień (scene_hierarchy_tests,
                           settlers_economy_tests, settlers_repair_tests, game_settings_tests)
 tools/build_release.sh  — paczka dla innych (kontener Ubuntu)
-bin/                    — wynik: libengine3d.so, przykłady, assets/shaders
+bin/                    — wynik: libengine3d.so, libengine3d_physics.so, libengine3d_profiling.so, przykłady, assets/shaders
 ```
 
 `examples/` są budowane jako osobne binarki. Każda ma własny
@@ -41,6 +41,8 @@ Wynik:
 
 ```text
 bin/libengine3d.so
+bin/libengine3d_physics.so
+bin/libengine3d_profiling.so
 bin/01_rotating_triangle_example
 bin/... (pozostałe)
 bin/assets/shaders/<bundle>/*.spv
@@ -102,7 +104,7 @@ Skrypt:
 * `-DENGINE3D_PORTABLE=ON` — statyczne `libstdc++`/`libgcc` (u odbiorcy nie
   trzeba tej samej wersji kompilatora),
 * `-DENGINE3D_OUTPUT_DIR=...` — osobny katalog wyjścia, nie miesza się z `bin/`,
-* kopiuje `libengine3d.so` obok binarki (RUNPATH `$ORIGIN`),
+* kopiuje `libengine3d.so`, `libengine3d_physics.so` i `libengine3d_profiling.so` obok binarki (RUNPATH `$ORIGIN`),
 * pakuje tylko assety używane przez grę (~40 MB) i skrypt `uruchom.sh`.
 
 Biblioteka C (glibc) zostaje dynamiczna — binarka działa na systemie, na którym

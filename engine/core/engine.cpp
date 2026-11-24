@@ -23,7 +23,8 @@
 #include "object/terrain/terrain.h"
 #include "object/terrain/terrain_component.h"
 
-#include "core/profiler.h"
+#include "profiling/profiler.h"
+#include "physics/physics_world.h"
 #include <cstdlib>
 
 #include <chrono>
@@ -34,9 +35,14 @@
 namespace engine3d {
 
 Engine::Engine() = default;
+
+void Engine::attachPhysics(physics::PhysicsWorld& world) {
+    world.setTaskSystem(&jobSystem_);
+}
 Engine::~Engine() { cleanup(); }
 
 bool Engine::initialize(const std::string& appName, int width, int height, bool enableValidationLayers) {
+    Profiler::get().setLogSink([](const std::string& report) { LOG_INFO("[profil] {}", report); });
     // Awaria (błąd pamięci, abort, nieobsłużony wyjątek) - opis ze stosem wywołań do crash/<program>_<data>.log.
     installCrashHandler("crash");
     // Debug domyślnie sprawdza także zależności pamięci; Release wymaga jawnego przełącznika.

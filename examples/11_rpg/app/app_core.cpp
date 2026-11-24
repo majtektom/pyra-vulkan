@@ -53,6 +53,7 @@ float mapWaterLevel(const std::string& path) {
 
 bool RpgApp::initialize() {
     if (!engine_.initialize("engine3d: Amulet doliny (RPG)", 1440, 900)) return false;
+    engine_.attachPhysics(world_.physics);   // jedna pula wątków silnika dla fizyki
     setupInput();
     engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 32);
     engine_.getRenderer()->setClearColor(0.55f, 0.68f, 0.88f, 1.0f);

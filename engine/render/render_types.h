@@ -30,6 +30,7 @@ public:
     virtual int getRenderPriority() const = 0;
     virtual float getMetallicFactor() const = 0;
     virtual float getRoughnessFactor() const = 0;
+    virtual float getAlphaCutoff() const { return 0.5f; }
     virtual TextureHandle getMetallicRoughnessHandle() const = 0;
     virtual TextureHandle getOcclusionHandle() const = 0;
     virtual TextureHandle getEmissiveHandle() const = 0;

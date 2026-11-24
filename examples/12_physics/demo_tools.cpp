@@ -1,0 +1,370 @@
+// Start, pętla klatki i narzędzia gracza: strzał, chwytanie i rzut, wybuch, stawianie ciał, tryb postaci.
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+
+#include "camera/camera_component.h"
+#include "camera/camera_controller.h"
+#include "camera/fly_camera.h"
+#include "core/entity.h"
+#include "core/logger.h"
+#include "physics_demo.h"
+#include "render/renderer.h"
+#include "scene/scene.h"
+
+namespace physdemo {
+
+namespace {
+constexpr const char* kFont = "ui";
+constexpr float kBallSpeed = 45.0f;     // m/s - zwykły strzał
+// Pocisk (F): mała kula 200 m/s = 83 cm na podkrok fizyki (1/240 s) - dużo więcej niż pocisk (10 cm)
+// i cienka ściana (10 cm) razem, więc bez CCD zwykle przelatuje przez ścianę na wylot (żadne położenie
+// z kolejnych podkroków nie wypada w ścianie). Zwykła kula 45 m/s zatrzymuje się już dzięki podkrokom.
+constexpr float kBulletSpeed = 200.0f;
+constexpr float kBulletRadius = 0.05f;
+constexpr float kThrowSpeed = 22.0f;
+constexpr float kExplosionRadius = 7.0f;
+constexpr float kExplosionSpeed = 14.0f;
+constexpr float kWalkSpeed = 5.0f, kJumpSpeed = 5.5f;
+} // namespace
+
+bool PhysicsDemo::initialize() {
+    if (!engine_.initialize("engine3d: fizyka - plac zabaw", 1440, 900)) return false;
+    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 32);
+    engine_.getRenderer()->setClearColor(0.55f, 0.68f, 0.88f, 1.0f);
+    engine_.setLightingEnabled(true);
+    engine_.setShadowsEnabled(true);
+    engine_.configureDirectionalShadow(80.0f);
+    engine_.setAmbientStrength(0.4f);
+    engine_.setAmbientGroundColor(0.5f, 0.46f, 0.36f);
+    FlyCamera::bindDefaultKeys(engine_.inputActions());
+
+    gui_ = std::make_shared<GuiMgr>();
+    gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, std::array<float, 4> color, float z) {
+        engine_.setTextLabel(s, kFont, x, y, scale, color, z);
+    });
+    gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
+    gui_->enableCursor(false);
+    engine_.getRenderer()->addFeature(gui_);
+
+    scene_ = engine_.getSceneManager()->activeScene();
+    if (!scene_) return false;
+    scene_->createDirectionalLight("sun", normalize(Vec3{-0.45f, -1.0f, -0.35f}), {1.0f, 0.96f, 0.88f}, 2.4f);
+    camera_ = scene_->createEntity("camera")->addComponent<CameraComponent>();
+    camera_->fieldOfViewDegrees = 60.0f;
+    camera_->nearPlane = 0.1f;
+    camera_->farPlane = 600.0f;
+    scene_->setActiveCamera(camera_);
+    lookAt({0.0f, 6.0f, -6.0f}, {0.0f, 2.0f, 10.0f});
+
+    characterSettings_.radius = 0.35f;
+    characterSettings_.halfHeight = 0.55f;
+    characterSettings_.stepHeight = 0.3f;
+    characterSettings_.maxSlopeDegrees = 40.0f;
+    characterSettings_.groundSnap = 0.25f;
+
+    createMaterials();
+    createGroundMesh();
+    buildScene();
+
+    test_ = std::getenv("PHYS_TEST") != nullptr;
+    if (const char* d = std::getenv("PHYS_DEBUG")) debugMode_ = std::clamp(std::atoi(d), 0, 3);
+    if (test_) showHelp_ = false;
+    // PHYS_LOOK=ex,ey,ez,tx,ty,tz - kamera od startu (zrzuty ekranu wybranej części sceny).
+    if (const char* look = std::getenv("PHYS_LOOK")) {
+        float v[6];
+        if (std::sscanf(look, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
+            lookAt({v[0], v[1], v[2]}, {v[3], v[4], v[5]});
+            showHelp_ = false;
+        }
+    }
+    LOG_INFO("Plac zabaw fizyki: {} ciał, {} przegubów", physics_.bodyCount(), physics_.jointInfos().size());
+    return true;
+}
+
+void PhysicsDemo::run() {
+    engine_.onUpdate = [this](float dt, Engine& e) {
+        (void)e;
+        update(dt);
+    };
+    engine_.run();
+}
+
+void PhysicsDemo::lookAt(const Vec3& eye, const Vec3& target) {
+    camera_->getOwner()->transform().position = eye;
+    camera_->target = target;
+    engine_.getCameraController()->setPositionAndTarget(eye, target);
+}
+
+Vec3 PhysicsDemo::aimOrigin() const { return camera_->getOwner()->transform().position; }
+Vec3 PhysicsDemo::aimDirection() const { return normalize(subtract(camera_->target, aimOrigin())); }
+
+// Klatka: klawisze -> kamera albo postać -> narzędzia -> krok fizyki -> modele -> HUD i debuger.
+void PhysicsDemo::update(float dt) {
+    screenW_ = static_cast<float>(engine_.getRenderer()->width());
+    screenH_ = static_cast<float>(engine_.getRenderer()->height());
+    const InputSnapshot& in = engine_.input();
+    gui_->update(in, *engine_.getPlatform(), screenW_, screenH_);
+    if (engine_.keyPressed(SDL_SCANCODE_ESCAPE)) engine_.requestQuit();
+    if (engine_.keyPressed(SDL_SCANCODE_F3)) debugMode_ = (debugMode_ + 1) % 4;
+    if (engine_.keyPressed(SDL_SCANCODE_V)) hideModels_ = !hideModels_;
+    if (engine_.keyPressed(SDL_SCANCODE_H)) showHelp_ = !showHelp_;
+    if (engine_.keyPressed(SDL_SCANCODE_P)) paused_ = !paused_;
+    if (engine_.keyPressed(SDL_SCANCODE_N)) stepOnce_ = true;
+    if (engine_.keyPressed(SDL_SCANCODE_T)) slowMotion_ = !slowMotion_;
+    if (engine_.keyPressed(SDL_SCANCODE_X)) physics_.continuousCollision = !physics_.continuousCollision;
+    if (engine_.keyPressed(SDL_SCANCODE_C)) {
+        if (vehicleMode_) toggleVehicle();
+        toggleCharacter();
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_B)) toggleVehicle();
+    if (engine_.keyPressed(SDL_SCANCODE_R)) {
+        clearScene();
+        buildScene();
+    }
+
+    updateMovingPlatform(dt);
+    if (vehicleMode_) updateVehicle(dt);
+    else if (characterMode_) updateCharacter(dt);
+    else FlyCamera::update(engine_, dt, engine_.input().keys[SDL_SCANCODE_LSHIFT] ? 18.0f : 7.0f);
+
+    // Narzędzia: PPM łapie / puszcza, LPM strzela albo rzuca trzymanym, kółko - odległość trzymania.
+    if (!test_) {
+        if (engine_.mousePressed(1)) tryGrab();
+        if (!engine_.mouseDown(1) && held_ != kInvalidBody) held_ = kInvalidBody;   // puszczony PPM - ciało leci dalej
+        if (engine_.mousePressed(0)) {
+            if (held_ != kInvalidBody) throwHeld();
+            else shootBall(kBallSpeed);
+        }
+        if (engine_.keyPressed(SDL_SCANCODE_F)) shootBall(kBulletSpeed, kBulletRadius);
+        if (engine_.keyPressed(SDL_SCANCODE_E)) explode();
+        const int spawnKeys[5] = {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5};
+        for (int k = 0; k < 5; ++k) {
+            if (engine_.keyPressed(spawnKeys[k])) spawnInFront(k);
+        }
+        holdDistance_ = std::clamp(holdDistance_ + in.mouseWheelF * 0.5f, 2.0f, 20.0f);
+    }
+    if (test_) runTestStep();
+
+    updateGrab(dt);
+    updateSweeper(dt);
+    updateExperiments(dt);
+    stepPhysics(dt);
+    updateZoneStats();
+    removeFallen();
+    syncEntities();
+    drawDebug();
+    drawHud();
+    if (showHelp_) drawHelp();
+    gui_->renderGui();
+}
+
+// Krok fizyki (z pomiarem czasu): pauza, pojedynczy krok (N), zwolnione tempo (T).
+void PhysicsDemo::stepPhysics(float dt) {
+    float simDt = std::min(dt, 0.1f) * (slowMotion_ ? 0.25f : 1.0f);
+    if (paused_) simDt = stepOnce_ ? PhysicsWorld::kFixedStep : 0.0f;
+    stepOnce_ = false;
+    if (simDt <= 0.0f) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    car_.update(physics_, simDt);   // siły zawieszenia i opon na ten krok
+    physics_.step(simDt);
+}
+
+// Kula wystrzelona z kamery (szybka - CCD pilnuje, żeby nie przeleciała przez cienką ścianę).
+void PhysicsDemo::shootBall(float speed, float radius) {
+    BodyDesc d;
+    d.shape = Shape::sphere(radius);
+    d.position = add(aimOrigin(), multiply(aimDirection(), 1.0f));
+    d.linearVelocity = multiply(aimDirection(), speed);
+    d.mass = 2.0f;
+    d.restitution = 0.3f;
+    addBody(d, {0.95f, 0.85f, 0.2f});
+}
+
+// Chwyt: promień z celownika; trafione ciało dynamiczne jest "niesione" przed kamerą (updateGrab).
+bool PhysicsDemo::tryGrab() {
+    const RaycastHit hit = physics_.raycast(aimOrigin(), aimDirection(), 40.0f, ~0u, false);
+    if (!hit.hit || hit.body < 0 || !physics_.body(hit.body).isDynamic() || hit.body == characterBody_) return false;
+    held_ = hit.body;
+    holdDistance_ = std::clamp(hit.distance, 2.5f, 15.0f);
+    physics_.wake(held_);
+    return true;
+}
+
+// Niesienie: prędkość ciała ustawiana tak, by w ~0,1 s doszło do punktu przed kamerą ("sprężyna" na
+// prędkości). Ciało dalej zderza się z innymi - można nim przepychać i burzyć stosy. Obrót wygaszany.
+void PhysicsDemo::updateGrab(float dt) {
+    (void)dt;
+    if (held_ == kInvalidBody || !physics_.valid(held_)) {
+        held_ = kInvalidBody;
+        return;
+    }
+    RigidBody& b = physics_.body(held_);
+    const Vec3 target = add(aimOrigin(), multiply(aimDirection(), holdDistance_));
+    const Vec3 toTarget = subtract(target, b.position);
+    Vec3 v = multiply(toTarget, 10.0f);
+    const float maxSpeed = 25.0f;
+    const float len = length(v);
+    if (len > maxSpeed) v = multiply(v, maxSpeed / len);
+    physics_.setVelocity(held_, v);
+    b.angularVelocity = multiply(b.angularVelocity, 0.9f);
+}
+
+void PhysicsDemo::throwHeld() {
+    if (held_ == kInvalidBody) return;
+    physics_.setVelocity(held_, multiply(aimDirection(), kThrowSpeed));
+    held_ = kInvalidBody;
+}
+
+// Wybuch w miejscu celownika: ciała w promieniu dostają impuls od środka (słabnący z odległością)
+// przyłożony nad środkiem masy - podskakują i koziołkują.
+void PhysicsDemo::explode() {
+    const RaycastHit hit = physics_.raycast(aimOrigin(), aimDirection(), 80.0f);
+    if (!hit.hit) return;
+    const Vec3 center = hit.point;
+    for (BodyId id : physics_.overlapSphere(center, kExplosionRadius)) {
+        const RigidBody& b = physics_.body(id);
+        if (!b.isDynamic() || id == characterBody_) continue;
+        Vec3 dir = subtract(b.position, center);
+        const float d = length(dir);
+        const float f = std::max(0.0f, 1.0f - d / kExplosionRadius);
+        dir = d > 0.01f ? multiply(dir, 1.0f / d) : Vec3{0.0f, 1.0f, 0.0f};
+        dir = normalize(add(dir, {0.0f, 0.8f, 0.0f}));
+        physics_.applyImpulseAt(id, multiply(dir, kExplosionSpeed * f / b.invMass), add(b.position, {0.0f, 0.2f, 0.0f}));
+    }
+}
+
+// 1 skrzynia, 2 kula, 3 kapsuła, 4 ragdoll, 5 wieża 5 skrzyń - przed kamerą.
+void PhysicsDemo::spawnInFront(int kind) {
+    const Vec3 f = aimDirection();
+    Vec3 p = add(aimOrigin(), multiply(Vec3{f.x, 0.0f, f.z}, 5.0f));
+    p.y = std::max(p.y, 1.5f);
+    if (kind == 3) {
+        createRagdoll({p.x, 0.0f, p.z}, std::atan2(-f.x, -f.z));
+        return;
+    }
+    const int count = kind == 4 ? 5 : 1;
+    for (int i = 0; i < count; ++i) {
+        BodyDesc d;
+        d.mass = 3.0f;
+        Vec3 color{0.72f, 0.5f, 0.28f};
+        if (kind == 1) {
+            d.shape = Shape::sphere(0.45f);
+            color = {0.85f, 0.25f, 0.2f};
+        } else if (kind == 2) {
+            d.shape = Shape::capsule(0.3f, 0.45f);
+            color = {0.25f, 0.5f, 0.85f};
+        } else {
+            d.shape = Shape::box({0.45f, 0.45f, 0.45f});
+        }
+        d.position = kind == 4 ? Vec3{p.x, 0.46f + 0.92f * static_cast<float>(i), p.z} : p;
+        addBody(d, color);
+    }
+}
+
+// Tryb postaci (C): kapsuła z kontrolerem postaci (moveCharacter) - chodzenie WASD, skok spacją, schody
+// do 0,3 m, zbocza do 40 st., ślizg po ścianach. Kamera z oczu. Kinematyczna kopia kapsuły pcha skrzynie.
+void PhysicsDemo::toggleCharacter() {
+    characterMode_ = !characterMode_;
+    if (characterMode_) {
+        const Vec3 eye = aimOrigin();
+        const Vec3 f = aimDirection();
+        characterYaw_ = std::atan2(f.x, f.z);
+        characterPitch_ = 0.0f;
+        characterPos_ = {eye.x, physics_.terrain()(eye.x, eye.z) + characterSettings_.radius + characterSettings_.halfHeight + 0.5f, eye.z};
+        characterVy_ = 0.0f;
+        characterGroundBody_ = kInvalidBody;
+        BodyDesc d;
+        d.type = BodyType::Kinematic;
+        d.shape = Shape::capsule(characterSettings_.radius, characterSettings_.halfHeight);
+        d.position = characterPos_;
+        characterBody_ = physics_.createBody(d);
+        characterSettings_.ignoreBody = characterBody_;
+    } else {
+        if (physics_.valid(characterBody_)) physics_.destroyBody(characterBody_);
+        characterBody_ = kInvalidBody;
+        characterGroundBody_ = kInvalidBody;
+        lookAt(aimOrigin(), add(aimOrigin(), aimDirection()));
+    }
+}
+
+void PhysicsDemo::updateCharacter(float dt) {
+    const InputSnapshot& in = engine_.input();
+    characterYaw_ -= static_cast<float>(in.mouseDeltaX) * 0.003f;
+    characterPitch_ = std::clamp(characterPitch_ - static_cast<float>(in.mouseDeltaY) * 0.003f, -1.4f, 1.4f);
+    const Vec3 forward{std::sin(characterYaw_), 0.0f, std::cos(characterYaw_)};
+    const Vec3 right{forward.z, 0.0f, -forward.x};
+    Vec3 move{};
+    if (engine_.actionDown(FlyCamera::kMoveForward)) move = add(move, forward);
+    if (engine_.actionDown(FlyCamera::kMoveBackward)) move = subtract(move, forward);
+    if (engine_.actionDown(FlyCamera::kMoveRight)) move = subtract(move, right);
+    if (engine_.actionDown(FlyCamera::kMoveLeft)) move = add(move, right);
+    if (test_) move = testWalk_;
+    if (length(move) > 0.01f) move = multiply(normalize(move), kWalkSpeed * (in.keys[SDL_SCANCODE_LSHIFT] ? 2.0f : 1.0f));
+    if (characterGround_ && engine_.keyPressed(SDL_SCANCODE_SPACE)) characterVy_ = kJumpSpeed;
+    characterVy_ -= 9.81f * dt;
+    Vec3 displacement{move.x * dt, characterVy_ * dt, move.z * dt};
+    // Ruchoma platforma pod stopami niesie postać (prędkość z poprzedniej klatki).
+    if (characterGround_ && characterGroundBody_ >= 0 && physics_.valid(characterGroundBody_)) {
+        const RigidBody& ground = physics_.body(characterGroundBody_);
+        const Vec3 platformV = ground.linearVelocity + cross(ground.angularVelocity, characterPos_ - ground.position);
+        displacement += platformV * dt;
+    }
+    const CharacterMove m = moveCharacter(physics_, characterSettings_, characterPos_, displacement);
+    const Vec3 velocity = multiply(subtract(m.position, characterPos_), 1.0f / std::max(dt, 1e-4f));
+    characterPos_ = m.position;
+    characterGround_ = m.onGround;
+    characterGroundBody_ = m.onGround ? m.groundBody : kInvalidBody;
+    if (m.onGround && characterVy_ < 0.0f) characterVy_ = 0.0f;
+    if (physics_.valid(characterBody_)) {
+        physics_.setTransform(characterBody_, characterPos_, {0, 0, 0, 1});
+        physics_.setVelocity(characterBody_, velocity);
+    }
+    const Vec3 eye{characterPos_.x, characterPos_.y + characterSettings_.halfHeight + 0.2f, characterPos_.z};
+    const Vec3 look{std::sin(characterYaw_) * std::cos(characterPitch_), std::sin(characterPitch_),
+                    std::cos(characterYaw_) * std::cos(characterPitch_)};
+    camera_->getOwner()->transform().position = eye;
+    camera_->target = add(eye, look);
+}
+
+// Ramię kinematyczne: obrót kodu gry; prędkość kątowa podana fizyce, żeby kontakty wiedziały, jak szybko pcha.
+void PhysicsDemo::updateSweeper(float dt) {
+    if (!physics_.valid(sweeper_) || paused_) return;
+    const float speed = 0.8f * (slowMotion_ ? 0.25f : 1.0f);
+    sweeperAngle_ += speed * dt;
+    RigidBody& b = physics_.body(sweeper_);
+    physics_.setTransform(sweeper_, b.position, quaternionFromAxisAngle({0.0f, 1.0f, 0.0f}, sweeperAngle_));
+    b.angularVelocity = {0.0f, speed, 0.0f};
+}
+
+// Kinematyczna platforma: kod gry przesuwa ją po sinusie i podaje prędkość fizyce (kontakty wiedzą, że pcha).
+void PhysicsDemo::updateMovingPlatform(float dt) {
+    if (!physics_.valid(movingPlatform_)) return;
+    if (paused_ && !stepOnce_) return;
+    const float speed = slowMotion_ ? 0.25f : 1.0f;
+    movingPlatformPhase_ += 0.8f * speed * dt;
+    Vec3 pos = movingPlatformHome_;
+    pos.z += 2.5f * std::sin(movingPlatformPhase_);
+    const Vec3 velocity{0.0f, 0.0f, 2.5f * 0.8f * speed * std::cos(movingPlatformPhase_)};
+    physics_.setTransform(movingPlatform_, pos, {0, 0, 0, 1});
+    physics_.setVelocity(movingPlatform_, velocity);
+}
+
+// Ciała, które spadły poza świat (wystrzelone kule, zrzucone skrzynie) - usuwamy razem z modelem.
+void PhysicsDemo::removeFallen() {
+    for (auto it = views_.begin(); it != views_.end();) {
+        if (physics_.valid(it->id) && (physics_.body(it->id).position.y < -30.0f || length(physics_.body(it->id).position) > 400.0f)) {
+            physics_.destroyBody(it->id);
+            scene_->removeEntity(it->entity);
+            it = views_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+} // namespace physdemo

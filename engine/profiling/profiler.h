@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,10 @@ class Profiler {
 public:
     static Profiler& get();
 
+    // Gdzie wypisać raport (domyślnie std::printf). Silnik podstawia tu swój logger, żeby zachować format.
+    using LogSink = std::function<void(const std::string&)>;
+    void setLogSink(LogSink sink) { logSink_ = std::move(sink); }
+
     [[nodiscard]] bool enabled() const { return enabled_; }
     void beginFrame();
     void lap(const char* name);
@@ -40,6 +46,7 @@ private:
     Section& section(const char* name);
 
     bool enabled_ = false;
+    LogSink logSink_;
     std::vector<Section> sections_;   // kolejność pierwszego wystąpienia = kolejność w raporcie
     std::chrono::steady_clock::time_point frameStart_{}, lapStart_{}, windowStart_{};
     double frameTotalMs_ = 0.0;
@@ -48,9 +55,11 @@ private:
 
 class ProfileScope {
 public:
-    explicit ProfileScope(const char* name) : name_(name), start_(std::chrono::steady_clock::now()) {}
+    explicit ProfileScope(const char* name) : name_(name), active_(Profiler::get().enabled()) {
+        if (active_) start_ = std::chrono::steady_clock::now();
+    }
     ~ProfileScope() {
-        if (!Profiler::get().enabled()) return;
+        if (!active_) return;
         Profiler::get().add(name_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count());
     }
     ProfileScope(const ProfileScope&) = delete;
@@ -58,7 +67,8 @@ public:
 
 private:
     const char* name_;
-    std::chrono::steady_clock::time_point start_;
+    bool active_ = false;
+    std::chrono::steady_clock::time_point start_{};
 };
 
 #define ENGINE3D_PROFILE_CONCAT2(a, b) a##b

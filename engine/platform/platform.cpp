@@ -101,7 +101,7 @@ void Platform::processEvents() {
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (!pointerGrabbed_) {
+            if (!pointerGrabbed_ && grabOnClick_) {
                 grabPointer(true);
             }
             if (event.button.button == SDL_BUTTON_LEFT)  input_.mouseButtons[0] = true;

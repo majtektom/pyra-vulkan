@@ -1,10 +1,10 @@
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
-#include "core/logger.h"
 
 namespace engine3d {
 
@@ -67,7 +67,11 @@ void Profiler::endFrame() {
         report += buf;
         s.totalMs = 0.0;
     }
-    LOG_INFO("[profil] {}", report);
+    if (logSink_) {
+        logSink_(report);
+    } else {
+        std::printf("[profil] %s\n", report.c_str());
+    }
     frameTotalMs_ = 0.0;
     frames_ = 0;
     windowStart_ = now;

@@ -55,6 +55,8 @@ public:
         return data_.roughnessFactor;
     }
 
+    float getAlphaCutoff() const override { return data_.alphaCutoff; }
+
     TextureHandle getMetallicRoughnessHandle() const override {
         return data_.metallicRoughnessTextureHandle;
     }

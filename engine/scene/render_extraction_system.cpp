@@ -6,7 +6,7 @@
 #include "core/asset_registry.h"
 #include "core/mesh_manager.h"
 #include "core/job_system.h"
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 #include "render/material_manager.h"
 #include "render/material_system.h"
 #include "render/renderer.h"

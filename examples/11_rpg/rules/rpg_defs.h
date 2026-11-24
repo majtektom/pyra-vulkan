@@ -149,6 +149,7 @@ constexpr float kCamDistance = 30.0f;
 constexpr float kCamMinDistance = 12.0f;
 constexpr float kCamMaxDistance = 70.0f;
 constexpr float kCamLookHeight = 7.0f;       // kamera patrzy na głowę, nie na stopy
+constexpr float kCamCollisionRadius = 1.2f;  // kula rzucana od głowy do kamery (nie wchodzi w ściany)
 constexpr float kCamMouseSensitivity = 0.0035f;
 constexpr float kCamMinPitch = -0.25f;       // radiany: lekko od dołu ... stromo z góry
 constexpr float kCamMaxPitch = 1.15f;

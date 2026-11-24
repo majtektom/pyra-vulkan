@@ -78,7 +78,7 @@ inline MaterialPushConstants makeMaterialPush(const RenderPacket& packet) {
     push.normalTextureSet = packet.normalTextureIndex;
     push.occlusionTextureSet = packet.occlusionTextureIndex;
     push.emissiveTextureSet = packet.emissiveTextureIndex;
-    push.alphaMaskCutoff = 0.5f;
+    push.alphaMaskCutoff = packet.material ? packet.material->getAlphaCutoff() : 0.5f;
     push.tessellationFactor = packet.tessellationFactor;
     if (const TerrainSurface* t = packet.terrain.get()) {
         push.layerBlendEnabled = t->layerBlendEnabled ? 1u : 0u;

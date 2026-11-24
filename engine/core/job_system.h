@@ -11,6 +11,8 @@
 #include <vector>
 #include <future>
 
+#include "threading/task_system.h"
+
 namespace engine3d {
 
 /**
@@ -20,7 +22,7 @@ namespace engine3d {
  * Indeks jest dostępny przez thread_local i nigdy się nie zmienia — to usuwa potrzebę
  * per-klatkowo liczenia wątków i eliminuje wszelkie wyścigi w thread-local indexowaniu.
  */
-class JobSystem {
+class JobSystem : public TaskSystem {
 public:
     /**
      * @brief Inicjalizuje pulę wątków.
@@ -58,7 +60,7 @@ public:
     JobSystem& operator=(const JobSystem&) = delete;
 
     /** @return Liczba wątków roboczych w puli. */
-    size_t threadCount() const { return workers_.size(); }
+    size_t threadCount() const override { return workers_.size(); }
 
     /**
      * @brief Zleca zadanie do wykonania w puli wątków.
@@ -145,6 +147,11 @@ public:
         while (ctx.running.load(std::memory_order_acquire) != 0) {
             if (!runOnePending()) std::this_thread::yield();
         }
+    }
+
+    // Adapter dla niezależnych modułów (np. fizyki): jedna pula wątków, wspólny interfejs.
+    void run(int count, int chunkSize, const std::function<void(int, int)>& fn) override {
+        parallelFor(static_cast<size_t>(count), fn, static_cast<size_t>(chunkSize));
     }
 
 private:

@@ -1,0 +1,84 @@
+#pragma once
+/**
+ * autopilot.h - komputer pokładowy: prowadzi pojedynczy etap (start, manewr, lądowanie) albo całą misję.
+ *
+ * Autopilot steruje statkiem TYLKO tak, jak gracz: przepustnica, kierunek dzioba, odrzucanie stopni, przyspieszenie
+ * czasu. Nie przesuwa statku ani nie zmienia prędkości - jeśli coś pójdzie źle, statek się rozbije.
+ */
+#include <string>
+
+#include "sim/flight_sim.h"
+#include "sim/planner.h"
+
+namespace space {
+
+enum class AutoTask { None, Launch, ExecuteNode, Land, Mission };
+
+class Autopilot {
+public:
+    explicit Autopilot(FlightSim& sim) : sim_(sim), planner_(sim.system()) {}
+
+    void start(AutoTask task);
+    void stop();
+    // Wołać co klatkę przed FlightSim::update. dt - czas rzeczywisty klatki.
+    void update(double dt);
+
+    [[nodiscard]] AutoTask task() const { return task_; }
+    [[nodiscard]] bool active() const { return task_ != AutoTask::None; }
+    [[nodiscard]] const std::string& status() const { return status_; }
+    [[nodiscard]] bool failed() const { return failed_; }
+    [[nodiscard]] bool missionDone() const { return missionDone_; }
+    // Wolno autopilotowi przyspieszać czas (gracz może woleć sam).
+    bool allowWarp = true;
+    double orbitAltitude = 45000.0;
+
+private:
+    enum class Step {
+        Idle, Ascent, Coast, Node, PlanTransfer, TransferNode, WaitExit, PlanCorrection, CorrectionNode, WaitEncounter,
+        TuneNode, WaitCapture, CaptureNode, Deorbit, DeorbitNode, Entry, Chute, Braking, Descent, Touchdown, Done
+    };
+    void setStep(Step s, const std::string& status);
+    void fail(const std::string& why);
+    void finish(const std::string& text);
+    void point(const DVec3& dir);
+    void release();
+    [[nodiscard]] double alignment(const DVec3& dir) const;   // cosinus kąta dziób - kierunek
+    bool autoStage();                                          // true - stopień właśnie odrzucony
+    void throttleTo(double t) { sim_.controls.throttle = t; }
+    void warpTo(double t);
+
+    [[nodiscard]] double parkingAltitude() const;
+    void updateAscent();
+    void updateCoast();
+    bool updateNode(double dt);     // true - manewr wykonany
+    void startDescent();
+    [[nodiscard]] bool clearOfMoons(const OrbitState& s, const ManeuverNode& node) const;
+    void updateBraking();
+    void updateDescent(double dt);
+    void updateEntry(double dt);    // wejście w atmosferę: hamuje powietrze, potem spadochron
+    void updateChute();
+    // Gdzie lądownik zejdzie na spadochronie (kierunek od środka planety), licząc opór; false - odbije się od atmosfery.
+    [[nodiscard]] bool predictEntry(const OrbitState& start, DVec3& dir) const;
+    [[nodiscard]] double entryPeriapsis(int body) const;       // perycentrum do zejścia w atmosferę
+    // Symulacja hamowania pełnym ciągiem wstecz: wysokość nad gruntem, na której statek się zatrzyma (< 0 - rozbije się).
+    [[nodiscard]] double brakeStopHeight(double& stopTime) const;
+    [[nodiscard]] DVec3 flatSpot(double radius) const;         // najrówniejsze miejsce w pobliżu (kierunek od środka planety)
+
+    FlightSim& sim_;
+    Planner planner_;
+    AutoTask task_ = AutoTask::None;
+    Step step_ = Step::Idle;
+    std::string status_;
+    bool failed_ = false, missionDone_ = false;
+    double timer_ = 0.0;
+    double simStart_ = 0.0;
+    DVec3 nodeDir_{};
+    bool burning_ = false;
+    double lastCheck_ = -1e9, stopHeight_ = 0.0;
+    DVec3 spot_{};
+    int corrections_ = 0;
+    bool fixedOrbit_ = false;
+    bool directEntry_ = false;   // brak paliwa na orbitę - prosto w atmosferę celu
+};
+
+} // namespace space

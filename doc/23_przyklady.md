@@ -41,6 +41,8 @@ package "Silnik" {
 | `09_vegetation` | roślinność, wiatr, teren | robisz lasy/trawę |
 | `10_settlers` | RTS: ekonomia, AI, transport, mgła wojny | robisz grę strategiczną |
 | `11_rpg` | RPG akcji: kamera z trzeciej osoby, postać glTF z animacjami zgranymi z ruchem (`GltfAnimator`), walka, misja | robisz grę akcji z jedną postacią |
+| `12_physics` | plac zabaw silnika fizyki: stosy, przeguby, ragdoll, CCD, woda, wyzwalacze, pojazd, debuger | uczysz się fizyki i chcesz ją przetestować |
+| `13_space` | mechanika orbitalna i lot na silniku fizyki: start, orbita, przelot między planetami, lądowanie; planety LOD, atmosfera, mapa orbit, autopilot | robisz grę kosmiczną, duży świat (double + ruchomy układ fizyki) albo lot z ciągiem i oporem; równania, mapa obliczeń i podręcznik pilota: [examples/13_space/doc](../examples/13_space/doc/README.md) |
 
 ### 01 — minimalna aplikacja
 

@@ -1,18 +1,38 @@
-# Silnik fizyki: własny, zależy tylko od core/math.h - osobna biblioteka, żeby testy (tests/physics_tests)
-# i symulacje gier działały bez okna i Vulkana. engine3d linkuje ją publicznie.
-add_library(engine3d_physics STATIC
+# Wspólny interfejs równoległości (nagłówkowy): TaskSystem. Konkretną pulę wątków daje engine3d, a moduły
+# zależą tylko od tego interfejsu. Dzięki temu nie ma osobnej puli w każdej bibliotece.
+add_library(engine3d_threading INTERFACE)
+target_include_directories(engine3d_threading INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Osobna biblioteka profilowania (*.so): Profiler i PROFILE_SCOPE. Nie zależy od reszty silnika - może jej
+# używać zarówno engine3d, jak i sam silnik fizyki albo testy bez okna.
+add_library(engine3d_profiling SHARED
+    profiling/profiler.cpp
+)
+target_include_directories(engine3d_profiling PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Silnik fizyki: własna biblioteka (*.so), zależy od core/math.h i lekkiej biblioteki profilowania.
+# Dzięki temu testy (tests/physics_tests) i symulacje gier działają bez okna i Vulkana.
+add_library(engine3d_physics SHARED
     physics/collision.cpp
     physics/physics_world.cpp
     physics/ragdoll.cpp
+    physics/character_controller.cpp
+    physics/physics_debug.cpp
+    physics/aabb_tree.cpp
+    physics/triangle_mesh.cpp
+    physics/convex_hull.cpp
+    physics/compound_shape.cpp
+    physics/gjk.cpp
+    physics/vehicle.cpp
 )
 set_target_properties(engine3d_physics PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(engine3d_physics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(engine3d_physics PUBLIC engine3d_threading engine3d_profiling)
 
 add_library(engine3d SHARED
     core/logger.cpp
     core/engine.cpp
     core/engine_map.cpp
-    core/profiler.cpp
     core/asset_registry.cpp
     core/component.cpp
     core/entity.cpp
@@ -95,6 +115,9 @@ add_library(engine3d SHARED
     feature/gui/gui_pixel_icon.cpp
     feature/gui/gui_toolbar.cpp
     feature/gui/game_settings_window.cpp
+    feature/gui/debug_lines_overlay.cpp
+    feature/gui/shape_overlay.cpp
+    feature/space/space_sky.cpp
     feature/gui/gui_tabs.cpp
     feature/gui/gui_graph.cpp
     feature/gui/gui_image.cpp
@@ -210,6 +233,20 @@ add_shader_bundle(
 )
 
 add_shader_bundle(
+    space
+    space_sky.vert.hlsl=space_sky.hlsl@vertexMain
+    space_sky.frag.hlsl=space_sky.hlsl@fragmentMain
+    atmosphere.vert.hlsl=atmosphere.hlsl@vertexMain
+    atmosphere.frag.hlsl=atmosphere.hlsl@fragmentMain
+)
+
+add_shader_bundle(
+    shape_overlay
+    shape_overlay.vert.hlsl=shape_overlay.hlsl@vertexMain
+    shape_overlay.frag.hlsl=shape_overlay.hlsl@fragmentMain
+)
+
+add_shader_bundle(
     fog
     fog_volume.comp.hlsl=fog/fog_volume.hlsl@main
     fog_composite.vert.hlsl=fog/fog_composite.hlsl@vertexMain
@@ -219,7 +256,7 @@ add_shader_bundle(
 target_compile_definitions(engine3d PUBLIC ENGINE3D_HAS_TTF=${ENGINE3D_HAS_TTF})
 target_compile_definitions(engine3d PRIVATE ENGINE3D_HAS_KTX=${ENGINE3D_HAS_KTX})
 target_link_libraries(engine3d PRIVATE PkgConfig::SDL3_TTF PkgConfig::SDL3_IMAGE)
-target_link_libraries(engine3d PUBLIC engine3d_physics)
+target_link_libraries(engine3d PUBLIC engine3d_physics engine3d_profiling engine3d_threading)
 if(ENGINE3D_HAS_KTX)
     target_link_libraries(engine3d PRIVATE ${ENGINE3D_KTX_TARGET})
     if(ENGINE3D_KTX_BUNDLED)

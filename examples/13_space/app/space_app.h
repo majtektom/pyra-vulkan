@@ -1,0 +1,253 @@
+#pragma once
+/**
+ * space_app.h - aplikacja: silnik, wejście, kamera, HUD, mapa, dźwięk, menu. Symulację prowadzi FlightSim (sim/).
+ *
+ * PLIKI (app/)
+ *   app_core.cpp    - start, pętla klatki, światło słońca, dźwięk, komunikaty
+ *   app_input.cpp   - klawisze sterowania, autopilot, przyspieszenie czasu, szybki zapis
+ *   app_camera.cpp  - kamera wokół statku
+ *   app_vessel.cpp  - modele rakiety, wyrzutni i odłamków; ustawianie ich w miejscach brył fizyki
+ *   app_effects.cpp - płomień silnika, dym, pył, wybuch, plazma
+ *   app_hud.cpp     - przyrządy lotu, paliwo, cele misji, komunikaty, pomoc
+ *   app_navball.cpp - sztuczny horyzont (kula) ze znacznikami kierunków
+ *   app_map.cpp     - mapa orbit, planowanie manewrów
+ *   app_menus.cpp   - menu główne, pauza, ustawienia
+ *   app_tests.cpp   - SPACE_TEST=1
+ *   planet_renderer - planety (LOD), skala, atmosfery
+ */
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "app/planet_renderer.h"
+#include "core/engine.h"
+#include "core/game_settings.h"
+#include "feature/particle/system.h"
+#include "sim/autopilot.h"
+#include "sim/flight_sim.h"
+#include "sim/planner.h"
+
+namespace engine3d {
+class CameraComponent;
+class GameSettingsWindow;
+class GuiButton;
+class GuiMgr;
+class GuiWindow;
+class LightComponent;
+class ShapeOverlay;
+} // namespace engine3d
+
+namespace space {
+
+using Color = std::array<float, 4>;
+
+// Akcje kamery (lot i mapa).
+inline constexpr const char *kCamLeft = "cam.left", *kCamRight = "cam.right", *kCamUp = "cam.up", *kCamDown = "cam.down", *kCamIn = "cam.in", *kCamOut = "cam.out";
+
+struct HudMessage {
+    std::string text;
+    Color color;
+    float time = 0.0f;
+};
+
+// Misje z menu: każda ma własną listę celów.
+enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome };
+enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding };
+
+// Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
+struct Objective {
+    Goal goal;
+    std::string text;
+    bool optional = false;
+    bool done = false;
+};
+
+struct ControlHelp {
+    const char* keys;
+    const char* text;
+};
+const std::vector<ControlHelp>& controlsList();
+
+class SpaceApp {
+public:
+    bool initialize();
+    void run();
+    SpaceApp();
+    ~SpaceApp();
+
+private:
+    enum class Mode { Menu, Flight, Paused };
+
+    // app_core.cpp
+    void update(float dt);
+    void updateSun();
+    void processEvents();
+    void updateAudio(float dt);
+    void newGame(MissionKind mission = MissionKind::Full);
+    [[nodiscard]] bool goalReached(Goal g, bool orbit) const;
+    void setMode(Mode m);
+    void message(const std::string& text, const Color& color);
+    void updateObjectives();
+
+    // app_input.cpp
+    void setupInput();
+    void handleFlightInput(float dt);
+    void planTransfer();
+    void cycleTarget();
+    void toggleAutopilot(AutoTask task);
+
+    // app_camera.cpp
+    void updateCamera(float dt);
+    [[nodiscard]] Vec3 shipRenderPosition() const;
+
+    // app_vessel.cpp
+    void createModels();
+    void syncModels();
+    Entity* entity(const std::string& name, const std::string& mesh, MaterialHandle material, bool shadows = true);
+
+    // app_effects.cpp
+    void createEffects();
+    void updateEffects(float dt);
+    void explosion(const Vec3& pos);
+
+    // app_hud.cpp
+    void drawHud();
+    void drawFlightHud();
+    void drawHelp();
+    void drawMessages();
+    void drawObjectives(float x, float y);
+    void drawBodyLabels();
+    void text(const std::string& s, float x, float y, float size, const Color& c);
+    void textCentered(const std::string& s, float cx, float y, float size, const Color& c);
+    void textRight(const std::string& s, float x, float y, float size, const Color& c);
+    [[nodiscard]] float textWidth(const std::string& s, float size) const;
+    void panel(float x, float y, float w, float h);
+    // Przycisk "w trybie natychmiastowym": rysuje i zwraca true, gdy kliknięty (repeat - także przytrzymany).
+    bool button(float x, float y, float w, float h, const std::string& label, bool active = false, bool repeat = false);
+
+    // app_navball.cpp
+    void drawNavball(float cx, float cy, float r);
+
+    // app_map.cpp
+    struct MapPoint {
+        float x = 0.0f, y = 0.0f;
+        bool visible = false;
+    };
+    void updateMap(float dt);
+    void openMap();
+    void focusMap(int focus);                       // -1 - statek, inaczej numer ciała
+    [[nodiscard]] DVec3 mapFocusTarget() const;
+    void drawMap();
+    [[nodiscard]] int mapFrame() const;             // ciało, względem którego rysowana jest trasa
+    [[nodiscard]] bool insideFrame(int body, int frame) const;
+    [[nodiscard]] DVec3 framePoint(int body, const DVec3& rel, double time) const;
+    [[nodiscard]] DVec3 segmentPoint(const TrajectorySegment& seg, bool first, const DVec3& rel, double time) const;
+    void drawGhost(int body, double time);
+    void drawOrbitPath(const TrajectorySegment& seg, bool first, const Color& color, bool dashed);
+    void drawMapPlanet(int body, float cx, float cy, float rad, const DVec3& sun);
+    void drawBodyOrbit(int body, const Color& color);
+    void drawNodeEditor();
+    [[nodiscard]] MapPoint mapProject(const DVec3& absolute) const;
+    void mapMarker(const DVec3& absolute, const std::string& label, const Color& color, float size);
+    void pickOrbit();
+
+    // app_menus.cpp
+    void setupMenus();
+    void layoutMenus();
+    void showMenu();
+
+    // app_tests.cpp
+    void runTestStep();
+    void check(const char* name, bool ok);
+
+    Engine engine_;
+    Scene* scene_ = nullptr;
+    engine3d::CameraComponent* camera_ = nullptr;
+    std::shared_ptr<engine3d::GuiMgr> gui_;
+    std::shared_ptr<engine3d::ShapeOverlay> shapes_;
+    std::shared_ptr<engine3d::SpaceSkyFeature> sky_;
+    std::shared_ptr<engine3d::AtmosphereFeature> air_;
+    std::unique_ptr<engine3d::GameSettingsWindow> settingsUi_;
+    engine3d::GameSettings settings_;
+    PlanetRenderer planets_;
+    ViewState view_;
+
+    FlightSim sim_;
+    Autopilot autopilot_{sim_};
+    std::unique_ptr<FlightSim> quickSave_;
+    Planner planner_{sim_.system()};
+
+    Mode mode_ = Mode::Menu;
+    bool map_ = false;
+    bool showHelp_ = false, showDebug_ = false, showHud_ = true;
+    float ui_ = 1.0f;               // skala interfejsu (wysokość ekranu / 900)
+    float screenW_ = 1440.0f, screenH_ = 900.0f;
+    float clock_ = 0.0f;
+    bool mouseClicked_ = false;      // lewy przycisk w tej klatce (dla przycisków mapy)
+    bool mouseOverUi_ = false;
+    float repeatTimer_ = 0.0f;
+    // Ruch myszy liczymy z położenia kursora (silnik podaje przesunięcie tylko przy złapanym kursorze).
+    int lastMouseX_ = 0, lastMouseY_ = 0;
+    float mouseDX_ = 0.0f, mouseDY_ = 0.0f;
+    bool dragging_ = false;          // przeciąganie zaczęte poza oknami i przyciskami
+    float dragDistance_ = 0.0f;
+
+    // Kamera lotu
+    float camYaw_ = 0.6f, camPitch_ = 0.18f, camDist_ = 62.0f, camDistTarget_ = 62.0f;
+    Vec3 camUp_{0.0f, 1.0f, 0.0f};
+    bool camLocked_ = false;
+    float shake_ = 0.0f;
+
+    // Mapa
+    double mapYaw_ = 0.6, mapPitch_ = 0.9, mapDist_ = 8.0e5;
+    double mapDistTarget_ = 8.0e5;
+    int mapFocus_ = -1;              // -1 - statek
+    bool mapAutoFocus_ = true;       // dopóki gracz nie wybierze sam: ciało, wokół którego leci statek
+    DVec3 mapFocusOffset_{};         // zanika po zmianie środka (płynne przejście)
+    DVec3 mapPan_{};                 // przesunięcie środkowym przyciskiem
+    std::vector<TrajectorySegment> path_, plannedPath_;
+    float pathTimer_ = 0.0f;
+    ClosestApproach approach_;
+    int approachTarget_ = -1;        // dla którego celu policzono approach_ (po zmianie celu jest przez chwilę nieaktualne)
+    double targetAltitude_ = 100000.0;   // docelowa wysokość orbity dla guzików "Hohmann", "Ustaw Ap", "Ustaw Pe" [m]
+
+    // Modele
+    MaterialHandle hullMaterial_{}, darkMaterial_{}, plumeMaterial_{}, plumeCoreMaterial_{}, padMaterial_{}, chuteMaterial_{};
+    std::array<Entity*, kStageCount> stageEntity_{};
+    std::array<Entity*, kStageCount> debrisStage_{};
+    Entity* legsEntity_ = nullptr;
+    Entity* chuteEntity_ = nullptr;
+    Entity* plume_ = nullptr;
+    Entity* plumeCore_ = nullptr;
+    Entity* padEntity_ = nullptr;
+    Entity* armEntity_ = nullptr;
+    std::vector<Entity*> fragments_;
+    Entity* sunLight_ = nullptr;
+    Entity* engineLight_ = nullptr;
+    float legsShown_ = 0.0f, chuteShown_ = 0.0f;
+
+    // Efekty i dźwięk
+    engine3d::particles::ParticleSystem effects_;
+    float engineSoundTimer_ = 0.0f, windTimer_ = 0.0f, smokeCarry_ = 0.0f, plasmaCarry_ = 0.0f;
+    float thrustShown_ = 0.0f;
+
+    std::vector<HudMessage> messages_;
+    std::vector<Objective> objectives_;
+    bool missionComplete_ = false;
+    int missionTarget_ = kTarget, missionMoon_ = kMoon;   // planeta misji i księżyc celu dodatkowego
+
+    engine3d::GuiWindow* menuWindow_ = nullptr;
+    engine3d::GuiWindow* pauseWindow_ = nullptr;
+    engine3d::GuiWindow* helpWindow_ = nullptr;
+    engine3d::GuiWindow* settingsFrom_ = nullptr;
+
+    // Tryby testowe
+    bool test_ = false;
+    int testFrame_ = 0, testErrors_ = 0;
+    double testLimit_ = 0.0;
+    float autoSpeed_ = 1.0f;
+};
+
+} // namespace space

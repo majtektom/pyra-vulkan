@@ -628,6 +628,7 @@ TextureFilter Renderer::getTextureFilter() const { return impl_->getTextureFilte
 void Renderer::configureDirectionalShadow(float halfSize, float startDistance, float splitLambda) {
     impl_->setDirectionalShadowConfig(halfSize, startDistance, splitLambda);
 }
+void Renderer::setSunHorizonEnabled(bool e) { impl_->setSunHorizonEnabled(e); }
 void Renderer::setLightingEnabled(bool e) { impl_->setLightingEnabled(e); }
 bool Renderer::isLightingEnabled() const { return impl_->isLightingEnabled(); }
 void Renderer::setAmbientStrength(float s) { impl_->setAmbientStrength(s); }

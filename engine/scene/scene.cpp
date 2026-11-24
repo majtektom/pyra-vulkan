@@ -2,7 +2,7 @@
 
 #include "camera/camera_component.h"
 #include "core/entity.h"
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 #include "core/hierarchy_component.h"
 #include "scene/transform_system.h"
 

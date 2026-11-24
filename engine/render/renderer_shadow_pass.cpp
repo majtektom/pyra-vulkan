@@ -403,8 +403,9 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
                 // mapa cieni "od spodu" dawałaby bezsensowne cienie terenu w nocy.
                 const float len = std::sqrt(l.direction[0] * l.direction[0] + l.direction[1] * l.direction[1] +
                                             l.direction[2] * l.direction[2]);
-                if (len > 1e-4f && l.direction[1] / len < -0.02f) continue;
+                if (sunHorizon_ && len > 1e-4f && l.direction[1] / len < -0.02f) continue;
                 l.position[3] = 0.0f;
+                l.params[2] = sunHorizon_ ? 1.0f : 0.0f;   // shader: cienie gasną przy horyzoncie (kosmos: nie)
                 l.params[3] = static_cast<float>(activeShadowCascades_);
                 shadowCasters_.push_back({i, 0u, activeShadowCascades_, -1});
             }

@@ -281,7 +281,8 @@ void World::spawnEnemies() {
     // Straż składu prochu: stoją wokół beczek (wybuch rozrzuci ich ciała).
     for (int i = 0; i < kDepotGoblins; ++i) {
         const float a = static_cast<float>(i) * kTwoPi / static_cast<float>(kDepotGoblins) + 0.6f;
-        const int id = add(kGoblin, {depot.x + std::sin(a) * 13.0f, 0.0f, depot.z + std::cos(a) * 13.0f}, false);
+        // Posterunki poza kręgiem beczek (5,5 j. od środka) - strażnik spacerujący po okolicy ich nie trąca.
+        const int id = add(kGoblin, {depot.x + std::sin(a) * 17.0f, 0.0f, depot.z + std::cos(a) * 17.0f}, false);
         enemies[id].inDepot = true;
     }
     for (int i = 0; i < kPatrolGoblins; ++i) {
@@ -387,42 +388,43 @@ void World::faceTowards(Actor& a, const Vec3& dir, float dt, float rate) {
 }
 
 // Ruch do przodu (wzdłuż yaw) z rozpędzaniem do targetSpeed. Postać idzie tam, gdzie patrzy - animacja
-// biegu zawsze pasuje do kierunku ruchu. Gdy przed nią woda albo urwisko - próbuje ślizgu wzdłuż osi.
+// biegu zawsze pasuje do kierunku ruchu.
+// Przeszkody (domy, namioty, drzewa, głazy) rozwiązuje kontroler postaci z silnika fizyki (moveCharacter):
+// kapsuła ślizga się wzdłuż ich prawdziwych kształtów zamiast zatrzymywać się albo odbijać od okręgów.
+// Tryb "tylko ściany": wysokość postaci to zawsze wysokość terenu (snapToGround), fizyka pilnuje tylko XZ.
+// Woda, urwiska i brzeg mapy to reguła gry (standable) - gdy ruch tam prowadzi, próbujemy ślizgu wzdłuż osi.
 void World::moveActor(Actor& a, float targetSpeed, float dt, float accel) {
     if (a.speed < targetSpeed) a.speed = std::min(targetSpeed, a.speed + accel * dt);
     else a.speed = std::max(targetSpeed, a.speed - accel * dt);
+    static const engine3d::physics::CharacterSettings controller = [] {
+        engine3d::physics::CharacterSettings s;
+        s.radius = kActorCapsuleRadius;
+        s.halfHeight = kActorCapsuleHalf;
+        s.skinWidth = 0.05f;
+        s.collidesWith = layer::kStatic;   // skrzynie i beczki postać pcha (world_physics.cpp), nie omija
+        s.includeTerrain = false;
+        s.wallsOnly = true;
+        return s;
+    }();
+    const float lift = kActorCapsuleRadius + kActorCapsuleHalf;   // stopy -> środek kapsuły
+    auto tryMove = [&](const Vec3& d) {
+        const auto m = engine3d::physics::moveCharacter(physics, controller, {a.pos.x, a.pos.y + lift, a.pos.z}, d);
+        if (!standable(m.position.x, m.position.z)) return false;
+        a.pos.x = m.position.x;
+        a.pos.z = m.position.z;
+        return true;
+    };
     if (a.speed <= 0.01f) {
         a.speed = 0.0f;
+        tryMove({});   // stoi - ale mogła tu trafić odrzutem: kontroler wypycha ją z przeszkody
         snapToGround(a);
         return;
     }
     const Vec3 f = forwardOf(a.yaw);
     const float step = a.speed * dt;
-    const Vec3 next{a.pos.x + f.x * step, 0.0f, a.pos.z + f.z * step};
-    if (standable(next.x, next.z)) {
-        a.pos.x = next.x;
-        a.pos.z = next.z;
-    } else if (standable(next.x, a.pos.z)) {
-        a.pos.x = next.x;
-    } else if (standable(a.pos.x, next.z)) {
-        a.pos.z = next.z;
-    } else {
-        a.speed = 0.0f;
-    }
-    pushOutOfProps(a);
+    const Vec3 d{f.x * step, 0.0f, f.z * step};
+    if (!tryMove(d) && !tryMove({d.x, 0.0f, 0.0f}) && !tryMove({0.0f, 0.0f, d.z})) a.speed = 0.0f;
     snapToGround(a);
-}
-
-void World::pushOutOfProps(Actor& a) {
-    for (const auto& p : props) {
-        if (p.radius <= 0.0f) continue;
-        const float minD = p.radius + kRadius;
-        const float dx = a.pos.x - p.pos.x, dz = a.pos.z - p.pos.z;
-        const float d = std::sqrt(dx * dx + dz * dz);
-        if (d >= minD || d < 0.001f) continue;
-        a.pos.x = p.pos.x + dx / d * minD;
-        a.pos.z = p.pos.z + dz / d * minD;
-    }
 }
 
 // Postacie nie wchodzą w siebie: para bliżej niż 2 promienie rozsuwa się po połowie (martwe nie blokują).

@@ -248,7 +248,9 @@ float sampleShadowPcf(Texture2DArray<float> shadowMaps,
     // (zamiast ostrej granicy, za którą cienie nagle znikają). Przy horyzoncie (0..~5°) cienie zanikają.
     if (light.direction.w == 1.0)
     {
-        shadow = lerp(1.0, shadow, saturate(normalize(light.direction.xyz).y * 12.0));
+        // params.z == 0: gra bez horyzontu (kosmos, Renderer::setSunHorizonEnabled(false)) - bez zanikania.
+        float horizon = light.params.z > 0.5 ? saturate(normalize(light.direction.xyz).y * 12.0) : 1.0;
+        shadow = lerp(1.0, shadow, horizon);
         float shadowEnd = directionalShadowSplits[min(cascadeCount, directionalShadowCascadeCount) - 1u];
         float fade = saturate((viewDepth - shadowEnd * 0.85) / max(shadowEnd * 0.15, 0.001));
         shadow = lerp(shadow, 1.0, fade);

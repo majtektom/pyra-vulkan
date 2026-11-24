@@ -235,7 +235,8 @@ void World::updateEnemy(Enemy& e, int index, float dt) {
         e.thinkTimer -= dt;
         if (e.thinkTimer <= 0.0f) {
             e.thinkTimer = 4.0f + random01() * 4.0f;
-            const float a = random01() * 6.2831853f, r = random01() * 10.0f;
+            // Strażnik składu prochu chodzi bliżej posterunku (nie wchodzi między beczki).
+            const float a = random01() * 6.2831853f, r = random01() * (e.inDepot ? 4.0f : 10.0f);
             e.wanderTarget = {e.home.x + std::sin(a) * r, 0.0f, e.home.z + std::cos(a) * r};
         }
         goal = e.wanderTarget;

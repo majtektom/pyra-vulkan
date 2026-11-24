@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <initializer_list>
 #include <vector>
 
@@ -58,6 +59,11 @@ public:
 
     // Dowolny wypukły wielokąt (wierzchołki w kolejności obwodu). Normalna skierowana od insidePoint.
     MeshBuilder& polygon(std::initializer_list<Vec3> points, const Vec3& insidePoint, const Vec3& color);
+
+    // Bryła obrotowa wokół osi Y (jak z tokarki): profil = kolejne punkty {promień, y} od dołu do góry. Normalne gładkie
+    // w obwodzie; załamania profilu ostrzejsze niż sharpDegrees zostają ostre. UV: x - wokół, y - wzdłuż profilu (0..1).
+    MeshBuilder& lathe(const std::vector<std::array<float, 2>>& profile, int segments, const Vec3& color, const Vec3& base = {},
+                       float sharpDegrees = 35.0f);
 
     // Dokleja istniejącą siatkę (normalne są normalizowane).
     MeshBuilder& append(const MeshData& mesh);

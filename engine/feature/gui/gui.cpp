@@ -96,6 +96,7 @@ void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW
 
     hoveredWindow_ = nullptr;
 
+    platform.setGrabOnClick(!cursorEnabled_ || cursorMode_ == CursorMode::Custom);
     if (cursorEnabled_)
         platform.grabPointer(cursorMode_ == CursorMode::Custom);
 

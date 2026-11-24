@@ -24,11 +24,11 @@ using namespace engine3d;
 using namespace engine3d::physics;
 
 namespace {
-constexpr uint32_t kLayerStatic = 1u;
-constexpr uint32_t kLayerActor = 2u;
-constexpr uint32_t kLayerLoose = 4u;
-constexpr uint32_t kLayerPotion = 8u;
-constexpr uint32_t kLayerCorpse = 16u;
+constexpr uint32_t kLayerStatic = layer::kStatic;   // krótsze nazwy w tym pliku (warstwy: rpg_world.h)
+constexpr uint32_t kLayerActor = layer::kActor;
+constexpr uint32_t kLayerLoose = layer::kLoose;
+constexpr uint32_t kLayerPotion = layer::kPotion;
+constexpr uint32_t kLayerCorpse = layer::kCorpse;
 
 constexpr float kActorCenter = kActorCapsuleRadius + kActorCapsuleHalf;   // od stóp do środka kapsuły
 
@@ -154,13 +154,19 @@ int World::addLoose(LooseKind kind, const Vec3& ground, float yaw) {
     }
     d.layer = kind == LooseKind::Potion ? kLayerPotion : kLayerLoose;
     d.collidesWith = kind == LooseKind::Potion ? (kLayerStatic | kLayerLoose | kLayerCorpse | kLayerPotion) : ~0u;
-    // Spód na najwyższym punkcie terenu pod przedmiotem - nic nie zaczyna zakopane.
+    // Wysokość startowa: skrzynia (płaski spód) - najwyższy punkt terenu pod jej narożnikami, beczka i mikstura
+    // (zaokrąglony spód) - teren pod środkiem, bo tylko tam dotykają ziemi. Wcześniej beczkę sprawdzaliśmy
+    // 2,7 j. od środka (jej połowa wysokości) - na zboczu wisiała w powietrzu, a uśpiona nie spadała.
     float h = heightAt(ground.x, ground.z);
-    for (float dx : {-bottom, bottom}) {
-        for (float dz : {-bottom, bottom}) h = std::max(h, heightAt(ground.x + dx, ground.z + dz));
+    if (kind == LooseKind::Crate) {
+        for (float dx : {-kCrateHalf, kCrateHalf}) {
+            for (float dz : {-kCrateHalf, kCrateHalf}) h = std::max(h, heightAt(ground.x + dx, ground.z + dz));
+        }
     }
     d.position = {ground.x, h + bottom + 0.02f, ground.z};
     const BodyId id = physics.createBody(d);
+    // Skrzynie i beczki startują uśpione - stoją spokojnie (beczka na zaokrąglonym dnie by się kiwała),
+    // budzi je dopiero dotyk albo cios. Stoją na ziemi dzięki wysokości startowej wyżej.
     if (kind != LooseKind::Potion) physics.body(id).sleeping = true;
     loose.push_back({kind, id, true, time});
     physics.body(id).userId = static_cast<int>(loose.size()) - 1;

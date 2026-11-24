@@ -305,23 +305,26 @@ teren to funkcja wysokości. Ciała są **statyczne** (ściany), **kinematyczne*
 gra, mają nieskończoną masę - np. postać, która pcha skrzynie) albo **dynamiczne**.
 
 Jeden krok ma stałą długość 1/60 s (`step(dt)` zbiera czas i robi tyle kroków, ile trzeba) -
-wynik nie zależy od FPS. Kolejno:
+wynik nie zależy od FPS. Krok dzieli się na `substeps = 4` podkroki (h = 1/240 s), w każdym
+`solverIterations = 3` iteracje. Kolejno, w każdym podkroku:
 
-1. **Prędkości**: grawitacja i siły, tłumienie `v *= 1 / (1 + c*h)`.
-2. **Faza szeroka**: prostopadłościany otaczające (AABB) posortowane po minimum X. Dla
-   każdego ciała sprawdzamy tylko następne, dopóki ich początek leży przed jego końcem
-   (*sort and sweep*). Pary dwóch ciał, które się nie ruszają, pomijamy.
+1. **Prędkości**: grawitacja i siły, tłumienie `v *= 1 / (1 + c*h)`; wypór wody.
+2. **Faza szeroka**: dynamiczne drzewo AABB (`aabb_tree.h`, niżej). Pyta je tylko ciało
+   "aktywne" (w ruchu albo wyzwalacz) - para dwóch ciał, które się nie ruszają, nic nie zmienia.
 3. **Faza wąska** (`collision.cpp`) daje *manifold*: normalną od A do B i do 4 punktów
    z głębokością przenikania. Kula/kapsuła - najbliższe punkty odcinków, potem test dwóch
    kul. Pudło-kula - punkt pudła najbliższy środkowi kuli (zaciśnięcie w układzie pudła).
    Pudło-pudło - **SAT**: dwa pudła są rozdzielone, jeśli istnieje oś, na której ich
    rzuty się nie nakładają; wystarczy sprawdzić 15 osi (3 ściany A, 3 ściany B, 9
    iloczynów krawędzi). Oś najmniejszego nałożenia to normalna kontaktu, a punkty to
-   wierzchołki jednego pudła wewnątrz drugiego.
+   punkty z obcinania ścian (niżej). Kontakty są **spekulacyjne**: kształty powiększone o
+   `speculativeDistance` (2 cm) dają punkty już przed dotknięciem, z ujemną głębokością (= odstęp).
 4. **Solver** (*Sequential Impulses*): dla każdego punktu liczymy masę efektywną
-   `1 / (1/mA + 1/mB + udział obrotu)` - ile impulsu zmienia prędkość względną o 1. W 10
-   iteracjach: impuls tarcia ograniczony stożkiem Coulomba `|t| <= mu * n`, potem impuls
-   normalny, który zatrzymuje zbliżanie się (z odbiciem `-e * vn` dla szybkich zderzeń).
+   `1 / (1/mA + 1/mB + udział obrotu)` - ile impulsu zmienia prędkość względną o 1. W każdej
+   iteracji: najpierw tarcie wszystkich punktów kontaktu (impuls ograniczony stożkiem Coulomba
+   `|t| <= mu * n`), potem impulsy normalne, które zatrzymują zbliżanie się (z odbiciem `-e * vn`
+   dla szybkich zderzeń). Punkt spekulacyjny pozwala na zbliżenie o odstęp w jednym kroku
+   (`vn >= -odstęp / h`) i ani milimetra dalej.
    Impulsy są **sumowane** w punkcie i obcinane jako suma (`max(suma + delta, 0)`),
    nie każdy osobno - dlatego stos skrzyń zbiega do spoczynku zamiast drgać.
 5. **Pozycje**: `x += v*h`, obrót przez kwaternion `q += 0,5 * h * (w,0) * q` i
@@ -331,6 +334,110 @@ wynik nie zależy od FPS. Kolejno:
 6. **Usypianie**: ciało wolniejsze od progu przez 0,5 s zasypia (nie liczy się wcale).
    Budzi je impuls albo ruchomy sąsiad, którego AABB je dotyka.
 
+**Podkroki zamiast wielu iteracji.** Wieża 8 skrzyń przy jednym kroku 1/60 s i 10 iteracjach chwiała się i po
+kilku sekundach przewracała sama z siebie: Gauss-Seidel zbiega na łańcuchu N ciał wolno, impuls przy ziemi
+"dochodził" przez kilka klatek do ciężaru stosu, a po drodze przestrzeliwał (2x ciężar) i stos podskakiwał. Cztery
+podkroki po 3 iteracje (12 przejść zamiast 10) - to samo co Box2D v3 i PhysX TGS: krótszy krok = mniejsze błędy na
+krok, a ciepły start przenosi impulsy między podkrokami. Ta sama wieża stoi i zasypia w 4 s. Do tego dwie zmiany,
+które usunęły skręcanie stosu: (1) tarcie przed impulsami normalnymi - liczone zaraz po normalnym impulsie
+pierwszego narożnika "goniło" obrót, który ten impuls nadał, zanim pchnęły pozostałe narożniki; (2) punkty na zmianę
+od przodu i od tyłu w kolejnych iteracjach, żeby żaden narożnik nie był zawsze pierwszy. Kontakty spekulacyjne
+usuwają trzecią przyczynę: skrzynie postawione dokładnie na sobie (odstęp 0) nie miały kontaktu, przez klatkę
+spadały, uderzały i odbijały - liczba punktów w stosie skakała z klatki na klatkę (23-32 zamiast 32).
+Koszt: wykrywanie kontaktów 4 razy na krok (411 ciał: 0,04 -> 0,1 ms). Podkroki pomagają też CCD - kula 45 m/s
+pokonuje w podkroku 19 cm, więc nie przelatuje już przez ściankę 10 cm nawet bez CCD.
+
+**Drzewo AABB (BVH, `aabb_tree.h`).** Liście to ciała z ich prostopadłościanami otaczającymi, węzły wewnętrzne -
+prostopadłościany obejmujące oba poddrzewa. Zapytanie "co przecina ten AABB / ten promień" schodzi tylko do gałęzi,
+które przecina - ok. log N węzłów zamiast N ciał. Wstawianie wybiera miejsce najmniejszego przyrostu powierzchni
+(heurystyka SAH: koszt zapytania rośnie z powierzchnią węzłów), obroty jak w drzewie AVL trzymają wysokość ~2 log2 N
+(1000 liści - wysokość 12). Ruchome ciała mają "gruby" AABB z zapasem (część grubości ciała + droga w kierunku ruchu):
+dopóki prawdziwy AABB mieści się w grubym, liść się nie zmienia. Z drzewa korzystają faza szeroka i wszystkie
+zapytania (`raycast` - przechodzenie promieniem z obcinaniem do najbliższego trafienia, `shapeCast`, `penetrations`,
+`overlapSphere`, CCD). Ten sam algorytm co `b2DynamicTree` w Box2D.
+
+**Siatka trójkątów (`ShapeType::Mesh`).** Nieruchoma powierzchnia o dowolnym kształcie - sama powierzchnia, bez
+wnętrza i masy. Kształt wypukły przenosimy do układu siatki (odwrotny obrót ciała siatki), drzewo AABB nad trójkątami
+daje kandydatów z AABB kształtu, a każdy trójkąt to osobny test: kula - najbliższy punkt trójkąta (obszary Woronoja
+wierzchołków, krawędzi i wnętrza, Ericson 5.1.5), kapsuła - kule w końcach i w punkcie odcinka najbliższym trójkątowi,
+pudło - SAT na 13 osiach (normalna trójkąta, 3 osie pudła, 9 iloczynów krawędzi); punkty to narożniki pudła za
+płaszczyzną trójkąta nad jego wnętrzem i wierzchołki trójkąta wewnątrz pudła (głębokość = droga do wyjścia z pudła
+wzdłuż normalnej). Kontakty z wielu trójkątów łączymy w grupy o podobnej normalnej - jeden manifold ma jedną
+normalną, a skrzynia w rowku V dotyka dwóch zboczy naraz, więc dostaje dwa kontakty.
+*Krawędzie wewnętrzne*: kula tocząca się po płaskiej siatce dotyka też krawędzi sąsiedniego trójkąta, a normalna
+z krawędzi jest lekko przechylona - kula podskakuje na każdym szwie ("ghost collisions"). Gdy normalna z krawędzi
+lub wierzchołka jest bliska normalnej ściany (kula nad trójkątem, a nie z jego boku), bierzemy normalną ściany.
+Z boku (zewnętrzna krawędź schodka) normalna krawędzi zostaje.
+
+**Otoczka wypukła (`ShapeType::Convex`).** Budowa przyrostowa: czworościan z 4 skrajnych punktów, potem każdy punkt
+na zewnątrz - ściany, które "widzi" (punkt przed ich płaszczyzną), znikają, a krawędzie na granicy widocznych
+(horyzont - krawędź, której sąsiednia ściana nie jest widoczna) łączymy z nowym punktem. Trójkąty jednej płaszczyzny
+łączymy w wielokąt (otoczka 2D wierzchołków w płaszczyźnie) - kontakt "ściana na ścianie" potrzebuje całej ściany
+sześcianu, nie połowy. Masa: wielościan dzielimy na czworościany (punkt wewnątrz + trójkąt ściany); objętość =
+iloczyn mieszany / 6, środek masy - średnia ważona środków, tensor bezwładności z kowariancji czworościanu, potem
+przesunięcie do środka masy (Steiner). Bierzemy przekątną tensora (przybliżenie).
+
+**GJK i SAT.** Bryła wypukła = rdzeń + promień (kula = punkt + r, kapsuła = odcinek + r, pudło i otoczka - wierzchołki,
+r = 0). GJK potrzebuje od bryły tylko punktu podparcia (najdalszego w kierunku) i szuka w różnicy Minkowskiego A - B
+punktu najbliższego początkowi przez coraz mniejsze sympleksy - daje odległość rdzeni i najbliższe punkty; odległość
+mniejsza od sumy promieni = kontakt (kula na otoczce). Gdy rdzenie się przenikają (dwa wielościany zawsze, gdy się
+dotykają), głębokość liczy SAT: osie = normalne ścian obu brył i iloczyny kierunków ich krawędzi (otoczka pamięta
+różne kierunki krawędzi - sześcian ma 12 krawędzi, ale 3 kierunki). Oś najmniejszego nałożenia to normalna, punkty -
+z obcięcia ściany jednej bryły bokami ściany drugiej (jak pudło-pudło), a przy osi krawędziowej - punkt między
+krawędziami. Ogólny algorytm głębokości EPA okazał się niestabilny dla brył bardzo różnej wielkości (podłoga 100 m
+i kamień 1 m dawały normalną "w bok") - SAT jest dokładny i prosty, kosztem czasu dla otoczek z wieloma krawędziami.
+
+**Kształt złożony (`ShapeType::Compound`).** Części (kształty wypukłe z położeniem i obrotem) poruszają się razem jak
+jedno ciało. Masa części proporcjonalna do objętości, bezwładność całości = suma tensorów części obróconych do układu
+bryły (`R * diag * R^T`) plus `m * (|d|^2 * 1 - d d^T)` dla części odsuniętej o d od środka masy (twierdzenie Steinera).
+Kolizje - każda część osobno, więc jedna para ciał ma kilka manifoldów (`collideMulti`): stół stoi na 4 nogach i każda
+noga ma własne punkty. Ciepły start szuka pasującego punktu we wszystkich zeszłych kontaktach pary o zgodnej normalnej.
+
+**Pojazd na promieniach (`vehicle.h`).** Koła nie są ciałami - każde to promień z punktu mocowania zawieszenia w dół
+(wzdłuż osi nadwozia). Ugięcie sprężyny `x = długość + promień - odległość trafienia`, siła `F = k*x + c*v_ściskania`
+(tylko pchanie, z limitem) przyłożona w punkcie styku - nadwozie samo się pochyla przy hamowaniu i w zakrętach.
+Opona: prędkość nadwozia w punkcie styku rozkładamy na kierunek koła (obrócony o kąt skrętu, rzutowany na
+płaszczyznę podłoża) i bok. Siła boczna `-v_bok * m_koła / dt` (połowa - bez przeregulowania) gasi poślizg w bok,
+wzdłużna to napęd (dzielony między koła napędzane) i hamulec (nie mocniej niż do zatrzymania). Obie razem obcina
+koło tarcia `|F| <= mu * F_zawieszenia` - koło mocniej dociśnięte trzyma lepiej, za ostry skręt przy dużej prędkości
+= poślizg. Siłę boczną przykładamy wyżej niż punkt styku (`rollInfluence`), bo przyłożona przy ziemi przewraca auto w
+każdym zakręcie - tak robią prawie wszystkie gry. Siły są stałe przez cały krok 1/60 s (wszystkie podkroki):
+sztywność 40 000 N/m przy masie 300 kg na koło to częstotliwość ~1,8 Hz, krok jest dla niej wystarczająco krótki.
+
+**Punkty kontaktu pudło-pudło: obcinanie ścian.** Gdy SAT wybierze oś ściany, ściana pudła prostopadła do
+normalnej jest *ścianą odniesienia*, a najbardziej przeciwna ściana drugiego pudła - *ścianą padającą*. Czworokąt
+ściany padającej obcinamy czterema płaszczyznami boków ściany odniesienia (Sutherland-Hodgman, z małą tolerancją
+- narożnik leżący dokładnie na granicy nie może zginąć przez błąd zaokrąglenia), a punkty pod ścianą odniesienia
+są kontaktami. Z większej liczby zostają 4 o największej podstawie (najgłębszy, najdalszy od niego, najdalszy od
+ich prostej z każdej strony). Lekko przechylona skrzynia ma więc nadal 4 punkty podparcia - przy prostym "wierzchołki
+wewnątrz drugiego pudła" zostawały 2-3 i wysoki stos się walił.
+
+**Ciepły start.** Skrzynia leżąca na ziemi potrzebuje co krok niemal tego samego impulsu. Kontakty z poprzedniego
+kroku pamiętamy po parze ciał (mniejszy numer zawsze jako A - inaczej niestabilne sortowanie zamieniało pary) i po
+położeniu punktu w układzie ciała A; dopasowany punkt zaczyna od zeszłego impulsu (`warmStartFactor = 1`), a
+iteracje tylko go poprawiają. Pomiar: stos 5 skrzyń przy 4 iteracjach - bez ciepłego startu wali się, z nim stoi.
+
+**Wyspy.** Ciała dynamiczne połączone kontaktami albo przegubami tworzą wyspę (union-find: każde ciało wskazuje
+rodzica, połączenie = podpięcie korzenia pod korzeń). Teren i ciała statyczne nie łączą wysp. Wyspa zasypia, gdy
+wszystkie jej ciała od `sleepDelay` prawie się nie ruszają, a ruchome ciało dotykające śpiącego budzi je
+(skrzynia kopnięta spod stosu nie zostawia pozostałych w powietrzu).
+
+**CCD (ciągłe wykrywanie kolizji).** W kroku 1/60 s skrzynia lecąca 60 j./s przesuwa się o 1 j. - przez cieńszą
+ścianę przeleci, bo w żadnym kroku się z nią nie przenika. Ciało, które w kroku przesunęło się o więcej niż połowę
+swojej grubości (`shapeThickness`), rzucamy po przebytej drodze między ciałami statycznymi i kinematycznymi; przy
+trafieniu zostaje w miejscu styku, a prędkość w głąb przeszkody zamienia się w odbicie.
+
+**Rzut kształtu (`shapeCast`, `castShape`).** Kształt przesuwany o wektor: próbki co pół grubości cieńszego
+kształtu (żaden nie przeskoczy przez drugi między próbkami), po pierwszej próbce z przenikaniem - bisekcja do
+miejsca styku. Wolniejsze od wzorów dokładnych, ale jeden kod dla wszystkich par i terenu. Kształt, który na
+starcie już się przenika, a ruch od przeszkody oddala, nie jest blokowany (da się z przeszkody wyjść).
+
+**Kontroler postaci (`character_controller.h`)** - "zderz się i ślizgaj": wypchnięcie z przeszkód (`penetrations`),
+ruch poziomy rzutem kapsuły - przy trafieniu dojście do przeszkody i rzut pozostałego ruchu na jej płaszczyznę
+(ściana: normalna spłaszczona do poziomu), próba wejścia na stopień (podnieś - przesuń - opuść, wygrywa wersja, która
+zaszła dalej), ruch pionowy i dociągnięcie do ziemi. Powierzchnia stromsza niż `maxSlopeDegrees` jest ścianą.
+Tryb `wallsOnly` (RPG: wysokość postaci to teren) - tylko ślizg poziomy po przeszkodach.
+
 **Przeguby i ragdoll.** Przegub kulowy wiąże punkt ciała A z punktem ciała B. Warunek "prędkości
 obu punktów są równe" to trzy równania naraz, więc zamiast liczby masy efektywnej jest macierz 3x3
 `K = (1/mA + 1/mB) I - [rA]x IA^-1 [rA]x - [rB]x IB^-1 [rB]x`. Solver odwraca ją raz na krok i w każdej
@@ -339,13 +446,34 @@ zapamiętane w obu ciałach rozeszły się ponad limit, dochodzi ograniczenie k�
 które pozwala tylko wracać. Opór stawu to tarcie obrotu względnego, bez niego lalka wiotczeje jak lina.
 Ciała połączone przegubem budzą się i zasypiają razem.
 
+**Inne przeguby (`JointType`).** Każde dodatkowe ograniczenie to "wiersz": jeden kierunek (Jakobian - jak prędkości
+ciał wpływają na jedną liczbę, np. prędkość kątową wokół osi), granice impulsu `[lower, upper]` i miękkość. Solver
+każdy wiersz rozwiązuje jak punkt kontaktu w 1D. *Zawias* (`Hinge`, drzwi, koło) = punkt kulowy + 2 wiersze kątowe
+blokujące obrót poza osią; *limit kąta* to wiersz z jednostronną granicą (dopuszcza ruch od limitu, "spekulacyjnie"
+pozwala dojść do limitu w jednym kroku), *silnik* - wiersz z celem prędkości i granicą `maxMotorForce * h`.
+*Suwak* (`Slider`, winda, tłok) = 3 wiersze kątowe (bez obrotu) + 2 liniowe (ruch tylko wzdłuż osi) + limit i silnik.
+*Odległość* (`Distance`): pręt (stała długość), lina (`rope` - tylko nie dłużej) albo sprężyna (`frequencyHz`,
+`dampingRatio` - miękki wiersz: współczynniki z równania oscylatora, jak w Box2D). Ciała połączone przegubem nie
+zderzają się ze sobą (drzwi i futryna, kabina i szyb). Przeciążony przegub można zerwać: `breakForce` /
+`breakTorque` (0 = nigdy), reakcja liczona z impulsów solvera w podkroku / h; zdarzenia w `jointBreakEvents`,
+a przegub znika przed korektą pozycji (lina urywa się pod ciężarem, zawias od zbyt mocnego silnika).
+
+**Wyzwalacze i woda.** Wyzwalacz (`BodyDesc::isTrigger`) nie odpycha, tylko zgłasza wejście i wyjście ciał
+(`triggerEvents`): lista par "wyzwalacz - ciało w środku" z tego kroku jest posortowana i porównywana z poprzednią -
+nowe pary to wejścia, zniknięte - wyjścia. Woda (`addWater`: poziom, prostopadłościan, gęstość, opór, prąd):
+dla kuli i pudła część zanurzona jest liczona **analitycznie** (czasza kuli; pudło obcinane płaszczyzną wody,
+objętość i środek z twierdzenia o dywergencji), dla pozostałych kształtów na siatce 5x5x5 próbek. Wypór
+`gęstość * V_zanurzone * g` jest przyłożony w środku zanurzonej części (dlatego deska się prostuje, a sześcian
+gęstości 0,5 pływa krawędzią do góry - tak jak w rzeczywistości), opór liniowy i kątowy proporcjonalny do
+zanurzenia, prąd pcha ciało z prędkością wody.
+
 Ragdoll (`physics/ragdoll.h`) to 11 kapsuł (miednica, tułów, głowa, ramiona, przedramiona, uda, łydki)
 z przegubami w stawach. Szablon liczy `object/gltf/gltf_ragdoll.h` ze szkieletu Mixamo. Z powrotem:
 każda sterowana kość dostaje obrót `ciało * offset`, gdzie `offset = ciało^-1 * kość` jest zapamiętany
 w pozie spoczynkowej. Poza lokalna to `obrót_rodzica^-1 * obrót_świata`. Przez 0,2 s poza z fizyki
 miesza się z ostatnią klatką animacji (`blendPoses`), więc postać nie przeskakuje do pozy spoczynkowej.
 
-Zapytania: `raycast` (kula i kapsuła - równanie kwadratowe, pudło - metoda płyt w układzie
+Zapytania (kandydaci z drzewa AABB): `raycast` (kula i kapsuła - równanie kwadratowe, pudło - metoda płyt w układzie
 pudła, teren - marsz i bisekcja), `overlapSphere`, zdarzenia zderzeń z prędkością uderzenia
 (dźwięki). `PhysicsWorld` jest zwykłą wartością - gra RPG kopiuje cały świat razem z
 fizyką do testów. Kąty dla `TransformComponent` z kwaternionu: `quaternionToEuler`.

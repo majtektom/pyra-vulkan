@@ -19,7 +19,7 @@ struct LightData {
     float4 position;    // xyz = pozycja świata, w = indeks warstwy tekstury mapy cieni
     float4 direction;   // xyz = wektor kierunkowy, w = typ światła (1.0 = directional, 2.0 = point, 3.0 = spot)
     float4 color;       // rgb = kolor światła, w = intensywność (siła świecenia)
-    float4 params;      // x = cosinus kąta wewnętrznego, y = cosinus kąta zewnętrznego, z = zasięg, w = liczba kaskad
+    float4 params;      // x = cosinus kąta wewnętrznego, y = cosinus kąta zewnętrznego, z = zasięg (słońce: 1 = cienie gasną przy horyzoncie), w = liczba kaskad
 };
 
 #endif

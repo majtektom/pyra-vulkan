@@ -1,6 +1,11 @@
 // Świat fizyki: ciała, faza szeroka, solver impulsowy z tarciem, całkowanie, usypianie, zapytania.
 #include "physics/physics_world.h"
 
+#include "physics/compound_shape.h"
+#include "physics/convex_hull.h"
+#include "physics/triangle_mesh.h"
+#include "profiling/profiler.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -12,6 +17,9 @@ constexpr float kAabbMargin = 0.05f;
 
 Quaternion conjugateQ(const Quaternion& q) { return {-q.x, -q.y, -q.z, q.w}; }
 
+// Zapas grubego AABB w drzewie: część rozmiaru ciała (ciało musi wyjść poza zapas, żeby trzeba było
+// przebudować liść). Statyczne - bez zapasu (nie ruszają się).
+float fatMargin(const RigidBody& b) { return 0.05f + 0.25f * shapeThickness(b.shape); }
 bool isMoving(const RigidBody& b) {
     if (b.isDynamic()) return !b.sleeping;
     return b.type == BodyType::Kinematic && (lengthSq(b.linearVelocity) > 1e-6f || lengthSq(b.angularVelocity) > 1e-6f);
@@ -36,34 +44,15 @@ void PhysicsWorld::computeMassProperties(RigidBody& b, float mass) const {
     if (b.type != BodyType::Dynamic || mass <= 0.0f) return;
     b.invMass = 1.0f / mass;
     if (b.lockRotation) return;   // postać: obrót tylko z kodu gry
-    Vec3 I{};
-    const Shape& s = b.shape;
-    switch (s.type) {
-    case ShapeType::Sphere: {
-        const float i = 0.4f * mass * s.radius * s.radius;
-        I = {i, i, i};
-        break;
-    }
-    case ShapeType::Box: {
-        const Vec3& h = s.halfExtents;
-        I = {mass / 3.0f * (h.y * h.y + h.z * h.z), mass / 3.0f * (h.x * h.x + h.z * h.z), mass / 3.0f * (h.x * h.x + h.y * h.y)};
-        break;
-    }
-    case ShapeType::Capsule: {
-        // Przybliżenie walcem o pełnej wysokości kapsuły (oś Y).
-        const float H = 2.0f * (s.halfHeight + s.radius);
-        const float side = mass / 12.0f * (3.0f * s.radius * s.radius + H * H);
-        I = {side, 0.5f * mass * s.radius * s.radius, side};
-        break;
-    }
-    }
+    const Vec3 I = convexInertiaPerMass(b.shape) * mass;   // compound_shape.cpp - wzory dla każdego kształtu
     b.invInertiaLocal = {I.x > 0.0f ? 1.0f / I.x : 0.0f, I.y > 0.0f ? 1.0f / I.y : 0.0f, I.z > 0.0f ? 1.0f / I.z : 0.0f};
 }
 
 BodyId PhysicsWorld::createBody(const BodyDesc& d) {
     RigidBody b;
     b.alive = true;
-    b.type = d.type;
+    // Siatka trójkątów nie ma wnętrza ani masy - może być tylko nieruchoma albo kinematyczna.
+    b.type = d.shape.type == ShapeType::Mesh && d.type == BodyType::Dynamic ? BodyType::Static : d.type;
     b.shape = d.shape;
     b.position = d.position;
     b.orientation = normalize(d.orientation);
@@ -79,6 +68,7 @@ BodyId PhysicsWorld::createBody(const BodyDesc& d) {
     b.collidesWith = d.collidesWith;
     b.userId = d.userId;
     b.collisionGroup = d.collisionGroup;
+    b.isTrigger = d.isTrigger;
     computeMassProperties(b, d.mass);
     BodyId id;
     if (!freeSlots_.empty()) {
@@ -89,6 +79,9 @@ BodyId PhysicsWorld::createBody(const BodyDesc& d) {
         id = static_cast<BodyId>(bodies_.size());
         bodies_.push_back(b);
     }
+    Vec3 lo, hi;
+    bodyAabb(bodies_[id], lo, hi);
+    bodies_[id].proxy = tree_.insert(lo, hi, id, bodies_[id].type == BodyType::Static ? 0.0f : fatMargin(bodies_[id]));
     return id;
 }
 
@@ -97,6 +90,8 @@ void PhysicsWorld::destroyBody(BodyId id) {
     for (size_t j = 0; j < joints_.size(); ++j) {
         if (joints_[j].alive && (joints_[j].a == id || joints_[j].b == id)) destroyJoint(static_cast<JointId>(j));
     }
+    tree_.remove(bodies_[id].proxy);
+    bodies_[id].proxy = -1;
     bodies_[id].alive = false;
     freeSlots_.push_back(id);
 }
@@ -133,6 +128,19 @@ void PhysicsWorld::applyForce(BodyId id, const Vec3& force) {
     bodies_[id].force += force;
 }
 
+void PhysicsWorld::applyForceAt(BodyId id, const Vec3& force, const Vec3& point) {
+    if (!valid(id) || !bodies_[id].isDynamic()) return;
+    RigidBody& b = bodies_[id];
+    b.force += force;
+    b.torque += cross(point - b.position, force);   // moment = ramię x siła
+}
+
+void PhysicsWorld::applyTorque(BodyId id, const Vec3& torque) {
+    if (!valid(id) || !bodies_[id].isDynamic()) return;
+    wake(id);
+    bodies_[id].torque += torque;
+}
+
 void PhysicsWorld::setVelocity(BodyId id, const Vec3& velocity) {
     if (!valid(id)) return;
     if (lengthSq(velocity) > 1e-6f) wake(id);
@@ -144,6 +152,7 @@ void PhysicsWorld::setTransform(BodyId id, const Vec3& position, const Quaternio
     wake(id);
     bodies_[id].position = position;
     bodies_[id].orientation = normalize(orientation);
+    updateProxy(id);
 }
 
 void PhysicsWorld::setRotationLocked(BodyId id, bool locked) {
@@ -189,35 +198,45 @@ Vec3 PhysicsWorld::velocityAt(BodyId id, const Vec3& r) const {
     return b.linearVelocity + cross(b.angularVelocity, r);
 }
 
+// Ciała połączone przegubem nie zderzają się ze sobą (drzwi i futryna, kabina windy i szyb, sąsiednie deski
+// mostu) - inaczej kontakt i przegub walczyłyby ze sobą. Lista par posortowana: wyszukiwanie binarne.
+static uint64_t pairKey(BodyId a, BodyId b) {
+    const auto lo = static_cast<uint32_t>(std::min(a, b)), hi = static_cast<uint32_t>(std::max(a, b));
+    return (static_cast<uint64_t>(lo) << 32) | hi;
+}
+
+bool PhysicsWorld::jointed(BodyId a, BodyId b) const {
+    return !jointedPairs_.empty() && std::binary_search(jointedPairs_.begin(), jointedPairs_.end(), pairKey(a, b));
+}
+
+void PhysicsWorld::rebuildJointedPairs() {
+    jointedPairs_.clear();
+    for (const Joint& j : joints_) {
+        if (j.alive) jointedPairs_.push_back(pairKey(j.a, j.b));
+    }
+    std::sort(jointedPairs_.begin(), jointedPairs_.end());
+}
+
 bool PhysicsWorld::canCollide(const RigidBody& a, const RigidBody& b) const {
     if (a.collisionGroup != 0 && a.collisionGroup == b.collisionGroup) return false;
     return (a.collidesWith & b.layer) != 0u && (b.collidesWith & a.layer) != 0u;
 }
 
+// Liść ciała w drzewie AABB po zmianie pozycji (przebudowa tylko, gdy ciało wyszło poza gruby AABB).
+void PhysicsWorld::updateProxy(BodyId id) {
+    RigidBody& b = bodies_[id];
+    if (b.proxy < 0) return;
+    Vec3 lo, hi;
+    bodyAabb(b, lo, hi);
+    tree_.move(b.proxy, lo, hi, b.type == BodyType::Static ? 0.0f : fatMargin(b), b.linearVelocity * kFixedStep);
+}
+
 // Prostopadłościan otaczający w osiach świata (AABB) - do fazy szerokiej.
 void PhysicsWorld::bodyAabb(const RigidBody& b, Vec3& lo, Vec3& hi) const {
-    Vec3 ext;
-    switch (b.shape.type) {
-    case ShapeType::Sphere:
-        ext = {b.shape.radius, b.shape.radius, b.shape.radius};
-        break;
-    case ShapeType::Capsule: {
-        const Vec3 up = rotateVector(b.orientation, {0.0f, b.shape.halfHeight, 0.0f});
-        ext = {std::abs(up.x) + b.shape.radius, std::abs(up.y) + b.shape.radius, std::abs(up.z) + b.shape.radius};
-        break;
-    }
-    case ShapeType::Box: {
-        const Vec3 ax = rotateVector(b.orientation, {b.shape.halfExtents.x, 0.0f, 0.0f});
-        const Vec3 ay = rotateVector(b.orientation, {0.0f, b.shape.halfExtents.y, 0.0f});
-        const Vec3 az = rotateVector(b.orientation, {0.0f, 0.0f, b.shape.halfExtents.z});
-        ext = {std::abs(ax.x) + std::abs(ay.x) + std::abs(az.x), std::abs(ax.y) + std::abs(ay.y) + std::abs(az.y),
-               std::abs(ax.z) + std::abs(ay.z) + std::abs(az.z)};
-        break;
-    }
-    }
-    ext += Vec3{kAabbMargin, kAabbMargin, kAabbMargin};
-    lo = b.position - ext;
-    hi = b.position + ext;
+    shapeAabb(instance(b), lo, hi);
+    const Vec3 margin{kAabbMargin, kAabbMargin, kAabbMargin};
+    lo -= margin;
+    hi += margin;
 }
 
 // =====================================================================================
@@ -225,96 +244,279 @@ void PhysicsWorld::bodyAabb(const RigidBody& b, Vec3& lo, Vec3& hi) const {
 // =====================================================================================
 
 void PhysicsWorld::step(float dt) {
+    PROFILE_SCOPE("fizyka.krok");
     events_.clear();
+    triggerEvents_.clear();
+    jointBreakEvents_.clear();
     accumulator_ += std::max(0.0f, dt);
     int steps = 0;
     while (accumulator_ >= kFixedStep && steps < 8) {
-        substep(kFixedStep);
+        const int parts = std::max(1, substeps);
+        for (int k = 0; k < parts; ++k) substep(kFixedStep / static_cast<float>(parts));
+        {
+            PROFILE_SCOPE("fizyka.wyzwalacze");
+            updateTriggerEvents();
+        }
+        {
+            PROFILE_SCOPE("fizyka.sen");
+            updateSleep(kFixedStep);
+        }
         accumulator_ -= kFixedStep;
         ++steps;
     }
     if (steps == 8) accumulator_ = 0.0f;   // komputer nie nadąża - zwalniamy symulację zamiast "spirali śmierci"
-    for (auto& b : bodies_) b.force = {};
+    for (auto& b : bodies_) {
+        b.force = {};
+        b.torque = {};
+    }
+    {
+        PROFILE_SCOPE("fizyka.proxy");
+        // Drzewo po ruchu - zapytania gry między krokami (raycast, overlapSphere) widzą aktualne położenia.
+        for (size_t i = 0; i < bodies_.size(); ++i) {
+            if (bodies_[i].alive && bodies_[i].type != BodyType::Static) updateProxy(static_cast<BodyId>(i));
+        }
+    }
 }
 
 void PhysicsWorld::substep(float h) {
-    integrateVelocities(h);
-    detectContacts();
-    prepareContacts(h);
-    prepareJoints(h);
-    for (int i = 0; i < solverIterations; ++i) {
-        solveJoints();
-        solveVelocities();
+    {
+        PROFILE_SCOPE("fizyka.całkowanie.prędkości");
+        integrateVelocities(h);
     }
-    integratePositions(h);
-    correctPositions();
-    correctJoints();
-    updateSleep(h);
+    if (!waters_.empty()) {
+        PROFILE_SCOPE("fizyka.wypor");
+        applyBuoyancy(h);
+    }
+    {
+        PROFILE_SCOPE("fizyka.detekcja");
+        detectContacts();
+    }
+    {
+        PROFILE_SCOPE("fizyka.wybudzanie");
+        wakeTouchedIslands();
+    }
+    {
+        PROFILE_SCOPE("fizyka.kontakty.przygotowanie");
+        prepareContacts(h);
+    }
+    {
+        PROFILE_SCOPE("fizyka.przeguby.przygotowanie");
+        prepareJoints(h);
+    }
+    // Równoleglimy tylko solver kontaktów, gdy jest ich dość dużo. Przeguby i split impulse są tanie i przy
+    // małych wyspach narzut zadań byłby większy niż zysk.
+    const bool parallelContacts = taskSystem_ != nullptr && contacts_.size() >= 64 && bodies_.size() >= 64;
+    if (parallelContacts) {
+        PROFILE_SCOPE("fizyka.wyspy");
+        buildSolverIslands();
+    }
+    for (int i = 0; i < solverIterations; ++i) {
+        {
+            PROFILE_SCOPE("fizyka.solver.przeguby");
+            solveJoints();
+        }
+        {
+            PROFILE_SCOPE("fizyka.solver.kontakty");
+            if (parallelContacts) {
+                runParallel(static_cast<int>(islandList_.size()), 4, [&](int begin, int end) {
+                    for (int k = begin; k < end; ++k) {
+                        const int root = islandList_[k];
+                        for (int idx : islandContacts_[root]) solveContact(contacts_[idx], i);
+                    }
+                });
+            } else {
+                solveVelocities(i);
+            }
+        }
+    }
+    {
+        PROFILE_SCOPE("fizyka.split");
+        solvePseudoVelocities();
+    }
+    {
+        PROFILE_SCOPE("fizyka.zerwane.przeguby");
+        updateJointBreaks(h);
+    }
+    if (continuousCollision) {
+        PROFILE_SCOPE("fizyka.ccd");
+        prevPositions_.resize(bodies_.size());
+        for (size_t i = 0; i < bodies_.size(); ++i) prevPositions_[i] = bodies_[i].position;
+    }
+    {
+        PROFILE_SCOPE("fizyka.całkowanie.pozycje");
+        integratePositions(h);
+    }
+    if (continuousCollision) {
+        PROFILE_SCOPE("fizyka.ccd");
+        continuousCollisionPass(h);
+    }
+    {
+        PROFILE_SCOPE("fizyka.korekta.przeguby");
+        correctJoints();
+    }
+    {
+        PROFILE_SCOPE("fizyka.pamięć.kontaktów");
+        rememberContacts();
+    }
 }
 
 void PhysicsWorld::integrateVelocities(float h) {
     for (auto& b : bodies_) {
         if (!b.alive || !b.isDynamic() || b.sleeping) continue;
         b.linearVelocity += (gravity_ * b.gravityScale + b.force * b.invMass) * h;
+        b.angularVelocity += applyInvInertia(b, b.torque) * h;
         // Tłumienie niezależne od długości kroku: v *= 1 / (1 + c * h).
         b.linearVelocity = b.linearVelocity * (1.0f / (1.0f + b.linearDamping * h));
         b.angularVelocity = b.lockRotation ? Vec3{} : b.angularVelocity * (1.0f / (1.0f + b.angularDamping * h));
+        const float w2 = lengthSq(b.angularVelocity);
+        if (w2 > maxAngularSpeed * maxAngularSpeed) b.angularVelocity = b.angularVelocity * (maxAngularSpeed / std::sqrt(w2));
     }
 }
 
-// Faza szeroka i wąska. Szeroka: AABB posortowane po minimum X - kolejne ciała sprawdzamy tylko, dopóki
-// ich początek leży przed końcem bieżącego (sort and sweep). Wąska: collideShapes / collideTerrain.
+// Faza szeroka i wąska. Szeroka: drzewo AABB (tree_) - każde "aktywne" ciało (ruchome albo wyzwalacz)
+// pyta drzewo o sąsiadów, których gruby AABB przecina jego AABB. Śpiące i statyczne ciała same nie pytają
+// (para dwóch nieruchomych nic nie zmienia), więc koszt rośnie z liczbą ruchomych ciał, nie wszystkich.
+// Wąska: collideShapes / collideTerrain.
 void PhysicsWorld::detectContacts() {
     contacts_.clear();
     const size_t n = bodies_.size();
     aabbLo_.resize(n);
     aabbHi_.resize(n);
-    sweep_.clear();
+    newTriggerPairs_.clear();
     for (size_t i = 0; i < n; ++i) {
         RigidBody& b = bodies_[i];
         if (!b.alive) continue;
         if (!b.sleeping) b.onGround = false;   // śpiące ciało leży tam, gdzie leżało - podłoże zostaje
         bodyAabb(b, aabbLo_[i], aabbHi_[i]);
-        sweep_.push_back({aabbLo_[i].x, static_cast<BodyId>(i)});
+        if (b.type != BodyType::Static && !b.sleeping) {
+            tree_.move(b.proxy, aabbLo_[i], aabbHi_[i], fatMargin(b), b.linearVelocity * kFixedStep);
+        }
     }
-    std::sort(sweep_.begin(), sweep_.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
+    const auto active = [&](const RigidBody& b) { return b.isTrigger || isMoving(b); };
+    const auto tightOverlap = [&](size_t ia, size_t ib) {
+        return AabbTree::overlap(aabbLo_[ia], aabbHi_[ia], aabbLo_[ib], aabbHi_[ib]);
+    };
 
-    Manifold m;
-    for (size_t i = 0; i < sweep_.size(); ++i) {
-        const BodyId ia = sweep_[i].second;
-        for (size_t j = i + 1; j < sweep_.size() && sweep_[j].first <= aabbHi_[ia].x; ++j) {
-            const BodyId ib = sweep_[j].second;
-            RigidBody& A = bodies_[ia];
-            RigidBody& B = bodies_[ib];
-            // Kontakt ma sens, gdy choć jedno ciało jest dynamiczne, a któreś z nich się rusza (dynamiczne
-            // nieuśpione albo kinematyczne w ruchu - np. postać wchodząca w śpiącą skrzynię).
-            if (!A.isDynamic() && !B.isDynamic()) continue;
-            if (!isMoving(A) && !isMoving(B)) continue;
-            if (!canCollide(A, B)) continue;
-            if (aabbLo_[ia].y > aabbHi_[ib].y || aabbLo_[ib].y > aabbHi_[ia].y || aabbLo_[ia].z > aabbHi_[ib].z ||
-                aabbLo_[ib].z > aabbHi_[ia].z) {
-                continue;
+    if (taskSystem_ == nullptr || n < 64) {
+        Manifold m;
+        for (size_t ia = 0; ia < n; ++ia) {
+            if (!bodies_[ia].alive || !active(bodies_[ia])) continue;
+            forEachCandidate(aabbLo_[ia], aabbHi_[ia], [&](size_t ib) {
+                if (ib == ia) return;
+                RigidBody& A = bodies_[ia];
+                RigidBody& B = bodies_[ib];
+                if (active(B) && ib < ia) return;
+                if (!tightOverlap(ia, ib)) return;
+                if (A.isTrigger || B.isTrigger) {
+                    if (A.isTrigger && B.isTrigger) return;
+                    const BodyId trig = static_cast<BodyId>(A.isTrigger ? ia : ib), other = static_cast<BodyId>(A.isTrigger ? ib : ia);
+                    if (bodies_[other].type == BodyType::Static || !canCollide(A, B)) return;
+                    if (collideShapes(instance(bodies_[trig]), instance(bodies_[other]), m)) newTriggerPairs_.push_back({trig, other});
+                    return;
+                }
+                if (!A.isDynamic() && !B.isDynamic()) return;
+                const BodyId idA = static_cast<BodyId>(ia), idB = static_cast<BodyId>(ib);
+                if (!canCollide(A, B) || jointed(idA, idB)) return;
+                const float wakeSpeed2 = sleepLinearSpeed * sleepLinearSpeed * 4.0f;
+                if (A.sleeping && (lengthSq(B.linearVelocity) > wakeSpeed2 || B.type == BodyType::Kinematic)) wake(idA);
+                if (B.sleeping && (lengthSq(A.linearVelocity) > wakeSpeed2 || A.type == BodyType::Kinematic)) wake(idB);
+                const BodyId first = std::min(idA, idB), second = std::max(idA, idB);
+                float margin = speculativeDistance;
+                if (bodies_[first].restitution > 0.8f && bodies_[second].restitution > 0.8f) margin = 0.0f;
+                Manifold groups[8];
+                const int count = collideMulti(instance(bodies_[first]), instance(bodies_[second]), groups, 8, margin);
+                for (int g = 0; g < count; ++g) {
+                    groups[g].a = first;
+                    groups[g].b = second;
+                    addContact(groups[g]);
+                }
+            });
+        }
+        if (terrain_) {
+            for (size_t i = 0; i < n; ++i) {
+                RigidBody& b = bodies_[i];
+                if (!b.alive || !b.isDynamic() || b.sleeping || b.isTrigger) continue;
+                Manifold groups[8];
+                const int count = collideTerrainMulti(instance(b), terrain_, groups, 8, speculativeDistance);
+                for (int g = 0; g < count; ++g) {
+                    groups[g].a = static_cast<BodyId>(i);
+                    groups[g].b = kTerrainBody;
+                    addContact(groups[g]);
+                }
             }
-            // Ruchomy sąsiad budzi śpiące ciało już przy nałożeniu AABB (zanim się przenikną) - np. skrzynia
-            // leżąca na tej, którą właśnie kopnięto, nie zostaje zawieszona w powietrzu.
-            const float wakeSpeed2 = sleepLinearSpeed * sleepLinearSpeed * 4.0f;
-            if (A.sleeping && (lengthSq(B.linearVelocity) > wakeSpeed2 || B.type == BodyType::Kinematic)) wake(ia);
-            if (B.sleeping && (lengthSq(A.linearVelocity) > wakeSpeed2 || A.type == BodyType::Kinematic)) wake(ib);
-            if (!collideShapes(instance(A), instance(B), m)) continue;
-            m.a = ia;
-            m.b = ib;
-            addContact(m);
         }
+        return;
     }
-    if (terrain_) {
-        for (size_t i = 0; i < n; ++i) {
-            RigidBody& b = bodies_[i];
-            if (!b.alive || !b.isDynamic() || b.sleeping) continue;
-            if (!collideTerrain(instance(b), terrain_, m)) continue;
-            m.a = static_cast<BodyId>(i);
-            m.b = kTerrainBody;
-            addContact(m);
+
+    // Wersja równoległa: każde ciało zbiera swoje kontakty do własnego worka, a potem scalamy je w tej samej
+    // kolejności co pętla jednowątkowa (ia rosnąco, potem teren). Dzięki temu solver widzi identyczne kontakty.
+    detectBuckets_.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        detectBuckets_[i].manifolds.clear();
+        detectBuckets_[i].terrain.clear();
+        detectBuckets_[i].wake.clear();
+        detectBuckets_[i].triggers.clear();
+    }
+    const int chunk = 8;
+    runParallel(static_cast<int>(n), chunk, [&](int begin, int end) {
+        for (int ia = begin; ia < end; ++ia) {
+            if (!bodies_[ia].alive || !active(bodies_[ia])) continue;
+            DetectBucket& bucket = detectBuckets_[ia];
+            Manifold m;
+            forEachCandidate(aabbLo_[ia], aabbHi_[ia], [&](size_t ib) {
+                if (ib == ia) return;
+                RigidBody& A = bodies_[ia];
+                RigidBody& B = bodies_[ib];
+                if (active(B) && ib < ia) return;
+                if (!tightOverlap(ia, ib)) return;
+                if (A.isTrigger || B.isTrigger) {
+                    if (A.isTrigger && B.isTrigger) return;
+                    const BodyId trig = static_cast<BodyId>(A.isTrigger ? ia : ib), other = static_cast<BodyId>(A.isTrigger ? ib : ia);
+                    if (bodies_[other].type == BodyType::Static || !canCollide(A, B)) return;
+                    if (collideShapes(instance(bodies_[trig]), instance(bodies_[other]), m)) bucket.triggers.push_back({trig, other});
+                    return;
+                }
+                if (!A.isDynamic() && !B.isDynamic()) return;
+                const BodyId idA = static_cast<BodyId>(ia), idB = static_cast<BodyId>(ib);
+                if (!canCollide(A, B) || jointed(idA, idB)) return;
+                const float wakeSpeed2 = sleepLinearSpeed * sleepLinearSpeed * 4.0f;
+                if (A.sleeping && (lengthSq(B.linearVelocity) > wakeSpeed2 || B.type == BodyType::Kinematic)) bucket.wake.push_back(idA);
+                if (B.sleeping && (lengthSq(A.linearVelocity) > wakeSpeed2 || A.type == BodyType::Kinematic)) bucket.wake.push_back(idB);
+                const BodyId first = std::min(idA, idB), second = std::max(idA, idB);
+                float margin = speculativeDistance;
+                if (bodies_[first].restitution > 0.8f && bodies_[second].restitution > 0.8f) margin = 0.0f;
+                Manifold groups[8];
+                const int count = collideMulti(instance(bodies_[first]), instance(bodies_[second]), groups, 8, margin);
+                for (int g = 0; g < count; ++g) {
+                    groups[g].a = first;
+                    groups[g].b = second;
+                    bucket.manifolds.push_back(groups[g]);
+                }
+            });
         }
+    });
+    if (terrain_) {
+        runParallel(static_cast<int>(n), chunk, [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                RigidBody& b = bodies_[i];
+                if (!b.alive || !b.isDynamic() || b.sleeping || b.isTrigger) continue;
+                Manifold groups[8];
+                const int count = collideTerrainMulti(instance(b), terrain_, groups, 8, speculativeDistance);
+                for (int g = 0; g < count; ++g) {
+                    groups[g].a = static_cast<BodyId>(i);
+                    groups[g].b = kTerrainBody;
+                    detectBuckets_[i].terrain.push_back(groups[g]);
+                }
+            }
+        });
+    }
+    for (size_t i = 0; i < n; ++i) {
+        for (BodyId id : detectBuckets_[i].wake) wake(id);
+        for (const auto& pair : detectBuckets_[i].triggers) newTriggerPairs_.push_back(pair);
+        for (const Manifold& m : detectBuckets_[i].manifolds) addContact(m);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        for (const Manifold& m : detectBuckets_[i].terrain) addContact(m);
     }
 }
 
@@ -342,11 +544,41 @@ void PhysicsWorld::addContact(const Manifold& m) {
 
 // Przygotowanie punktów: ramiona rA/rB, "masy efektywne" wzdłuż normalnej i stycznych, prędkość odbicia.
 // Masa efektywna = 1 / (odwrotność masy A + B + udział obrotu) - ile impulsu trzeba na zmianę prędkości o 1.
+//
+// Ciepły start (warm starting): solver zaczyna nie od zera, ale od impulsów, które ten sam kontakt (ta sama
+// para ciał, punkt w tym samym miejscu ciała A) miał w poprzednim kroku. Ciało leżące na ziemi potrzebuje
+// co krok mniej więcej tego samego impulsu - zamiast "odkrywać" go od nowa w 10 iteracjach, dostaje go od
+// razu, a iteracje tylko poprawiają. Efekt: stabilne stosy i spokojne ciała przy mniejszej liczbie iteracji.
 void PhysicsWorld::prepareContacts(float h) {
-    (void)h;
+    warmStarted_ = 0;
     for (auto& c : contacts_) {
         const RigidBody& A = bodies_[c.a];
         const RigidBody* B = c.b >= 0 ? &bodies_[c.b] : nullptr;
+        // Kontakty tej pary z poprzedniego kroku o zgodnej normalnej (para może mieć ich kilka: siatka -
+        // grupa na każdą normalną, kształt złożony - grupa na każdą część; 4 nogi stołu mają tę samą normalną).
+        const SolverContact* olds[8];
+        int oldCount = 0;
+        // Kontakt z ciałem kinematycznym: bez ciepłego startu - kinematyczne przesuwa kod gry (teleport, zmiana
+        // kierunku), więc zeszły impuls nic nie mówi o obecnym, a przy zgniataniu narastałby bez końca.
+        const bool kinematicPair = A.type == BodyType::Kinematic || (B && B->type == BodyType::Kinematic);
+        if (warmStarting && !kinematicPair) {
+            const auto it = previousByPair_.find((static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) |
+                                                 static_cast<uint32_t>(c.b));
+            // Kontakty jednej pary leżą w tablicy obok siebie.
+            if (it != previousByPair_.end()) {
+                for (size_t k = static_cast<size_t>(it->second);
+                     k < previousContacts_.size() && previousContacts_[k].a == c.a && previousContacts_[k].b == c.b && oldCount < 8; ++k) {
+                    if (dot(previousContacts_[k].normal, c.normal) > 0.95f) olds[oldCount++] = &previousContacts_[k];
+                }
+            }
+        }
+        // Punkt pasuje do kontaktu z zeszłego kroku tylko, gdy leży w tym samym miejscu OBU ciał. Toczące
+        // się ciało (beczka) ma punkt styku w coraz innym miejscu swojej powierzchni - nie dopasowujemy go, bo
+        // zeszły impuls trafiłby w złe miejsce i rozkręcałby ciało. Tolerancja z cieńszego z dwóch ciał.
+        const float thinner = B ? std::min(shapeThickness(A.shape), shapeThickness(B->shape)) : shapeThickness(A.shape);
+        const float matchDistance = std::clamp(0.3f * thinner, 0.02f, 0.3f);
+        const Quaternion invA = conjugateQ(A.orientation);
+        const Quaternion invB = B ? conjugateQ(B->orientation) : Quaternion{0, 0, 0, 1};
         const float invMassSum = A.invMass + (B ? B->invMass : 0.0f);
         float approach = 0.0f;
         for (int i = 0; i < c.pointCount; ++i) {
@@ -364,10 +596,47 @@ void PhysicsWorld::prepareContacts(float h) {
             p.tangentMass[1] = effectiveMass(p.tangent[1]);
             const Vec3 vrel = velocityAt(c.b, p.rB) - velocityAt(c.a, p.rA);
             const float vn = dot(vrel, c.normal);   // < 0: ciała zbliżają się
-            p.bias = vn < -kBounceThreshold ? -c.restitution * vn : 0.0f;
+            // Odbicie (restitution) tylko przy wyraźnym uderzeniu, które nastąpi w tym kroku. Punkt
+            // spekulacyjny (głębokość < 0, czyli odstęp) bez uderzenia: wolno się zbliżyć o odstęp w jednym
+            // kroku (prędkość zbliżania <= odstęp / h), dalej już nie - ciała dotkną się bez przenikania.
+            const float gap = std::max(0.0f, -p.depth);
+            const bool impact = vn < -kBounceThreshold && -vn * h >= gap;
+            p.bias = impact ? -c.restitution * vn : -gap / h;
+            // Split impulse: przenikanie ponad tolerancję usuwamy pseudo-prędkością (część na podkrok).
+            p.positionBias = std::max(p.depth - penetrationSlop, 0.0f) * correctionFactor / h;
+            p.pseudoImpulse = 0.0f;
             p.normalImpulse = 0.0f;
             p.tangentImpulse[0] = p.tangentImpulse[1] = 0.0f;
-            approach = std::min(approach, vn);
+            p.localA = rotateVector(invA, p.rA);
+            p.localB = B ? rotateVector(invB, p.rB) : p.position;   // teren: punkt w świecie
+            bool matched = false;
+            for (int o = 0; o < oldCount && !matched; ++o) {
+                const SolverContact* old = olds[o];
+                for (int k = 0; k < old->pointCount; ++k) {
+                    const SolverPoint& q = old->points[k];
+                    if (lengthSq(q.localA - p.localA) > matchDistance * matchDistance) continue;
+                    if (lengthSq(q.localB - p.localB) > matchDistance * matchDistance) continue;
+                    p.normalImpulse = std::min(q.normalImpulse * warmStartFactor, p.normalMass * warmStartMaxSpeed);
+                    // Tarcie jako wektor w świecie rzutowany na NOWE kierunki styczne: kierunki liczone z
+                    // normalnej potrafią przeskoczyć na zupełnie inne osie przy niewielkiej zmianie normalnej
+                    // (tangentBasis) - stary impuls wzdłuż starego kierunku rozkręcał wtedy ciało.
+                    const Vec3 friction = q.tangent[0] * q.tangentImpulse[0] + q.tangent[1] * q.tangentImpulse[1];
+                    const float maxF = c.friction * p.normalImpulse;
+                    p.tangentImpulse[0] = std::clamp(dot(friction, p.tangent[0]) * warmStartFactor, -maxF, maxF);
+                    p.tangentImpulse[1] = std::clamp(dot(friction, p.tangent[1]) * warmStartFactor, -maxF, maxF);
+                    ++warmStarted_;
+                    matched = true;
+                    break;
+                }
+            }
+            if (-vn * h >= gap) approach = std::min(approach, vn);   // zderzenie dopiero w kolejnych krokach - nie teraz
+        }
+        // Impulsy startowe od razu zmieniają prędkości (tak, jakby solver już je zadał).
+        for (int i = 0; i < c.pointCount; ++i) {
+            const SolverPoint& p = c.points[i];
+            if (p.normalImpulse == 0.0f && p.tangentImpulse[0] == 0.0f && p.tangentImpulse[1] == 0.0f) continue;
+            applyImpulsePair(c, p, c.normal * p.normalImpulse + p.tangent[0] * p.tangentImpulse[0] +
+                                       p.tangent[1] * p.tangentImpulse[1]);
         }
         // Zdarzenie zderzenia: wyraźne uderzenie (prędkość zbliżania powyżej progu), nie spoczynek.
         if (-approach >= eventThreshold_) {
@@ -391,100 +660,270 @@ void PhysicsWorld::applyImpulsePair(SolverContact& c, const SolverPoint& p, cons
     }
 }
 
-// Jedna iteracja "Sequential Impulses": dla każdego punktu najpierw tarcie (impuls styczny ograniczony
-// stożkiem Coulomba |t| <= mu * n), potem impuls normalny, który zatrzymuje zbliżanie się ciał (i daje
-// odbicie). Impulsy są sumowane w trakcie iteracji i obcinane jako SUMA - dzięki temu wynik zbiega do
-// rozwiązania wszystkich kontaktów naraz (stos skrzyń się nie "rozjeżdża").
-void PhysicsWorld::solveVelocities() {
-    for (auto& c : contacts_) {
-        for (int i = 0; i < c.pointCount; ++i) {
-            SolverPoint& p = c.points[i];
-            for (int t = 0; t < 2; ++t) {
-                const Vec3 vrel = velocityAt(c.b, p.rB) - velocityAt(c.a, p.rA);
-                const float vt = dot(vrel, p.tangent[t]);
-                float lambda = -vt * p.tangentMass[t];
-                const float maxFriction = c.friction * p.normalImpulse;
-                const float old = p.tangentImpulse[t];
-                p.tangentImpulse[t] = std::clamp(old + lambda, -maxFriction, maxFriction);
-                lambda = p.tangentImpulse[t] - old;
-                applyImpulsePair(c, p, p.tangent[t] * lambda);
-            }
+// Jedna iteracja "Sequential Impulses": dla każdego kontaktu najpierw tarcie wszystkich punktów (impuls
+// styczny ograniczony stożkiem Coulomba |t| <= mu * n, n z poprzedniej iteracji), potem impulsy normalne,
+// które zatrzymują zbliżanie się ciał (i dają odbicie). Impulsy są sumowane w trakcie iteracji i obcinane
+// jako SUMA - dzięki temu wynik zbiega do rozwiązania wszystkich kontaktów naraz.
+// Kolejność ma znaczenie: tarcie liczone zaraz po normalnym impulsie jednego narożnika "goniło" obrót,
+// który ten impuls nadał (pozostałe narożniki jeszcze nie pchały) - symetryczny stos skrzyń skręcał się
+// i przechylał. Dlatego tarcie idzie przed normalnymi, a punkty są przeglądane na zmianę od przodu i od
+// tyłu (iteration parzysta / nieparzysta), żeby żaden narożnik nie był zawsze pierwszy.
+void PhysicsWorld::solveContact(SolverContact& c, int iteration) {
+    const bool reverse = (iteration & 1) != 0;
+    for (int k = 0; k < c.pointCount; ++k) {
+        SolverPoint& p = c.points[reverse ? c.pointCount - 1 - k : k];
+        const float maxFriction = c.friction * p.normalImpulse;
+        for (int t = 0; t < 2; ++t) {
             const Vec3 vrel = velocityAt(c.b, p.rB) - velocityAt(c.a, p.rA);
-            const float vn = dot(vrel, c.normal);
-            float lambda = (-vn + p.bias) * p.normalMass;
-            const float old = p.normalImpulse;
-            p.normalImpulse = std::max(old + lambda, 0.0f);   // kontakt tylko odpycha, nigdy nie przyciąga
-            lambda = p.normalImpulse - old;
-            applyImpulsePair(c, p, c.normal * lambda);
+            const float vt = dot(vrel, p.tangent[t]);
+            float lambda = -vt * p.tangentMass[t];
+            const float old = p.tangentImpulse[t];
+            p.tangentImpulse[t] = std::clamp(old + lambda, -maxFriction, maxFriction);
+            lambda = p.tangentImpulse[t] - old;
+            applyImpulsePair(c, p, p.tangent[t] * lambda);
+        }
+    }
+    for (int k = 0; k < c.pointCount; ++k) {
+        SolverPoint& p = c.points[reverse ? c.pointCount - 1 - k : k];
+        const Vec3 vrel = velocityAt(c.b, p.rB) - velocityAt(c.a, p.rA);
+        const float vn = dot(vrel, c.normal);
+        float lambda = (-vn + p.bias) * p.normalMass;
+        const float old = p.normalImpulse;
+        p.normalImpulse = std::max(old + lambda, 0.0f);   // kontakt tylko odpycha, nigdy nie przyciąga
+        lambda = p.normalImpulse - old;
+        applyImpulsePair(c, p, c.normal * lambda);
+    }
+
+}
+
+void PhysicsWorld::solveVelocities(int iteration) {
+    for (auto& c : contacts_) solveContact(c, iteration);
+}
+// Split impulse: osobne "pseudo-prędkości" rozwiązywane jak kontakty (te same masy efektywne, więc z obrotem),
+// z celem positionBias zamiast 0. Dodajemy je tylko przy całkowaniu położenia, potem znikają. Dawniej
+// rozsuwaliśmy ciała "teleportem" wzdłuż normalnej o najgłębszy punkt, bez obrotu - przechylona skrzynia
+// podnoszona w całości kiwała się, a stos dostawał ruch, którego nie było.
+void PhysicsWorld::applyPseudoImpulse(SolverContact& c, const SolverPoint& p, float impulse) {
+    const Vec3 P = c.normal * impulse;
+    RigidBody& A = bodies_[c.a];
+    if (A.isDynamic()) {
+        pseudoLinear_[c.a] -= P * A.invMass;
+        pseudoAngular_[c.a] -= applyInvInertia(A, cross(p.rA, P));
+    }
+    if (c.b >= 0) {
+        RigidBody& B = bodies_[c.b];
+        if (B.isDynamic()) {
+            pseudoLinear_[c.b] += P * B.invMass;
+            pseudoAngular_[c.b] += applyInvInertia(B, cross(p.rB, P));
         }
     }
 }
 
-// Pozycja z prędkości; obrót: dq = 0,5 * (w, 0) * q * h, potem normalizacja kwaternionu.
+void PhysicsWorld::solvePseudoContact(SolverContact& c, int iteration) {
+    auto pseudoAt = [&](BodyId id, const Vec3& r) {
+        if (id < 0) return Vec3{};
+        return pseudoLinear_[id] + cross(pseudoAngular_[id], r);
+    };
+    for (int k = 0; k < c.pointCount; ++k) {
+        SolverPoint& p = c.points[(iteration & 1) ? c.pointCount - 1 - k : k];
+        if (p.positionBias <= 0.0f && p.pseudoImpulse <= 0.0f) continue;
+        const float vn = dot(pseudoAt(c.b, p.rB) - pseudoAt(c.a, p.rA), c.normal);
+        float lambda = (p.positionBias - vn) * p.normalMass;
+        const float old = p.pseudoImpulse;
+        p.pseudoImpulse = std::max(old + lambda, 0.0f);
+        lambda = p.pseudoImpulse - old;
+        applyPseudoImpulse(c, p, lambda);
+    }
+}
+void PhysicsWorld::solvePseudoVelocities() {
+    pseudoLinear_.assign(bodies_.size(), Vec3{});
+    pseudoAngular_.assign(bodies_.size(), Vec3{});
+    for (int it = 0; it < solverIterations; ++it) {
+        for (auto& c : contacts_) solvePseudoContact(c, it);
+    }
+}
+// Pozycja z prędkości (prawdziwej + pseudo z split impulse); obrót: dq = 0,5 * (w, 0) * q * h, normalizacja.
 void PhysicsWorld::integratePositions(float h) {
-    for (auto& b : bodies_) {
+    const bool pseudo = pseudoLinear_.size() == bodies_.size();
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        RigidBody& b = bodies_[i];
         if (!b.alive || b.type == BodyType::Static || b.sleeping) continue;
-        b.position += b.linearVelocity * h;
+        b.position += (b.linearVelocity + (pseudo ? pseudoLinear_[i] : Vec3{})) * h;
         if (b.lockRotation) continue;
-        const Vec3& w = b.angularVelocity;
+        const Vec3 w = b.angularVelocity + (pseudo ? pseudoAngular_[i] : Vec3{});
         const Quaternion spin = multiply(Quaternion{w.x, w.y, w.z, 0.0f}, b.orientation);
         b.orientation = normalize(Quaternion{b.orientation.x + spin.x * 0.5f * h, b.orientation.y + spin.y * 0.5f * h,
                                              b.orientation.z + spin.z * 0.5f * h, b.orientation.w + spin.w * 0.5f * h});
     }
 }
 
-// Korekta położenia: impulsy zatrzymują zbliżanie, ale nie usuwają przenikania, które już powstało.
-// Rozsuwamy więc ciała wzdłuż normalnej o część głębokości ponad tolerancję (slop), w proporcji do mas.
-void PhysicsWorld::correctPositions() {
-    for (const auto& c : contacts_) {
-        RigidBody& A = bodies_[c.a];
-        RigidBody* B = c.b >= 0 ? &bodies_[c.b] : nullptr;
-        float depth = 0.0f;
-        for (int i = 0; i < c.pointCount; ++i) depth = std::max(depth, c.points[i].depth);
-        const float correction = std::max(depth - penetrationSlop, 0.0f) * correctionFactor;
-        if (correction <= 0.0f) continue;
-        const float wA = A.isDynamic() ? A.invMass : 0.0f;
-        const float wB = (B && B->isDynamic()) ? B->invMass : 0.0f;
-        const float sum = wA + wB;
-        if (sum <= 0.0f) continue;
-        A.position -= c.normal * (correction * wA / sum);
-        if (B) B->position += c.normal * (correction * wB / sum);
+// CCD (ciągłe wykrywanie kolizji). Krok trwa 1/60 s: skrzynia lecąca 60 j./s przesuwa się o 1 j. naraz -
+// jeśli ściana jest cieńsza, w żadnym kroku ciała się nie przenikają i skrzynia "przelatuje" na drugą stronę.
+// Dla ciał, które w tym kroku przesunęły się o więcej niż połowę swojej grubości, rzucamy ich kształt po
+// drodze (shapeCast) między ciałami statycznymi i kinematycznymi; przy trafieniu ciało zostaje w miejscu
+// styku, a prędkość w głąb przeszkody zamienia się w odbicie (jak w zwykłym kontakcie).
+// Teren nie potrzebuje CCD: kontakt z polem wysokości wypycha ciało w górę przy dowolnie głębokim przenikaniu.
+void PhysicsWorld::continuousCollisionPass(float h) {
+    (void)h;
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        RigidBody& b = bodies_[i];
+        if (!b.alive || !b.isDynamic() || b.sleeping || b.isTrigger) continue;
+        const Vec3 motion = b.position - prevPositions_[i];
+        const float thin = shapeThickness(b.shape);
+        if (lengthSq(motion) <= thin * thin * 0.25f) continue;
+        // Tylko przeszkody nieruchome i kinematyczne: dwa szybkie ciała dynamiczne rozwiąże zwykły kontakt.
+        ShapeCastHit best;
+        const ShapeInstance start{&b.shape, prevPositions_[i], b.orientation};
+        Vec3 lo, hi, lo2, hi2;
+        shapeAabb(start, lo, hi);
+        shapeAabb({&b.shape, b.position, b.orientation}, lo2, hi2);
+        lo = {std::min(lo.x, lo2.x), std::min(lo.y, lo2.y), std::min(lo.z, lo2.z)};
+        hi = {std::max(hi.x, hi2.x), std::max(hi.y, hi2.y), std::max(hi.z, hi2.z)};
+        forEachCandidate(lo, hi, [&](size_t j) {
+            const RigidBody& o = bodies_[j];
+            if (j == i || !o.alive || o.isDynamic() || o.isTrigger || !canCollide(b, o)) return;
+            Vec3 olo, ohi;
+            bodyAabb(o, olo, ohi);
+            if (olo.x > hi.x || ohi.x < lo.x || olo.y > hi.y || ohi.y < lo.y || olo.z > hi.z || ohi.z < lo.z) return;
+            CastResult r;
+            if (!castShape(start, motion, instance(o), r) || r.startOverlap) return;
+            if (!best.hit || r.fraction < best.fraction) {
+                best.hit = true;
+                best.fraction = r.fraction;
+                best.normal = r.normal;
+                best.body = static_cast<BodyId>(j);
+            }
+        });
+        if (!best.hit) continue;
+        b.position = prevPositions_[i] + motion * best.fraction;
+        const float vn = dot(b.linearVelocity, best.normal);
+        if (vn < 0.0f) b.linearVelocity -= best.normal * (vn * (1.0f + b.restitution));
+        ++ccdHits_;
     }
 }
 
-// Usypianie. Ciała połączone przegubem zasypiają razem: jeśli jedno jeszcze się rusza, drugie też czeka -
-// inaczej uśpiona noga ragdolla zostałaby w powietrzu, a reszta ciała by się od niej "odrywała".
+// Kontakty z tego kroku zapamiętane do ciepłego startu następnego (klucz = para ciał).
+void PhysicsWorld::rememberContacts() {
+    previousContacts_ = contacts_;
+    previousByPair_.clear();
+    for (size_t i = 0; i < previousContacts_.size(); ++i) {
+        const SolverContact& c = previousContacts_[i];
+        // Pierwszy kontakt pary (kolejne kontakty tej pary leżą zaraz za nim).
+        previousByPair_.try_emplace((static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) | static_cast<uint32_t>(c.b),
+                                    static_cast<int>(i));
+    }
+}
+
+// =====================================================================================
+// Wyspy i usypianie
+// =====================================================================================
+//
+// Wyspa = grupa ciał dynamicznych połączonych kontaktami albo przegubami (stos skrzyń, ragdoll, skrzynia
+// leżąca na beczce). Teren i ciała statyczne NIE łączą wysp - inaczej cały świat byłby jedną wyspą.
+// Liczymy je algorytmem "union-find": każde ciało wskazuje rodzica, korzeń to numer wyspy; łączenie dwóch
+// ciał = podpięcie korzenia jednej wyspy pod korzeń drugiej.
+
+int PhysicsWorld::findIslandRoot(int i) {
+    while (islandParent_[i] != i) {
+        islandParent_[i] = islandParent_[islandParent_[i]];   // skracanie ścieżki: następnym razem szybciej
+        i = islandParent_[i];
+    }
+    return i;
+}
+
+namespace {
+template <class Fn>
+void forEachDynamicLink(const std::vector<RigidBody>& bodies, const auto& contacts, const auto& joints, Fn&& fn) {
+    for (const auto& c : contacts) {
+        if (c.b >= 0 && bodies[c.a].isDynamic() && bodies[c.b].isDynamic()) fn(c.a, c.b);
+    }
+    for (const auto& j : joints) {
+        if (j.alive && bodies[j.a].isDynamic() && bodies[j.b].isDynamic()) fn(j.a, j.b);
+    }
+}
+} // namespace
+
+// Ruchome ciało dotknęło śpiącego z tej samej wyspy - budzimy śpiące (np. skrzynia kopnięta spod stosu:
+// stojące na niej skrzynie nie zostają w powietrzu).
+void PhysicsWorld::wakeTouchedIslands() {
+    forEachDynamicLink(bodies_, contacts_, joints_, [&](BodyId a, BodyId b) {
+        if (bodies_[a].sleeping != bodies_[b].sleeping) {
+            wake(a);
+            wake(b);
+        }
+    });
+}
+
+// Grupy do równoległego solvera: wyspy (union-find po kontaktach/przegubach) i indeksy kontaktów/przegubów
+// należących do każdej z nich. Kolejność w obrębie wyspy jest zachowana jak w wersji jednowątkowej.
+void PhysicsWorld::buildSolverIslands() {
+    const int n = static_cast<int>(bodies_.size());
+    islandParent_.resize(n);
+    for (int i = 0; i < n; ++i) islandParent_[i] = i;
+    // Łączymy tylko ciała, które mają wspólny kontakt. Przeguby nie muszą scalać wysp: solver przegubów
+    // jest jednowątkowy i wykonywany przed kontaktami, a kontakt rozwiązuje wyłącznie ciała swojej pary.
+    for (const SolverContact& c : contacts_) {
+        if (c.b < 0 || !bodies_[c.a].isDynamic() || !bodies_[c.b].isDynamic()) continue;
+        const int ra = findIslandRoot(c.a), rb = findIslandRoot(c.b);
+        if (ra != rb) islandParent_[ra] = rb;
+    }
+    if (static_cast<int>(islandContacts_.size()) != n) islandContacts_.resize(n);
+    for (auto& v : islandContacts_) v.clear();
+    islandList_.clear();
+    for (size_t i = 0; i < contacts_.size(); ++i) {
+        const SolverContact& c = contacts_[i];
+        BodyId dyn = c.a >= 0 && bodies_[c.a].isDynamic() ? c.a : (c.b >= 0 && bodies_[c.b].isDynamic() ? c.b : kInvalidBody);
+        if (dyn == kInvalidBody) continue;
+        const int root = findIslandRoot(dyn);
+        if (islandContacts_[root].empty()) islandList_.push_back(root);
+        islandContacts_[root].push_back(static_cast<int>(i));
+    }
+}
+
+// Usypianie wysp: ciało jest "gotowe do snu" po sleepDelay sekundach prawie bez ruchu, a wyspa zasypia
+// dopiero, gdy gotowe są WSZYSTKIE jej ciała. Pojedyncza skrzynia ze stosu nie zaśnie więc pod drugą,
+// która jeszcze się chwieje (zawisłaby w powietrzu, gdy tamta spadnie).
 void PhysicsWorld::updateSleep(float h) {
     const float lin2 = sleepLinearSpeed * sleepLinearSpeed;
     const float ang2 = sleepAngularSpeed * sleepAngularSpeed;
-    std::vector<char> ready(bodies_.size(), 0);
-    for (size_t i = 0; i < bodies_.size(); ++i) {
+    const int n = static_cast<int>(bodies_.size());
+    islandParent_.resize(n);
+    for (int i = 0; i < n; ++i) islandParent_[i] = i;
+    forEachDynamicLink(bodies_, contacts_, joints_, [&](BodyId a, BodyId b) {
+        const int ra = findIslandRoot(a), rb = findIslandRoot(b);
+        if (ra != rb) islandParent_[ra] = rb;
+    });
+
+    sleepReady_.resize(n, 0);
+    sleepIslandReady_.resize(n, 1);
+    sleepCounted_.resize(n, 0);
+    std::fill(sleepReady_.begin(), sleepReady_.end(), 0);
+    std::fill(sleepIslandReady_.begin(), sleepIslandReady_.end(), 1);
+    std::fill(sleepCounted_.begin(), sleepCounted_.end(), 0);
+    for (int i = 0; i < n; ++i) {
         RigidBody& b = bodies_[i];
-        if (!b.alive || !b.isDynamic() || b.sleeping || !b.canSleep) continue;
-        if (lengthSq(b.linearVelocity) < lin2 && lengthSq(b.angularVelocity) < ang2) {
+        if (!b.alive || !b.isDynamic() || b.sleeping) continue;
+        if (b.canSleep && lengthSq(b.linearVelocity) < lin2 && lengthSq(b.angularVelocity) < ang2) {
             b.sleepTimer += h;
-            ready[i] = b.sleepTimer >= sleepDelay;
+            sleepReady_[i] = b.sleepTimer >= sleepDelay;
         } else {
             b.sleepTimer = 0.0f;
         }
     }
-    // "Niegotowość" rozchodzi się po przegubach (kilka przejść wystarczy na łańcuch kończyny).
-    for (int pass = 0; pass < 8; ++pass) {
-        bool changed = false;
-        for (const Joint& j : joints_) {
-            if (!j.alive) continue;
-            const bool ra = ready[j.a] || bodies_[j.a].sleeping || !bodies_[j.a].isDynamic();
-            const bool rb = ready[j.b] || bodies_[j.b].sleeping || !bodies_[j.b].isDynamic();
-            if (ra != rb) {
-                changed |= ready[j.a] || ready[j.b];
-                ready[j.a] = ready[j.b] = 0;
-            }
+    islandCount_ = 0;
+    for (int i = 0; i < n; ++i) {
+        const RigidBody& b = bodies_[i];
+        if (!b.alive || !b.isDynamic() || b.sleeping) continue;
+        const int root = findIslandRoot(i);
+        if (!sleepReady_[i]) sleepIslandReady_[root] = 0;
+        if (!sleepCounted_[root]) {
+            sleepCounted_[root] = 1;
+            ++islandCount_;
         }
-        if (!changed) break;
     }
-    for (size_t i = 0; i < bodies_.size(); ++i) {
-        if (!ready[i]) continue;
+    for (int i = 0; i < n; ++i) {
         RigidBody& b = bodies_[i];
+        if (!b.alive || !b.isDynamic() || b.sleeping || !sleepIslandReady_[findIslandRoot(i)]) continue;
         b.sleeping = true;
         b.linearVelocity = {};
         b.angularVelocity = {};
@@ -527,6 +966,29 @@ JointId PhysicsWorld::createJoint(const JointDesc& d) {
     j.axisB = rotateVector(conjugateQ(B.orientation), axis);
     j.swingLimit = d.swingLimit;
     j.friction = d.friction;
+    j.type = d.type;
+    j.usesPoint = d.type == JointType::Ball || d.type == JointType::Hinge;
+    j.enableLimit = d.enableLimit;
+    j.lower = d.lower;
+    j.upper = d.upper;
+    j.enableMotor = d.enableMotor;
+    j.motorSpeed = d.motorSpeed;
+    j.maxMotorForce = d.maxMotorForce;
+    j.rope = d.rope;
+    j.frequencyHz = d.frequencyHz;
+    j.dampingRatio = d.dampingRatio;
+    j.breakForce = d.breakForce;
+    j.breakTorque = d.breakTorque;
+    // Wektor odniesienia kąta zawiasu: dowolny prostopadły do osi - ten sam w świecie dla A i B przy tworzeniu.
+    Vec3 ref = std::abs(axis.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    ref = normalize(ref - axis * dot(ref, axis));
+    j.refA = rotateVector(conjugateQ(A.orientation), ref);
+    j.refB = rotateVector(conjugateQ(B.orientation), ref);
+    j.relRest = multiply(B.orientation, conjugateQ(A.orientation));
+    if (d.type == JointType::Distance) {
+        j.localB = rotateVector(conjugateQ(B.orientation), d.anchorB - B.position);
+        j.length = d.length >= 0.0f ? d.length : length(d.anchorB - d.anchor);
+    }
     JointId id;
     if (!freeJoints_.empty()) {
         id = freeJoints_.back();
@@ -536,6 +998,7 @@ JointId PhysicsWorld::createJoint(const JointDesc& d) {
         id = static_cast<JointId>(joints_.size());
         joints_.push_back(j);
     }
+    rebuildJointedPairs();
     return id;
 }
 
@@ -543,6 +1006,7 @@ void PhysicsWorld::destroyJoint(JointId id) {
     if (!validJoint(id)) return;
     joints_[id].alive = false;
     freeJoints_.push_back(id);
+    rebuildJointedPairs();
 }
 
 float PhysicsWorld::jointError(JointId id) const {
@@ -551,6 +1015,15 @@ float PhysicsWorld::jointError(JointId id) const {
     const RigidBody& A = bodies_[j.a];
     const RigidBody& B = bodies_[j.b];
     return length((B.position + rotateVector(B.orientation, j.localB)) - (A.position + rotateVector(A.orientation, j.localA)));
+}
+
+float PhysicsWorld::jointForce(JointId id) const { return validJoint(id) ? joints_[id].reactionForce : 0.0f; }
+float PhysicsWorld::jointTorque(JointId id) const { return validJoint(id) ? joints_[id].reactionTorque : 0.0f; }
+
+void PhysicsWorld::setJointBreakLimits(JointId id, float breakForce, float breakTorque) {
+    if (!validJoint(id)) return;
+    joints_[id].breakForce = breakForce;
+    joints_[id].breakTorque = breakTorque;
 }
 
 // Przygotowanie przegubów. Punkt: macierz masy efektywnej K (3x3) - jak impuls P w punkcie zmienia
@@ -577,6 +1050,8 @@ void PhysicsWorld::prepareJoints(float h) {
         RigidBody& B = bodies_[j.b];
         j.rA = rotateVector(A.orientation, j.localA);
         j.rB = rotateVector(B.orientation, j.localB);
+        prepareJointRows(j, h);
+        if (!j.usesPoint) continue;
         const float invMassSum = (A.isDynamic() ? A.invMass : 0.0f) + (B.isDynamic() ? B.invMass : 0.0f);
         Vec3 cols[3];
         const Vec3 basis[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -615,53 +1090,118 @@ void PhysicsWorld::prepareJoints(float h) {
     }
 }
 
+void PhysicsWorld::solveJoint(Joint& j) {
+    RigidBody& A = bodies_[j.a];
+    RigidBody& B = bodies_[j.b];
+    auto applyAngular = [&](const Vec3& p) {
+        if (A.isDynamic()) A.angularVelocity -= applyInvInertia(A, p);
+        if (B.isDynamic()) B.angularVelocity += applyInvInertia(B, p);
+    };
+    // 1. Opór stawu (tarcie obrotu względnego, suma impulsów ograniczona).
+    if (j.maxFriction > 0.0f) {
+        const Vec3 dw = B.angularVelocity - A.angularVelocity;
+        const Vec3 old = j.frictionImpulse;
+        Vec3 total = old - dw * j.frictionMass;
+        const float len = length(total);
+        if (len > j.maxFriction) total = total * (j.maxFriction / len);
+        j.frictionImpulse = total;
+        applyAngular(total - old);
+    }
+    // 2. Stożek: impuls kątowy tylko "do środka" (suma <= 0).
+    if (j.swingActive) {
+        const float cdot = dot(B.angularVelocity - A.angularVelocity, j.swingAxis);
+        float lambda = -(cdot + j.swingBias) * j.swingMass;
+        const float old = j.swingImpulse;
+        j.swingImpulse = std::min(old + lambda, 0.0f);
+        lambda = j.swingImpulse - old;
+        applyAngular(j.swingAxis * lambda);
+    }
+    if (!j.usesPoint) {
+        for (int r = 0; r < j.rowCount; ++r) solveRow(j, j.rows[r]);
+        return;
+    }
+    // 3. Punkt: prędkości punktów przegubu w obu ciałach mają być równe (plus korekta rozjechania).
+    const Vec3 cdot = (B.linearVelocity + cross(B.angularVelocity, j.rB)) - (A.linearVelocity + cross(A.angularVelocity, j.rA));
+    const Vec3 p = mulRows(j.kInv, -(cdot + j.bias));
+    j.impulse += p;
+    if (A.isDynamic()) {
+        A.linearVelocity -= p * A.invMass;
+        A.angularVelocity -= applyInvInertia(A, cross(j.rA, p));
+    }
+    if (B.isDynamic()) {
+        B.linearVelocity += p * B.invMass;
+        B.angularVelocity += applyInvInertia(B, cross(j.rB, p));
+    }
+    // 4. Wiersze zawiasu (oś, limit, silnik) - po punkcie: silnik obraca ciało wokół środka masy, a punkt
+    // zaraz "przesuwa" ten obrót na oś zawiasu; w tej kolejności obie części szybciej się zgadzają.
+    for (int r = 0; r < j.rowCount; ++r) solveRow(j, j.rows[r]);
+
+}
+
 void PhysicsWorld::solveJoints() {
     for (Joint& j : joints_) {
-        if (!j.alive) continue;
-        RigidBody& A = bodies_[j.a];
-        RigidBody& B = bodies_[j.b];
-        auto applyAngular = [&](const Vec3& p) {
-            if (A.isDynamic()) A.angularVelocity -= applyInvInertia(A, p);
-            if (B.isDynamic()) B.angularVelocity += applyInvInertia(B, p);
-        };
-        // 1. Opór stawu (tarcie obrotu względnego, suma impulsów ograniczona).
-        if (j.maxFriction > 0.0f) {
-            const Vec3 dw = B.angularVelocity - A.angularVelocity;
-            const Vec3 old = j.frictionImpulse;
-            Vec3 total = old - dw * j.frictionMass;
-            const float len = length(total);
-            if (len > j.maxFriction) total = total * (j.maxFriction / len);
-            j.frictionImpulse = total;
-            applyAngular(total - old);
-        }
-        // 2. Stożek: impuls kątowy tylko "do środka" (suma <= 0).
-        if (j.swingActive) {
-            const float cdot = dot(B.angularVelocity - A.angularVelocity, j.swingAxis);
-            float lambda = -(cdot + j.swingBias) * j.swingMass;
-            const float old = j.swingImpulse;
-            j.swingImpulse = std::min(old + lambda, 0.0f);
-            lambda = j.swingImpulse - old;
-            applyAngular(j.swingAxis * lambda);
-        }
-        // 3. Punkt: prędkości punktów przegubu w obu ciałach mają być równe (plus korekta rozjechania).
-        const Vec3 cdot = (B.linearVelocity + cross(B.angularVelocity, j.rB)) - (A.linearVelocity + cross(A.angularVelocity, j.rA));
-        const Vec3 p = mulRows(j.kInv, -(cdot + j.bias));
-        j.impulse += p;
-        if (A.isDynamic()) {
-            A.linearVelocity -= p * A.invMass;
-            A.angularVelocity -= applyInvInertia(A, cross(j.rA, p));
-        }
-        if (B.isDynamic()) {
-            B.linearVelocity += p * B.invMass;
-            B.angularVelocity += applyInvInertia(B, cross(j.rB, p));
-        }
+        if (j.alive) solveJoint(j);
     }
+}
+// Zerwanie przeciążonych przegubów. Reakcja = suma impulsów solvera z tego podkroku / h (siła liniowa
+// i moment). Impulsy dotyczą ciała B; dla A mają przeciwne znaki, więc długość wektora jest ta sama.
+// Sprawdzamy po rozwiązaniu, a przegub usuwamy przed korektą pozycji - ciała lecą dalej swobodnie.
+void PhysicsWorld::updateJointBreaks(float h) {
+    if (h <= 0.0f) return;
+    bool anyBreakable = false;
+    for (const Joint& j : joints_) {
+        if (j.alive && (j.breakForce > 0.0f || j.breakTorque > 0.0f)) { anyBreakable = true; break; }
+    }
+    if (!anyBreakable) return;   // bez zerwalnych przegubów nie liczymy reakcji w każdym podkroku
+    brokenJoints_.clear();
+    for (size_t k = 0; k < joints_.size(); ++k) {
+        Joint& j = joints_[k];
+        if (!j.alive || (j.breakForce <= 0.0f && j.breakTorque <= 0.0f)) continue;
+        Vec3 linear{}, angular{};
+        if (j.usesPoint) {
+            linear += j.impulse;
+            angular += cross(j.rB, j.impulse);
+        }
+        for (int r = 0; r < j.rowCount; ++r) {
+            linear += j.rows[r].n * j.rows[r].impulse;
+            angular += j.rows[r].angB * j.rows[r].impulse;
+        }
+        if (j.swingImpulse != 0.0f) angular += j.swingAxis * j.swingImpulse;
+        angular += j.frictionImpulse;
+        j.reactionForce = length(linear) * (1.0f / h);
+        j.reactionTorque = length(angular) * (1.0f / h);
+        const bool overloaded = (j.breakForce > 0.0f && j.reactionForce > j.breakForce) ||
+                                (j.breakTorque > 0.0f && j.reactionTorque > j.breakTorque);
+        if (!overloaded) continue;
+        const RigidBody& A = bodies_[j.a];
+        jointBreakEvents_.push_back({static_cast<JointId>(k), j.a, j.b,
+                                     A.position + rotateVector(A.orientation, j.localA), j.reactionForce, j.reactionTorque});
+        brokenJoints_.push_back(static_cast<JointId>(k));
+    }
+    for (JointId id : brokenJoints_) destroyJoint(id);
 }
 
 // Po całkowaniu przeguby mogą się trochę rozjechać - dosuwamy środki ciał (bez obrotu), w proporcji do mas.
 void PhysicsWorld::correctJoints() {
     for (const Joint& j : joints_) {
         if (!j.alive) continue;
+        if (j.type == JointType::Distance && j.frequencyHz <= 0.0f) {
+            // Pręt / napięta lina: dosunięcie wzdłuż odcinka do właściwej długości (lina - tylko gdy za długa).
+            RigidBody& A = bodies_[j.a];
+            RigidBody& B = bodies_[j.b];
+            const float wA = A.isDynamic() ? A.invMass : 0.0f, wB = B.isDynamic() ? B.invMass : 0.0f;
+            if (wA + wB <= 0.0f) continue;
+            const Vec3 d = (B.position + rotateVector(B.orientation, j.localB)) - (A.position + rotateVector(A.orientation, j.localA));
+            const float len = length(d);
+            if (len < 1e-6f) continue;
+            float C = len - j.length;
+            if (j.rope && C < 0.0f) continue;
+            const Vec3 corr = d * (C / len * 0.8f);
+            A.position += corr * (wA / (wA + wB));
+            B.position -= corr * (wB / (wA + wB));
+            continue;
+        }
+        if (!j.usesPoint) continue;
         RigidBody& A = bodies_[j.a];
         RigidBody& B = bodies_[j.b];
         const float wA = A.isDynamic() ? A.invMass : 0.0f;
@@ -673,25 +1213,183 @@ void PhysicsWorld::correctJoints() {
     }
 }
 
+// --- Wiersze ograniczeń: zawias, suwak, dystans ---
+
+PhysicsWorld::Row PhysicsWorld::makeRow(const Joint& j, const Vec3& n, const Vec3& rA, const Vec3& rB, const Vec3& u, float bias) const {
+    const RigidBody& A = bodies_[j.a];
+    const RigidBody& B = bodies_[j.b];
+    Row r;
+    r.n = n;
+    r.angA = cross(rA, n) + u;
+    r.angB = cross(rB, n) + u;
+    const float invMass = (A.isDynamic() ? A.invMass : 0.0f) + (B.isDynamic() ? B.invMass : 0.0f);
+    const float k = invMass * lengthSq(n) + dot(r.angA, applyInvInertia(A, r.angA)) + dot(r.angB, applyInvInertia(B, r.angB));
+    r.mass = k > 1e-9f ? 1.0f / k : 0.0f;
+    r.bias = bias;
+    return r;
+}
+
+// Kąt zawiasu: obrót wektora odniesienia B względem wektora odniesienia A wokół osi (atan2 - pełny zakres).
+float PhysicsWorld::hingeAngle(const Joint& j) const {
+    const RigidBody& A = bodies_[j.a];
+    const RigidBody& B = bodies_[j.b];
+    const Vec3 axis = rotateVector(A.orientation, j.axisA);
+    const Vec3 ra = rotateVector(A.orientation, j.refA), rb = rotateVector(B.orientation, j.refB);
+    return std::atan2(dot(cross(ra, rb), axis), dot(ra, rb));
+}
+
+// Limit (kąt zawiasu albo przesunięcie suwaka) "na zapas". Dla każdej granicy liczymy odstęp g = odległość
+// do granicy (g >= 0 w zakresie) i wiersz w kierunku, w którym odstęp ROŚNIE. Wiersz z impulsem >= 0
+// pilnuje prędkości zmiany odstępu >= -bias:
+//   g >= 0 - bias = g / h: w jednym kroku można dojść dokładnie do granicy, ani trochę dalej (bez tego szybkie
+//            drzwi przeskakiwały limit i odbijały się),
+//   g < 0  - granica przekroczona: bias = beta * g / h, łagodny powrót (Baumgarte).
+// Wiersz włącza się już w odległości margin od granicy (wcześniej nie ma potrzeby go liczyć).
+template <class AddFn>
+void PhysicsWorld::addLimitRows(const Joint& j, float value, const Vec3& n, const Vec3& rA, const Vec3& rB, const Vec3& u,
+                                float h, AddFn&& add) const {
+    const float margin = 0.1f * (j.upper - j.lower) + 0.05f;
+    auto bias = [&](float g) { return g >= 0.0f ? g / h : g * (kJointBeta / h); };
+    const float gLower = value - j.lower;   // rośnie, gdy wartość rośnie
+    if (gLower < margin) {
+        Row r = makeRow(j, n, rA, rB, u, bias(gLower));
+        r.lower = 0.0f;
+        add(r);
+    }
+    const float gUpper = j.upper - value;   // rośnie, gdy wartość maleje - kierunek odwrócony
+    if (gUpper < margin) {
+        Row r = makeRow(j, -1.0f * n, rA, rB, -1.0f * u, bias(gUpper));
+        r.lower = 0.0f;
+        add(r);
+    }
+}
+
+void PhysicsWorld::prepareJointRows(Joint& j, float h) {
+    j.rowCount = 0;
+    const RigidBody& A = bodies_[j.a];
+    const RigidBody& B = bodies_[j.b];
+    const float beta = kJointBeta / h;
+    auto add = [&](const Row& r) { if (j.rowCount < 8) j.rows[j.rowCount++] = r; };
+    const Vec3 axis = rotateVector(A.orientation, j.axisA);
+    Vec3 t1, t2;
+    tangentBasis(axis, t1, t2);
+
+    switch (j.type) {
+    case JointType::Ball:
+        break;
+    case JointType::Hinge: {
+        // Oś B ma się pokrywać z osią A: obrót względny tylko wokół osi - wokół t1 i t2 zablokowany.
+        // Rozjechanie osi (mały wektor obrotu) = cross(osA, osB) - korekta jak w punkcie (Baumgarte).
+        const Vec3 err = cross(axis, rotateVector(B.orientation, j.axisB));
+        add(makeRow(j, {}, {}, {}, t1, dot(err, t1) * beta));
+        add(makeRow(j, {}, {}, {}, t2, dot(err, t2) * beta));
+        if (j.enableLimit) addLimitRows(j, hingeAngle(j), {}, {}, {}, axis, h, add);
+        if (j.enableMotor) {
+            Row r = makeRow(j, {}, {}, {}, axis, -j.motorSpeed);   // cel: prędkość kątowa względna = motorSpeed
+            r.lower = -j.maxMotorForce * h;
+            r.upper = j.maxMotorForce * h;
+            add(r);
+        }
+        break;
+    }
+    case JointType::Slider: {
+        // Obrót zablokowany (3 wiersze kątowe): błąd = obrót B względem A minus obrót z chwili tworzenia.
+        Quaternion q = multiply(multiply(B.orientation, conjugateQ(A.orientation)), conjugateQ(j.relRest));
+        if (q.w < 0.0f) q = {-q.x, -q.y, -q.z, -q.w};
+        const Vec3 rotErr{2.0f * q.x, 2.0f * q.y, 2.0f * q.z};
+        for (const Vec3& e : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) add(makeRow(j, {}, {}, {}, e, dot(rotErr, e) * beta));
+        // Ruch tylko wzdłuż osi: punkt B nie może odjechać od osi (w kierunkach t1, t2). Ramię A sięga do
+        // punktu na B (rA + d), bo to tam działa ograniczenie.
+        const Vec3 d = (B.position + j.rB) - (A.position + j.rA);
+        const Vec3 rA = j.rA + d;
+        add(makeRow(j, t1, rA, j.rB, {}, dot(d, t1) * beta));
+        add(makeRow(j, t2, rA, j.rB, {}, dot(d, t2) * beta));
+        const float x = dot(d, axis);
+        if (j.enableLimit) addLimitRows(j, x, axis, rA, j.rB, {}, h, add);
+        if (j.enableMotor) {
+            Row r = makeRow(j, axis, rA, j.rB, {}, -j.motorSpeed);
+            r.lower = -j.maxMotorForce * h;
+            r.upper = j.maxMotorForce * h;
+            add(r);
+        }
+        break;
+    }
+    case JointType::Distance: {
+        const Vec3 d = (B.position + j.rB) - (A.position + j.rA);
+        const float len = length(d);
+        const Vec3 n = len > 1e-6f ? d * (1.0f / len) : Vec3{0.0f, 1.0f, 0.0f};
+        const float C = len - j.length;
+        if (j.rope && C < 0.0f) break;   // luźna lina nie działa
+        Row r = makeRow(j, n, j.rA, j.rB, {}, C * beta);
+        if (j.rope) r.upper = 0.0f;      // lina tylko ciągnie (impuls ujemny = przyciąganie B do A)
+        if (j.frequencyHz > 0.0f && r.mass > 0.0f) {
+            // Sprężyna jako miękkie ograniczenie: sztywność k i tłumienie c z częstotliwości i współczynnika
+            // tłumienia dla masy efektywnej; gamma "rozmiękcza" wiersz, bias ciągnie do długości spoczynkowej.
+            // Stabilne także przy dużej sztywności (w przeciwieństwie do jawnej siły F = -k x).
+            const float omega = 2.0f * 3.14159265f * j.frequencyHz;
+            const float k = r.mass * omega * omega;
+            const float c = 2.0f * r.mass * j.dampingRatio * omega;
+            const float gamma = 1.0f / (h * (c + h * k));
+            r.gamma = gamma;
+            r.bias = C * h * k * gamma;
+            r.mass = 1.0f / (1.0f / r.mass + gamma);
+        }
+        add(r);
+        break;
+    }
+    }
+}
+
+void PhysicsWorld::solveRow(Joint& j, Row& r) {
+    RigidBody& A = bodies_[j.a];
+    RigidBody& B = bodies_[j.b];
+    const float cdot = dot(r.n, B.linearVelocity - A.linearVelocity) + dot(r.angB, B.angularVelocity) - dot(r.angA, A.angularVelocity);
+    float lambda = -(cdot + r.bias + r.gamma * r.impulse) * r.mass;
+    const float old = r.impulse;
+    r.impulse = std::clamp(old + lambda, r.lower, r.upper);
+    lambda = r.impulse - old;
+    if (A.isDynamic()) {
+        A.linearVelocity -= r.n * (lambda * A.invMass);
+        A.angularVelocity -= applyInvInertia(A, r.angA * lambda);
+    }
+    if (B.isDynamic()) {
+        B.linearVelocity += r.n * (lambda * B.invMass);
+        B.angularVelocity += applyInvInertia(B, r.angB * lambda);
+    }
+}
+
+float PhysicsWorld::jointPosition(JointId id) const {
+    if (!validJoint(id)) return 0.0f;
+    const Joint& j = joints_[id];
+    const RigidBody& A = bodies_[j.a];
+    const RigidBody& B = bodies_[j.b];
+    const Vec3 d = (B.position + rotateVector(B.orientation, j.localB)) - (A.position + rotateVector(A.orientation, j.localA));
+    switch (j.type) {
+    case JointType::Hinge: return hingeAngle(j);
+    case JointType::Slider: return dot(d, rotateVector(A.orientation, j.axisA));
+    case JointType::Distance: return length(d);
+    case JointType::Ball: return length(d);
+    }
+    return 0.0f;
+}
+
+void PhysicsWorld::setJointMotor(JointId id, bool enabled, float speed, float maxForce) {
+    if (!validJoint(id)) return;
+    Joint& j = joints_[id];
+    j.enableMotor = enabled;
+    j.motorSpeed = speed;
+    j.maxMotorForce = maxForce;
+    wake(j.a);
+    wake(j.b);
+}
+
 // =====================================================================================
 // Zapytania
 // =====================================================================================
 
-namespace {
-// Promień-kula: rozwiązanie równania |o + t d - c|^2 = r^2 (d znormalizowany). -1 = brak trafienia.
-float raySphere(const Vec3& o, const Vec3& d, const Vec3& c, float r) {
-    const Vec3 m = o - c;
-    const float b = dot(m, d);
-    const float cc = dot(m, m) - r * r;
-    if (cc > 0.0f && b > 0.0f) return -1.0f;
-    const float disc = b * b - cc;
-    if (disc < 0.0f) return -1.0f;
-    return std::max(0.0f, -b - std::sqrt(disc));
-}
-} // namespace
 
 RaycastHit PhysicsWorld::raycast(const Vec3& origin, const Vec3& direction, float maxDistance, uint32_t mask,
-                                 bool includeTerrain) const {
+                                 bool includeTerrain, BodyId ignore) const {
     RaycastHit best;
     const float len = length(direction);
     if (len < 1e-6f) return best;
@@ -705,82 +1403,15 @@ RaycastHit PhysicsWorld::raycast(const Vec3& origin, const Vec3& direction, floa
         best.point = origin + d * t;
         best.normal = normal;
     };
-    for (size_t i = 0; i < bodies_.size(); ++i) {
+    tree_.raycast(origin, d, best.distance, [&](int bodyIndex, float) {
+        const size_t i = static_cast<size_t>(bodyIndex);
         const RigidBody& b = bodies_[i];
-        if (!b.alive || (b.layer & mask) == 0u) continue;
-        const BodyId id = static_cast<BodyId>(i);
-        switch (b.shape.type) {
-        case ShapeType::Sphere: {
-            const float t = raySphere(origin, d, b.position, b.shape.radius);
-            if (t >= 0.0f) consider(t, id, normalize((origin + d * t) - b.position));
-            break;
-        }
-        case ShapeType::Capsule: {
-            // Kapsuła = walec + dwie kule: walec w układzie osi kapsuły, kule na końcach odcinka.
-            const Vec3 axis = rotateVector(b.orientation, {0.0f, 1.0f, 0.0f});
-            const Vec3 p0 = b.position - axis * b.shape.halfHeight;
-            const Vec3 p1 = b.position + axis * b.shape.halfHeight;
-            for (const Vec3& c : {p0, p1}) {
-                const float t = raySphere(origin, d, c, b.shape.radius);
-                if (t >= 0.0f) consider(t, id, normalize((origin + d * t) - c));
-            }
-            const Vec3 m = origin - p0;
-            const float md = dot(m, axis), dd = dot(d, axis);
-            const float a = 1.0f - dd * dd;
-            const float k = dot(m, d) - md * dd;
-            const float c = dot(m, m) - md * md - b.shape.radius * b.shape.radius;
-            const float disc = k * k - a * c;
-            if (a > 1e-6f && disc >= 0.0f) {
-                const float t = (-k - std::sqrt(disc)) / a;
-                const float s = md + t * dd;
-                if (t >= 0.0f && s >= 0.0f && s <= 2.0f * b.shape.halfHeight) {
-                    const Vec3 hit = origin + d * t;
-                    consider(t, id, normalize(hit - (p0 + axis * s)));
-                }
-            }
-            break;
-        }
-        case ShapeType::Box: {
-            // Metoda płyt (slab) w układzie pudła.
-            const Quaternion inv = conjugateQ(b.orientation);
-            const Vec3 o = rotateVector(inv, origin - b.position);
-            const Vec3 dl = rotateVector(inv, d);
-            const float h[3] = {b.shape.halfExtents.x, b.shape.halfExtents.y, b.shape.halfExtents.z};
-            const float oc[3] = {o.x, o.y, o.z}, dc[3] = {dl.x, dl.y, dl.z};
-            float tmin = 0.0f, tmax = best.distance;
-            int axisHit = -1;
-            float sign = 1.0f;
-            bool miss = false;
-            for (int ax = 0; ax < 3 && !miss; ++ax) {
-                if (std::abs(dc[ax]) < 1e-8f) {
-                    if (oc[ax] < -h[ax] || oc[ax] > h[ax]) miss = true;
-                    continue;
-                }
-                float t1 = (-h[ax] - oc[ax]) / dc[ax], t2 = (h[ax] - oc[ax]) / dc[ax];
-                float s = -1.0f;
-                if (t1 > t2) {
-                    std::swap(t1, t2);
-                    s = 1.0f;
-                }
-                if (t1 > tmin) {
-                    tmin = t1;
-                    axisHit = ax;
-                    sign = s;
-                }
-                tmax = std::min(tmax, t2);
-                if (tmin > tmax) miss = true;
-            }
-            if (!miss) {
-                Vec3 nl{};
-                if (axisHit == 0) nl.x = sign;
-                if (axisHit == 1) nl.y = sign;
-                if (axisHit == 2) nl.z = sign;
-                consider(tmin, id, axisHit >= 0 ? rotateVector(b.orientation, nl) : -d);
-            }
-            break;
-        }
-        }
-    }
+        if (!b.alive || b.isTrigger || (b.layer & mask) == 0u || static_cast<BodyId>(i) == ignore) return best.distance;
+        float t = 0.0f;
+        Vec3 n;
+        if (rayShape(instance(b), origin, d, best.distance, t, n)) consider(t, static_cast<BodyId>(i), n);
+        return best.distance;
+    });
     if (includeTerrain && terrain_) {
         // Teren: marsz co ~1 jednostkę (krótszy dla krótkich promieni), potem bisekcja przejścia pod powierzchnię.
         const float stepLen = std::clamp(best.distance / 256.0f, 0.25f, 1.0f);
@@ -807,16 +1438,431 @@ RaycastHit PhysicsWorld::raycast(const Vec3& origin, const Vec3& direction, floa
     return best;
 }
 
+// Rzut kształtu po świecie: faza szeroka - AABB całej drogi (start + koniec) kontra AABB ciał, wąska -
+// castShape dla każdego kandydata; zostaje najbliższe trafienie. Kandydaci za najbliższym trafieniem są
+// sprawdzani na krótszej drodze (do tego trafienia), więc dalsze ciała kosztują mniej.
+ShapeCastHit PhysicsWorld::shapeCast(const Shape& shape, const Vec3& position, const Quaternion& orientation,
+                                     const Vec3& motion, uint32_t mask, BodyId ignore, bool includeTerrain) const {
+    ShapeCastHit best;
+    const ShapeInstance start{&shape, position, orientation};
+    const float len = length(motion);
+    Vec3 lo, hi, lo2, hi2;
+    shapeAabb(start, lo, hi);
+    shapeAabb({&shape, position + motion, orientation}, lo2, hi2);
+    lo = {std::min(lo.x, lo2.x), std::min(lo.y, lo2.y), std::min(lo.z, lo2.z)};
+    hi = {std::max(hi.x, hi2.x), std::max(hi.y, hi2.y), std::max(hi.z, hi2.z)};
+    auto consider = [&](const CastResult& r, BodyId id, float scale) {
+        // Start w przeszkodzie, ale ruch od niej oddala - nie blokuje (inaczej nie dałoby się z niej wyjść).
+        if (r.startOverlap && dot(motion, r.normal) >= 0.0f) return;
+        const float f = r.fraction * scale;
+        if (best.hit && f >= best.fraction) return;
+        best.hit = true;
+        best.body = id;
+        best.fraction = f;
+        best.distance = f * len;
+        best.point = r.point;
+        best.normal = r.normal;
+        best.startOverlap = r.startOverlap;
+    };
+    forEachCandidate(lo, hi, [&](size_t i) {
+        const RigidBody& b = bodies_[i];
+        if (!b.alive || b.isTrigger || static_cast<BodyId>(i) == ignore || (b.layer & mask) == 0u) return;
+        Vec3 blo, bhi;
+        bodyAabb(b, blo, bhi);
+        if (blo.x > hi.x || bhi.x < lo.x || blo.y > hi.y || bhi.y < lo.y || blo.z > hi.z || bhi.z < lo.z) return;
+        const float scale = best.hit ? best.fraction : 1.0f;
+        CastResult r;
+        if (castShape(start, motion * scale, instance(b), r)) consider(r, static_cast<BodyId>(i), scale);
+    });
+    if (includeTerrain && terrain_) {
+        const float scale = best.hit ? best.fraction : 1.0f;
+        CastResult r;
+        if (castShapeTerrain(start, motion * scale, terrain_, r)) consider(r, kTerrainBody, scale);
+    }
+    return best;
+}
+
+// =====================================================================================
+// Wyzwalacze
+// =====================================================================================
+
+// Porównanie par (wyzwalacz, ciało) z tego kroku z poprzednim: nowe = wejście, brakujące = wyjście.
+// Obie listy posortowane - wystarczy jedno przejście jak przy scalaniu.
+void PhysicsWorld::updateTriggerEvents() {
+    std::sort(newTriggerPairs_.begin(), newTriggerPairs_.end());
+    newTriggerPairs_.erase(std::unique(newTriggerPairs_.begin(), newTriggerPairs_.end()), newTriggerPairs_.end());
+    size_t i = 0, j = 0;
+    while (i < triggerPairs_.size() || j < newTriggerPairs_.size()) {
+        if (j == newTriggerPairs_.size() || (i < triggerPairs_.size() && triggerPairs_[i] < newTriggerPairs_[j])) {
+            if (valid(triggerPairs_[i].first)) triggerEvents_.push_back({triggerPairs_[i].first, triggerPairs_[i].second, false});
+            ++i;
+        } else if (i == triggerPairs_.size() || newTriggerPairs_[j] < triggerPairs_[i]) {
+            triggerEvents_.push_back({newTriggerPairs_[j].first, newTriggerPairs_[j].second, true});
+            ++j;
+        } else {
+            ++i;
+            ++j;
+        }
+    }
+    triggerPairs_ = newTriggerPairs_;
+}
+
+std::vector<BodyId> PhysicsWorld::triggerOverlaps(BodyId trigger) const {
+    std::vector<BodyId> out;
+    for (const auto& p : triggerPairs_) {
+        if (p.first == trigger && valid(p.second)) out.push_back(p.second);
+    }
+    return out;
+}
+
+// =====================================================================================
+// Woda: wypór i opór
+// =====================================================================================
+
+int PhysicsWorld::addWater(const WaterVolume& water) {
+    waters_.push_back(water);
+    return static_cast<int>(waters_.size()) - 1;
+}
+
+float PhysicsWorld::shapeVolume(const Shape& s) { return convexVolume(s); }
+
+namespace {
+// Punkty próbek wewnątrz kształtu (siatka 5x5x5 w prostopadłościanie otaczającym, tylko te w środku) -
+// każdy reprezentuje tę samą część objętości. Część zanurzona = część próbek pod powierzchnią wody.
+// Punkt p (układ kształtu) wewnątrz bryły.
+bool insideShape(const Shape& s, const Vec3& p) {
+    switch (s.type) {
+    case ShapeType::Sphere: return lengthSq(p) <= s.radius * s.radius;
+    case ShapeType::Capsule: {
+        const float y = std::clamp(p.y, -s.halfHeight, s.halfHeight);
+        return lengthSq(Vec3{p.x, p.y - y, p.z}) <= s.radius * s.radius;
+    }
+    case ShapeType::Box:
+        return std::abs(p.x) <= s.halfExtents.x && std::abs(p.y) <= s.halfExtents.y && std::abs(p.z) <= s.halfExtents.z;
+    case ShapeType::Convex: return s.hull && s.hull->contains(p);
+    case ShapeType::Compound:
+        if (!s.compound) return false;
+        for (const auto& ch : s.compound->children()) {
+            if (insideShape(ch.shape, rotateVector(conjugateQ(ch.orientation), p - ch.position))) return true;
+        }
+        return false;
+    case ShapeType::Mesh: return false;
+    }
+    return false;
+}
+
+const std::vector<Vec3>& shapeSamples(const Shape& s) {
+    thread_local std::vector<Vec3> samples;
+    samples.clear();
+    Vec3 lo, hi;
+    shapeAabb({&s, {}, {0.0f, 0.0f, 0.0f, 1.0f}}, lo, hi);
+    constexpr int kN = 5;
+    for (int i = 0; i < kN; ++i) {
+        for (int j = 0; j < kN; ++j) {
+            for (int k = 0; k < kN; ++k) {
+                const Vec3 p{lo.x + (hi.x - lo.x) * (i + 0.5f) / kN, lo.y + (hi.y - lo.y) * (j + 0.5f) / kN,
+                             lo.z + (hi.z - lo.z) * (k + 0.5f) / kN};
+                if (insideShape(s, p)) samples.push_back(p);
+            }
+        }
+    }
+    return samples;
+}
+} // namespace
+
+// Analityczne zanurzenie dla kuli i pudła - dokładna objętość i środek części pod płaszczyzną wody
+// (próbkowanie 5x5x5 dawało skokowe zanurzenie i zgrubny środek wyporu). Działa, gdy całe ciało mieści się
+// w obszarze XZ wody i nie sięga poniżej jej dna; inaczej wołający używa próbek.
+namespace {
+constexpr float kPi = 3.14159265f;
+
+// Część wypukłej bryły pod płaszczyzną y = level: objętość i środek masy z twierdzenia o dywergencji
+// (suma zorientowanych czworościanów od początku układu). Wszystkie ściany muszą mieć normalne na zewnątrz.
+struct Polyhedron {
+    float volume6 = 0.0f;
+    Vec3 centroidSum{};
+    void addTriangle(const Vec3& a, const Vec3& b, const Vec3& c) {
+        const float d = dot(a, cross(b, c));
+        volume6 += d;
+        centroidSum += (a + b + c) * d;
+    }
+    // Ściana (wielokąt wypukły) z normalną na zewnątrz - dzielona na wachlarz trójkątów.
+    void addFace(const Vec3* p, int n, const Vec3& outward) {
+        for (int i = 1; i + 1 < n; ++i) {
+            const Vec3 nrm = cross(p[i] - p[0], p[i + 1] - p[0]);
+            if (dot(nrm, outward) >= 0.0f) addTriangle(p[0], p[i], p[i + 1]);
+            else addTriangle(p[0], p[i + 1], p[i]);
+        }
+    }
+};
+
+bool clipBelow(const Vec3* in, int n, float level, Vec3* out, int& outN) {
+    outN = 0;
+    for (int i = 0; i < n; ++i) {
+        const Vec3& a = in[i];
+        const Vec3& b = in[(i + 1) % n];
+        const bool ina = a.y <= level, inb = b.y <= level;
+        if (ina && outN < 16) out[outN++] = a;
+        if (ina != inb && outN < 16) {
+            const float t = (level - a.y) / (b.y - a.y);
+            out[outN++] = a + (b - a) * t;
+        }
+    }
+    return outN >= 3;
+}
+
+bool analyticSubmerged(const RigidBody& b, const WaterVolume& w, float& fraction, Vec3& center) {
+    if (b.shape.type == ShapeType::Sphere) {
+        const float r = b.shape.radius;
+        if (r <= 1e-6f) return false;
+        const float c = b.position.y - w.level;   // środek kuli nad wodą (ujemny = pod)
+        if (c >= r) { fraction = 0.0f; center = {}; return true; }
+        if (c <= -r) { fraction = 1.0f; center = b.position; return true; }
+        const float h = r - c;   // wysokość zanurzonej czaszy
+        const float volume = kPi * h * h * (3.0f * r - h) / 3.0f;
+        const float total = 4.0f * kPi * r * r * r / 3.0f;
+        // Moment czaszy względem środka kuli: całka t * pi(R^2 - t^2) dt od -R do -c.
+        const float moment = kPi * (0.5f * r * r * c * c - 0.25f * c * c * c * c - 0.25f * r * r * r * r);
+        fraction = volume / total;
+        center = {b.position.x, b.position.y + moment / volume, b.position.z};
+        return true;
+    }
+    if (b.shape.type != ShapeType::Box) return false;
+    const Vec3 h = b.shape.halfExtents;
+    if (h.x <= 1e-6f || h.y <= 1e-6f || h.z <= 1e-6f) return false;
+    Vec3 corner[8];
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 local{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
+        corner[i] = b.position + rotateVector(b.orientation, local);
+    }
+    // Indeksy jak bity: 0 = x, 1 = y, 2 = z. Kolejność ścian daje normalną na zewnątrz.
+    static constexpr int kFaces[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4},
+                                          {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
+    static constexpr Vec3 kLocalNormals[6] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    Polyhedron poly;
+    for (int f = 0; f < 6; ++f) {
+        Vec3 in[4] = {corner[kFaces[f][0]], corner[kFaces[f][1]], corner[kFaces[f][2]], corner[kFaces[f][3]]};
+        Vec3 out[16];
+        int n = 0;
+        if (clipBelow(in, 4, w.level, out, n)) poly.addFace(out, n, rotateVector(b.orientation, kLocalNormals[f]));
+    }
+    // Część płaszczyzny wody wewnątrz pudła: przecięcia 12 krawędzi, uporządkowane po kącie w XZ.
+    Vec3 cap[12];
+    int capN = 0;
+    for (int i = 0; i < 8; ++i) {
+        for (int bit = 1; bit < 8; bit <<= 1) {
+            if (i & bit) continue;
+            const Vec3& a = corner[i];
+            const Vec3& c = corner[i | bit];
+            if ((a.y - w.level) * (c.y - w.level) >= 0.0f) continue;
+            const float t = (w.level - a.y) / (c.y - a.y);
+            const Vec3 p = a + (c - a) * t;
+            bool duplicate = false;
+            for (int k = 0; k < capN; ++k) duplicate |= lengthSq(cap[k] - p) < 1e-8f;
+            if (!duplicate && capN < 12) cap[capN++] = p;
+        }
+    }
+    if (capN >= 3) {
+        Vec3 mid{};
+        for (int i = 0; i < capN; ++i) mid += cap[i];
+        mid = mid * (1.0f / static_cast<float>(capN));
+        std::sort(cap, cap + capN, [&](const Vec3& a, const Vec3& c) {
+            return std::atan2(a.z - mid.z, a.x - mid.x) < std::atan2(c.z - mid.z, c.x - mid.x);
+        });
+        // Normalna +Y (woda jest pod płaszczyzną) - w razie potrzeby odwracamy kolejność.
+        Vec3 n = cross(cap[1] - cap[0], cap[2] - cap[0]);
+        if (n.y < 0.0f) std::reverse(cap, cap + capN);
+        poly.addFace(cap, capN, {0.0f, 1.0f, 0.0f});
+    }
+    if (std::abs(poly.volume6) < 1e-9f) {
+        fraction = 0.0f;
+        center = {};
+        return true;
+    }
+    const float volume = poly.volume6 / 6.0f;
+    const float total = 8.0f * h.x * h.y * h.z;
+    fraction = std::clamp(volume / total, 0.0f, 1.0f);
+    center = poly.centroidSum * (1.0f / (4.0f * poly.volume6));
+    return true;
+}
+} // namespace
+
+void PhysicsWorld::submergedPart(const RigidBody& b, float& fraction, Vec3& center) const {
+    fraction = 0.0f;
+    center = {};
+    // Analitycznie tylko dla jednej wody, gdy ciało w całości mieści się nad jej dnem i w obszarze XZ.
+    if (waters_.size() == 1) {
+        const WaterVolume& w = waters_[0];
+        Vec3 lo, hi;
+        shapeAabb(instance(b), lo, hi);
+        if (lo.x > w.min.x && hi.x < w.max.x && lo.z > w.min.z && hi.z < w.max.z && lo.y > w.min.y &&
+            analyticSubmerged(b, w, fraction, center)) {
+            return;
+        }
+    }
+    const auto& samples = shapeSamples(b.shape);
+    if (samples.empty()) return;
+    int under = 0;
+    for (const Vec3& local : samples) {
+        const Vec3 p = b.position + rotateVector(b.orientation, local);
+        for (const WaterVolume& w : waters_) {
+            if (p.y < w.level && p.y > w.min.y && p.x > w.min.x && p.x < w.max.x && p.z > w.min.z && p.z < w.max.z) {
+                ++under;
+                center += p;
+                break;
+            }
+        }
+    }
+    if (under == 0) return;
+    fraction = static_cast<float>(under) / static_cast<float>(samples.size());
+    center = center * (1.0f / static_cast<float>(under));
+}
+
+float PhysicsWorld::submergedFraction(BodyId id) const {
+    if (!valid(id)) return 0.0f;
+    float f;
+    Vec3 c;
+    submergedPart(bodies_[id], f, c);
+    return f;
+}
+
+// Prawo Archimedesa: siła wyporu = ciężar wypartej wody, w górę, przyłożona w środku zanurzonej części
+// (nie w środku masy - dlatego przechylona skrzynia dostaje moment prostujący). Opór: prędkość względem
+// nurtu maleje proporcjonalnie do zanurzenia. Ciało wpadające do wody się budzi.
+void PhysicsWorld::applyBuoyancy(float h) {
+    const float g = length(gravity_);
+    const Vec3 up = g > 1e-6f ? gravity_ * (-1.0f / g) : Vec3{0.0f, 1.0f, 0.0f};
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        RigidBody& b = bodies_[i];
+        if (!b.alive || !b.isDynamic() || b.isTrigger) continue;
+        // Szybkie odrzucenie: ciało daleko od każdej wody nie potrzebuje próbek/zanurzenia.
+        Vec3 lo, hi;
+        shapeAabb(instance(b), lo, hi);
+        bool nearWater = false;
+        for (const WaterVolume& w : waters_) {
+            if (hi.x > w.min.x && lo.x < w.max.x && hi.z > w.min.z && lo.z < w.max.z &&
+                lo.y < w.level && hi.y > w.min.y) {
+                nearWater = true;
+                break;
+            }
+        }
+        if (!nearWater) continue;
+        float fraction;
+        Vec3 center;
+        submergedPart(b, fraction, center);
+        if (fraction <= 0.0f) continue;
+        // Gęstość i nurt pierwszej wody, w której jest środek zanurzonej części.
+        const WaterVolume* water = &waters_.front();
+        for (const WaterVolume& w : waters_) {
+            if (center.x > w.min.x && center.x < w.max.x && center.z > w.min.z && center.z < w.max.z) {
+                water = &w;
+                break;
+            }
+        }
+        if (b.sleeping) {
+            if (fraction > 0.999f || lengthSq(water->current) < 1e-6f) continue;   // spokojnie unosi się - niech śpi
+            wake(static_cast<BodyId>(i));
+        }
+        const float buoyancy = water->density * g * shapeVolume(b.shape) * fraction;
+        const Vec3 impulse = up * (buoyancy * h);
+        b.linearVelocity += impulse * b.invMass;
+        b.angularVelocity += applyInvInertia(b, cross(center - b.position, impulse));
+        const float drag = std::min(1.0f, water->linearDrag * fraction * h);
+        b.linearVelocity -= (b.linearVelocity - water->current) * drag;
+        b.angularVelocity = b.angularVelocity * (1.0f - std::min(1.0f, water->angularDrag * fraction * h));
+    }
+}
+
+std::vector<ContactInfo> PhysicsWorld::contactInfos() const {
+    std::vector<ContactInfo> out;
+    for (const SolverContact& c : previousContacts_) {
+        for (int i = 0; i < c.pointCount; ++i) {
+            const SolverPoint& p = c.points[i];
+            out.push_back({c.a, c.b, p.position, c.normal, p.depth, p.normalImpulse});
+        }
+    }
+    return out;
+}
+
+std::vector<JointInfo> PhysicsWorld::jointInfos() const {
+    std::vector<JointInfo> out;
+    for (const Joint& j : joints_) {
+        if (!j.alive) continue;
+        const RigidBody& A = bodies_[j.a];
+        const RigidBody& B = bodies_[j.b];
+        out.push_back({j.a, j.b, A.position + rotateVector(A.orientation, j.localA), B.position + rotateVector(B.orientation, j.localB),
+                       j.type, rotateVector(A.orientation, j.axisA)});
+    }
+    return out;
+}
+
+// Wyspy liczone od nowa (union-find po kontaktach i przegubach ostatniego kroku) - dla debugera, bez
+// zmiany stanu świata.
+std::vector<int> PhysicsWorld::islandIds() const {
+    const int n = static_cast<int>(bodies_.size());
+    std::vector<int> parent(n);
+    for (int i = 0; i < n; ++i) parent[i] = i;
+    auto root = [&](int i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    auto link = [&](BodyId a, BodyId b) {
+        if (a < 0 || b < 0 || !bodies_[a].isDynamic() || !bodies_[b].isDynamic()) return;
+        const int ra = root(a), rb = root(b);
+        if (ra != rb) parent[ra] = rb;
+    };
+    for (const SolverContact& c : previousContacts_) link(c.a, c.b);
+    for (const Joint& j : joints_) {
+        if (j.alive) link(j.a, j.b);
+    }
+    std::vector<int> out(n, -1);
+    for (int i = 0; i < n; ++i) {
+        if (bodies_[i].alive && bodies_[i].isDynamic()) out[i] = root(i);
+    }
+    return out;
+}
+
+ShapeCastHit PhysicsWorld::sphereCast(const Vec3& from, float radius, const Vec3& motion, uint32_t mask,
+                                      bool includeTerrain) const {
+    const Shape sphere = Shape::sphere(radius);
+    return shapeCast(sphere, from, {0.0f, 0.0f, 0.0f, 1.0f}, motion, mask, kInvalidBody, includeTerrain);
+}
+
+std::vector<Penetration> PhysicsWorld::penetrations(const Shape& shape, const Vec3& position, const Quaternion& orientation,
+                                                    uint32_t mask, BodyId ignore, bool includeTerrain) const {
+    std::vector<Penetration> out;
+    const ShapeInstance probe{&shape, position, orientation};
+    Vec3 lo, hi;
+    shapeAabb(probe, lo, hi);
+    Manifold m;
+    auto deepest = [](const Manifold& mm) {
+        float d = 0.0f;
+        for (int i = 0; i < mm.count; ++i) d = std::max(d, mm.points[i].depth);
+        return d;
+    };
+    forEachCandidate(lo, hi, [&](size_t i) {
+        const RigidBody& b = bodies_[i];
+        if (!b.alive || b.isTrigger || static_cast<BodyId>(i) == ignore || (b.layer & mask) == 0u) return;
+        Vec3 blo, bhi;
+        bodyAabb(b, blo, bhi);
+        if (blo.x > hi.x || bhi.x < lo.x || blo.y > hi.y || bhi.y < lo.y || blo.z > hi.z || bhi.z < lo.z) return;
+        if (collideShapes(probe, instance(b), m)) out.push_back({static_cast<BodyId>(i), -m.normal, deepest(m)});
+    });
+    if (includeTerrain && terrain_ && collideTerrain(probe, terrain_, m)) out.push_back({kTerrainBody, -m.normal, deepest(m)});
+    return out;
+}
+
 std::vector<BodyId> PhysicsWorld::overlapSphere(const Vec3& center, float radius, uint32_t mask) const {
     std::vector<BodyId> out;
     const Shape probe = Shape::sphere(radius);
     const ShapeInstance probeInst{&probe, center, {0.0f, 0.0f, 0.0f, 1.0f}};
     Manifold m;
-    for (size_t i = 0; i < bodies_.size(); ++i) {
+    const Vec3 lo = center - Vec3{radius, radius, radius}, hi = center + Vec3{radius, radius, radius};
+    forEachCandidate(lo, hi, [&](size_t i) {
         const RigidBody& b = bodies_[i];
-        if (!b.alive || (b.layer & mask) == 0u) continue;
+        if (!b.alive || b.isTrigger || (b.layer & mask) == 0u) return;
         if (collideShapes(probeInst, instance(b), m)) out.push_back(static_cast<BodyId>(i));
-    }
+    });
     return out;
 }
 

@@ -38,6 +38,8 @@ public:
     SDL_Window* nativeWindow() const;
 
     void grabPointer(bool grab);
+    // Czy kliknięcie w okno samo łapie kursor (domyślnie tak). GUI z kursorem systemowym wyłącza - kursor zostaje widoczny.
+    void setGrabOnClick(bool enabled) { grabOnClick_ = enabled; }
     InputSnapshot pollInput();
 
     void setFullscreen(bool fullscreen);
@@ -64,6 +66,7 @@ private:
 
     InputSnapshot input_;
     bool pointerGrabbed_ = false;
+    bool grabOnClick_ = true;
     float wheelRemainder_ = 0.0f;
     bool fullscreen_ = false;
 };

@@ -16,7 +16,7 @@
  *   renderer_fog_of_war.cpp    - tekstura mgły wojny
  * Układ push constants: push_constants.h; rysowanie paczki materiałem: packet_draw.h.
  */
-#include "core/profiler.h"
+#include "profiling/profiler.h"
 #include "core/job_system.h"
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
@@ -405,6 +405,9 @@ public:
 
     void setAmbientStrength(float s) { ambientStrength_ = s; }
 
+    // Gra, w której oś Y nie jest "górą" (kosmos), wyłącza regułę "słońce pod horyzontem nie rzuca cieni".
+    void setSunHorizonEnabled(bool enabled) { sunHorizon_ = enabled; }
+
     void setDirectionalShadowConfig(float halfSize, float startDistance, float splitLambda) {
         dirShadowHalfSize_ = std::max(1.0f, halfSize);
         dirShadowStart_ = std::max(0.0f, startDistance);
@@ -652,6 +655,7 @@ private:
     ShadowQuality lastShadowQuality_ = ShadowQuality::High;  // preset przywracany przez setShadowsEnabled(true)
     float dirShadowStart_ = 0.0f;     // od jakiej głębokości widoku zaczynają się kaskady
     float dirShadowLambda_ = 0.6f;    // 0 = podział równomierny, 1 = logarytmiczny
+    bool sunHorizon_ = true;               // światło kierunkowe z dołu (y < 0) nie rzuca cieni
     bool cleanedUp_ = false;
     bool fogEnabled_ = false;
     float fogColor_[3] = {0.8f, 0.8f, 0.8f};

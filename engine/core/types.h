@@ -232,6 +232,8 @@ struct Material {
     // Widać wtedy tylko najbliższą powierzchnię - złożony model (podgląd budowy, hologram) nie pokazuje
     // swoich tylnych i wewnętrznych ścian nałożonych warstwami. Koszt: drugi draw obiektu.
     bool depthPrepass = false;
+    // Piksele o alfie poniżej progu są odrzucane (liście, siatki - ostra krawędź). Miękkie przejścia (płomień, szkło): 0.
+    float alphaCutoff = 0.5f;
     CullMode cullMode = CullMode::Back;
     std::string vertexEntryPoint = "vertexMain";
     std::string fragmentEntryPoint = "fragmentMain";

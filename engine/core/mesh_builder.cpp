@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <utility>
+#include <vector>
 
 namespace engine3d {
 
@@ -194,6 +195,50 @@ MeshBuilder& MeshBuilder::polygon(std::initializer_list<Vec3> points, const Vec3
     const Vec3* p = points.begin();
     for (size_t i = 1; i + 1 < points.size(); ++i) {
         addTriangle(p[0], p[i], p[i + 1], insidePoint, color);
+    }
+    return *this;
+}
+
+MeshBuilder& MeshBuilder::lathe(const std::vector<std::array<float, 2>>& profile, int segments, const Vec3& color, const Vec3& base,
+                                float sharpDegrees) {
+    const int n = static_cast<int>(profile.size());
+    if (n < 2) return *this;
+    segments = segments < 3 ? 3 : segments;
+    // Normalne odcinków profilu (w płaszczyźnie promień-y): prostopadłe do odcinka, na zewnątrz.
+    std::vector<std::array<float, 2>> seg(static_cast<size_t>(n - 1));
+    for (int i = 0; i + 1 < n; ++i) {
+        const float dr = profile[i + 1][0] - profile[i][0], dy = profile[i + 1][1] - profile[i][1];
+        const float len = std::sqrt(dr * dr + dy * dy);
+        seg[i] = len > 1e-6f ? std::array<float, 2>{dy / len, -dr / len} : std::array<float, 2>{1.0f, 0.0f};
+    }
+    const float cosSharp = std::cos(radians(sharpDegrees));
+    auto vertexNormal = [&](int point, int segment) {
+        const int other = point == segment ? segment - 1 : segment + 1;   // sąsiedni odcinek przy tym punkcie
+        if (other < 0 || other >= n - 1) return seg[segment];
+        const float d = seg[segment][0] * seg[other][0] + seg[segment][1] * seg[other][1];
+        if (d < cosSharp) return seg[segment];
+        std::array<float, 2> m{seg[segment][0] + seg[other][0], seg[segment][1] + seg[other][1]};
+        const float len = std::sqrt(m[0] * m[0] + m[1] * m[1]);
+        return std::array<float, 2>{m[0] / len, m[1] / len};
+    };
+    for (int i = 0; i + 1 < n; ++i) {
+        const auto start = static_cast<uint32_t>(mesh_.vertices.size());
+        for (int k = 0; k < 2; ++k) {
+            const auto nrm = vertexNormal(i + k, i);
+            for (int s = 0; s <= segments; ++s) {
+                const float a = 2.0f * PI * static_cast<float>(s) / static_cast<float>(segments);
+                const float c = std::cos(a), sn = std::sin(a);
+                const Vec3 p{base.x + profile[i + k][0] * c, base.y + profile[i + k][1], base.z + profile[i + k][0] * sn};
+                mesh_.vertices.push_back(makeVertex(p, {nrm[0] * c, nrm[1], nrm[0] * sn}, color,
+                                                    static_cast<float>(s) / static_cast<float>(segments),
+                                                    static_cast<float>(i + k) / static_cast<float>(n - 1)));
+            }
+        }
+        const auto row = static_cast<uint32_t>(segments + 1);
+        for (uint32_t s = 0; s < static_cast<uint32_t>(segments); ++s) {
+            const uint32_t a = start + s, b = a + 1, c = a + row, d = c + 1;
+            mesh_.indices.insert(mesh_.indices.end(), {a, c, b, b, c, d});
+        }
     }
     return *this;
 }

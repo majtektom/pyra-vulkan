@@ -26,6 +26,7 @@
 #include "core/math.h"
 #include "feature/ai/nav_grid.h"
 #include "physics/physics_world.h"
+#include "physics/character_controller.h"
 #include "physics/ragdoll.h"
 #include "rules/rpg_defs.h"
 
@@ -41,6 +42,15 @@ struct TerrainQuery {
 };
 
 enum class ActorState { Idle, Move, Attack, Dead };
+
+// Warstwy kolizji świata fizyki (bity): rekwizyty, żywe postacie, ruchome przedmioty, mikstury, ciała pokonanych.
+namespace layer {
+inline constexpr uint32_t kStatic = 1u;
+inline constexpr uint32_t kActor = 2u;
+inline constexpr uint32_t kLoose = 4u;
+inline constexpr uint32_t kPotion = 8u;
+inline constexpr uint32_t kCorpse = 16u;
+} // namespace layer
 
 // Podążanie ścieżką A*: punkty trasy, bieżący cel i licznik do ponownego szukania (cel się rusza - np. bohater).
 struct PathFollower {
@@ -219,7 +229,7 @@ private:
     void moveActor(Actor& a, float targetSpeed, float dt, float accel);
     void faceTowards(Actor& a, const Vec3& dir, float dt, float rate);
     void separateActors();
-    void pushOutOfProps(Actor& a);
+
     [[nodiscard]] bool standable(float x, float z) const;
     [[nodiscard]] bool flatArea(const Vec3& c, float radius) const;
     void snapToGround(Actor& a) const;

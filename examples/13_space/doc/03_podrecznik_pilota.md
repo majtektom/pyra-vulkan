@@ -1,0 +1,422 @@
+# 3. Podręcznik pilota
+
+Każdy etap: **co robimy**, **co naciskamy**, **dlaczego**. Liczby pochodzą z lotu prowadzonego samymi wejściami gracza, bez autopilota.
+
+## 3.1. Przyrządy i klawisze
+
+| Klawisz | Działanie |
+|---|---|
+| `Spacja` | na wyrzutni: zapłon. **W locie: odrzucenie stopnia** |
+| `Z` / `X` | pełny ciąg / silnik stop |
+| `Shift` / `Ctrl` | ciąg więcej / mniej |
+| `W` `S` / `A` `D` / `Q` `E` | pochylenie / odchylenie / obrót wokół osi |
+| `1` / `2` | dziób: prograd / retrogr. |
+| `3` / `4` | dziób: normalna / antynormalna |
+| `5` / `6` | dziób: od planety / do planety |
+| `7` / `8` / `9` | dziób: na manewr / na cel / pionowo |
+| `T` | SAS: utrzymuj / wyłącz |
+| `.` / `,` | czas szybciej / wolniej |
+| `M` | mapa i planowanie manewrów |
+| mysz (przeciąganie) / strzałki | obrót kamery lub mapy; kółko / `PageUp`, `PageDown` - odległość |
+| `Tab` / `O` | zmiana celu / zaplanuj przelot do celu |
+| `G` / `P` | nogi / spadochron (tylko lądownik) |
+| `F5` / `F9` | szybki zapis / wczytanie - **używaj przed każdym trudnym etapem** |
+| `N` / `L` / `K` / `J` | autopilot: manewr / start / lądowanie / cała misja |
+
+### Kula (sztuczny horyzont)
+
+W prawym dolnym rogu, także na mapie. Z lewej łuk ciągu, z prawej paliwo stopnia. Pokazuje kierunki wokół statku. **Pomarańczowy znak w środku to dziób.** Niebieska połowa = niebo, brązowa = ziemia, biała gruba linia = horyzont.
+
+| Znacznik | Znaczenie | Klawisz |
+|---|---|---|
+| zielone kółko z kreskami | prograd - tam lecisz | `1` |
+| zielone kółko z X | retrogr. - stamtąd lecisz | `2` |
+| fioletowe trójkąty | normalna / antynormalna | `3` / `4` |
+| błękitne kółka | radialna: od / do planety | `5` / `6` |
+| niebieski trójramienny | kierunek manewru | `7` |
+| różowy krzyż z kółkiem | cel podróży | `8` |
+
+Ster przesuwa dziób w stronę klawisza: `S` - ku górze kuli, `W` - ku dołowi, `D` - w prawo, `A` - w lewo.
+Stery działają względem **statku**, nie kamery. Na wyrzutni rakieta stoi tak, że góra kuli to wschód (`E`), dół - zachód (`W`), prawo - północ (`N`), lewo - południe (`S`). Dlatego
+na wschód pochyla klawisz `S` (zbieżność z literą południa na kuli jest przypadkowa). Znacznik po drugiej stronie kuli jest niewidoczny.
+
+### Pułapki, które trzeba znać
+
+1. **`Spacja` drugi raz odrzuca pierwszy stopień.** Na starcie naciśnij ją raz.
+2. **Po odrzuceniu stopnia ciąg spada do zera** - naciśnij `Z`. To nie błąd: gra celowo zamyka przepustnicę, żeby stopnie rozeszły się spokojnie.
+3. **Ruszenie sterów przełącza SAS na "utrzymuj"** - po korekcie wybierz kierunek ponownie. Stery i `Shift`/`Ctrl` wyłączają też autopilota.
+4. **Na szynach (czas x10+) statek się nie obraca.** Najpierw ustaw dziób, potem przyspieszaj.
+5. **Zapłonu nie zaczynaj wcześniej niż 60 s przed czasem** - licznik "MANEWR" nie będzie wtedy odejmował.
+
+---
+
+## 3.2. Start i wejście na orbitę
+
+> **Co to za manewr:** zakręt grawitacyjny, potem okrąg w apocentrum.
+> **Dlaczego:** orbita to prędkość w bok (ok. 1250 m/s), a nie wysokość. Pionowo lecimy tylko tyle, żeby wyjść z najgęstszego powietrza.
+> **Koszt:** ok. 2240 m/s (pierwszy stopień wystarcza i jeszcze trochę zostaje).
+
+![Profil startu](rysunki/start_na_orbite.svg)
+
+| # | Kiedy | Co zrobić | Dlaczego |
+|---|---|---|---|
+| 1 | wyrzutnia | `F5`, potem `Spacja` (raz) | zapłon z pełnym ciągiem; zaczepy zrywają się, gdy ciąg przewyższy ciężar |
+| 2 | wysokość **500 m** | przytrzymaj `S` przez **ok. 0,8 s** i puść | dziób pochyla się na wschód (litera `E` u góry kuli) i zatrzymuje ok. 18° od pionu |
+| 3 | ok. **6-7 s później** | `1` (prograd) | zielone kółko dogoniło dziób. Odtąd dziób jest zawsze w kierunku lotu, a grawitacja sama zakrzywia tor |
+| 4 | Apocentrum na HUD = **50 km** | `X` | statek ma energię, żeby dolecieć na 50 km. Dalsze paliwo lepiej zużyć na górze |
+| 5 | wysokość **32 km** | `M`, przycisk **"Okrąg w Ap"**, `M` | nad atmosferą tor już się nie zmieni - można planować |
+| 6 | od razu | `7` | dziób na manewr |
+| 7 | "Zapłon za" = **00:00** | `Z` | zapłon wypada symetrycznie wokół Ap |
+| 8 | MANEWR < **40 m/s** | `Ctrl` do ok. 30%, potem kilka procent | łatwiej trafić w zero |
+| 9 | MANEWR < **1 m/s** | `X`, potem na mapie **"Usuń"** | gotowe. W locie wzorcowym: Ap 49,5 km, Pe 48,5 km |
+
+**Dlaczego na wschód?** Planeta w tej grze się nie obraca, więc nie daje darmowej prędkości jak Ziemia. Chodzi o kierunek obiegu: Perła, Modra i
+Rdza krążą w tę samą stronę. Start na wschód daje orbitę zgodną z nimi, w tej samej płaszczyźnie - a to warunek taniego przelotu.
+
+**Dlaczego nie zrobić okręgu od razu?** Prędkość dodana w perycentrum podnosi apocentrum, a dodana w apocentrum podnosi perycentrum. Po punkcie 4 statek ma Ap = 50 km,
+ale Pe ok. 155 km **pod ziemią**. Żeby podnieść Pe, trzeba zapalić silnik po drugiej stronie orbity, czyli w Ap.
+
+**Czy to manewr Hohmanna?** Zasada jest ta sama, a drugi zapłon ("Okrąg w Ap") to dokładnie druga połowa Hohmanna. Różni się pierwsza połowa:
+
+| | Hohmann | Start z wyrzutni |
+|---|---|---|
+| zaczynamy | z orbity kołowej | stojąc na ziemi |
+| zapłon 1 | krótki, poziomo, w perycentrum elipsy | 76 s wznoszenia, na końcu tor 33° nad horyzontem |
+| elipsa | styczna do starej orbity | przecina ziemię, Pe ok. 155 km pod powierzchnią |
+| zapłon 2 | w Ap, okrąg | w Ap, okrąg - **tak samo** |
+
+Prawdziwy Hohmann z powierzchni wyglądałby tak: rozpędzić się poziomo przy ziemi do 1476 m/s i dodać w Ap tylko 71 m/s, razem ok. 1550 m/s. To najtańsze
+na papierze, ale w grze są powietrze i góry, a rakieta rozpędza się ponad minutę. Dlatego lecimy najpierw stromo, mamy przy odcięciu silnika tylko 974 m/s, a w Ap musimy
+dołożyć aż ok. 550 m/s. Ręczny Hohmann między dwiema orbitami jest w [3.3](#manewr-hohmanna-z-niskiej-orbity-na-wysoką).
+
+### Kontrolne wartości wznoszenia
+
+| Czas | Wysokość | Prędkość | Tor od pionu | q | Ap |
+|---|---|---|---|---|---|
+| 10 s | 0,3 km | 63 m/s | 0° | 2 kPa | 0,5 km |
+| 20 s | 1,3 km | 134 m/s | 18° | 8 kPa | 2 km |
+| 40 s | 5,2 km | 333 m/s | 38° | 18 kPa | 9 km |
+| 60 s | 11,8 km | 636 m/s | 51° | 13 kPa | 23 km |
+| 76 s | 19 km | 974 m/s | 57° | 3 kPa | **50 km → `X`** |
+| 191 s | 49,4 km | 706 m/s | 90° | 0 | szczyt |
+
+### Coś poszło nie tak
+
+Ten sam lot z różnym czasem trzymania `S` (od 500 m; `1` po 6 s - po 8 s wynik jest ten sam):
+
+| `S` | Dziób od pionu | Wznoszenie | Okrąg w Ap | Razem | Ocena |
+|---|---|---|---|---|---|
+| 0,3 s | 3° | 1410 | 1151 | 2561 m/s | prawie pionowo, drogo |
+| 0,5 s | 8° | 1453 | 978 | 2431 m/s | dobrze |
+| 0,7 s | 14° | 1581 | 716 | 2297 m/s | bardzo dobrze |
+| **0,8 s** | **18°** | **1696** | **548** | **2244 m/s** | **lot wzorcowy z tego rozdziału** |
+| 0,9 s | 22° | 1850 | 365 | 2214 m/s | najtaniej, ale blisko granicy |
+| 1,0 s | 26° | 2016 | 219 | 2235 m/s | Ap spada do 45 km, zanim wyjdziesz z powietrza; q 26 kPa |
+| 1,3 s | 36° | - | - | - | za płasko - rakieta spada |
+
+Im płaszej, tym mniej zostaje do dołożenia w Ap. Różnica między 0,7 a 0,8 s jest duża (716 i 548 m/s w Ap), ale **suma** prawie ta sama - nie musisz trafić idealnie.
+
+- Za stromo? Naciśnij `S` jeszcze raz, krótko, i po chwili znów `1`.
+- Za płasko (mała prędkość pionowa, wysokość < 10 km)? `9` (pion) na kilka sekund, potem `1`.
+- Skończyło się paliwo stopnia? `X`, `Spacja`, `Z`.
+- Ap po wyjściu z atmosfery spadło o kilkaset metrów? To opór - normalne.
+
+---
+
+## 3.3. Zmiana orbity
+
+> **Reguła do zapamiętania:** zapłon zmienia **przeciwną** stronę orbity.
+
+| Chcę | Gdzie zapalić | Kierunek |
+|---|---|---|
+| podnieść apocentrum | w perycentrum | `1` prograd |
+| obniżyć apocentrum | w perycentrum | `2` retrogr. |
+| podnieść perycentrum | w apocentrum | `1` prograd |
+| obniżyć perycentrum (zejść) | w apocentrum | `2` retrogr. |
+| zrobić okrąg | w Ap (podnosi Pe) albo w Pe (obniża Ap) | przyciski "Okrąg w Ap/Pe" |
+| ustawić Ap na wybranej wysokości | w perycentrum | "Wysokość" + **"Ustaw Ap"** |
+| ustawić Pe na wybranej wysokości | w apocentrum | "Wysokość" + **"Ustaw Pe"** |
+| okrąg na wybranej wysokości | dwa zapłony | "Wysokość" + **"Hohmann"** |
+| zmienić nachylenie | tam, gdzie tor przecina docelową płaszczyznę, najlepiej wysoko | `3` / `4` |
+
+### Edytor manewrów
+
+1. `M` - mapa. Przeciąganie lewym lub prawym przyciskiem (albo strzałki) obraca, kółko (albo `PageUp`/`PageDown`) przybliża, środkowy przycisk przesuwa. Guziki u góry ustawiają środek:
+   "Statek", gwiazdę albo planetę. Trasa jest rysowana względem planety, a po oddaleniu względem gwiazdy; blade kółka to przyszłe położenia planet. Biały trójkąt pokazuje kierunek lotu statku, pomarańczowa kreska - dziób.
+2. Kliknij (bez przeciągania) na linii toru - powstaje węzeł (pomarańczowe kółko).
+3. Przyciskami `-- - + ++` zmieniaj **Prograd**, **Normalna**, **Radialna** [m/s] i **Czas**. Przerywana pomarańczowa linia to tor po manewrze.
+4. Wykonanie: `7` → przyspiesz czas `.` (sam zwolni 20 s przed zapłonem) → w zerze `Z` → przy końcu zmniejsz ciąg → `X` → "Usuń".
+   Albo `N`: autopilot wykona węzeł.
+
+**Ćwiczenie** (menu: "Misja z orbity Modrej"): kliknij tor, Prograd +50. Druga strona orbity podniesie się z 48 do ok. 92 km. Potem zrób to samo z
+Radialną i Normalną i porównaj z [tabelą w rozdziale 1.7](01_fizyka_orbitalna.md#17-manewry-co-daje-zapłon-w-każdym-kierunku).
+
+### Manewr Hohmanna: z niskiej orbity na wysoką
+
+> **Co to za manewr:** dwa zapłony prograd. Pierwszy wydłuża okrąg w elipsę, która sięga nowej wysokości. Drugi, w jej apocentrum, robi okrąg.
+> **Dlaczego dwa:** jeden zapłon zawsze zostawia statek na torze, który wraca do miejsca zapłonu. Po pierwszym perycentrum nadal jest nisko.
+> **Dlaczego tak:** to najtańsze przejście dwoma zapłonami między okręgami w jednej płaszczyźnie. Ceną jest czas - pół obiegu elipsy.
+
+Przykład: 48 km → 320 km (menu "Misja z orbity Modrej"). Wzory są w [rozdziale 1.8](01_fizyka_orbitalna.md#18-przelot-hohmanna); w praktyce wystarczy mapa.
+
+**Guzikiem** (komputer planuje oba zapłony):
+
+| # | Co zrobić | Wynik |
+|---|---|---|
+| 1 | `M`, w wierszu **Wysokość** ustaw 320 km (`+`/`-` po 1 km, `++`/`--` po 20 km; przytrzymaj mysz) | |
+| 2 | **"Hohmann"** | dwa węzły: 206 m/s i 170 m/s; na mapie "manewr 2 za ..." |
+| 3 | `7`, `.`, zapłon, `X`, **"Usuń"** | usunięty zostaje tylko pierwszy węzeł - HUD przechodzi na drugi |
+| 4 | jeszcze raz `7`, `.`, zapłon, `X`, "Usuń" | okrąg ok. 319 km |
+
+Zamiast 3-4: `N` - autopilot wykona oba zapłony. Zmiana pierwszego węzła w edytorze kasuje drugi, bo był policzony dla niezmienionego pierwszego.
+Gdy orbita jest elipsą, komputer sprawdza start z Pe i z Ap i wybiera tańszy.
+
+**Ręcznie** (żeby zobaczyć, co robi guzik):
+
+| # | Co zrobić | Wynik w locie próbnym |
+|---|---|---|
+| 1 | `M`, kliknij tor (gdziekolwiek, kilka minut przed statkiem), **Prograd +206** - dodawaj, aż Ap na mapie = 320 km | węzeł 206 m/s |
+| 2 | `7`, `.`, zapłon 18 s, `X`, "Usuń" | Ap 319 km, Pe 48 km, 1460 m/s |
+| 3 | `M`, **"Okrąg w Ap"** | 170 m/s, za ok. 19 min |
+| 4 | `7`, `.`, zapłon, `X`, "Usuń" | Ap 319 km, Pe 318 km, 869 m/s |
+
+Razem 376 m/s. Dwa razy przyspieszyliśmy, a na końcu statek leci **wolniej** (869 zamiast 1258 m/s): w drodze pod górę grawitacja zabrała więcej prędkości,
+niż dał silnik.
+
+**Z powrotem w dół** guzikiem tak samo (Wysokość 48 km), ręcznie z zapłonami retrogr.: Prograd **−170** (Pe schodzi na 48 km), potem **"Okrąg w Pe"** (−206). Wzorcowo: Ap 48,3 km, Pe 47,8 km.
+
+**Gdzie jeszcze spotkasz Hohmanna w tej grze:**
+
+| Przelot | Zapłon 1 | Zapłon 2 |
+|---|---|---|
+| wejście na orbitę (3.2) | start wynosi Ap na 50 km | "Okrąg w Ap" - druga połowa Hohmanna |
+| Modra → Perła (3.8) | 406 m/s prograd | hamowanie przy Perle zamiast okręgu wokół Modrej |
+| Modra → Rdza (3.4, 3.6) | 464 m/s prograd, wokół **Zorzy** | hamowanie przy Rdzy zamiast okręgu wokół Zorzy |
+
+W dwóch ostatnich drugi zapłon robimy względem **celu**, w jego perycentrum: cel i tak przyciąga statek, a nisko hamuje się taniej (efekt Obertha).
+Przy celu, który się porusza, dochodzi jeszcze okno startowe. `O` dla Perły liczy zwykłego Hohmanna i tylko go dostraja, żeby trafić obok księżyca. Dla
+Rdzy zaczyna od czasu przelotu Hohmanna, sprawdza przeloty krótsze i dłuższe (75-128%) zagadnieniem Lamberta i wybiera najtańszy (z małą karą za długie czekanie na okno).
+
+---
+
+## 3.4. Przelot na Rdzę
+
+> **Co to za manewr:** ucieczka z orbity na elipsę Hohmanna wokół Zorzy.
+> **Dlaczego jeden zapłon prograd:** trzeba uciec z Modrej i mieć jeszcze ok. 205 m/s nadwyżki w kierunku jej lotu. Z niskiej orbity robi się to razem i najtaniej (efekt Obertha).
+> **Koszt:** ok. 465 m/s.
+
+| # | Co zrobić | Dlaczego |
+|---|---|---|
+| 1 | `Tab`, aż cel = Rdza; `F5` | |
+| 2 | `O` | komputer szuka okna startowego. Pierwsze wypada ok. 3 h po starcie gry |
+| 3 | `M` - obejrzyj tor; `Zorza` u góry pokazuje cały układ | węzeł leży tam, skąd tor ucieczki wyjdzie w kierunku ruchu Modrej |
+| 4 | `7`, poczekaj, aż dziób stanie | na szynach statek się nie obróci |
+| 5 | `.` do x1000 | czekamy prawie 3 h; zwolni samo |
+| 6 | zapłon jak w 3.3 | w trakcie skończy się stopień 1: `Spacja`, `Z` |
+| 7 | `.` do x5000, aż pojawi się "Strefa wpływu: Zorza" | ok. 2 h 55 min lotu do granicy strefy |
+
+**Kiedy okno?** Gdy Rdza jest ok. 45,7° przed Modrą. Przegapione okno wraca po 72 h gry.
+
+**Dlaczego zapłon w tym miejscu orbity?** Po zapłonie tor zakręca wokół planety prawie o połowę obiegu, więc zapłon wypada po przeciwnej stronie Modrej niż miejsce
+wyjścia ze strefy. Na Rdzę (orbita dalsza od Zorzy) planista wychodzi po **zewnętrznej** stronie strefy, więc zapala po stronie dziennej; na Żar (orbita bliższa) - wychodzi po
+stronie Zorzy, więc zapala po stronie nocnej.
+
+---
+
+## 3.5. Korekta kursu
+
+> **Co to za manewr:** mały zapłon w połowie drogi, w dowolnym kierunku.
+> **Dlaczego:** zapłon trwał 19 s, a plan zakładał chwilę; strefy wpływu to przybliżenie. Mały błąd na starcie to tysiące kilometrów u celu.
+> Im wcześniej poprawka, tym tańsza - odchyłka ma więcej czasu, by narosnąć w dobrą stronę.
+> **Koszt:** od kilku do 25 m/s.
+
+1. Po wyjściu ze strefy Modrej: `M` → **"Korekta"** (węzeł za 4 min).
+2. `7`, zapłon, `X`, "Usuń". Przy takich małych Δv ustaw ciąg kilka procent.
+3. Sprawdź panel celu: **"Zbliżenie"** zielone = przelecisz przez strefę Rdzy. Czerwone "kurs na zderzenie" też jest dobre na tym etapie - poprawisz w 3.6.
+4. `.` do x5000-x20000 (ok. 22 h lotu). Czas zwolni po wejściu w strefę Rdzy.
+
+Chcesz dokładniej? Powtórz "Korektę" w połowie drogi.
+
+---
+
+## 3.6. Przylot i hamowanie na orbitę
+
+> **Co to za manewr:** (a) ustawienie perycentrum, (b) hamowanie w perycentrum.
+> **Dlaczego (a):** perycentrum musi leżeć nad atmosferą i górami, ale nisko. Daleko od planety przesunięcie go kosztuje grosze.
+> **Dlaczego (b):** statek wpada w strefę Rdzy po torze, który z niej wychodzi (hiperbola albo bardzo wydłużona elipsa), i **bez hamowania wyleci**. W perycentrum jest najszybszy, więc zapłon zabiera najwięcej energii.
+> **Koszt:** 1-2 m/s + ok. 200 m/s.
+
+| # | Co zrobić | Wzorzec |
+|---|---|---|
+| 1 | zaraz po "Strefa wpływu: Rdza": `M` → **"Korekta"** | węzeł 1 m/s radialnie, Pe z 30 km na 34 km |
+| 2 | wykonaj (mały ciąg), "Usuń" | |
+| 3 | **"Okrąg w Pe"** | 200 m/s retrogr., za ok. 2 h 50 min |
+| 4 | `7`, `.` do x200-x1000, zapłon | po nim Ap 34,9 km, Pe 34,1 km |
+
+Przegapiłeś perycentrum? Dopóki jesteś w strefie: `2` i pełny ciąg od razu, aż Ap przestanie być "ucieczka". Będzie drożej, ale zostaniesz.
+
+---
+
+## 3.7. Lądowanie na Rdzy
+
+> **Co to za manewr:** zejście z orbity, hamowanie wsteczne, pionowe opadanie na silniku.
+> **Dlaczego na silniku:** atmosfera Rdzy ma 1,5% gęstości modrańskiej - spadochron nie wystarczy.
+> **Koszt:** 56 m/s zejście + 950-1100 m/s lądowanie. Lądownik ma 3008 m/s.
+
+Ćwiczenie w menu: **"Lądowanie na Rdzy"** (start z orbity, sam lądownik).
+
+| # | Kiedy | Co zrobić | Dlaczego |
+|---|---|---|---|
+| 1 | po dziennej stronie; `F5` | `2`, po obrocie ciąg ok. 40%, aż zapas spadnie o **56 m/s**, `X` | Pe schodzi ok. 10 km pod powierzchnię |
+| 2 | wysokość > 22,5 km | `.` do x10 | niżej szyny są zablokowane |
+| 3 | ok. 20 km | `Spacja` (odrzuć stopień 2), `G` (nogi), `2` | nogi amortyzują do 9 m/s, kadłub tylko do 4,5 |
+| 4 | nad terenem **5-7 km**, ok. 560 m/s | `Z` | statek leci prawie poziomo. Retrogr. gasi bok i opadanie naraz |
+| 5 | prędkość ok. 100 m/s | ciąg ok. **20-25%** | tyle równoważy ciężar lądownika na Rdzy |
+| 6 | dalej wg tabeli | reguluj `Shift`/`Ctrl` | nie zeruj prędkości wysoko - wiszenie pali paliwo |
+| 7 | pozioma < 1,5 m/s i prędkość < 12 m/s | `9` (pion) | znacznik retrogr. ucieka: gdy opadasz wolno, nawet mały ruch w bok mocno go przechyla, a po odbiciu w górę przeskakuje na dół kuli i `2` obracałoby statek do góry nogami |
+| 8 | dotknięcie: **prędkość pionowa skacze do zera** | `X` | |
+
+| Nad terenem | Prędkość najwyżej |
+|---|---|
+| > 3 km | 100 m/s |
+| 1-3 km | 50 m/s |
+| 300-1000 m | 25 m/s |
+| 100-300 m | 10 m/s |
+| 30-100 m | 5 m/s |
+| < 30 m | 2 m/s |
+
+Nie czekaj z wyłączeniem silnika na "Nad terenem 0": przyrząd mierzy pod środkiem statku i na zboczu nogi staną wcześniej.
+
+**Wybór miejsca.** W próbach według tej tabeli wszystkie lądowania na zboczach do 25° się udały; wywrócenia i rozbicia zdarzały się na zboczach ok. 30° i bardziej stromych.
+Widzisz stromiznę? Przerwij opadanie (ciąg 25%), `S`/`W`/`A`/`D` pochyl o kilka stopni w stronę płaskiego, potem `2`, żeby zgasić prędkość, i `9`.
+
+**Dlaczego hamować późno?** Każda sekunda w locie kosztuje $g$ = 3,5 m/s. Hamowanie od 5 km zużyło średnio 948 m/s, od 7 km - 1069 m/s. Ale zbyt późno =
+krater. Początkujący: 7 km; z wprawą: 5 km.
+
+---
+
+## 3.8. Perła (księżyc)
+
+> **Co to za manewr:** Hohmann wokół Modrej. Nie trzeba uciekać ani czekać godzinami.
+> **Koszt:** ok. 406 m/s + korekta 5 m/s + hamowanie 140 m/s. Lądowanie ok. 450-470 m/s.
+
+1. Z orbity Modrej: `Tab` → Perła, `O` - węzeł za najwyżej kilkadziesiąt minut. Zapłon prograd.
+2. Przelot ok. 72 min. Po "Strefa wpływu: Perła": "Korekta", potem "Okrąg w Pe".
+3. Lądowanie jak na Rdzy, ale grawitacja to 1,4 m/s²: zejście ok. **28 m/s**, ciąg równowagi ok. **10%**, hamowanie od ok. 5 km nad terenem. Nie ma
+   atmosfery, więc spadochronu też nie.
+
+Przy ciągu 100% przyspieszenie to 12 m/s² - łatwo polecieć z powrotem w górę. Używaj małych wartości.
+
+---
+
+## 3.9. Powrót na Modrą i spadochron
+
+> **Co to za manewr:** start z Rdzy, przelot w drugą stronę, orbita Modrej, zejście w atmosferę, spadochron.
+> **Dlaczego wystarczy paliwa:** po lądowaniu na Rdzy zostaje ok. 1900-2350 m/s, a powrót kosztuje ok. 1715. Najdroższe hamowanie - z 1250 m/s na orbicie do zera -
+> robi za darmo powietrze.
+
+Misja w menu: **"Powrót z Rdzy na Modrą"**. Samo lądowanie: **"Ćwiczenie: lądowanie na Modrej"**. Po lądowaniu na Rdzy cel podróży sam przełącza się na Modrą; `J` wykonuje cały powrót.
+
+| # | Etap | Co zrobić | Koszt (autopilot) |
+|---|---|---|---|
+| 1 | start z Rdzy | `L` albo ręcznie: `Z`, od 300 m przechyl dziób ku literze `E`, `G` (schowaj nogi), dalej jak w 3.2; `X` przy Ap = 45 km, "Okrąg w Ap" | ok. 920 m/s |
+| 2 | przelot | `Tab` = Modra, `O`, zapłon. Okno bywa odległe (do 72 h) - `.` | ok. 200 m/s |
+| 3 | korekta | za strefą Rdzy "Korekta" | do 55 m/s |
+| 4 | przylot | w strefie Modrej "Korekta", potem "Okrąg w Pe" | ok. 3 + 472 m/s |
+| 5 | zejście | **Wysokość** ok. 13 km, **"Ustaw Pe"**, zapłon | ok. 48 m/s |
+| 6 | atmosfera | `2` (retrogr.), odrzuć stopnie, `G`. Hamuje powietrze, przeciążenie do ok. 7 g | 0 |
+| 7 | spadochron | niżej opisane | 15-100 m/s |
+
+**Oszczędnie, bez orbity:** w kroku 4 zamiast okręgu ustaw od razu Pe ok. 13 km ("Ustaw Pe" w apocentrum albo węzeł radialny). Autopilot robi tak sam, gdy na orbitę nie starczy paliwa.
+
+### Spadochron
+
+Pe ok. 12-13 km leży **głęboko** w atmosferze (jej granica to 32 km), więc lądownik hamuje w jednym przelocie. Spadochron (`P`) otwiera się tylko poniżej q = 7 kPa, a powyżej
+9 kPa się zrywa. Lądownik z pełnymi zbiornikami spada tak szybko, że q samo nie zejdzie poniżej 10 kPa: na wysokości **3 km zapal silnik** (`Z`, dziób retrogr.), aż q spadnie
+poniżej 6 kPa, potem `X`, `P` i `9`. Kosztuje to ok. 80 m/s. Przy 40% paliwa silnik nie jest potrzebny. Otwieraj ok. **2 km** nad terenem - wyżej opada się bardzo długo.
+Pod czaszą lądownik opada 4-7 m/s, a nogi znoszą 9 m/s. Po lądowaniu czasza odcina się sama.
+
+**Autopilot `K` nad Modrą** robi to wszystko: wybiera zejście, po którym lądowisko wypada na lądzie i w dzień (liczy tor z oporem powietrza), w razie potrzeby dohamowuje
+silnikiem, otwiera spadochron i łagodzi przyziemienie.
+
+### Powrót z Perły
+
+Cel Modra, `O`: zapłon ok. 137 m/s **przeciwnie do ruchu Perły**. Statek wychodzi ze strefy wolniejszy od Perły, więc opada na Modrą po elipsie o Pe 47 km. Dalej jak kroki 4-7
+(okrąg ok. 395 m/s albo prosto w atmosferę).
+
+---
+
+## 3.10. Budżet Δv całej misji
+
+| Etap | Koszt (lot ręczny) | Zostaje |
+|---|---|---|
+| start | | 8377 m/s |
+| wejście na orbitę Modrej | 2243 | 6134 |
+| ucieczka na Rdzę | 464 | 5670 |
+| korekty | 16 | 5654 |
+| orbita Rdzy | 200 | 5454 |
+| zejście z orbity | 56 | 5398 |
+| odrzucenie prawie pełnego stopnia 2 | przepada 2390 | 3008 (sam lądownik) |
+| lądowanie (hamowanie od 9 km) | 1079 | **1929** |
+
+Koszt to różnica zapasu przed i po. Od planu różni się o 1-2 m/s, bo silnik wyłącza się ręcznie tuż przed albo tuż po zerze.
+
+Zapas jest duży. Ambitne wersje: nie odrzucaj stopnia 2 i hamuj nim, dopóki ma paliwo; poleć najpierw na Perłę; wystartuj z Rdzy z powrotem na orbitę.
+
+## 3.11. Najczęstsze kłopoty
+
+| Objaw | Przyczyna i rada |
+|---|---|
+| "Nie można przyspieszyć czasu: ..." | komunikat mówi dlaczego: silnik pracuje, atmosfera, za nisko |
+| dziób kręci się przy końcu manewru | zostało < 1 m/s i kierunek reszty skacze - `X`, wystarczy |
+| MANEWR rośnie zamiast maleć | lecisz w złą stronę (dziób nie na `7`) albo przestrzeliłeś - `X` |
+| Pe "pod ziemią" | lecisz na zderzenie: zapal prograd w apocentrum |
+| `O` mówi "Plan wymaga zamkniętej orbity parkingowej" | orbita za wysoka albo nie jest zamknięta - zrób okrąg nisko |
+| `O` mówi "Najpierw wróć na orbitę planety..." | jesteś przy księżycu; planetę wybiera się z orbity wokół planety |
+| "Korekta możliwa dopiero na torze do celu" | nie krążysz wokół tego ciała, co cel - poczekaj na wyjście ze strefy |
+| statek się kręci | `T` (SAS), poczekaj; w powietrzu zmniejsz ciąg |
+
+---
+
+## 3.12. Żar i Popiół
+
+> **Żar** krąży bliżej Zorzy niż Modra (24 tys. km), nie ma powietrza, a jego równiny przecinają szczeliny z lawą. **Popiół** to jego mały księżyc.
+> Misja w menu: **"Na Żar i z powrotem"**; ćwiczenia: lądowanie na Żarze i na Popiele.
+
+**Co jest inaczej niż przy Rdzy?** Lecimy **w dół** grawitacji gwiazdy. Statek ma opuścić Modrą wolniejszy od niej, więc zaczyna opadać w stronę Zorzy, rozpędza się i przy Żarze
+leci **szybciej** od planety. W oknie startowym Żar jest za Modrą (97°), bo krąży prędzej i ją dogania. Okno wraca co 30 h; pierwsze ok. 2 h po starcie gry.
+
+| Etap | Koszt (lot ręczny do zejścia, dalej autopilot) | Zostaje |
+|---|---|---|
+| orbita Modrej | 2243 | 6134 |
+| `Tab` = Żar, `O`, zapłon prograd; stopień 1 kończy się w trakcie (`Spacja`, `Z`) | 464 | 5670 |
+| "Korekta" za strefą Modrej, lot ok. 10 h | 25 | 5645 |
+| w strefie Żaru "Korekta", potem "Okrąg w Pe" (17 km) | 232 | 5413 |
+| zejście retrogr. | 46 | 5367 |
+| odrzucenie stopnia 2 | przepada 2359 | 3008 |
+| lądowanie na silniku jak na Rdzy (g = 4,5; ciąg równowagi ok. 37%) | ok. 900 | **ok. 2110** |
+| start z Żaru na orbitę | ok. 1040 | 1070 |
+| `O` na Modrą + korekty | ok. 290 | 780 |
+| orbita Modrej albo prosto w atmosferę, spadochron | do 570 | ok. 200 |
+
+Powrót jest wykonalny, ale **z małym zapasem** - nie marnuj paliwa przy lądowaniu. Zabraknie na orbitę Modrej? Ustaw Pe ok. 13 km i wejdź prosto w atmosferę (3.9).
+
+**Żar jest cięższy od Rdzy** i nie hamuje powietrzem: zacznij hamować 5-7 km nad terenem przy ok. 680 m/s.
+
+### Popiół
+
+| | Popiół |
+|---|---|
+| promień / grawitacja | 25 km / 0,8 m/s² |
+| strefa wpływu | 77 km (tylko 3 promienie!) |
+| orbita 9,5 km | 120 m/s |
+| ucieczka z powierzchni | 200 m/s |
+
+1. Z orbity Żaru 45 km: `Tab` = Popiół, `O` - ok. 155 m/s. Przelot ok. 25 min.
+2. W strefie "Korekta", "Okrąg w Pe" (ok. 60 m/s). Strefa jest mała, więc jest na to tylko ok. 10 min - nie przyspieszaj czasu ponad x50.
+3. Lądowanie: zejście ok. 14 m/s, ciąg równowagi **ok. 7%**. Autopilot zużywa 280-380 m/s.
+
+Powrót na Żar: `O` z celem Żar (ok. 70 m/s), okrąg ok. 180 m/s. Prosto z Modrej na Popiół komputer nie planuje - najpierw orbita Żaru.
+
+**Nie po drodze.** Tor do perycentrum może zahaczyć o księżyc (Popiół przy Żarze, Perła przy Modrej). Na mapie widać wtedy "Popiół za ..." przed Pe. Autopilot omija to wyższym perycentrum;
+ręcznie ustaw inne Pe ("Wysokość" + "Ustaw Pe" albo węzeł radialny).
