@@ -45,6 +45,13 @@ public:
     [[nodiscard]] std::optional<TransferPlan> interplanetary(const OrbitState& s, int body, double t, int target) const;
     // Przelot do księżyca planety, wokół której krążymy.
     [[nodiscard]] std::optional<TransferPlan> toChild(const OrbitState& s, int body, double t, int target) const;
+    // Spotkanie z obiektem na orbicie tego samego ciała (stan q w tej samej chwili t): first - wejście na tor spotkania, second -
+    // wyrównanie prędkości na miejscu. Bez bezpośredniego toru zwraca sam pierwszy zapłon (second.time = 0): zmianę okresu obiegu.
+    [[nodiscard]] std::optional<HohmannPlan> rendezvous(const OrbitState& s, const OrbitState& q, int body, double t, std::string& text) const;
+    // Wyrównanie prędkości w chwili `time` (największego zbliżenia).
+    [[nodiscard]] ManeuverNode matchVelocity(const OrbitState& s, const OrbitState& q, int body, double t, double time) const;
+    // Zmiana nachylenia orbity na `inclination` [rad]: obrót prędkości w węźle orbity (tam płaszczyzny się przecinają). Wybiera tańszy węzeł.
+    [[nodiscard]] std::optional<ManeuverNode> changeInclination(const OrbitState& s, int body, double t, double inclination, std::string& text) const;
     // Powrót z księżyca do planety, wokół której krąży; perycentrum przy planecie = periapsis.
     [[nodiscard]] std::optional<TransferPlan> toParent(const OrbitState& s, int body, double t) const;
     // Bezpieczne perycentrum przy ciele: nad atmosferą i górami (przy małej strefie wpływu z mniejszym zapasem).
@@ -57,6 +64,8 @@ public:
     [[nodiscard]] ManeuverNode tunePeriapsis(const OrbitState& s, int body, double burnTime, double t, double radius) const;
 
 private:
+    // Czy po zapłonie statek wyjdzie ze strefy, nie wpadając w strefę księżyca ani w powierzchnię?
+    [[nodiscard]] bool leavesFreely(const OrbitState& s, int body, double t, const ManeuverNode& node) const;
     struct Approach {
         double distance = 1e30, time = 0.0;
     };

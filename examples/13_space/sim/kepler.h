@@ -27,7 +27,8 @@ struct OrbitElements {
     double periapsis = 0.0;    // najmniejsza odległość od środka
     double apoapsis = 0.0;     // największa odległość (hiperbola: nieskończoność)
     double period = 0.0;       // okres obiegu (elipsa)
-    double inclination = 0.0;  // nachylenie do płaszczyzny XZ [rad]
+    double inclination = 0.0;  // nachylenie do płaszczyzny XZ (równika) [rad]: 0 - z obiegiem planet, 90° - biegunowa, 180° - wsteczna
+    DVec3 ascendingNode{};     // kierunek na węzeł wstępujący (tu statek przechodzi przez równik na północ); zero przy orbicie równikowej
     double trueAnomaly = 0.0;  // kąt od perycentrum, (-pi, pi]
     double meanMotion = 0.0;
     double timeToPeriapsis = 0.0;   // elipsa: następne przejście; hiperbola: < 0 po przejściu

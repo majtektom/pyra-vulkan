@@ -50,6 +50,8 @@ public:
                                                          int maxSegments = 6) const;
     // Najbliższe zderzenie z powierzchnią / wejście / wyjście z odcinka stożkowego (bez manewrów).
     [[nodiscard]] TrajectorySegment nextEvent(const OrbitState& s, int body, double t, double tLimit) const;
+    // Największe zbliżenie toru do obiektu krążącego wokół `body` (stan q w chwili tq) - czekającego stopnia.
+    [[nodiscard]] ClosestApproach closestToOrbit(const std::vector<TrajectorySegment>& path, int body, const OrbitState& q, double tq) const;
     // Największe zbliżenie toru do ciała `target`.
     [[nodiscard]] ClosestApproach closestApproach(const std::vector<TrajectorySegment>& path, int target) const;
 

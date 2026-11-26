@@ -451,6 +451,7 @@ void FlightSim::processContacts() {
             destroyShip(text);
             return;
         }
+        if (other == parked_.id) continue;   // lekkie stuknięcie przy cumowaniu
         if (e.impulse > 1.5f && launched_ && !landed_) event(FlightEventType::Touchdown, "", e.point, e.impulse);
     }
     // Lądowanie: statek dotyka podłoża i od sekundy prawie stoi.
@@ -470,7 +471,10 @@ void FlightSim::processContacts() {
         landTime_ = time_;
         vessel_.chuteDeployed = false;   // czasza opada i zostaje odcięta
         const double tilt = std::acos(std::clamp(dot(forward(), up()), -1.0, 1.0)) * 180.0 / kPi;
-        event(FlightEventType::Touchdown, tilt < 30.0 ? "Lądowanie! " + ref().name : "Statek leży na boku (" + ref().name + ")", 1.0f);
+        // Woda: morze to płaska powierzchnia (bez wyporu), ale nazwijmy rzecz po imieniu.
+        const bool water = terrain(refBody_).hasWater() && terrain(refBody_).solidHeight(up()) < 0.0;
+        const std::string what = water ? "Wodowanie! " : "Lądowanie! ";
+        event(FlightEventType::Touchdown, tilt < 30.0 ? what + ref().name : "Statek leży na boku (" + ref().name + ")", 1.0f);
     }
 }
 

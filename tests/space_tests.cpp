@@ -334,6 +334,174 @@ void soiTests() {
     check("prędkość wokół gwiazdy wynika z prędkości planety [m/s]", std::abs(speed - length(before.v)) < 1200.0 && speed > 1000.0, speed);
 }
 
+// Stopień czekający na orbicie: rozłączenie, lot własną orbitą, spotkanie, cumowanie.
+void dockTests() {
+    std::string why;
+    {   // Rozłączenie tylko na stałej orbicie i tylko drugiego stopnia.
+        FlightSim pad;
+        check("na wyrzutni nie można rozłączyć", !pad.canUndock(&why));
+        FlightSim low;
+        low.placeInOrbit(kTarget, 38000.0, 1);
+        low.controls.throttle = 0.5;
+        check("z pracującym silnikiem nie można rozłączyć", !low.canUndock(&why));
+    }
+    FlightSim sim;
+    sim.placeInOrbit(kTarget, 38000.0, 1);
+    run(sim, 1.0);
+    const double mass = sim.vessel().mass(), dv = sim.vessel().totalDeltaV();
+    const OrbitElements e0 = computeElements(sim.state(), sim.ref().mu);
+    sim.undock();
+    run(sim, 1.0);
+    const double mp = 1.0 / sim.physics().body(sim.parked().id).invMass, ms = sim.vessel().mass();
+    check("rozłączenie dzieli masę", std::abs(mp + ms - mass) < 1.0 && sim.vessel().activeStage() == kLanderStage, mp + ms);
+    const OrbitState a = sim.state(), b = sim.parkedState();
+    const OrbitElements ec = computeElements({(a.r * ms + b.r * mp) / (ms + mp), (a.v * ms + b.v * mp) / (ms + mp)}, sim.ref().mu);
+    check("rozłączenie zachowuje pęd (orbita środka masy) [m]", std::abs(ec.apoapsis - e0.apoapsis) < 5.0, ec.apoapsis - e0.apoapsis);
+    // Bez ciągu stopień leci po swojej orbicie Keplera: jako bryła i jako punkt, także po przyspieszeniu czasu.
+    const OrbitState p0 = sim.parkedState();
+    const double t0 = sim.time();
+    run(sim, 200.0);
+    double off = length(sim.parkedState().r - propagate(p0, sim.ref().mu, sim.time() - t0).r);
+    check("czekający stopień leci orbitą Keplera (bryła) [m]", off < 2.0, off);
+    sim.setWarpIndex(5);
+    run(sim, 30.0);
+    sim.setWarpIndex(0);
+    run(sim, 1.0);
+    off = length(sim.parkedState().r - propagate(p0, sim.ref().mu, sim.time() - t0).r);
+    check("czekający stopień po przyspieszeniu czasu [m]", off < 60.0, off);
+
+    // Obraz: przy klatkach innych niż 1/60 s odległość stopnia od statku zmienia się płynnie (napis i model nie skaczą po osi lotu).
+    for (const double distance : {250.0, 9000.0}) {   // bryła fizyki i punkt na orbicie
+        FlightSim smooth;
+        smooth.placeForDocking(kTarget, 38000.0, distance);
+        run(smooth, 1.0);
+        double worst = 0.0;
+        DVec3 prev{};
+        for (int i = 0; i < 300; ++i) {
+            smooth.update(1.0 / 75.0);
+            const auto& b = smooth.physics().body(smooth.shipBody());
+            const DVec3 shipNow = smooth.renderOrigin() + toDouble(b.position) + toDouble(b.linearVelocity) * smooth.renderLead();
+            const DVec3 rel = smooth.parkedRenderPosition() - shipNow;
+            if (i > 0) worst = std::max(worst, length(rel - prev));
+            prev = rel;
+        }
+        check("stopień na ekranie porusza się płynnie [m na klatkę]", worst < distance * 0.00006 + 0.02, worst);
+    }
+
+    // Cumowanie za szybko nie łapie, za krzywo też; zbyt szybkie uderzenie rozbija.
+    FlightSim ram;
+    ram.placeForDocking(kTarget, 38000.0, 40.0);
+    run(ram, 1.0);
+    const DockInfo d = ram.dockInfo();
+    ram.physics().body(ram.shipBody()).linearVelocity += toFloat(d.velocity * -1.0 + normalize(ram.parkedState().r - ram.state().r) * 12.0);
+    run(ram, 10.0);
+    check("uderzenie w stopień z dużą prędkością rozbija statek", d.valid && ram.destroyed());
+
+    // Silniczki manewrowe przesuwają bez obracania i zużywają paliwo.
+    FlightSim rcs;
+    rcs.placeInOrbit(kTarget, 38000.0, 2);
+    rcs.controls.sas = SasMode::Hold;
+    run(rcs, 2.0);
+    const OrbitState r0 = rcs.state();
+    const DVec3 nose = rcs.forward();
+    const double f0 = rcs.vessel().fuel(2), tr = rcs.time();
+    rcs.controls.translation = {1.0f, 0.0f, 0.0f};
+    run(rcs, 4.0);
+    rcs.controls.translation = {};
+    const double gained = length(rcs.state().v - propagate(r0, rcs.ref().mu, rcs.time() - tr).v);
+    check("silniczki manewrowe: zmiana prędkości F/m*t [m/s]", std::abs(gained - 4.0 * FlightSim::kRcsForce / rcs.vessel().mass()) < 0.05, gained);
+    check("silniczki nie obracają i zużywają paliwo", dot(nose, rcs.forward()) > 0.9999 && rcs.vessel().fuel(2) < f0 - 1.0);
+
+    // Autopilot: cumowanie z bliska, z daleka na tej samej orbicie i z innej orbity.
+    for (const double distance : {60.0, 1500.0, 80000.0, -250000.0}) {
+        FlightSim s;
+        s.placeForDocking(kTarget, 38000.0, distance);
+        Autopilot ap(s);
+        ap.start(AutoTask::Dock);
+        for (int i = 0; i < 60 * 1800 && ap.active(); ++i) {
+            ap.update(1.0 / 60.0);
+            s.update(1.0 / 60.0);
+        }
+        check("autopilot cumuje", !ap.failed() && !s.parked().exists && s.vessel().activeStage() == kOrbiterStage && !s.destroyed(), distance);
+    }
+    // Rozłączenie i powrót: znów ten sam zestaw (prawie całe paliwo).
+    FlightSim back;
+    back.placeInOrbit(kTarget, 38000.0, 1);
+    back.undock();
+    run(back, 30.0);
+    Autopilot ap(back);
+    ap.start(AutoTask::Dock);
+    run(back, 120.0, &ap);
+    check("po powrocie zapas prędkości prawie jak przed rozłączeniem [m/s]", back.vessel().activeStage() == kOrbiterStage && back.vessel().totalDeltaV() > dv - 25.0, back.vessel().totalDeltaV() - dv);
+
+    // Cała misja na Rdzę z czekającym stopniem: zapas po cumowaniu dużo większy niż bez.
+    FlightSim full;
+    full.placeInOrbit(kHome, 45000.0, 1);
+    Autopilot mission(full);
+    mission.keepStage = true;
+    for (const int goal : {kTarget, kHome}) {
+        full.targetBody = goal;
+        mission.start(AutoTask::Mission);
+        double docked = 0.0;
+        for (int i = 0; i < 60 * 7200 && mission.active() && !mission.missionDone(); ++i) {
+            mission.update(1.0 / 60.0);
+            const bool before = full.parked().exists;
+            full.update(1.0 / 60.0);
+            if (before && !full.parked().exists) docked = full.vessel().totalDeltaV();
+        }
+        check(goal == kTarget ? "misja z rozłączeniem: lądowanie na Rdzy" : "misja z cumowaniem: powrót na Modrą", mission.missionDone() && full.refBody() == goal && !full.destroyed(),
+              full.vessel().totalDeltaV());
+        if (goal == kTarget) check("stopień 2 czeka na orbicie z paliwem", full.parked().exists && full.vessel().fuel(kOrbiterStage) > 3000.0, full.vessel().fuel(kOrbiterStage));
+        else check("po cumowaniu zapas ponad 3000 m/s", docked > 3000.0, docked);
+    }
+}
+
+// Orbity nachylone: start autopilotem pod zadanym kątem i zmiana płaszczyzny już na orbicie.
+void inclinationTests() {
+    const double deg = kPi / 180.0;
+    for (const double inc : {90.0, 30.0, 150.0}) {
+        FlightSim sim;
+        Autopilot ap(sim);
+        ap.launchInclination = inc * deg;
+        ap.start(AutoTask::Launch);
+        const double dv = sim.vessel().totalDeltaV();
+        for (int i = 0; i < 60 * 1200 && ap.active(); ++i) {
+            ap.update(1.0 / 60.0);
+            sim.update(1.0 / 60.0);
+        }
+        const OrbitElements el = computeElements(sim.state(), sim.ref().mu);
+        check("start na orbitę o zadanym nachyleniu [stopnie]", !ap.failed() && std::abs(el.inclination / deg - inc) < 0.5 && el.periapsis > sim.ref().radius + 32000.0,
+              el.inclination / deg);
+        // Planeta się nie obraca: każdy kierunek startu kosztuje tyle samo.
+        check("start biegunowy kosztuje tyle co równikowy [m/s]", std::abs(dv - sim.vessel().totalDeltaV() - 2221.0) < 15.0, dv - sim.vessel().totalDeltaV());
+    }
+    const OrbitState circle = [] {
+        FlightSim sim;
+        sim.placeInOrbit(kHome, 48000.0, 1);
+        return sim.state();
+    }();
+    const SolarSystem sys;
+    const Planner planner(sys);
+    std::string why;
+    const double mu = sys.body(kHome).mu, v = length(circle.v);
+    for (const double target : {30.0, 90.0, 180.0}) {
+        const auto n = planner.changeInclination(circle, kHome, 0.0, target * deg, why);
+        OrbitState after = propagate(circle, mu, n ? n->time : 0.0);
+        if (n) after.v += nodeDeltaV(*n, after);
+        const OrbitElements el = computeElements(after, mu);
+        const double formula = 2.0 * v * std::sin(target * deg / 2.0);
+        check("zmiana nachylenia: plan zgodny ze wzorem 2 v sin(di/2) [m/s]", n && std::abs(el.inclination / deg - target) < 0.05 && std::abs(length(n->dv) - formula) < 2.0,
+              n ? length(n->dv) : -1.0);
+    }
+    // Z orbity nachylonej z powrotem na równikową: zapłon w węźle (statek przecina tam równik).
+    OrbitState tilted = circle;
+    tilted.v = rotateAround(circle.v, normalize(circle.r), 40.0 * deg);
+    const auto n = planner.changeInclination(tilted, kHome, 0.0, 0.0, why);
+    const OrbitState at = propagate(tilted, mu, n ? n->time : 0.0);
+    check("zmiana nachylenia w węźle orbity", n && std::abs(at.r.y) < 50.0, n ? at.r.y : -1.0);
+    check("niepotrzebna zmiana nachylenia - odmowa", !planner.changeInclination(circle, kHome, 0.0, 0.0, why) && !why.empty());
+}
+
 // Planista przelotów: koszt (zapłon + hamowanie przy celu) bliski Hohmannowi, do celów dalej i bliżej gwiazdy.
 void transferTests() {
     const struct { int from, to; double limit; } cases[] = {{kHome, kTarget, 740.0}, {kHome, kInner, 740.0}, {kTarget, kHome, 720.0}, {kInner, kHome, 730.0}};
@@ -358,6 +526,33 @@ void transferTests() {
     sim.placeInOrbit(kHome, 45000.0, 1);
     std::string why;
     check("księżyc innej planety: planista każe najpierw lecieć na planetę", !Planner(sim.system()).transfer(sim.state(), kHome, 0.0, kInnerMoon, why) && why.find("Żar") != std::string::npos);
+}
+
+// Przewidywanie hamowania (wskaźnik na HUD i autopilot) zgadza się z prawdziwym hamowaniem w fizyce.
+void brakeTests() {
+    for (const int body : {kTarget, kInner}) {
+        FlightSim sim;
+        const DVec3 d = normalize(DVec3{0.3, 0.2, 1.0});
+        sim.placeAbove(body, d, 5000.0, d * -150.0 + normalize(cross(d, DVec3{0, 1, 0})) * 120.0, kLanderStage);
+        run(sim, 0.5);
+        const BrakePrediction p = sim.predictBrake(false, 1.0, true);
+        sim.controls.sas = SasMode::Retrograde;
+        sim.controls.throttle = 1.0;
+        double stopHeight = -1.0;
+        for (int i = 0; i < 60 * 120 && !sim.destroyed(); ++i) {
+            sim.update(1.0 / 60.0);
+            if (length(sim.state().v) < 6.0) {
+                stopHeight = sim.heightAboveGround();
+                break;
+            }
+        }
+        check("przewidywanie hamowania = hamowanie w fizyce [m]", p.stops && stopHeight > 0.0 && std::abs(p.height - stopHeight) < 150.0, p.height - stopHeight);
+    }
+    FlightSim crash;
+    crash.placeAbove(kTarget, normalize(DVec3{0.3, 0.2, 1.0}), 600.0, normalize(DVec3{0.3, 0.2, 1.0}) * -260.0, kLanderStage);
+    run(crash, 0.2);
+    const BrakePrediction p = crash.predictBrake(false, 1.0, true);
+    check("przewidywanie: za nisko na wyhamowanie", !p.stops && p.impactSpeed > 50.0, p.impactSpeed);
 }
 
 void landingTests() {
@@ -518,6 +713,9 @@ int main() {
     hohmannTests();
     soiTests();
     transferTests();
+    inclinationTests();
+    dockTests();
+    brakeTests();
     landingTests();
     autopilotTests();
     std::printf("koniec, błędów: %d\n", failures);

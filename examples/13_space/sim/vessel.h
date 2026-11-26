@@ -31,6 +31,7 @@ const std::vector<StageDef>& stageDefs();   // 0 - pierwszy (dolny), 1 - drugi, 
 
 constexpr int kStageCount = 3;
 constexpr int kLanderStage = 2;
+constexpr int kOrbiterStage = 1;   // drugi stopień - może czekać na orbicie, a lądownik do niego wraca
 
 class Vessel {
 public:
@@ -51,6 +52,11 @@ public:
     double burn(double thrust, double pressure, double dt);
     [[nodiscard]] double burnTime(double dv, double pressure = 0.0) const;   // czas zapłonu pełnym ciągiem (z odrzucaniem stopni)
     bool dropStage();                                       // false = już tylko lądownik
+    // Rozłączenie / zacumowanie drugiego stopnia: paliwo w nim zostaje.
+    void undock() { active_ = kLanderStage; }
+    void dock() { active_ = kOrbiterStage; }
+    // Paliwo silniczków manewrowych (z aktywnego stopnia); false = brak.
+    bool useFuel(double kg);
 
     [[nodiscard]] double stageBase(int i) const;             // wysokość dołu stopnia w układzie pełnej rakiety
     [[nodiscard]] double totalLength() const;

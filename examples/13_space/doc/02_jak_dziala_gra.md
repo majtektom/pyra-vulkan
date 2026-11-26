@@ -186,6 +186,7 @@ Z tego samego kodu korzystają mapa, planista i przyspieszenie czasu, więc stat
 | `transfer` → `toChild` | `O`, cel: księżyc | Hohmann + Nelder-Mead, celuje obok księżyca |
 | `correction` | "Korekta" w drodze | Lambert do punktu obok celu |
 | `transfer` → `toParent` | `O`, cel: planeta, gdy statek krąży wokół jej księżyca | ucieczka przeciwnie do ruchu księżyca + Nelder-Mead |
+| `changeInclination` | "Nachylenie" + "Zmień i" | obrót prędkości wokół promienia w węźle orbity (tańszy z dwóch) |
 | `tunePeriapsis` | "Korekta" w strefie celu | najmniejsze Δv radialne albo wzdłuż lotu dające żądane Pe |
 
 [`Autopilot`](../sim/autopilot.h) to automat stanów, który steruje **wyłącznie tak jak gracz**: przepustnica, kierunek dzioba, stopnie, czas. Nie
@@ -198,15 +199,33 @@ Ascent → Coast → Node → PlanTransfer → TransferNode → WaitExit → Pla
       → Entry → Chute → Touchdown         (Modra: atmosfera i spadochron)
 ```
 
+Hamowanie przewiduje `FlightSim::predictBrake` (krok 0,25 s: ciąg przeciwnie do lotu, grawitacja, opór, odrzucanie wypalonych stopni). Z tej samej funkcji korzysta
+autopilot (z odrzuceniem stopnia 2 na 1,2 km) i wskaźnik na HUD; test porównuje ją z hamowaniem w silniku fizyki (różnica poniżej 10 m).
+
 O wyborze decyduje `FlightSim::chuteLands`: czy pod czaszą lądownik opada wolniej niż 8 m/s. Lądowisko w atmosferze przewiduje `predictEntry`, które całkuje tor z oporem;
 zmierzona różnica względem prawdziwego lądowania to ok. 2 km.
 
-## 2.8. Szybki zapis
+## 2.8. Stopień czekający na orbicie
+
+`ParkedStage` w [`flight_sim.h`](../sim/flight_sim.h), kod w [`flight_dock.cpp`](../sim/flight_dock.cpp). Ma dwie postaci:
+
+- **daleko** (ponad 2,6 km, na szynach albo gdy statek jest przy ziemi): sam stan orbity; położenie = `propagate` (wzór Keplera),
+- **blisko** (poniżej 1,8 km): zwykła bryła w `PhysicsWorld`, z pływami i własnym trzymaniem kierunku.
+
+Rozłączenie zamienia jedną bryłę w dwie, cumowanie dwie w jedną - w obu przypadkach pęd jest zachowany. Paliwo obu części siedzi cały czas w jednym `Vessel`; zmienia się tylko numer aktywnego
+stopnia, więc po zacumowaniu wraca dokładnie ten sam zestaw. `dockInfo` liczy przyrządy (odległość złączy, odsunięcie, kąt, prędkość). Magnes to siła równa i przeciwna na obie bryły.
+
+Silniczki manewrowe (1200 N) przykładają siłę w środku masy w układzie statku. Autopilot cumowania ([`updateDocking`](../sim/autopilot.cpp)) wybiera punkt docelowy (obok, nad złączem,
+w złączu) i prędkość, z której zdąży wyhamować.
+
+Spotkanie (`Planner::rendezvous`) to Lambert po siatce (chwila startu, czas lotu) wokół jednej planety; gdy obie orbity mają ten sam okres, najpierw zmienia okres.
+
+## 2.9. Szybki zapis
 
 Cały `FlightSim` (razem z `PhysicsWorld`) jest zwykłą wartością, więc zapis `F5` to kopia obiektu, a `F9` - przypisanie. Dlatego nowe pole stanu nie może
 być wskaźnikiem do wnętrza obiektu.
 
-## 2.9. Co zmienić, żeby poeksperymentować
+## 2.10. Co zmienić, żeby poeksperymentować
 
 | Chcę zmienić | Plik |
 |---|---|

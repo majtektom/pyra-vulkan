@@ -33,43 +33,60 @@ void SpaceApp::setupMenus() {
     th.scrollThumb = {0.3f, 0.6f, 0.8f, 1.0f};
     gui_->setTheme(th);
 
-    auto addButton = [&](GuiWindow* w, const std::string& name, int y, const std::string& label, std::function<void()> fn) {
-        auto* b = new GuiButton(w, name, 20, y, 280, 34);
+    auto addButton = [&](GuiWindow* w, const std::string& name, int y, const std::string& label, std::function<void()> fn, int x = 20) {
+        auto* b = new GuiButton(w, name, x, y, 280, 34);
         b->setText(label);
         b->setOnClick([this, fn = std::move(fn)]() {
             engine_.getAudio()->play("click", 0.5f);
             fn();
         });
+        return b;
     };
     auto start = [this](MissionKind mission) {
         newGame(mission);
         setMode(Mode::Flight);
     };
-    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 320, 560);
+    // Dwie kolumny: misje (z wyborem drugiego stopnia) i ćwiczenia.
+    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 620, 480);
     const struct { const char* name; const char* label; MissionKind mission; } missions[] = {
         {"new", "Misja: na Rdzę i z powrotem", MissionKind::Full},
         {"inner", "Misja: na Żar i z powrotem", MissionKind::FullInner},
         {"orbit", "Misja z orbity Modrej", MissionKind::FromOrbit},
         {"return", "Misja: powrót z Rdzy na Modrą", MissionKind::ReturnFromTarget},
-        {"landing", "Ćwiczenie: lądowanie na Rdzy", MissionKind::LandTarget},
-        {"landinner", "Ćwiczenie: lądowanie na Żarze", MissionKind::LandInner},
-        {"moon", "Ćwiczenie: lądowanie na Perle", MissionKind::LandMoon},
-        {"ash", "Ćwiczenie: lądowanie na Popiele", MissionKind::LandInnerMoon},
-        {"home", "Ćwiczenie: lądowanie na Modrej", MissionKind::LandHome},
+    }, exercises[] = {
+        {"landing", "Lądowanie na Rdzy", MissionKind::LandTarget},
+        {"landinner", "Lądowanie na Żarze", MissionKind::LandInner},
+        {"moon", "Lądowanie na Perle", MissionKind::LandMoon},
+        {"ash", "Lądowanie na Popiele", MissionKind::LandInnerMoon},
+        {"home", "Lądowanie na Modrej", MissionKind::LandHome},
+        {"dock", "Cumowanie na orbicie", MissionKind::Docking},
+        {"polar", "Start na orbitę biegunową", MissionKind::PolarOrbit},
+        {"plane", "Zmiana nachylenia orbity", MissionKind::PlaneChange},
     };
     int row = 16;
     for (const auto& m : missions) {
         addButton(menuWindow_, m.name, row, m.label, [start, kind = m.mission]() { start(kind); });
         row += 40;
     }
-    addButton(menuWindow_, "settings", 390, "Ustawienia", [this]() {
+    // Wybór dla misji: odrzucać drugi stopień (po staremu) czy zostawiać go na orbicie i do niego wracać.
+    keepStageButton_ = addButton(menuWindow_, "keepstage", row + 8, "", [this]() {
+        keepStage_ = !keepStage_;
+        keepStageButton_->setText(keepStage_ ? "Stopień 2: zostaje, cumowanie" : "Stopień 2: odrzucany (łatwiej)");
+    });
+    keepStageButton_->setText("Stopień 2: odrzucany (łatwiej)");
+    int exRow = 16;
+    for (const auto& m : exercises) {
+        addButton(menuWindow_, m.name, exRow, std::string("Ćwiczenie: ") + m.label, [start, kind = m.mission]() { start(kind); }, 320);
+        exRow += 40;
+    }
+    addButton(menuWindow_, "settings", 344, "Ustawienia", [this]() {
         menuWindow_->setVisible(false);
         settingsFrom_ = menuWindow_;
         settingsUi_->sync();
         settingsUi_->window()->setVisible(true);
     });
-    addButton(menuWindow_, "help", 430, "Sterowanie", [this]() { showHelp_ = !showHelp_; });
-    addButton(menuWindow_, "quit", 484, "Wyjście", [this]() { engine_.requestQuit(); });
+    addButton(menuWindow_, "help", 384, "Sterowanie", [this]() { showHelp_ = !showHelp_; });
+    addButton(menuWindow_, "quit", 432, "Wyjście", [this]() { engine_.requestQuit(); });
 
     pauseWindow_ = gui_->addWindow("Pauza", 0, 0, 320, 300);
     addButton(pauseWindow_, "resume", 16, "Wróć do lotu", [this]() { setMode(Mode::Flight); });

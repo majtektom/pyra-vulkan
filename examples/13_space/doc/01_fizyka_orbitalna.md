@@ -226,7 +226,8 @@ Tylko 50 m/s wstecz wystarczyło, by orbita weszła w atmosferę. Prograd i retr
 
 $$ \Delta v = 2 v \sin\frac{\Delta i}{2} $$
 
-(obrót płaszczyzny o 30° przy 1258 m/s kosztuje 651 m/s). Zmieniaj płaszczyznę tam, gdzie lecisz wolno - w apocentrum.
+(obrót płaszczyzny o 30° przy 1258 m/s kosztuje 651 m/s). Zmieniaj płaszczyznę tam, gdzie lecisz wolno - w apocentrum - i tylko w **węźle orbity** (na linii przecięcia płaszczyzn).
+Gra liczy nachylenie od 0° do 180° (powyżej 90° obieg wsteczny); przykład z liczbami - [podręcznik, 3.14](03_podrecznik_pilota.md#314-orbity-nachylone-i-biegunowe).
 
 *Kod:* [`orbitFrame`](../sim/kepler.cpp), [`nodeDeltaV`](../sim/trajectory.cpp).
 

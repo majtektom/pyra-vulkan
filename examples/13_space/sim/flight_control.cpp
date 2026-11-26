@@ -35,6 +35,24 @@ bool FlightSim::desiredDirection(DVec3& dir) const {
     const OrbitState s = state();
     // Nisko nad powierzchnią "prograd" to kierunek względem ziemi, a ona się nie rusza - ten sam wektor prędkości.
     const OrbitFrame f = orbitFrame(s);
+    if (parkedHere()) {   // kierunki względem czekającego stopnia
+        const OrbitState p = parkedState();
+        if (controls.sas == SasMode::Dock) {
+            dir = toDouble(engine3d::rotateVector(parkedOrientation(), {0.0f, 1.0f, 0.0f}));
+            return true;
+        }
+        if (controls.relative) {
+            const DVec3 rel = s.v - p.v;
+            if (controls.sas == SasMode::Prograde || controls.sas == SasMode::Retrograde) {
+                dir = normalize(rel) * (controls.sas == SasMode::Prograde ? 1.0 : -1.0);
+                return length(rel) > 0.1;
+            }
+            if (controls.sas == SasMode::Target) {
+                dir = normalize(p.r - s.r);
+                return true;
+            }
+        }
+    }
     switch (controls.sas) {
     case SasMode::Prograde: dir = f.prograde; return lengthSq(s.v) > 1.0;
     case SasMode::Retrograde: dir = -f.prograde; return lengthSq(s.v) > 1.0;
@@ -117,6 +135,52 @@ void FlightSim::applyAttitude() {
     physics_.applyTorque(ship_, engine3d::rotateVector(b.orientation, torque));
 }
 
+// --- Przewidywanie hamowania ---
+
+BrakePrediction FlightSim::predictBrake(bool landerOnly, double thrustFactor, bool drag, double dropHeight) const {
+    BrakePrediction out;
+    OrbitState s = state();
+    const CelestialBody& b = ref();
+    const PlanetTerrain& terr = terrain(refBody_);
+    Vessel v = vessel_;
+    while (landerOnly && v.activeStage() < kLanderStage) v.dropStage();
+    const double dt = 0.25;
+    for (int i = 0; i < 2400; ++i) {
+        const double speed = length(s.v), r = length(s.r);
+        const DVec3 up = s.r / r;
+        const double ground = r - b.radius - terr.height(up);
+        if (speed < 6.0 || (dot(s.v, up) > 0.0 && speed < 40.0)) {
+            out.stops = true;
+            out.height = ground;
+            return out;
+        }
+        if (ground < 0.0) {
+            out.impactSpeed = speed;
+            out.height = ground;
+            return out;
+        }
+        while (ground < dropHeight && v.dropStage()) {}
+        // Wypalony stopień odpada (prawdziwe odrzucenie trwa chwilę - tu od razu).
+        if (v.fuel(v.activeStage()) <= 0.0 && !v.dropStage()) {
+            out.impactSpeed = speed;
+            out.height = -1.0;
+            return out;
+        }
+        const double alt = r - b.radius, p = b.pressure(alt);
+        const double thrust = v.availableThrust(p) * thrustFactor;
+        DVec3 a = s.v * (-thrust / (v.mass() * speed)) - up * (b.mu / (r * r));
+        if (drag && b.atmosphere.height > 0.0) {
+            const double rad = v.def(v.activeStage()).radius;
+            a += s.v * (-0.5 * b.density(alt) * speed * landerDragArea() * (rad * rad) / (1.35 * 1.35) / v.mass());
+        }
+        v.burn(thrust, p, dt);
+        s.v += a * dt;
+        s.r += s.v * dt;
+        out.time += dt;
+    }
+    return out;
+}
+
 // --- Siły ---
 
 void FlightSim::applyForces(double dt) {
@@ -138,6 +202,14 @@ void FlightSim::applyForces(double dt) {
                 if (nodeLocked_) nodeRemaining_ -= f * (accel * dt);
             }
         }
+    }
+    // Silniczki manewrowe: przesuwanie bez obracania (cumowanie, drobne poprawki). Tylko w locie.
+    const float push = length(controls.translation);
+    if (push > 0.01f && mode_ == MotionMode::FreeFall && vessel_.useFuel(kRcsForce / (220.0 * kG0) * std::min(1.0f, push) * dt)) {
+        const Vec3 local = controls.translation * (1.0f / std::max(1.0f, push));
+        const Vec3 f = engine3d::rotateVector(physics_.body(ship_).orientation, local) * static_cast<float>(kRcsForce);
+        physics_.applyForce(ship_, f);
+        if (!nodes.empty() && nodeLocked_) nodeRemaining_ -= toDouble(f) * (dt / vessel_.mass());
     }
     updateMass();
     applyAerodynamics(dt);

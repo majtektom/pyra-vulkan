@@ -27,6 +27,7 @@ const char* sasModeName(SasMode m) {
     case SasMode::Maneuver: return "manewr";
     case SasMode::Target: return "cel";
     case SasMode::SurfaceUp: return "pion";
+    case SasMode::Dock: return "cumowanie";
     }
     return "";
 }
@@ -55,6 +56,7 @@ void FlightSim::createWorld() {
     physics_.setContactEventThreshold(1.5f);
     ship_ = kInvalidBody;
     debris_.clear();
+    parked_ = {};
     pad_.clear();
     clamps_.clear();
     tiles_.clear();
@@ -92,13 +94,14 @@ void FlightSim::resetToPad() {
     controls.sas = SasMode::Hold;
 }
 
-void FlightSim::placeInOrbit(int body, double altitude, int activeStage) {
+void FlightSim::placeInOrbit(int body, double altitude, int activeStage, double inclination) {
     createWorld();
     refBody_ = body;
     while (vessel_.activeStage() < activeStage) vessel_.dropStage();
     const double r = ref().radius + altitude;
     const DVec3 pos{r, 0.0, 0.0};
-    const DVec3 vel{0.0, 0.0, -std::sqrt(ref().mu / r)};   // zgodnie z obiegiem planet (normalna +Y)
+    // Zgodnie z obiegiem planet (normalna +Y), obrócone wokół promienia o nachylenie (start na równiku = w węźle orbity).
+    const DVec3 vel = rotateAround(DVec3{0.0, 0.0, -std::sqrt(ref().mu / r)}, DVec3{-1.0, 0.0, 0.0}, inclination);
     mode_ = MotionMode::FreeFall;
     physics_.setGravity({});
     origin_ = pos;
@@ -185,6 +188,7 @@ bool FlightSim::canUseRails(std::string* why) const {
     if (destroyed_) return no("statek zniszczony");
     if (landed_) return true;
     if (thrust_ > 0.0 || controls.throttle > 0.0) return no("silnik pracuje");
+    if (length(controls.translation) > 0.0f) return no("silniczki manewrowe pracują");
     if (mode_ == MotionMode::Surface) return no("za blisko powierzchni");
     if (altitude() < ref().atmosphere.height) return no("statek w atmosferze");
     if (altitude() < ref().maxTerrain + 1500.0) return no("za nisko nad górami");
@@ -227,6 +231,7 @@ void FlightSim::update(double dt) {
         rails_ = wantRails;
         if (rails_) {
             clearDebris();
+            despawnParked();
             if (!landed_) computeRailsLimits();
         }
     }
@@ -283,6 +288,7 @@ void FlightSim::fixedStep() {
         if (hag > kSurfaceLeave) enterFreeFall();
     } else {
         recenterFreeFall();
+        updateParked();
         if (hag < kSurfaceEnter) enterSurface();
         else checkSoi();
     }
@@ -327,6 +333,7 @@ void FlightSim::enterFreeFall() {
 }
 
 void FlightSim::enterSurface() {
+    despawnParked();
     mode_ = MotionMode::Surface;
     const Vec3 v = toFloat(frameVel_);
     for (int i = 0; i < static_cast<int>(physics_.bodies().size()); ++i) {
@@ -342,6 +349,7 @@ void FlightSim::enterSurface() {
 
 void FlightSim::setRefBody(int body, const OrbitState& s) {
     // Przesunięcie bańki o stały wektor: lokalne położenia i prędkości ciał się nie zmieniają.
+    despawnParked();
     const OrbitState old = state();
     origin_ += s.r - old.r;
     frameVel_ += s.v - old.v;

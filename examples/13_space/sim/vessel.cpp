@@ -77,6 +77,13 @@ double Vessel::burnTime(double dv, double pressure) const {
     return t;
 }
 
+bool Vessel::useFuel(double kg) {
+    double& f = fuel_[static_cast<size_t>(active_)];
+    if (f <= 0.0) return false;
+    f = std::max(0.0, f - kg);
+    return true;
+}
+
 bool Vessel::dropStage() {
     if (active_ >= kStageCount - 1) return false;
     fuel_[static_cast<size_t>(active_)] = 0.0;

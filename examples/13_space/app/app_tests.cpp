@@ -106,7 +106,7 @@ void SpaceApp::runTestStep() {
     // Mapa: guzik "Hohmann" (kliknięcie myszą) - dwa węzły, po nich okrąg na wybranej wysokości.
     if (f == 672) targetAltitude_ = 320000.0;
     tap(674, SDL_SCANCODE_M);
-    const float mx = (12.0f + 61.0f) * ui_, my = screenH_ - 342.0f * ui_ + (36.0f + 34.0f + 36.0f + 28.0f + 14.0f) * ui_;
+    const float mx = (12.0f + 61.0f) * ui_, my = screenH_ - 412.0f * ui_ + (36.0f + 34.0f + 36.0f + 28.0f + 14.0f) * ui_;
     if (f == 690) pushMouseMove(mx, my);
     if (f == 694) pushMouseButton(true);
     if (f == 697) pushMouseButton(false);
@@ -148,13 +148,41 @@ void SpaceApp::runTestStep() {
     if (f == 766) sim_.nodes.clear();
     for (int i = 0; i < sim_.system().count() - 2; ++i) tap(767 + i * 5, SDL_SCANCODE_TAB);   // pełny obieg celów (bez gwiazdy i Modrej)
     if (f == 790) check("zmiana celu nie zalicza kursu", sim_.targetBody == kTarget && !objectives_[2].done);
-    tap(792, SDL_SCANCODE_R);
-    if (f == 802) {
+    // Cumowanie: ster przesuwa statek zamiast obracać, U rozłącza, przyrządy widoczne.
+    if (f == 791) newGame(MissionKind::Docking);
+    if (f == 792) check("ćwiczenie cumowania zaczyna się w trybie cumowania", dockingMode_ && sim_.parkedHere());
+    static float spin = 0.0f;
+    if (f == 840) before = static_cast<float>(length(sim_.dockInfo().velocity));
+    hold(842, 860, SDL_SCANCODE_D);
+    if (f == 858) {
+        const auto* rcs = effects_.findEmitter("rcs");
+        check("silniczki manewrowe widać (cząsteczki)", rcs && rcs->aliveCount() > 0);
+    }
+    if (f == 864) {
+        spin = engine3d::physics::length(sim_.physics().body(sim_.shipBody()).angularVelocity);
+        check("D w trybie cumowania przesuwa statek", std::abs(static_cast<float>(length(sim_.dockInfo().velocity)) - before) > 0.02f && spin < 0.8f);
+        autoSpeed_ = 20.0f;   // cumowanie trwa ok. 100-150 s gry
+    }
+    tap(866, SDL_SCANCODE_Y);
+    if (f == 1500) {
+        check("Y - autopilot cumuje w oknie", !sim_.parked().exists && sim_.vessel().activeStage() == kOrbiterStage);
+        autoSpeed_ = 1.0f;
+    }
+    tap(1504, SDL_SCANCODE_U);
+    // Wskaźnik hamowania przy opadaniu nad Rdzą (zaraz potem nowy lot - R).
+    if (f == 1520) {
+        const DVec3 d = normalize(DVec3{0.3, 0.2, 1.0});
+        sim_.placeAbove(kTarget, d, 6000.0, d * -200.0, kLanderStage);
+    }
+    if (f == 1523) check("wskaźnik hamowania przy opadaniu", brakeShown_ && brake_.stops && brake_.height > 100.0);
+    if (f == 1512) check("U rozłącza - stopień 2 zostaje na orbicie", sim_.parked().exists && sim_.vessel().activeStage() == kLanderStage);
+    tap(1524, SDL_SCANCODE_R);
+    if (f == 1536) {
         check("R - nowy lot z wyrzutni", !sim_.launched() && sim_.refBody() == kHome && sim_.nodes.empty());
         if (!std::getenv("SPACE_SPEED")) autoSpeed_ = 8.0f;
         autopilot_.start(AutoTask::Mission);
     }
-    if (f < 820) return;
+    if (f < 1556) return;
     camPitch_ = 0.12f;   // stała kamera, żeby prawdziwa mysz użytkownika nie zmieniała wyniku
     camDistTarget_ = 62.0f;
     camLocked_ = false;

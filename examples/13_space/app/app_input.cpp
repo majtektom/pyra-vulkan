@@ -41,6 +41,8 @@ void SpaceApp::toggleAutopilot(AutoTask task) {
         return;
     }
     autopilot_.stop();
+    autopilot_.keepStage = keepStage_;
+    autopilot_.launchInclination = targetInclination_ * kPi / 180.0;
     autopilot_.start(task);
     if (autopilot_.active()) message("Autopilot: " + autopilot_.status(), kGood);
 }
@@ -77,10 +79,17 @@ void SpaceApp::handleFlightInput(float dt) {
     FlightControls& c = sim_.controls;
     auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };
     c.rotation = {key(kPitchUp) - key(kPitchDown), key(kRollRight) - key(kRollLeft), key(kYawLeft) - key(kYawRight)};
+    c.translation = {};
+    if (dockingMode_ && !autopilot_.active()) {
+        // Tryb cumowania: te same klawisze przesuwają statek. Na kuli: D/A - prawo/lewo, W/S - góra/dół, Shift/Ctrl - naprzód/w tył.
+        c.translation = {-c.rotation.z, key(kThrottleUp) - key(kThrottleDown), -c.rotation.x};
+        c.rotation.x = c.rotation.z = 0.0f;
+    }
     const bool steering = std::abs(c.rotation.x) + std::abs(c.rotation.y) + std::abs(c.rotation.z) > 0.0f;
-    const float th = key(kThrottleUp) - key(kThrottleDown);
+    const float th = dockingMode_ ? 0.0f : key(kThrottleUp) - key(kThrottleDown);
     // Ruszenie sterów albo przepustnicy wyłącza autopilota - gracz zawsze może przejąć stery.
-    if (autopilot_.active() && (steering || th != 0.0f)) toggleAutopilot(autopilot_.task());
+    const bool pushing = dockingMode_ && (key(kThrottleUp) + key(kThrottleDown) + key(kPitchUp) + key(kPitchDown) + key(kYawLeft) + key(kYawRight)) > 0.0f;
+    if (autopilot_.active() && (steering || th != 0.0f || pushing)) toggleAutopilot(autopilot_.task());
     if (!autopilot_.active()) {
         if (steering && c.sas != SasMode::Off && c.sas != SasMode::Hold) c.sas = SasMode::Hold;
         if (th != 0.0f) c.throttle = std::clamp(c.throttle + th * dt * 0.6, 0.0, 1.0);
@@ -93,10 +102,32 @@ void SpaceApp::handleFlightInput(float dt) {
         for (int i = 0; i < 9; ++i) {
             if (engine_.keyPressed(SDL_SCANCODE_1 + i)) c.sas = modes[i];
         }
+        if (engine_.keyPressed(SDL_SCANCODE_0)) {
+            if (sim_.parkedHere()) c.sas = SasMode::Dock;
+            else message("Nie ma stopnia, do którego można cumować", kWarn);
+        }
     } else if (engine_.keyPressed(SDL_SCANCODE_X)) {
         toggleAutopilot(autopilot_.task());
         c.throttle = 0.0;
     }
+    if (engine_.keyPressed(SDL_SCANCODE_U)) {
+        if (autopilot_.active()) toggleAutopilot(autopilot_.task());
+        sim_.undock();
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_V)) {
+        dockingMode_ = !dockingMode_;
+        if (dockingMode_ && sim_.parkedHere() && !autopilot_.active()) c.sas = SasMode::Dock;
+        message(dockingMode_ ? "Tryb cumowania: WASD i Shift/Ctrl przesuwają statek" : "Zwykłe sterowanie", kInfo);
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_B)) {
+        if (sim_.parkedHere()) {
+            c.relative = !c.relative;
+            message(c.relative ? "Prędkość i kierunki względem stopnia 2" : "Prędkość i kierunki względem planety", kInfo);
+        } else {
+            message("Nie ma stopnia czekającego na orbicie", kWarn);
+        }
+    }
+    if (engine_.keyPressed(SDL_SCANCODE_Y)) toggleAutopilot(AutoTask::Dock);
     if (engine_.keyPressed(SDL_SCANCODE_G)) sim_.toggleLegs();
     if (engine_.keyPressed(SDL_SCANCODE_P)) sim_.deployChute();
     if (engine_.keyPressed(SDL_SCANCODE_PERIOD)) sim_.setWarpIndex(sim_.warpIndex() + 1);

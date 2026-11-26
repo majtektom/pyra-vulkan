@@ -239,11 +239,12 @@ mapa (`SpaceApp`, mapa plików w `space_app.h` i `main.cpp`). Wszystko, co dotyc
 `FlightSim` (`sim/flight_sim.h`) trzyma `PhysicsWorld` jako "bańkę" wokół statku (`origin_`): Surface (przy ziemi, grawitacja, kolidery
 z kafli terenu), FreeFall (bańka spada po orbicie Keplera, zero grawitacji), Rails (przyspieszenie czasu - sam wzór Keplera).
 `Autopilot` steruje tylko tak jak gracz (przepustnica, kierunek, stopnie). Planety się nie obracają, orbity w płaszczyźnie XZ.
+Stopień czekający na orbicie: `ParkedStage` (`sim/flight_dock.cpp`) - daleko wzór Keplera, blisko (< 1,8 km) bryła; `undock`/`dock`, `dockInfo`, `Planner::rendezvous`, `Autopilot::keepStage` (przełącznik w menu).
 Kopia `FlightSim` = szybki zapis (cały stan jest wartością) - nowe pole stanu nie może być wskaźnikiem do wnętrza obiektu.
 Dokumentacja (wzory, gdzie co liczone, podręcznik pilota z liczbami z pomiarów): `examples/13_space/doc/` - zmiana mas, silników, planet,
 klawiszy albo planisty wymaga jej aktualizacji.
 Wysokość terenu: jedna funkcja `PlanetTerrain::height`, te same kafle rysuje grafika i dostaje fizyka.
-Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_START=pad|orbit|high|target|moon|landing|surface|moonsurface|return|home|inner|ash|innersurface|ashsurface|sky`,
+Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_START=pad|orbit|high|polar|target|moon|landing|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky`,
 `SPACE_AUTO=1`, `SPACE_MAP=1`, `SPACE_HELP=1`, `SPACE_NOHUD=1`, `SPACE_DEBUG=1`, `SPACE_CAM=yaw,pitch,odl`, `SPACE_SPEED=<x>`.
 Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gwiazdy), Popiół (`kInnerMoon`); nowe ciało = `bodies.*`, `planet_terrain.cpp`, `bodyNames`.
 Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.

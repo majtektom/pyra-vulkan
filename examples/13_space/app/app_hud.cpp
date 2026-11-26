@@ -50,6 +50,9 @@ const std::vector<ControlHelp>& controlsList() {
         {"1 / 2", "dziób: zgodnie z lotem / przeciwnie do lotu"},
         {"3 / 4 / 5 / 6", "dziób: w górę orbity, w dół, od planety, do planety"},
         {"7 / 8 / 9", "dziób: na manewr, na cel, pionowo"},
+        {"U / V", "rozłącz (stopień 2 zostaje na orbicie) / tryb cumowania: stery przesuwają"},
+        {"B / 0 / Y", "prędkość względem stopnia / oś złącza / autopilot cumowania"},
+        {"Mapa: Nachylenie", "\"Zmień i\" - zmiana płaszczyzny w węźle; L startuje z tym nachyleniem"},
         {"G / P", "nogi lądownika / spadochron (lądownik)"},
         {"M", "mapa orbit i planowanie manewrów"},
         {", / .", "czas wolniej / szybciej"},
@@ -108,8 +111,8 @@ bool SpaceApp::button(float x, float y, float w, float h, const std::string& lab
 void SpaceApp::drawHud() {
     if (mode_ == Mode::Menu) {
         const float cx = screenW_ * 0.5f;
-        textCentered("SZLAK ORBITALNY", cx, screenH_ * 0.17f, 62.0f, {1.0f, 0.97f, 0.9f, 1.0f});
-        textCentered("z Modrej na Rdzę, na Żar i z powrotem", cx, screenH_ * 0.17f + 40.0f * ui_, 24.0f, kCyan);
+        textCentered("SZLAK ORBITALNY", cx, screenH_ * 0.11f, 62.0f, {1.0f, 0.97f, 0.9f, 1.0f});
+        textCentered("z Modrej na Rdzę, na Żar i z powrotem", cx, screenH_ * 0.11f + 40.0f * ui_, 24.0f, kCyan);
         return;
     }
     if (map_) drawMap();
@@ -239,6 +242,27 @@ void SpaceApp::drawFlightHud() {
         textRight(formatTime(v.burnTime(left)), px + 240 * u, py, 17.0f, kText);
     }
 
+    // --- Czekający stopień ---
+    if (sim_.parkedHere()) {
+        py += (hasNode ? 46.0f : 34.0f) * u;
+        panel(px, py, 250 * u, 98 * u);
+        const OrbitState ps = sim_.parkedState();
+        const bool lander = v.activeStage() == kLanderStage;
+        text("STOPIEŃ 2 NA ORBICIE", px + 12 * u, py + 22 * u, 16.0f, kCyan);
+        text("Odległość", px + 12 * u, py + 44 * u, 16.0f, kDim);
+        textRight(formatDistance(length(ps.r - s.r)), px + 240 * u, py + 44 * u, 17.0f, kText);
+        text("Prędkość wzgl.", px + 12 * u, py + 65 * u, 16.0f, kDim);
+        std::snprintf(b, sizeof(b), "%.1f m/s", length(ps.v - s.v));
+        textRight(b, px + 240 * u, py + 65 * u, 17.0f, kText);
+        text("Spotkanie", px + 12 * u, py + 86 * u, 16.0f, kDim);
+        if (lander && stageApproach_.valid && !sim_.landed()) {
+            textRight(formatDistance(stageApproach_.distance) + " za " + formatTime(stageApproach_.time - sim_.time()), px + 240 * u, py + 86 * u, 15.0f,
+                      stageApproach_.distance < 3000.0 ? kGreen : kAmber);
+        } else {
+            textRight("-", px + 240 * u, py + 86 * u, 15.0f, kDim);
+        }
+    }
+
     // --- Autopilot i ostrzeżenia na dole ekranu ---
     const float mid = screenW_ * 0.5f;
     float my = screenH_ - 24 * u;
@@ -274,15 +298,127 @@ void SpaceApp::drawFlightHud() {
     const std::string sas = sim_.controls.useDirection ? "autopilot" : sasModeName(sim_.controls.sas);
     textCentered("SAS: " + sas, cx, screenH_ - 9 * u, 16.0f, sim_.controls.sas == SasMode::Off ? kAmber : kGreen);
 
+    if (dockingMode_) textCentered("TRYB CUMOWANIA", cx, cy - r - 38 * u, 16.0f, kAmber);
+    if (sim_.controls.relative && sim_.parkedHere()) textCentered("względem stopnia 2", cx, cy - r - 22 * u, 15.0f, kCyan);
+
     if (map_) return;
+    drawDocking();
+    drawBrakeGauge();
     drawObjectives(12 * u, 456 * u);
     drawBodyLabels();
+}
+
+// Wskaźnik hamowania: gdzie statek się zatrzyma, jeśli TERAZ zapali silnik na pełny ciąg przeciwnie do lotu. Przy ręcznym lądowaniu
+// zastępuje tabelę prędkości: hamuj, zanim liczba spadnie poniżej kilkuset metrów.
+void SpaceApp::drawBrakeGauge() {
+    const CelestialBody& body = sim_.ref();
+    const OrbitElements el = computeElements(sim_.state(), body.mu);
+    const double ground = sim_.heightAboveGround();
+    const bool falling = !sim_.landed() && !sim_.destroyed() && body.terrain != TerrainKind::None && sim_.verticalSpeed() < -2.0 &&
+                         ground < 40000.0 && ground > 2.0 && el.periapsis < body.radius + body.maxTerrain && !sim_.vessel().chuteDeployed;
+    if (!falling) {
+        brakeShown_ = false;
+        return;
+    }
+    if (clock_ - brakeTimer_ > 0.15f || !brakeShown_) {   // kilka razy na sekundę wystarczy
+        brakeTimer_ = clock_;
+        brake_ = sim_.predictBrake(false, 1.0, true);
+        brakeShown_ = true;
+    }
+    const float u = ui_, w = 420 * u, h = 52 * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ - h - 52 * u;
+    panel(x, y, w, h);
+    char b[128];
+    Color c = kGreen;
+    if (!brake_.stops) {
+        std::snprintf(b, sizeof(b), "Nie zdążysz wyhamować - uderzenie z %.0f m/s", brake_.impactSpeed);
+        c = kRed;
+    } else {
+        std::snprintf(b, sizeof(b), "Pełne hamowanie: stop %s nad terenem, %.0f s", formatDistance(brake_.height).c_str(), brake_.time);
+        c = brake_.height < 150.0 ? kRed : brake_.height < 600.0 ? kAmber : kGreen;
+    }
+    textCentered(b, x + w * 0.5f, y + 21 * u, 16.0f, c);
+    // Pasek: 0-3 km nad terenem, kreska na 300 m (dobry moment na pełny ciąg).
+    const float bx = x + 14 * u, bw = w - 28 * u, by = y + 32 * u;
+    const float frac = brake_.stops ? static_cast<float>(std::clamp(brake_.height / 3000.0, 0.0, 1.0)) : 0.0f;
+    shapes_->rect(bx, by, bw, 8 * u, {0.02f, 0.03f, 0.05f, 0.85f});
+    shapes_->rect(bx, by, bw * frac, 8 * u, c);
+    shapes_->line(bx + bw * 0.1f, by - 2 * u, bx + bw * 0.1f, by + 10 * u, 1.5f, kText);
+    if (sim_.vessel().activeStage() < kLanderStage && ground < 4000.0) {
+        textCentered("Stopień 2 nie ma nóg - odrzuć go (Spacja) przed przyziemieniem", x + w * 0.5f, y - 8 * u, 15.0f, kAmber);
+    } else if ((!brake_.stops || brake_.height < 300.0) && sim_.currentThrust() <= 0.0) {
+        textCentered("HAMUJ!", x + w * 0.5f, y - 8 * u, 20.0f, std::fmod(clock_, 0.5f) < 0.25f ? kRed : kAmber);
+    }
+}
+
+// Przyrządy cumowania (bliżej niż 1,5 km): celownik widziany wzdłuż osi złącza - gdzie w bok od osi jest dół lądownika - i liczby.
+void SpaceApp::drawDocking() {
+    const DockInfo d = sim_.dockInfo();
+    if (!d.valid || d.distance > 1500.0) return;
+    const float u = ui_, w = 330 * u, h = 150 * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ - h - 52 * u;
+    panel(x, y, w, h);
+    const float cx = x + 75 * u, cy = y + 78 * u, rad = 58 * u;
+    shapes_->circle(cx, cy, rad, 1.4f, kDim, 48);
+    shapes_->circle(cx, cy, rad * 0.5f, 1.0f, {kDim[0], kDim[1], kDim[2], 0.5f}, 40);
+    shapes_->line(cx - rad, cy, cx + rad, cy, 1.0f, {kDim[0], kDim[1], kDim[2], 0.5f});
+    shapes_->line(cx, cy - rad, cx, cy + rad, 1.0f, {kDim[0], kDim[1], kDim[2], 0.5f});
+    // Kierunki na celowniku jak na kuli: x statku w prawo, z w górę. Krzyżyk = oś złącza, skala logarytmiczna (cały krąg: 100 m).
+    const Quaternion inv = conjugate(sim_.physics().body(sim_.shipBody()).orientation);
+    const Vec3 off = rotateVector(inv, toFloat(d.lateral * -1.0)), vel = rotateVector(inv, toFloat(d.velocity));
+    const float len = std::hypot(off.x, off.z);
+    const bool good = len < 0.3f && d.angle < FlightSim::kDockAngle;
+    const float k = len > 1e-4f ? rad * std::min(1.0f, std::log10(1.0f + len * 9.0f) / std::log10(901.0f)) / len : 0.0f;
+    const float tx = cx + off.x * k, ty = cy - off.z * k;
+    const Color mark = good ? kGreen : kAmber;
+    shapes_->circle(tx, ty, 9 * u, 2.0f, mark, 24);
+    shapes_->line(tx - 13 * u, ty, tx + 13 * u, ty, 1.6f, mark);
+    shapes_->line(tx, ty - 13 * u, tx, ty + 13 * u, 1.6f, mark);
+    // Prędkość w bok: kreska od środka (1 m/s = połowa kręgu).
+    const float vk = rad * 0.5f;
+    shapes_->line(cx, cy, cx + std::clamp(vel.x * vk, -rad, rad), cy - std::clamp(vel.z * vk, -rad, rad), 2.2f, kCyan);
+    shapes_->disk(cx, cy, 2.5f * u, kText, 12);
+    char b[96];
+    float ty2 = y + 24 * u;
+    const float tx2 = x + 150 * u;
+    text("CUMOWANIE", tx2, ty2, 16.0f, kCyan);
+    const auto line = [&](const char* name, const std::string& value, const Color& c) {
+        ty2 += 22 * u;
+        text(name, tx2, ty2, 15.0f, kDim);
+        textRight(value, x + w - 12 * u, ty2, 16.0f, c);
+    };
+    std::snprintf(b, sizeof(b), "%.1f m", d.gap);
+    line("Wzdłuż osi", b, d.gap < 0.0 ? kRed : kText);
+    std::snprintf(b, sizeof(b), "%.2f m", length(d.lateral));
+    line("W bok", b, length(d.lateral) < 0.3 ? kGreen : kAmber);
+    std::snprintf(b, sizeof(b), "%.1f°", d.angle);
+    line("Odchylenie", b, d.angle < FlightSim::kDockAngle ? kGreen : kAmber);
+    std::snprintf(b, sizeof(b), "%+.2f m/s", d.closing);
+    line("Zbliżanie", b, d.closing > FlightSim::kDockSpeed && d.gap < 5.0 ? kRed : kText);
+    if (sim_.vessel().legsDeployed) line("Schowaj nogi (G)", "", kRed);
+    else line(dockingMode_ ? "Tryb cumowania (V)" : "V - tryb cumowania", "", dockingMode_ ? kGreen : kAmber);
 }
 
 // Gdzie są planety: kółko z nazwą w kierunku każdego ciała, o ile nie zasłania go to, przy którym leci statek.
 void SpaceApp::drawBodyLabels() {
     const SolarSystem& sys = sim_.system();
     const DVec3 me = sys.absoluteState(sim_.refBody(), view_.time).r + view_.eyeBody;
+    // Stopień czekający na orbicie: romb z odległością.
+    if (sim_.parkedHere()) {
+        const DVec3 to = sim_.parkedRenderPosition() - view_.eyeBody;   // ta sama chwila co kamera - inaczej napis skacze
+        const Vec3 f = toFloat(normalize(to));
+        const float z = dot(f, view_.forward), ty = std::tan(view_.fovY * 0.5f);
+        const double along = dot(view_.eyeBody, normalize(to)), off2 = lengthSq(view_.eyeBody) - along * along;
+        const bool hidden = along < 0.0 && off2 < sim_.ref().radius * sim_.ref().radius && length(to) > -along;
+        if (z > 0.05f && !hidden && length(to) > 25.0) {
+            const float x = screenW_ * 0.5f * (1.0f + dot(f, view_.right) / (z * ty * view_.aspect)), y = screenH_ * 0.5f * (1.0f - dot(f, view_.up) / (z * ty));
+            const Color c{0.80f, 0.70f, 1.0f, 0.9f};
+            const float m = 9.0f * ui_;
+            shapes_->line(x - m, y, x, y - m, 1.6f, c);
+            shapes_->line(x, y - m, x + m, y, 1.6f, c);
+            shapes_->line(x + m, y, x, y + m, 1.6f, c);
+            shapes_->line(x, y + m, x - m, y, 1.6f, c);
+            textCentered("Stopień 2  " + formatDistance(length(sim_.parkedState().r - sim_.state().r)), x, y + m + 15 * ui_, 14.0f, c);
+        }
+    }
     const float tanY = std::tan(view_.fovY * 0.5f), tanX = tanY * view_.aspect;
     for (int i = 0; i < sys.count(); ++i) {
         if (i == sim_.refBody()) continue;

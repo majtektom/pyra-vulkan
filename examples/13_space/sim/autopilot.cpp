@@ -6,6 +6,11 @@
 
 namespace space {
 
+namespace {
+// Drugi stopień hamuje do tej wysokości nad terenem, potem odpada (nie ma nóg). Spada przed lądownik, który dalej zwalnia.
+constexpr double kStageDropHeight = 1200.0;
+} // namespace
+
 void Autopilot::start(AutoTask task) {
     task_ = task;
     failed_ = false;
@@ -15,9 +20,11 @@ void Autopilot::start(AutoTask task) {
     corrections_ = 0;
     fixedOrbit_ = false;
     directEntry_ = false;
+    rendezvousTries_ = 0;
     switch (task) {
     case AutoTask::None: stop(); break;
     case AutoTask::Launch:
+        ascentNormal_ = launchNormal(launchInclination);
         if (!sim_.launched() || sim_.landed() || sim_.mode() == MotionMode::Surface) setStep(Step::Ascent, "Start: lot pionowy");
         else setStep(Step::Coast, "Lot do apocentrum");
         break;
@@ -26,11 +33,18 @@ void Autopilot::start(AutoTask task) {
         else setStep(Step::Node, "Manewr: ustawianie");
         break;
     case AutoTask::Land: startDescent(); break;
+    case AutoTask::Dock:
+        if (!sim_.parkedHere()) fail("nie ma do czego cumować w tej strefie");
+        else if (sim_.landed() || sim_.mode() == MotionMode::Surface) fail("najpierw wejdź na orbitę");
+        else setStep(Step::Rendezvous, "Spotkanie");
+        break;
     case AutoTask::Mission:
+        ascentNormal_ = launchNormal(0.0);
         if (sim_.launched() && sim_.landed() && sim_.refBody() == sim_.targetBody) fail("statek stoi już u celu - wybierz inny (Tab)");
         else if (!sim_.launched() || sim_.landed()) setStep(Step::Ascent, "Start: lot pionowy");
         else if (const OrbitElements el = computeElements(sim_.state(), sim_.ref().mu);
                  sim_.refBody() == sim_.targetBody && el.energy < 0.0 && el.periapsis < sim_.ref().radius) startDescent();   // już spada - ląduj
+        else if (keepStage && sim_.parkedHere() && sim_.refBody() != sim_.targetBody) setStep(Step::Rendezvous, "Spotkanie ze stopniem 2");
         else if (sim_.refBody() == sim_.targetBody) setStep(Step::WaitCapture, "Przy celu");
         else if (sim_.system().body(sim_.targetBody).parent == sim_.refBody()) {
             // Na orbicie parkingowej (tor nie dochodzi do księżyca) trzeba dopiero zaplanować przelot; w drodze - poprawić kurs.
@@ -49,6 +63,7 @@ void Autopilot::stop() {
     step_ = Step::Idle;
     release();
     throttleTo(0.0);
+    sim_.controls.translation = {};
     sim_.warpTo(0.0);
     sim_.controls.sas = SasMode::Hold;
 }
@@ -94,6 +109,20 @@ bool Autopilot::autoStage() {
 
 // --- Start ---
 
+// Płaszczyzna orbity: musi zawierać kierunek "w górę" z miejsca startu, a jej normalna ma z osią północy kąt równy nachyleniu.
+// Z szerokości geograficznej phi nie da się wejść na nachylenie mniejsze niż phi - wtedy najbliższe możliwe.
+DVec3 Autopilot::launchNormal(double inclination) const {
+    const DVec3 up = sim_.up();
+    const DVec3 north = rejectFrom(DVec3{0.0, 1.0, 0.0}, up);
+    const double cosLat = length(north);
+    if (cosLat < 1e-6) return normalize(cross(up, DVec3{1.0, 0.0, 0.0}));   // na biegunie każdy kierunek jest dobry
+    const DVec3 n = north / cosLat, w = cross(up, n);   // w: na zachód
+    const double a = std::clamp(std::cos(inclination) / cosLat, -1.0, 1.0), c = std::sqrt(1.0 - a * a);
+    // Z dwóch płaszczyzn wybieramy tę, w której start leci na północ (jak z równika na orbitę biegunową).
+    const DVec3 n1 = n * a + w * c, n2 = n * a - w * c;
+    return dot(cross(n1, up), n) >= dot(cross(n2, up), n) ? n1 : n2;
+}
+
 // Mały księżyc ma ciasną strefę wpływu - orbita parkingowa musi być niżej niż zwykle.
 double Autopilot::parkingAltitude() const {
     const CelestialBody& b = sim_.ref();
@@ -103,7 +132,8 @@ double Autopilot::parkingAltitude() const {
 void Autopilot::updateAscent() {
     const OrbitState s = sim_.state();
     const DVec3 up = sim_.up();
-    const DVec3 east = normalize(cross(DVec3{0.0, 1.0, 0.0}, up));
+    // Kierunek "w poziomie" wzdłuż płaszczyzny docelowej orbity (dla nachylenia 0 - na wschód).
+    const DVec3 east = normalize(cross(ascentNormal_, up));
     const CelestialBody& b = sim_.ref();
     const OrbitElements el = computeElements(s, b.mu);
     if (!sim_.launched() || sim_.landed()) {
@@ -221,6 +251,14 @@ void Autopilot::update(double dt) {
     const OrbitState s = sim_.state();
     const SolarSystem& sys = sim_.system();
     const int target = sim_.targetBody;
+    const bool travelling = step_ == Step::WaitExit || step_ == Step::WaitEncounter || step_ == Step::CorrectionNode || step_ == Step::TuneNode ||
+                            step_ == Step::WaitCapture || step_ == Step::CaptureNode;
+    if (travelling && task_ == AutoTask::Mission && inForeignMoon()) {
+        sim_.warpTo(0.0);
+        sim_.setWarpIndex(0);
+        sim_.nodes.clear();
+        setStep(Step::MoonFlyby, "Przelot obok księżyca");
+    }
     switch (step_) {
     case Step::Idle:
     case Step::Done: break;
@@ -231,9 +269,14 @@ void Autopilot::update(double dt) {
             if (task_ == AutoTask::Launch) finish("Orbita osiągnięta");
             else if (task_ == AutoTask::ExecuteNode && !sim_.nodes.empty()) setStep(Step::Node, "Następny manewr");   // np. drugi zapłon Hohmanna
             else if (task_ == AutoTask::ExecuteNode) finish("Manewr wykonany");
+            else if (keepStage && sim_.parkedHere()) setStep(Step::Rendezvous, "Spotkanie ze stopniem 2");
             else setStep(Step::PlanTransfer, "Planowanie przelotu");
         }
         break;
+    case Step::MoonFlyby:
+    case Step::FlybyNode: updateFlyby(dt); break;
+    case Step::Rendezvous:
+    case Step::Docking: updateDocking(dt); break;
     case Step::PlanTransfer: {
         std::string text;
         const auto plan = planner_.transfer(s, sim_.refBody(), now, target, text);
@@ -241,6 +284,7 @@ void Autopilot::update(double dt) {
             fail(text);
             break;
         }
+        originBody_ = sim_.refBody();
         sim_.nodes.clear();
         sim_.nodes.push_back(plan->node);
         setStep(Step::TransferNode, "Czekam na okno startowe");
@@ -306,7 +350,7 @@ void Autopilot::update(double dt) {
             sim_.nodes.clear();
             // Tor do perycentrum nie może zahaczyć o księżyc celu - wtedy próbujemy trochę wyższego perycentrum.
             ManeuverNode tune;
-            for (const double factor : {1.0, 1.08, 1.18, 1.35, 1.6}) {
+            for (const double factor : {1.0, 1.08, 1.18, 1.35, 1.6, 2.0, 2.6}) {
                 tune = planner_.tunePeriapsis(s, target, now + 150.0, now, peri * (directEntry_ ? 1.0 : factor));
                 if (clearOfMoons(s, tune)) break;
             }
@@ -412,6 +456,11 @@ void Autopilot::startDescent() {
     }
     // Tor już przecina powierzchnię - tylko hamowanie.
     const bool chute = sim_.chuteLands(sim_.refBody());
+    if (keepStage && !chute && sim_.canUndock()) {
+        sim_.undock();
+        setStep(Step::Deorbit, "Rozłączenie - stopień 2 czeka na orbicie");
+        return;
+    }
     if (chute && el.periapsis < b.radius + b.atmosphere.height * 0.75) {
         setStep(Step::Entry, "Opadanie");
         return;
@@ -560,35 +609,11 @@ void Autopilot::updateChute() {
     if (ground < 0.5 || sim_.landed() || (ground < 4.0 && std::abs(vv) < 0.4)) setStep(Step::Touchdown, "Przyziemienie");
 }
 
+// Hamuje cały zestaw: drugi stopień spala swoje paliwo, zanim odpadnie (oszczędza paliwo lądownika na powrót).
 double Autopilot::brakeStopHeight(double& stopTime) const {
-    OrbitState s = sim_.state();
-    const CelestialBody& b = sim_.ref();
-    const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
-    // Hamuje lądownik (drugi stopień odrzucamy tuż przed hamowaniem).
-    Vessel v = sim_.vessel();
-    while (v.activeStage() < kLanderStage) v.dropStage();
-    const double ve = v.isp(0.0) * kG0, full = v.maxThrust(0.0) * 0.94;
-    double m = v.mass();
-    const double dt = 0.25;
-    double t = 0.0;
-    for (int i = 0; i < 1600; ++i) {
-        const double speed = length(s.v);
-        const double r = length(s.r);
-        const DVec3 up = s.r / r;
-        if (speed < 6.0 || (dot(s.v, up) > 0.0 && speed < 40.0)) {
-            stopTime = t;
-            return r - b.radius - terr.height(up);
-        }
-        s.v += (s.v * (-full / (m * speed)) - up * (b.mu / (r * r))) * dt;
-        s.r += s.v * dt;
-        m -= full / ve * dt;
-        t += dt;
-        if (i % 4 == 0 && length(s.r) - b.radius < terr.height(normalize(s.r))) {
-            stopTime = t;
-            return -1000.0;
-        }
-    }
-    return -1000.0;
+    const BrakePrediction p = sim_.predictBrake(false, 0.94, false, kStageDropHeight);
+    stopTime = p.time;
+    return p.stops ? p.height : -1000.0;
 }
 
 void Autopilot::updateBraking() {
@@ -611,12 +636,12 @@ void Autopilot::updateBraking() {
     const double margin = 260.0;
     if (!burning_) {
         throttleTo(0.0);
-        // Drugi stopień odpada chwilę wcześniej, żeby zdążyć obrócić lądownik.
-        if (sim_.vessel().activeStage() < kLanderStage && stopHeight_ < margin + 2500.0 && ground < 60000.0) {
-            sim_.stage();
-            return;
-        }
         if (stopHeight_ < margin + 120.0 && dot(s.v, s.r) < 0.0) burning_ = true;
+        return;
+    }
+    // Drugi stopień nie ląduje (nie ma nóg): tuż nad ziemią odpada, nawet z resztką paliwa - spada przed lądownik, który dalej hamuje.
+    if (sim_.vessel().activeStage() < kLanderStage && ground < kStageDropHeight) {
+        sim_.stage();
         return;
     }
     if (!sim_.vessel().legsDeployed && ground < 6000.0 && sim_.vessel().activeStage() == kLanderStage) sim_.toggleLegs();
@@ -628,7 +653,147 @@ void Autopilot::updateBraking() {
     const double aligned = alignment(s.v * -1.0);
     // Pełny ciąg, gdy przewidywane zatrzymanie jest nisko; wyżej - odpuszczamy (oszczędność paliwa).
     throttleTo(aligned > 0.95 ? std::clamp(1.0 - (stopHeight_ - margin) / 500.0, 0.0, 1.0) : 0.0);
+    if (autoStage()) return;   // wypalony drugi stopień odpada, hamowanie przejmuje lądownik
     if (sim_.vessel().fuel(sim_.vessel().activeStage()) <= 0.0) fail("brak paliwa do hamowania");
+}
+
+// --- Księżyc na drodze ---
+
+bool Autopilot::inForeignMoon() const {
+    const int ref = sim_.refBody();
+    const int parent = sim_.ref().parent;
+    return parent > kStar && ref != sim_.targetBody && ref != originBody_;
+}
+
+void Autopilot::updateFlyby(double dt) {
+    const OrbitState s = sim_.state();
+    if (!inForeignMoon()) {   // wyszliśmy - wracamy do planu
+        sim_.nodes.clear();
+        if (sim_.refBody() == sim_.targetBody) setStep(Step::WaitEncounter, "Lot do celu");
+        else if (sim_.refBody() == originBody_) setStep(Step::WaitExit, "Ucieczka z orbity");
+        else setStep(Step::PlanCorrection, "Korekta kursu");
+        return;
+    }
+    if (step_ == Step::FlybyNode) {
+        if (updateNode(dt)) setStep(Step::MoonFlyby, "Przelot obok księżyca");
+        return;
+    }
+    const OrbitElements el = computeElements(s, sim_.ref().mu);
+    const double safe = sim_.ref().radius + sim_.ref().maxTerrain + 2000.0;
+    if (el.periapsis < safe && el.timeToPeriapsis > 0.0) {
+        sim_.nodes.assign(1, planner_.tunePeriapsis(s, sim_.refBody(), sim_.time() + 25.0, sim_.time(), safe + 1500.0));
+        setStep(Step::FlybyNode, "Omijam księżyc");
+        return;
+    }
+    release();
+    throttleTo(0.0);
+    const double exit = timeToRadius(s, sim_.ref().mu, sim_.ref().soi, true);
+    if (exit < 0.0) fail("statek krąży wokół księżyca");
+    else warpTo(sim_.time() + exit + 20.0);
+}
+
+// --- Spotkanie i cumowanie ---
+
+void Autopilot::translateTo(const DVec3& wantVelocity, const DVec3& velocity) {
+    const DVec3 dv = wantVelocity - velocity;
+    const double aMax = FlightSim::kRcsForce / sim_.vessel().mass();
+    const Quaternion inv = engine3d::conjugate(sim_.physics().body(sim_.shipBody()).orientation);
+    Vec3 cmd = engine3d::rotateVector(inv, toFloat(dv * (1.0 / (aMax * 0.5))));   // pełny ciąg, gdy brakuje więcej niż pół sekundy
+    const float len = length(cmd);
+    if (len > 1.0f) cmd = cmd * (1.0f / len);
+    sim_.controls.translation = len < 0.04f ? Vec3{} : cmd;
+}
+
+// Z daleka: dwa zapłony (spotkanie i wyrównanie prędkości). Blisko: silniczkami, dołem do złącza - najpierw na oś złącza, potem wzdłuż niej.
+void Autopilot::updateDocking(double dt) {
+    if (!sim_.parkedHere()) {   // zniknął = zacumowaliśmy
+        sim_.controls.translation = {};
+        if (sim_.vessel().activeStage() != kOrbiterStage) {
+            fail("stopień 2 jest niedostępny");
+        } else if (task_ == AutoTask::Mission) {
+            release();
+            setStep(Step::PlanTransfer, "Planowanie przelotu");
+        } else {
+            finish("Zacumowano");
+        }
+        return;
+    }
+    const DockInfo d = sim_.dockInfo();
+    if (!d.valid) {
+        fail("do cumowania potrzebny jest sam lądownik");
+        return;
+    }
+    if (step_ == Step::Rendezvous) {
+        sim_.controls.translation = {};
+        if (!sim_.nodes.empty()) {
+            if (updateNode(dt)) {
+                if (!sim_.nodes.empty()) {
+                    // Po pierwszym zapłonie (nigdy idealnym) przeliczamy chwilę i wielkość wyrównania.
+                    const OrbitState s = sim_.state(), q = sim_.parkedState();
+                    const auto near = TrajectoryPredictor(sim_.system()).closestToOrbit(sim_.predict(false, 1), sim_.refBody(), q, sim_.time());
+                    if (near.valid && near.time > sim_.time() + 20.0) sim_.nodes.assign(1, planner_.matchVelocity(s, q, sim_.refBody(), sim_.time(), near.time));
+                }
+                burning_ = false;
+                timer_ = 0.0;
+            }
+            return;
+        }
+        if (d.distance < 4000.0 && length(d.velocity) < 15.0) {
+            setStep(Step::Docking, "Podejście do cumowania");
+            return;
+        }
+        if (++rendezvousTries_ > 7) {
+            fail("nie mogę dolecieć do stopnia 2");
+            return;
+        }
+        std::string text;
+        const auto plan = planner_.rendezvous(sim_.state(), sim_.parkedState(), sim_.refBody(), sim_.time(), text);
+        if (!plan) {
+            fail(text);
+            return;
+        }
+        sim_.nodes = {plan->first};
+        if (plan->second.time > 0.0) sim_.nodes.push_back(plan->second);
+        status_ = "Lot na spotkanie";
+        return;
+    }
+    // --- Podejście ---
+    throttleTo(0.0);
+    sim_.warpTo(0.0);
+    if (sim_.onRails()) sim_.setWarpIndex(0);
+    if (sim_.vessel().legsDeployed) sim_.toggleLegs();
+    if (d.distance > 8000.0) {
+        setStep(Step::Rendezvous, "Ponowne spotkanie");
+        return;
+    }
+    point(d.axis);
+    const double aMax = FlightSim::kRcsForce / sim_.vessel().mass();
+    const double side = length(d.lateral);
+    const DVec3 sideDir = side > 0.05 ? d.lateral / side : normalize(cross(d.axis, std::abs(d.axis.x) < 0.8 ? DVec3{1, 0, 0} : DVec3{0, 1, 0}));
+    DVec3 goal;   // dokąd ma dojść złącze statku (względem złącza stopnia)
+    double limit = 20.0;
+    if (d.gap < 12.0 && side > 1.2) {
+        goal = d.axis * 25.0 + sideDir * (d.gap < 4.0 ? std::max(side, 25.0) : 0.0);   // z boku albo od dołu: łukiem nad złącze
+        if (d.gap < 4.0 && side < 14.0) goal = d.axis * d.gap + sideDir * 25.0;         // za blisko kadłuba - najpierw w bok
+        status_ = "Obchodzę stopień";
+        limit = 3.0;
+    } else if (side > 0.35 || d.angle > 4.0) {
+        goal = d.axis * std::min(std::max(d.gap * 0.9, 8.0), 25.0);                     // na oś, w bezpiecznej odległości
+        status_ = "Ustawianie na osi złącza";
+        limit = d.distance > 100.0 ? 20.0 : 1.5;
+    } else {
+        goal = d.axis * 0.05;
+        status_ = "Cumowanie";
+        limit = d.gap > 8.0 ? 0.8 : 0.22;
+    }
+    const DVec3 to = goal - d.offset;
+    const double dist = length(to);
+    // Prędkość, z której silniczki zdążą wyhamować (połowa możliwości), a blisko - proporcjonalna do odległości.
+    double speed = std::min({limit, std::sqrt(2.0 * 0.4 * aMax * dist), dist * 0.2 + 0.03});
+    translateTo(dist > 0.01 ? to * (speed / dist) : DVec3{}, d.velocity);
+    if (allowWarp) sim_.setWarpIndex(d.distance > 150.0 && sim_.warpIndex() <= 2 ? 2 : 0);
+    timer_ += dt;
+    if (timer_ > 3600.0) fail("cumowanie trwa za długo");
 }
 
 DVec3 Autopilot::flatSpot(double radius) const {
@@ -663,6 +828,10 @@ void Autopilot::updateDescent(double dt) {
     const double full = sim_.vessel().availableThrust(sim_.pressure());
     if (full <= 0.0) {
         fail("brak paliwa do lądowania");
+        return;
+    }
+    if (sim_.vessel().activeStage() < kLanderStage) {
+        sim_.stage();
         return;
     }
     if (!sim_.vessel().legsDeployed) sim_.toggleLegs();

@@ -22,6 +22,8 @@ Każdy etap: **co robimy**, **co naciskamy**, **dlaczego**. Liczby pochodzą z l
 | `G` / `P` | nogi / spadochron (tylko lądownik) |
 | `F5` / `F9` | szybki zapis / wczytanie - **używaj przed każdym trudnym etapem** |
 | `N` / `L` / `K` / `J` | autopilot: manewr / start / lądowanie / cała misja |
+| "Nachylenie" + "Zmień i" na mapie | orbita nachylona / biegunowa (3.14); `L` startuje z tym nachyleniem |
+| `U` / `V` / `B` / `0` / `Y` | rozłączenie / tryb cumowania / prędkość względem stopnia / oś złącza / autopilot cumowania (3.13) |
 
 ### Kula (sztuczny horyzont)
 
@@ -276,6 +278,10 @@ Przegapiłeś perycentrum? Dopóki jesteś w strefie: `2` i pełny ciąg od razu
 | 7 | pozioma < 1,5 m/s i prędkość < 12 m/s | `9` (pion) | znacznik retrogr. ucieka: gdy opadasz wolno, nawet mały ruch w bok mocno go przechyla, a po odbiciu w górę przeskakuje na dół kuli i `2` obracałoby statek do góry nogami |
 | 8 | dotknięcie: **prędkość pionowa skacze do zera** | `X` | |
 
+**Wskaźnik hamowania** (pasek nad dolną krawędzią ekranu, gdy opadasz) liczy na bieżąco, gdzie statek się zatrzyma, jeśli **teraz** dasz pełny ciąg
+przeciwnie do lotu. Czekaj z hamowaniem, aż liczba spadnie do ok. 1-2 km (kreska na pasku to 300 m), i wtedy `Z`. "HAMUJ!" znaczy, że już najwyższy czas, a "Nie zdążysz" -
+że pełny ciąg nie wystarczy. Wskaźnik liczy z oporem powietrza i z obecnymi stopniami (wypalony odpada).
+
 | Nad terenem | Prędkość najwyżej |
 |---|---|
 | > 3 km | 100 m/s |
@@ -334,7 +340,7 @@ Misja w menu: **"Powrót z Rdzy na Modrą"**. Samo lądowanie: **"Ćwiczenie: l�
 Pe ok. 12-13 km leży **głęboko** w atmosferze (jej granica to 32 km), więc lądownik hamuje w jednym przelocie. Spadochron (`P`) otwiera się tylko poniżej q = 7 kPa, a powyżej
 9 kPa się zrywa. Lądownik z pełnymi zbiornikami spada tak szybko, że q samo nie zejdzie poniżej 10 kPa: na wysokości **3 km zapal silnik** (`Z`, dziób retrogr.), aż q spadnie
 poniżej 6 kPa, potem `X`, `P` i `9`. Kosztuje to ok. 80 m/s. Przy 40% paliwa silnik nie jest potrzebny. Otwieraj ok. **2 km** nad terenem - wyżej opada się bardzo długo.
-Pod czaszą lądownik opada 4-7 m/s, a nogi znoszą 9 m/s. Po lądowaniu czasza odcina się sama.
+Pod czaszą lądownik opada 4-7 m/s, a nogi znoszą 9 m/s. Po lądowaniu czasza odcina się sama. Na morzu to **wodowanie** - powierzchnia wody jest dla statku twarda jak ląd (bez wyporu).
 
 **Autopilot `K` nad Modrą** robi to wszystko: wybiera zejście, po którym lądowisko wypada na lądzie i w dzień (liczy tor z oporem powietrza), w razie potrzeby dohamowuje
 silnikiem, otwiera spadochron i łagodzi przyziemienie.
@@ -361,7 +367,10 @@ Cel Modra, `O`: zapłon ok. 137 m/s **przeciwnie do ruchu Perły**. Statek wycho
 
 Koszt to różnica zapasu przed i po. Od planu różni się o 1-2 m/s, bo silnik wyłącza się ręcznie tuż przed albo tuż po zerze.
 
-Zapas jest duży. Ambitne wersje: nie odrzucaj stopnia 2 i hamuj nim, dopóki ma paliwo; poleć najpierw na Perłę; wystartuj z Rdzy z powrotem na orbitę.
+Autopilot hamuje teraz **drugim stopniem** aż do 1,2 km nad terenem i dopiero wtedy go odrzuca, więc lądownikowi zostaje ok. 2550-2730 m/s zamiast 2000-2300.
+Ręcznie: nie odrzucaj stopnia 2 na orbicie, hamuj nim i odrzuć go (`Spacja`) nisko, ale przed przyziemieniem - nie ma nóg.
+
+Zapas jest duży. Ambitne wersje: zostaw stopień 2 na orbicie (3.13); poleć najpierw na Perłę; wystartuj z Rdzy z powrotem na orbitę.
 
 ## 3.11. Najczęstsze kłopoty
 
@@ -399,7 +408,7 @@ leci **szybciej** od planety. W oknie startowym Żar jest za Modrą (97°), bo k
 | `O` na Modrą + korekty | ok. 290 | 780 |
 | orbita Modrej albo prosto w atmosferę, spadochron | do 570 | ok. 200 |
 
-Powrót jest wykonalny, ale **z małym zapasem** - nie marnuj paliwa przy lądowaniu. Zabraknie na orbitę Modrej? Ustaw Pe ok. 13 km i wejdź prosto w atmosferę (3.9).
+Powrót jest wykonalny, ale **z małym zapasem** - nie marnuj paliwa przy lądowaniu (albo leć z cumowaniem, 3.13). Zabraknie na orbitę Modrej? Ustaw Pe ok. 13 km i wejdź prosto w atmosferę (3.9).
 
 **Żar jest cięższy od Rdzy** i nie hamuje powietrzem: zacznij hamować 5-7 km nad terenem przy ok. 680 m/s.
 
@@ -420,3 +429,102 @@ Powrót na Żar: `O` z celem Żar (ok. 70 m/s), okrąg ok. 180 m/s. Prosto z Mod
 
 **Nie po drodze.** Tor do perycentrum może zahaczyć o księżyc (Popiół przy Żarze, Perła przy Modrej). Na mapie widać wtedy "Popiół za ..." przed Pe. Autopilot omija to wyższym perycentrum;
 ręcznie ustaw inne Pe ("Wysokość" + "Ustaw Pe" albo węzeł radialny).
+
+---
+
+## 3.13. Drugi stopień na orbicie i cumowanie
+
+> **Co to za manewr:** zamiast odrzucać drugi stopień z resztą paliwa, zostawiamy go na orbicie. Ląduje sam lądownik, potem wraca i cumuje. Tak latano na Księżyc.
+> **Dlaczego:** paliwo na drogę powrotną nie musi lądować i startować razem z lądownikiem. Po zacumowaniu zostaje ok. **4400 m/s** zamiast ok. 1300.
+> **Cena:** spotkanie i cumowanie to najtrudniejszy manewr w grze.
+
+**Wybór należy do Ciebie:**
+
+| | Po staremu | Z cumowaniem |
+|---|---|---|
+| w locie | `Spacja` odrzuca stopień na zawsze | `U` zostawia go na orbicie |
+| w menu | "Stopień 2: odrzucany (łatwiej)" | "Stopień 2: zostaje, cumowanie" - misje dostają dwa cele, a `J` i `K` same rozłączają i cumują |
+
+Cele cumowania można pominąć: jeśli w trakcie odrzucisz stopień, misja toczy się dalej po staremu. Zacznij od menu **"Ćwiczenie: cumowanie na orbicie"**.
+
+### Rozłączenie (`U`)
+
+Tylko na stałej orbicie (nad atmosferą i górami), z wyłączonym silnikiem i po odrzuceniu stopnia 1. Lądownik tankuje przy tym do pełna ze stopnia 2 (zostaje mu najmniej 800 kg).
+Odczekaj, aż się rozejdziecie, zanim zapalisz silnik - **nie kieruj ciągu w stronę stopnia**.
+
+### Powrót na orbitę i spotkanie
+
+> **Dlaczego nie wystarczy lecieć prosto do celu?** Na orbicie przyspieszenie "do przodu" podnosi orbitę i **spowalnia** obieg. Żeby dogonić stopień przed sobą, trzeba zejść niżej; żeby poczekać
+> na ten z tyłu - wznieść się wyżej. Komputer liczy to zagadnieniem Lamberta wokół jednej planety.
+
+| # | Co zrobić | Wynik w locie autopilota |
+|---|---|---|
+| 1 | `L` albo start ręczny na orbitę wyższą niż stopień (45 km wobec 36 km) | ok. 920 m/s |
+| 2 | `M`, **"Spotkanie"** | dwa węzły: ok. 10-30 m/s i 7-30 m/s; mapa pokazuje "spotkanie ... za ..." |
+| 3 | pierwszy węzeł jak zwykle (`7`, `.`, zapłon, `X`, "Usuń") | |
+| 4 | **"Usuń"** stary drugi węzeł i **"Wyrównaj"** - przelicza go po niedokładnym zapłonie | |
+| 5 | wykonaj wyrównanie | 100-500 m od stopnia, prędkość względna ok. 0 |
+
+Stopień daleko na tej samej orbicie? "Spotkanie" zaplanuje najpierw zmianę okresu obiegu; po niej naciśnij je jeszcze raz. `N` wykonuje węzły, `Y` robi wszystko do końca.
+
+### Cumowanie
+
+Lądownik cumuje **dołem** do góry stopnia (tak samo stał w rakiecie), więc dziób ma patrzeć **od** stopnia, a Ty cofasz.
+
+1. `G` - schowaj nogi (z nogami zaczepy nie złapią).
+2. `V` - tryb cumowania: stery **przesuwają** statek. `A`/`D` w bok, `W`/`S` w górę i w dół kuli, `Ctrl` do stopnia, `Shift` od niego. SAS sam ustawia oś (`0`).
+3. `B` - prędkość i znaczniki względem stopnia.
+4. Na celowniku **kółko z krzyżykiem to oś złącza**, niebieska kreska - Twój ruch w bok. Przesuwaj się w stronę kółka, aż stanie na środku ("W bok" poniżej 0,3 m).
+5. Dopiero na osi cofaj: do 30 m najwyżej 1 m/s, od 8 m najwyżej 0,4 m/s, na końcu **0,2 m/s**.
+6. Poniżej 5 m łagodny magnes pomaga, a przy **0,35 m, kącie do 6° i prędkości do 0,4 m/s** zaczepy łapią.
+
+| Objaw | Rada |
+|---|---|
+| "Wzdłuż osi" ujemne | jesteś z boku albo pod stopniem: odsuń się na 25 m w bok i obejdź łukiem nad złącze |
+| kółko ucieka | za duża prędkość w bok - krótkie naciśnięcia, patrz na niebieską kreskę |
+| odbiłeś się | uderzenie ponad 4,5 m/s rozbija, lżejsze tylko odpycha - odsuń się i spróbuj znów |
+| nie łapie | nogi wysunięte, kąt ponad 6° albo tuż po rozłączeniu (trzeba się raz oddalić na 6 m) |
+
+W próbach pilot zastępczy (klawisze pełne włącz/wyłącz, decyzja co 0,3-0,6 s) zacumował 10 na 10 razy z 60-800 m: 2-9 minut, 8-19 kg paliwa.
+
+### Dokąd to pozwala dolecieć
+
+Autopilot z włączonym cumowaniem wykonał w jednym locie Modra - Rdza - Żar - Modra (zostało 983 m/s) i Modra - Żar - Rdza - Modra (1214 m/s). Bez cumowania powrót z samego Żaru kończył
+się zapasem ok. 200 m/s.
+
+---
+
+## 3.14. Orbity nachylone i biegunowe
+
+> **Nachylenie** (`i` na HUD) to kąt między płaszczyzną orbity a równikiem, w którego płaszczyźnie krążą planety i księżyce: 0° - z ich obiegiem, 90° - **biegunowa** (nad oboma
+> biegunami, statek widzi z czasem całą planetę), 180° - wsteczna.
+> **Geostacjonarnej** w tej grze nie ma: wymaga obracającej się planety (wisi się nad jednym punktem, bo obieg trwa tyle co doba).
+
+### Od razu przy starcie - za darmo
+
+Wyrzutnia stoi na równiku, więc nachylenie wybiera się **kierunkiem startu**: na wschód 0°, na północ 90°, na zachód 180°. Planety się nie obracają, więc każdy kierunek kosztuje
+tyle samo (autopilot: 2221 m/s dla 0°, 30°, 90° i 150°). Na Ziemi start na wschód jest tańszy o ok. 400 m/s.
+
+- **Autopilot:** `M`, w wierszu **Nachylenie** ustaw kąt, zamknij mapę, `L`.
+- **Ręcznie:** jak w 3.2, ale zamiast `S` (na wschód) pochyl dziób w stronę `N` na kuli (`D`), potem `1`. Ćwiczenie w menu: **"Start na orbitę biegunową"**.
+
+Z innej szerokości geograficznej najmniejsze możliwe nachylenie to ta szerokość - autopilot wybierze wtedy najbliższe.
+
+### Na orbicie - drogo
+
+> **Co to za manewr:** zapłon w poprzek lotu (normalna / antynormalna) w **węźle orbity**, czyli w miejscu, gdzie statek przecina równik.
+> **Dlaczego w węźle:** tylko tam obrót płaszczyzny zmienia samo nachylenie. Gdzie indziej zmienia też kierunek, w którym orbita przecina równik.
+> **Koszt:** $2\,v \sin(\Delta i / 2)$ - na orbicie 48 km (1258 m/s): 30° = **651 m/s**, 90° = **1779 m/s**, 180° (odwrócenie obiegu) = 2516 m/s.
+
+1. `M` - na mapie fioletowe znaczniki **"węzeł wstępujący"** (tu statek przechodzi przez równik na północ) i **"węzeł zstępujący"**.
+2. **Nachylenie** ustaw na cel, **"Zmień i"** - węzeł manewru w tańszym z węzłów orbity.
+3. `7`, zapłon jak zwykle (`N` - autopilot).
+
+Ćwiczenie w menu: **"Zmiana nachylenia orbity"** (z 0° na 30°, z dokładnością 2°).
+
+**Dlaczego tak drogo?** Zmienia się **kierunek** prędkości, nie jej wartość: przy 90° trzeba zgasić całą prędkość "na wschód" i nadać taką samą "na północ". Dlatego:
+- dużą zmianę płaszczyzny rób **wysoko** (lecisz wolniej) albo od razu wystartuj w dobrą stronę,
+- zapłon 1779 m/s trwa ponad 2 minuty, ok. 10% obiegu - kierunek lotu zmienia się w trakcie i orbita wychodzi niedokładna (w próbie Pe spadło z 48 do 30 km).
+  Edytor manewrów ostrzega, gdy zapłon trwa ponad 6% obiegu. Lepiej podzielić go na dwa węzły po połowie, w obu węzłach orbity.
+
+Przeloty na inne planety i spotkania zakładają orbitę w płaszczyźnie planet - z orbity biegunowej najpierw wróć do 0°.

@@ -19,7 +19,7 @@
 //
 // TRYBY (zmienne środowiskowe)
 //   SPACE_TEST=1              test w oknie: lot ręczny, mapa, kamera, cała misja autopilota tam i z powrotem, "koniec, błędów: N"
-//   SPACE_START=pad|orbit|high|target|moon|landing|surface|moonsurface|return|home|inner|ash|innersurface|ashsurface|sky   miejsce startu (zrzuty ekranu, ćwiczenie lądowania)
+//   SPACE_START=pad|orbit|high|polar|target|moon|landing|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky   miejsce startu (zrzuty ekranu, ćwiczenie lądowania)
 //   SPACE_MAP=1 (albo odległość widoku w km), SPACE_AUTO=1, SPACE_HELP=1, SPACE_CAM=yaw,pitch,odl, SPACE_NOHUD=1, SPACE_DEBUG=1, SPACE_SPEED=<x>
 #include "app/space_app.h"
 

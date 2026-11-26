@@ -17,7 +17,7 @@
  * W każdym stałym kroku (1/60 s): siły (ciąg, opór, moment sterujący) -> PhysicsWorld::step -> przesunięcie bańki.
  *
  * PLIKI: flight_sim.cpp (krok, układy odniesienia, strefy wpływu), flight_vessel.cpp (bryły statku, stopnie, wyrzutnia,
- * kolidery terenu, rozbicie), flight_control.cpp (stabilizacja, siły, opór).
+ * kolidery terenu, rozbicie), flight_control.cpp (stabilizacja, siły, opór), flight_dock.cpp (stopień czekający na orbicie, cumowanie).
  */
 #include <memory>
 #include <string>
@@ -49,24 +49,34 @@ using engine3d::physics::length;
 enum class MotionMode { Surface, FreeFall };
 
 // Tryby stabilizacji (SAS): co ma wskazywać dziób.
-enum class SasMode { Off, Hold, Prograde, Retrograde, Normal, AntiNormal, RadialOut, RadialIn, Maneuver, Target, SurfaceUp };
+enum class SasMode { Off, Hold, Prograde, Retrograde, Normal, AntiNormal, RadialOut, RadialIn, Maneuver, Target, SurfaceUp, Dock };
 const char* sasModeName(SasMode m);
 
 struct FlightControls {
     double throttle = 0.0;       // 0..1
     Vec3 rotation{};             // ręczne sterowanie: x - pochylenie, y - obrót wokół osi, z - odchylenie (-1..1)
+    Vec3 translation{};          // silniczki manewrowe w układzie statku (-1..1): x - w bok, y - wzdłuż osi, z - "w górę"
     SasMode sas = SasMode::Hold;
+    bool relative = false;       // prograd / retrogr. / cel względem czekającego stopnia, nie orbity
     // Kierunek zadany przez autopilota (gdy useDirection) - ważniejszy od SAS.
     bool useDirection = false;
     DVec3 direction{};
 };
 
-enum class FlightEventType { Info, Good, Warning, Stage, Liftoff, Touchdown, Crash, SoiChange, ClampRelease, LegsDeployed, Chute };
+enum class FlightEventType { Info, Good, Warning, Stage, Liftoff, Touchdown, Crash, SoiChange, ClampRelease, LegsDeployed, Chute, Docked };
 struct FlightEvent {
     FlightEventType type;
     std::string text;
     Vec3 position{};     // miejsce w układzie bańki (efekty)
     float strength = 0.0f;
+};
+
+// Wynik symulacji hamowania pełnym ciągiem przeciwnie do lotu (od teraz).
+struct BrakePrediction {
+    bool stops = false;          // zatrzyma się nad ziemią
+    double height = 0.0;         // nad terenem w chwili zatrzymania [m]
+    double time = 0.0;           // ile trwa hamowanie [s]
+    double impactSpeed = 0.0;    // gdy się nie zatrzyma: prędkość uderzenia [m/s]
 };
 
 // Luźne bryły: odrzucone stopnie i odłamki.
@@ -76,6 +86,31 @@ struct Debris {
     Vec3 size{};           // odłamek: wymiary
     Vec3 centerOffset{};   // środek masy względem dołu stopnia
     double age = 0.0;
+};
+
+// Drugi stopień zostawiony na orbicie. Z daleka leci wzorem Keplera (jak planety), blisko statku jest zwykłą bryłą fizyki.
+struct ParkedStage {
+    bool exists = false;
+    int body = kHome;            // wokół czego krąży
+    OrbitState orbit{};          // stan w chwili `time` (gdy nie jest bryłą)
+    double time = 0.0;
+    Quaternion orientation{};
+    Vec3 centerOffset{};         // środek masy względem dołu stopnia
+    BodyId id = kInvalidBody;    // bryła, gdy statek jest blisko
+    bool armed = false;          // zaczepy gotowe (po rozłączeniu dopiero, gdy statek się oddali)
+};
+
+// Przyrządy cumowania: dół lądownika względem górnego złącza stopnia.
+struct DockInfo {
+    bool valid = false;
+    double distance = 0.0;       // między złączami [m]
+    double gap = 0.0;            // wzdłuż osi złącza (> 0 - nad złączem) [m]
+    double angle = 0.0;          // odchylenie osi [stopnie]
+    double closing = 0.0;        // prędkość zbliżania wzdłuż osi (> 0 - zbliżamy się)
+    DVec3 lateral{};             // odsunięcie w bok od osi (świat)
+    DVec3 axis{};                // oś złącza (świat)
+    DVec3 offset{};              // złącze stopnia -> złącze statku
+    DVec3 velocity{};            // prędkość statku względem stopnia
 };
 
 // Stałe elementy wyrzutni (grafika rysuje je w tych samych miejscach).
@@ -93,9 +128,12 @@ public:
     // Statek na wyrzutni, paliwo pełne.
     void resetToPad();
     // Do testów i trybów pokazowych: statek na orbicie kołowej (wysokość nad poziomem 0), z podanym aktywnym stopniem.
-    void placeInOrbit(int body, double altitude, int activeStage);
+    void placeInOrbit(int body, double altitude, int activeStage, double inclination = 0.0);   // nachylenie [rad]
     // Statek nad powierzchnią, lecący ze zadaną prędkością względem powierzchni.
     void placeAbove(int body, const DVec3& dir, double heightAboveGround, const DVec3& velocity, int activeStage);
+
+    // Ćwiczenie cumowania: lądownik na orbicie, drugi stopień czeka `distance` metrów przed nim.
+    void placeForDocking(int body, double altitude, double distance);
 
     // Upływ czasu rzeczywistego dt (s); mnożnik czasu w `warp`.
     void update(double dt);
@@ -146,6 +184,18 @@ public:
     void stage();
     void toggleLegs();
     void deployChute();
+    // Zostawia drugi stopień na orbicie (zamiast odrzucić); warunek: stała orbita ponad atmosferą i górami.
+    [[nodiscard]] bool canUndock(std::string* why = nullptr) const;
+    void undock();
+    static constexpr double kRcsForce = 1200.0;             // ciąg silniczków manewrowych [N]
+    static constexpr double kDockGap = 0.35, kDockAngle = 6.0, kDockSpeed = 0.4;   // tak blisko, równo i wolno trzeba dojść
+    [[nodiscard]] const ParkedStage& parked() const { return parked_; }
+    [[nodiscard]] bool parkedHere() const { return parked_.exists && parked_.body == refBody_; }
+    [[nodiscard]] OrbitState parkedState() const;           // względem parked().body
+    // Położenie stopnia w chwili obrazu (wygładzone między krokami, jak renderOrigin) względem refBody - do rysowania i napisów.
+    [[nodiscard]] DVec3 parkedRenderPosition() const;
+    [[nodiscard]] Quaternion parkedOrientation() const;
+    [[nodiscard]] DockInfo dockInfo() const;
 
     // --- Dla grafiki i HUD ---
     [[nodiscard]] const SolarSystem& system() const { return system_; }
@@ -167,6 +217,9 @@ public:
     [[nodiscard]] std::vector<FlightEvent>& events() { return events_; }
     [[nodiscard]] int colliderTiles() const { return static_cast<int>(tiles_.size()); }
     [[nodiscard]] double padTopHeight() const;
+    // Gdzie zatrzyma się statek, jeśli od teraz hamuje pełnym ciągiem (stopnie odpadają po wypaleniu; landerOnly - od razu sam lądownik).
+    // thrustFactor < 1 to zapas, drag - liczyć opór powietrza, dropHeight - poniżej tej wysokości nad terenem stopnie odpadają (lądownik hamuje sam).
+    [[nodiscard]] BrakePrediction predictBrake(bool landerOnly, double thrustFactor = 0.94, bool drag = false, double dropHeight = -1.0) const;
     // Opór lądownika lecącego tyłem (Cd * pole) i spadochronu [m^2] - dla autopilota.
     [[nodiscard]] static double landerDragArea();
     static constexpr double kChuteDragArea = 1500.0;        // lądownik opada na Modrej 4-7 m/s
@@ -208,6 +261,13 @@ private:
     void processContacts();
     void destroyShip(const std::string& reason);
 
+    // flight_dock.cpp
+    void createParkedBody(const Vec3& position, const Quaternion& q, const Vec3& velocity);
+    void spawnParked();
+    void despawnParked();
+    void updateParked();
+    void dock();
+
     // flight_control.cpp
     void applyForces(double dt);
     void applyAttitude();
@@ -235,6 +295,7 @@ private:
     bool holdValid_ = false;
 
     std::vector<Debris> debris_;
+    ParkedStage parked_;
     std::vector<PadBody> pad_;
     std::vector<JointId> clamps_;
     JointId armHinge_ = -1;

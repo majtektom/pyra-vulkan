@@ -98,6 +98,7 @@ bool SpaceApp::initialize() {
         const std::string s = start ? start : "pad";
         if (s == "orbit") sim_.placeInOrbit(kHome, 48000.0, 1);
         if (s == "high") sim_.placeInOrbit(kHome, 320000.0, 1);
+        if (s == "polar") sim_.placeInOrbit(kHome, 60000.0, 1, kPi * 0.5);
         if (s == "target") sim_.placeInOrbit(kTarget, 38000.0, 2);
         if (s == "moon") {
             sim_.placeInOrbit(kMoon, 15000.0, 2);
@@ -130,6 +131,7 @@ bool SpaceApp::initialize() {
             sim_.placeAbove(body, best, 4.0, {}, 2);
             sim_.toggleLegs();
         }
+        if (s == "dock") newGame(MissionKind::Docking);
         if (s == "return") newGame(MissionKind::ReturnFromTarget);
         if (s == "home") newGame(MissionKind::LandHome);
         if (s == "sky") sim_.placeAbove(kHome, normalize(sim_.terrain(kHome).launchDir() + DVec3{0.0, 0.06, 0.02}), 9000.0, {}, 1);
@@ -145,7 +147,7 @@ bool SpaceApp::initialize() {
         camPitch_ = pitch;
         camDist_ = camDistTarget_ = dist;
     }
-    if (std::getenv("SPACE_AUTO")) autopilot_.start(AutoTask::Mission);
+    if (std::getenv("SPACE_AUTO")) autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : AutoTask::Mission);
     if (std::getenv("SPACE_HELP")) showHelp_ = true;
     if (std::getenv("SPACE_NOHUD")) showHud_ = false;
     if (std::getenv("SPACE_MAP")) {
@@ -191,6 +193,7 @@ void SpaceApp::newGame(MissionKind mission) {
         orbit{Goal::TargetOrbit, std::string("Orbita ") + name.of}, landing{Goal::TargetLanding, std::string("Lądowanie na ") + name.on},
         back{Goal::TargetLiftoff, std::string("Start z ") + name.of}, courseHome{Goal::CourseHome, "Kurs na Modrą"}, home{Goal::HomeLanding, "Lądowanie na Modrej"},
         moon{Goal::MoonLanding, std::string("Lądowanie na ") + moonName.on};
+    const Objective undock{Goal::Undock, "Stopień 2 zostaje na orbicie"}, dock{Goal::Dock, "Cumowanie do stopnia 2"};
     Objective extraMoon = moon;
     extraMoon.text = "Dodatkowo: " + sim_.system().body(missionMoon_).name;
     extraMoon.optional = true;
@@ -226,7 +229,38 @@ void SpaceApp::newGame(MissionKind mission) {
         sim_.placeInOrbit(kHome, 48000.0, kLanderStage);
         sim_.targetBody = kHome;
         break;
+    case MissionKind::PolarOrbit:
+        goalInclination_ = 90.0;
+        targetInclination_ = 90.0;
+        objectives_ = {liftoff, {Goal::Inclination, "Orbita biegunowa (nachylenie 90°)"}};
+        break;
+    case MissionKind::PlaneChange:
+        goalInclination_ = 30.0;
+        targetInclination_ = 30.0;
+        objectives_ = {{Goal::Inclination, "Orbita o nachyleniu 30°"}};
+        sim_.placeInOrbit(kHome, 48000.0, 1);
+        sim_.targetBody = kHome;
+        break;
+    case MissionKind::Docking:
+        objectives_ = {dock};
+        sim_.placeForDocking(kTarget, 38000.0, 250.0);
+        sim_.targetBody = kHome;
+        break;
     }
+    // Wybór z menu: drugi stopień czeka na orbicie - dochodzą dwa cele (można je pominąć, odrzucając stopień po staremu).
+    if (keepStage_ && objectives_.size() > 3 && mission != MissionKind::ReturnFromTarget) {
+        for (size_t i = 0; i < objectives_.size(); ++i) {
+            if (objectives_[i].goal == Goal::TargetLanding) objectives_.insert(objectives_.begin() + static_cast<std::ptrdiff_t>(i++), undock);
+            else if (objectives_[i].goal == Goal::TargetLiftoff) objectives_.insert(objectives_.begin() + static_cast<std::ptrdiff_t>(++i), dock);
+        }
+    }
+    dockingMode_ = mission == MissionKind::Docking;
+    if (dockingMode_) {
+        sim_.controls.sas = SasMode::Dock;
+        sim_.controls.relative = true;
+    }
+    autopilot_.keepStage = keepStage_;
+    stageApproach_ = {};
     sim_.events().clear();
     missionComplete_ = false;
     messages_.clear();
@@ -402,7 +436,13 @@ void SpaceApp::processEvents() {
         case FlightEventType::Touchdown:
             if (!e.text.empty()) message(e.text, kGood);
             a->play("touchdown", std::clamp(e.strength * 0.25f, 0.2f, 1.0f));
-            burst("dust", 20, e.position);
+            if (e.text.rfind("Wodowanie", 0) == 0) burst("steam", 90, e.position);   // rozbryzg
+            else burst("dust", 20, e.position);
+            break;
+        case FlightEventType::Docked:
+            message(e.text, kGood);
+            a->play("touchdown", 0.9f, 0.0f, 0.55f);   // metaliczny stuk zaczepów
+            a->play("good", 0.5f);
             break;
         case FlightEventType::Crash:
             message(e.text, kBad);
@@ -445,6 +485,10 @@ bool SpaceApp::goalReached(Goal g, bool orbit) const {
     case Goal::TargetLiftoff: return ref == missionTarget_ && !sim_.landed() && sim_.heightAboveGround() > 300.0;
     case Goal::CourseHome: return onCourse(kHome) && ref != missionTarget_;
     case Goal::HomeLanding: return ref == kHome && sim_.landed() && sim_.launched();
+    case Goal::Undock: return sim_.parked().exists && sim_.parked().body == missionTarget_;
+    case Goal::Dock: return !sim_.parked().exists && sim_.vessel().activeStage() == kOrbiterStage;
+    case Goal::Inclination:
+        return ref == kHome && orbit && std::abs(computeElements(sim_.state(), sim_.ref().mu).inclination * 180.0 / kPi - goalInclination_) < 2.0;
     case Goal::MoonLanding: return ref == missionMoon_ && sim_.landed();
     }
     return false;
@@ -457,8 +501,8 @@ void SpaceApp::updateObjectives() {
     const bool orbit = el.closed() && el.periapsis > b.radius + std::max(b.atmosphere.height, b.maxTerrain) && el.apoapsis < b.soi;
     // Cele główne odhaczamy po kolei ("lądowanie na Modrej" liczy się dopiero po wizycie na Rdzy). Etapy pośrednie można pominąć,
     // np. wylądować bez wchodzenia na orbitę. Cele dodatkowe nie czekają na nic.
-    const auto skippable = [](const Objective& o) {
-        return o.optional || o.goal == Goal::HomeOrbit || o.goal == Goal::CourseTarget || o.goal == Goal::TargetOrbit || o.goal == Goal::CourseHome;
+    const auto skippable = [&objectives = objectives_](const Objective& o) {
+        return o.optional || o.goal == Goal::Undock || (o.goal == Goal::Dock && objectives.size() > 1) || o.goal == Goal::HomeOrbit || o.goal == Goal::CourseTarget || o.goal == Goal::TargetOrbit || o.goal == Goal::CourseHome;
     };
     bool blocked = false;
     for (Objective& o : objectives_) {
@@ -487,8 +531,14 @@ void SpaceApp::updateObjectives() {
 void SpaceApp::updateAudio(float dt) {
     AudioSystem* a = engine_.getAudio();
     engineSoundTimer_ -= dt;
+    rcsSoundTimer_ -= dt;
     windTimer_ -= dt;
     if (mode_ != Mode::Flight || sim_.onRails()) return;
+    // Silniczki manewrowe: krótkie, wysokie syknięcia.
+    if (length(sim_.controls.translation) > 0.01f && rcsSoundTimer_ <= 0.0f) {
+        rcsSoundTimer_ = 0.32f;
+        a->play("wind", 0.22f, 0.0f, 2.3f);
+    }
     const float air = static_cast<float>(std::clamp(sim_.pressure() * 1.5, 0.0, 1.0));
     if (thrustShown_ > 0.03f && engineSoundTimer_ <= 0.0f) {
         engineSoundTimer_ = 0.85f;

@@ -40,6 +40,9 @@ void SpaceApp::createEffects() {
     effects_.addEmitter({.name = "plasma", .maxParticles = 500, .lifeTime = {0.2f, 0.5f}, .size = {0.8f, 1.6f}, .endSize = ValueRange{0.4f, 2.6f},
                          .color = {{1.0f, 0.45f, 0.15f, 0.35f}, {1.0f, 0.65f, 0.3f, 0.5f}}, .endColor = same({0.9f, 0.15f, 0.05f, 0.0f}),
                          .spawnArea = {{-1.2f, -1.2f, -1.2f}, {1.2f, 1.2f, 1.2f}}, .radialSpeed = {1.0f, 6.0f}});
+    effects_.addEmitter({.name = "rcs", .maxParticles = 400, .lifeTime = {0.25f, 0.45f}, .size = {0.18f, 0.3f}, .endSize = ValueRange{0.7f, 1.2f},
+                         .color = {{0.95f, 0.95f, 1.0f, 0.55f}, {1.0f, 1.0f, 1.0f, 0.7f}}, .endColor = same({0.9f, 0.9f, 1.0f, 0.0f}),
+                         .radialSpeed = {1.5f, 4.0f}, .additive = false});
     effects_.initialize(*scene_, *engine_.getMeshManager(), *engine_.getMaterialManager(), *engine_.getMaterialSystem(),
                         *engine_.getRenderer(), *engine_.getAssetRegistry(), &engine_.getJobSystem());
 }
@@ -89,6 +92,15 @@ void SpaceApp::updateEffects(float dt) {
                 const bool pad = !sim_.pad().empty() && sim_.refBody() == kHome;
                 const int n = static_cast<int>(dt * (pad ? 190.0f : 240.0f) * thrustShown_ * static_cast<float>(1.0 - hag / 45.0) + 0.5f);
                 if (ParticleEmitter* e = effects_.findEmitter(pad ? "steam" : "dust"); e && n > 0) e->burst(n, ground);
+            }
+        }
+        // Silniczki manewrowe: obłoczki po stronie przeciwnej do kierunku przesuwania.
+        const Vec3 push = sim_.controls.translation;
+        if (length(push) > 0.01f && sim_.mode() == MotionMode::FreeFall) {
+            const Vec3 dir = rotateVector(b.orientation, push * (1.0f / length(push)));
+            const float radius = static_cast<float>(sim_.vessel().def(sim_.vessel().activeStage()).radius);
+            if (ParticleEmitter* e = effects_.findEmitter("rcs")) {
+                for (const float k : {-0.35f, 0.35f}) e->burst(2, pos - dir * (radius + 0.3f) + axis * (k * 2.0f));
             }
         }
         // Plazma: gorący gaz przed statkiem przy szybkim locie w atmosferze.

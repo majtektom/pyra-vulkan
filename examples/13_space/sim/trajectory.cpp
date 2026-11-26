@@ -134,6 +134,33 @@ std::vector<TrajectorySegment> TrajectoryPredictor::predict(const OrbitState& s0
     return out;
 }
 
+ClosestApproach TrajectoryPredictor::closestToOrbit(const std::vector<TrajectorySegment>& path, int body, const OrbitState& q, double tq) const {
+    ClosestApproach best;
+    const double mu = system_.body(body).mu;
+    for (const TrajectorySegment& seg : path) {
+        if (seg.body != body) continue;
+        auto dist = [&](double t) { return length(seg.at(t).r - propagate(q, mu, t - tq).r); };
+        // Zamknięta orbita bez dalszych zdarzeń trwa - patrzymy dwa obiegi naprzód.
+        const double end = seg.end == SegmentEnd::None && seg.elements.closed() ? seg.tStart + 2.0 * seg.elements.period : seg.tEnd;
+        constexpr int samples = 240;
+        const double step = (end - seg.tStart) / samples;
+        for (int i = 0; i <= samples; ++i) {
+            const double t = seg.tStart + step * i, d = dist(t);
+            if (d < best.distance) best = {true, t, d};
+        }
+        double a = std::max(seg.tStart, best.time - step), b = std::min(end, best.time + step);
+        if (best.time < seg.tStart || best.time > end) continue;
+        for (int k = 0; k < 36; ++k) {
+            const double m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618;
+            if (dist(m1) < dist(m2)) b = m2;
+            else a = m1;
+        }
+        const double t = 0.5 * (a + b), d = dist(t);
+        if (d < best.distance) best = {true, t, d};
+    }
+    return best;
+}
+
 ClosestApproach TrajectoryPredictor::closestApproach(const std::vector<TrajectorySegment>& path, int target) const {
     ClosestApproach best;
     for (const TrajectorySegment& seg : path) {

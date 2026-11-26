@@ -12,7 +12,7 @@
 
 namespace space {
 
-enum class AutoTask { None, Launch, ExecuteNode, Land, Mission };
+enum class AutoTask { None, Launch, ExecuteNode, Land, Dock, Mission };
 
 class Autopilot {
 public:
@@ -31,11 +31,15 @@ public:
     // Wolno autopilotowi przyspieszać czas (gracz może woleć sam).
     bool allowWarp = true;
     double orbitAltitude = 45000.0;
+    // Przed lądowaniem zostawić drugi stopień na orbicie (zamiast odrzucić go przy hamowaniu), a w drodze powrotnej do niego zacumować.
+    bool keepStage = false;
+    // Nachylenie orbity przy starcie autopilotem L [rad]: 0 - na wschód, 90° - biegunowa (na północ). Cała misja leci zawsze z obiegiem planet.
+    double launchInclination = 0.0;
 
 private:
     enum class Step {
         Idle, Ascent, Coast, Node, PlanTransfer, TransferNode, WaitExit, PlanCorrection, CorrectionNode, WaitEncounter,
-        TuneNode, WaitCapture, CaptureNode, Deorbit, DeorbitNode, Entry, Chute, Braking, Descent, Touchdown, Done
+        TuneNode, WaitCapture, CaptureNode, Deorbit, DeorbitNode, Entry, Chute, Braking, Descent, Touchdown, Rendezvous, Docking, MoonFlyby, FlybyNode, Done
     };
     void setStep(Step s, const std::string& status);
     void fail(const std::string& why);
@@ -48,6 +52,8 @@ private:
     void warpTo(double t);
 
     [[nodiscard]] double parkingAltitude() const;
+    // Normalna orbity, na którą prowadzi start z obecnego miejsca, z zadanym nachyleniem.
+    [[nodiscard]] DVec3 launchNormal(double inclination) const;
     void updateAscent();
     void updateCoast();
     bool updateNode(double dt);     // true - manewr wykonany
@@ -57,6 +63,12 @@ private:
     void updateDescent(double dt);
     void updateEntry(double dt);    // wejście w atmosferę: hamuje powietrze, potem spadochron
     void updateChute();
+    void updateDocking(double dt);
+    // Nieplanowane wejście w strefę księżyca: omija jego powierzchnię i czeka na wyjście. true - statek jest w takiej strefie.
+    bool inForeignMoon() const;
+    void updateFlyby(double dt);
+    // Przesuwanie silniczkami: dąży do prędkości względem stopnia.
+    void translateTo(const DVec3& wantVelocity, const DVec3& velocity);
     // Gdzie lądownik zejdzie na spadochronie (kierunek od środka planety), licząc opór; false - odbije się od atmosfery.
     [[nodiscard]] bool predictEntry(const OrbitState& start, DVec3& dir) const;
     [[nodiscard]] double entryPeriapsis(int body) const;       // perycentrum do zejścia w atmosferę
@@ -76,9 +88,11 @@ private:
     bool burning_ = false;
     double lastCheck_ = -1e9, stopHeight_ = 0.0;
     DVec3 spot_{};
-    int corrections_ = 0;
+    int corrections_ = 0, rendezvousTries_ = 0;
+    int originBody_ = kHome;     // skąd odlatujemy (wejście w strefę innego księżyca = nieplanowany przelot)
     bool fixedOrbit_ = false;
-    bool directEntry_ = false;   // brak paliwa na orbitę - prosto w atmosferę celu
+    bool directEntry_ = false;
+    DVec3 ascentNormal_{0.0, 1.0, 0.0};   // płaszczyzna, w której leci start   // brak paliwa na orbitę - prosto w atmosferę celu
 };
 
 } // namespace space

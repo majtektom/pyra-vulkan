@@ -149,6 +149,10 @@ void SpaceApp::updateMap(float dt) {
             path_ = sim_.predict(false, 5);
             plannedPath_ = sim_.nodes.empty() ? std::vector<TrajectorySegment>{} : sim_.predict(true, 7);
             approachTarget_ = sim_.targetBody;
+            stageApproach_ = {};
+            if (sim_.parkedHere() && sim_.vessel().activeStage() == kLanderStage) {
+                stageApproach_ = TrajectoryPredictor(sim_.system()).closestToOrbit(plannedPath_.empty() ? path_ : plannedPath_, sim_.refBody(), sim_.parkedState(), sim_.time());
+            }
             approach_ = TrajectoryPredictor(sim_.system()).closestApproach(plannedPath_.empty() ? path_ : plannedPath_, sim_.targetBody);
         }
     }
@@ -330,6 +334,31 @@ void SpaceApp::drawMap() {
 
     const DVec3 shipPos = sys.absoluteState(sim_.refBody(), t).r + sim_.state().r;
     const int frame = mapFrame();
+    // Stopień czekający na orbicie: jego orbita i położenie.
+    if (sim_.parked().exists && insideFrame(sim_.parked().body, frame)) {
+        const ParkedStage& ps = sim_.parked();
+        TrajectorySegment orbit;
+        orbit.body = ps.body;
+        orbit.start = sim_.parkedState();
+        orbit.tStart = t;
+        orbit.elements = computeElements(orbit.start, sys.body(ps.body).mu);
+        orbit.tEnd = t + (orbit.elements.closed() ? orbit.elements.period : 0.0);
+        const Color stageColor{0.80f, 0.70f, 1.0f, 0.8f};
+        if (orbit.elements.closed()) drawOrbitPath(orbit, true, {stageColor[0], stageColor[1], stageColor[2], 0.5f}, false);
+        const bool large = ps.body == frame || sys.body(ps.body).soi / (mapDist_ * pixel) > 60.0 * u;
+        if (large) mapMarker(framePoint(ps.body, orbit.start.r, t), "Stopień 2", stageColor, 4.5f);
+        // Spotkanie: gdzie będzie statek, a gdzie stopień.
+        if (large && stageApproach_.valid && !sim_.landed()) {
+            for (const auto& seg : plannedPath_.empty() ? path_ : plannedPath_) {
+                if (seg.body != ps.body || stageApproach_.time < seg.tStart || (stageApproach_.time > seg.tEnd && seg.end != SegmentEnd::None)) continue;
+                const DVec3 a = framePoint(ps.body, seg.at(stageApproach_.time).r, t);
+                const DVec3 b = framePoint(ps.body, propagate(orbit.start, orbit.elements.mu, stageApproach_.time - t).r, t);
+                mapMarker(a, "spotkanie " + formatDistance(stageApproach_.distance) + " za " + formatTime(stageApproach_.time - t), stageColor, 3.5f);
+                mapMarker(b, "", stageColor, 3.5f);
+                break;
+            }
+        }
+    }
     auto drawPath = [&](const std::vector<TrajectorySegment>& path, bool planned) {
         int k = 0;
         bool afterNode = false;
@@ -365,6 +394,16 @@ void SpaceApp::drawMap() {
                 const bool large = seg.body == frame || sys.body(seg.body).soi / (mapDist_ * pixel) > 60.0 * u;
                 if (large && tp >= 0.0 && seg.tStart + tp <= seg.tEnd + 1.0 && seg.elements.periapsis > R) {
                     mapMarker(place(stateAtTrueAnomaly(seg.elements, 0.0).r, seg.tStart + tp), "Pe " + formatDistance(seg.elements.periapsis - R), col, 3.5f);
+                }
+                // Węzły orbity: tu statek przecina równik (płaszczyznę, w której krążą planety) - tu zmienia się nachylenie.
+                if (large && seg.elements.closed() && seg.elements.inclination > 0.5 * kPi / 180.0 && seg.elements.inclination < 179.5 * kPi / 180.0) {
+                    for (const double side : {1.0, -1.0}) {
+                        const DVec3 dir = seg.elements.ascendingNode * side;
+                        const double nu = std::atan2(dot(dir, seg.elements.qDir), dot(dir, seg.elements.eDir));
+                        char label[48];
+                        std::snprintf(label, sizeof(label), side > 0.0 ? "węzeł wstępujący %.0f°" : "węzeł zstępujący", seg.elements.inclination * 180.0 / kPi);
+                        mapMarker(place(stateAtTrueAnomaly(seg.elements, nu).r, t), label, {0.85f, 0.55f, 1.0f, 0.9f}, 3.0f);
+                    }
                 }
                 if (large && seg.elements.closed() && seg.tStart + ta <= seg.tEnd + 1.0) {
                     mapMarker(place(stateAtTrueAnomaly(seg.elements, kPi).r, seg.tStart + ta), "Ap " + formatDistance(seg.elements.apoapsis - R), col, 3.5f);
@@ -485,7 +524,8 @@ void SpaceApp::pickOrbit() {
 
 void SpaceApp::drawNodeEditor() {
     const float u = ui_;
-    const float x = 12 * u, w = 330 * u, h = 330 * u, y = screenH_ - h - 12 * u;
+    const float x = 12 * u, w = 330 * u, h = 400 * u, y = screenH_ - h - 12 * u;
+    char b0[32];
     panel(x, y, w, h);
     const InputSnapshot& in = engine_.input();
     if (static_cast<float>(in.mouseX) < x + w && static_cast<float>(in.mouseY) > y) mouseOverUi_ = true;
@@ -547,6 +587,39 @@ void SpaceApp::drawNodeEditor() {
         if (const auto n = planner_.setOppositeApsis(s, sim_.refBody(), sim_.time(), true, targetRadius, why)) setNode(*n);
         else refuse();
     }
+    // Spotkanie ze stopniem czekającym na orbicie.
+    by += 34 * u;
+    const bool canMeet = flying && sim_.parkedHere() && sim_.vessel().activeStage() == kLanderStage;
+    if (button(x + 12 * u, by, 98 * u, 28 * u, "Spotkanie")) {
+        if (!canMeet) {
+            message("Spotkanie: potrzebny stopień 2 na orbicie tego samego ciała", {1.0f, 0.78f, 0.30f, 1.0f});
+        } else if (const auto p = planner_.rendezvous(s, sim_.parkedState(), sim_.refBody(), sim_.time(), why)) {
+            setNode(p->first);
+            if (p->second.time > 0.0) sim_.nodes.push_back(p->second);
+            else refuse();
+        } else {
+            refuse();
+        }
+    }
+    if (button(x + 116 * u, by, 98 * u, 28 * u, "Wyrównaj")) {
+        if (canMeet && stageApproach_.valid && sim_.nodes.empty()) setNode(planner_.matchVelocity(s, sim_.parkedState(), sim_.refBody(), sim_.time(), std::max(stageApproach_.time, sim_.time() + 30.0)));
+        else message("Wyrównaj: usuń inne manewry i leć w pobliże stopnia 2", {1.0f, 0.78f, 0.30f, 1.0f});
+    }
+    if (button(x + 220 * u, by, 98 * u, 28 * u, "Zacumuj Y", autopilot_.task() == AutoTask::Dock)) toggleAutopilot(AutoTask::Dock);
+    // Nachylenie: cel guzika "Nachylenie" (zmiana płaszczyzny w węźle orbity) i startu autopilotem L.
+    by += 36 * u;
+    targetInclination_ = std::clamp(targetInclination_, 0.0, 180.0);
+    text("Nachylenie", x + 12 * u, by + 15 * u, 16.0f, kDimColor);
+    std::snprintf(b0, sizeof(b0), "%.0f°", targetInclination_);
+    textRight(b0, x + 130 * u, by + 15 * u, 17.0f, kTextColor);
+    const struct { const char* label; double step; } incSteps[4] = {{"--", -15.0}, {"-", -1.0}, {"+", 1.0}, {"++", 15.0}};
+    for (int i = 0; i < 4; ++i) {
+        if (button(x + (136 + 24 * static_cast<float>(i)) * u, by, 22 * u, 22 * u, incSteps[i].label, false, true)) targetInclination_ += incSteps[i].step;
+    }
+    if (button(x + 236 * u, by - 3 * u, 82 * u, 28 * u, "Zmień i") && flying) {
+        if (const auto n = planner_.changeInclination(s, sim_.refBody(), sim_.time(), targetInclination_ * kPi / 180.0, why)) setNode(*n);
+        else refuse();
+    }
     by += 44 * u;
     if (sim_.nodes.empty()) {
         text("Kliknij na torze lotu, aby dodać manewr.", x + 12 * u, by, 16.0f, kDimColor);
@@ -585,6 +658,13 @@ void SpaceApp::drawNodeEditor() {
     for (const ManeuverNode& m : sim_.nodes) total += length(m.dv);
     std::snprintf(b, sizeof(b), "Razem %.1f m/s, silnik %s%s", total, formatTime(sim_.vessel().burnTime(total)).c_str(), sim_.nodes.size() > 1 ? " (2 zapłony)" : "");
     text(b, x + 12 * u, by + 14 * u, 16.0f, kPlanColor);
+    // Zapłon trwający dużą część obiegu nie jest "chwilowy": kierunek lotu zmienia się w jego trakcie i wynik rozjedzie się z planem.
+    const OrbitElements now = computeElements(s, sim_.ref().mu);
+    const double share = now.closed() ? sim_.vessel().burnTime(total) / now.period : 0.0;
+    if (share > 0.06) {
+        std::snprintf(b, sizeof(b), "Zapłon trwa %.0f%% obiegu - wynik będzie niedokładny", share * 100.0);
+        text(b, x + 12 * u, by + 34 * u, 15.0f, {1.0f, 0.55f, 0.3f, 1.0f});
+    }
 }
 
 } // namespace space

@@ -53,8 +53,8 @@ struct HudMessage {
 };
 
 // Misje z menu: każda ma własną listę celów.
-enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome };
-enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding };
+enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, Docking, PolarOrbit, PlaneChange };
+enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination };
 
 // Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
 struct Objective {
@@ -119,6 +119,8 @@ private:
     void drawMessages();
     void drawObjectives(float x, float y);
     void drawBodyLabels();
+    void drawDocking();
+    void drawBrakeGauge();       // "zatrzymasz się X m nad terenem" przy ręcznym lądowaniu          // przyrządy cumowania: celownik i prędkość względem stopnia
     void text(const std::string& s, float x, float y, float size, const Color& c);
     void textCentered(const std::string& s, float cx, float y, float size, const Color& c);
     void textRight(const std::string& s, float x, float y, float size, const Color& c);
@@ -211,12 +213,15 @@ private:
     float pathTimer_ = 0.0f;
     ClosestApproach approach_;
     int approachTarget_ = -1;        // dla którego celu policzono approach_ (po zmianie celu jest przez chwilę nieaktualne)
-    double targetAltitude_ = 100000.0;   // docelowa wysokość orbity dla guzików "Hohmann", "Ustaw Ap", "Ustaw Pe" [m]
+    double targetAltitude_ = 100000.0;
+    double targetInclination_ = 0.0;     // nachylenie [stopnie] dla guzika "Zmień nachylenie" i startu autopilotem L
+    double goalInclination_ = 90.0;      // cel ćwiczeń z nachyleniem [stopnie]   // docelowa wysokość orbity dla guzików "Hohmann", "Ustaw Ap", "Ustaw Pe" [m]
 
     // Modele
     MaterialHandle hullMaterial_{}, darkMaterial_{}, plumeMaterial_{}, plumeCoreMaterial_{}, padMaterial_{}, chuteMaterial_{};
     std::array<Entity*, kStageCount> stageEntity_{};
     std::array<Entity*, kStageCount> debrisStage_{};
+    Entity* parkedEntity_ = nullptr;
     Entity* legsEntity_ = nullptr;
     Entity* chuteEntity_ = nullptr;
     Entity* plume_ = nullptr;
@@ -230,12 +235,18 @@ private:
 
     // Efekty i dźwięk
     engine3d::particles::ParticleSystem effects_;
-    float engineSoundTimer_ = 0.0f, windTimer_ = 0.0f, smokeCarry_ = 0.0f, plasmaCarry_ = 0.0f;
+    float engineSoundTimer_ = 0.0f, rcsSoundTimer_ = 0.0f, brakeTimer_ = 0.0f, windTimer_ = 0.0f, smokeCarry_ = 0.0f, plasmaCarry_ = 0.0f;
     float thrustShown_ = 0.0f;
 
     std::vector<HudMessage> messages_;
     std::vector<Objective> objectives_;
     bool missionComplete_ = false;
+    BrakePrediction brake_;          // gdzie statek się zatrzyma przy pełnym hamowaniu (wskaźnik przy lądowaniu)
+    bool brakeShown_ = false;
+    bool keepStage_ = false;         // misje: drugi stopień zostaje na orbicie i czeka na lądownik (przełącznik w menu)
+    bool dockingMode_ = false;       // stery przesuwają statek (silniczki manewrowe) zamiast go obracać
+    ClosestApproach stageApproach_;  // najbliższe spotkanie z czekającym stopniem
+    engine3d::GuiButton* keepStageButton_ = nullptr;
     int missionTarget_ = kTarget, missionMoon_ = kMoon;   // planeta misji i księżyc celu dodatkowego
 
     engine3d::GuiWindow* menuWindow_ = nullptr;

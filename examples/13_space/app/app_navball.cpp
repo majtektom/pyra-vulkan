@@ -143,7 +143,17 @@ void SpaceApp::drawNavball(float cx, float cy, float r) {
             break;
         }
     };
-    if (length(st.v) > 0.8) {
+    const bool relative = sim_.controls.relative && sim_.parkedHere();
+    if (relative) {   // kierunki względem czekającego stopnia
+        const DVec3 rel = st.v - sim_.parkedState().v;
+        if (length(rel) > 0.1) {
+            marker(normalize(rel), kGreenMark, 0);
+            marker(-normalize(rel), kGreenMark, 1);
+        }
+        marker(normalize(sim_.parkedState().r - st.r), kPink, 7);
+    }
+    if (sim_.parkedHere() && length(sim_.parkedState().r - st.r) < 5000.0) marker(toDouble(rotateVector(sim_.parkedOrientation(), {0.0f, 1.0f, 0.0f})), {1.0f, 1.0f, 1.0f, 1.0f}, 4);
+    if (length(st.v) > 0.8 && !relative) {
         const OrbitFrame f = orbitFrame(st);
         marker(f.prograde, kGreenMark, 0);
         marker(-f.prograde, kGreenMark, 1);
@@ -154,7 +164,7 @@ void SpaceApp::drawNavball(float cx, float cy, float r) {
             marker(-f.radial, kCyanMark, 5);
         }
     }
-    if (sim_.targetBody != sim_.refBody()) {
+    if (sim_.targetBody != sim_.refBody() && !relative) {
         const OrbitState a = sim_.system().absoluteState(sim_.refBody(), sim_.time()), t = sim_.system().absoluteState(sim_.targetBody, sim_.time());
         marker(normalize(t.r - a.r - st.r), kPink, 7);
     }

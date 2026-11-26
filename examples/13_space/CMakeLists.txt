@@ -10,6 +10,7 @@ add_library(space_sim STATIC
     sim/flight_sim.cpp
     sim/flight_control.cpp
     sim/flight_vessel.cpp
+    sim/flight_dock.cpp
     sim/planner.cpp
     sim/autopilot.cpp
 )

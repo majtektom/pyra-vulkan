@@ -296,6 +296,7 @@ void SpaceApp::createModels() {
         stageEntity_[static_cast<size_t>(i)] = entity("ship_stage_" + std::to_string(i), mesh, hullMaterial_);
         debrisStage_[static_cast<size_t>(i)] = entity("debris_stage_" + std::to_string(i), mesh, hullMaterial_);
     }
+    parkedEntity_ = entity("parked_stage", "space_stage1", hullMaterial_);
     legsEntity_ = entity("ship_legs", "space_legs", hullMaterial_);
     chuteEntity_ = entity("ship_chute", "space_chute", chuteMaterial_);
     plume_ = entity("ship_plume", "space_plume", plumeMaterial_, false);
@@ -310,7 +311,7 @@ void SpaceApp::syncModels() {
     for (Entity* e : stageEntity_) e->setActive(false);
     for (Entity* e : debrisStage_) e->setActive(false);
     for (Entity* e : fragments_) e->setActive(false);
-    for (Entity* e : {legsEntity_, chuteEntity_, plume_, plumeCore_, padEntity_, armEntity_}) e->setActive(false);
+    for (Entity* e : {parkedEntity_, legsEntity_, chuteEntity_, plume_, plumeCore_, padEntity_, armEntity_}) e->setActive(false);
 
     const PhysicsWorld& w = sim_.physics();
     const float lead = static_cast<float>(sim_.renderLead());
@@ -349,6 +350,15 @@ void SpaceApp::syncModels() {
             setPose(plume_, at, b.orientation, {width, len, width});
             setPose(plumeCore_, at, b.orientation, {width * 0.5f, len * 0.5f, width * 0.5f});
         }
+    }
+    // Stopień czekający na orbicie.
+    if (sim_.parkedHere()) {
+        const ParkedStage& ps = sim_.parked();
+        const Quaternion q = sim_.parkedOrientation();
+        const DVec3 rel = sim_.parkedRenderPosition() - sim_.renderOrigin();
+        const bool near = length(rel) < 15000.0;
+        const Vec3 center = toFloat(rel);
+        if (near) setPose(parkedEntity_, center - rotateVector(q, ps.centerOffset), q);
     }
     // Odrzucone stopnie i odłamki.
     size_t frag = 0;

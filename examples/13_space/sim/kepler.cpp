@@ -40,7 +40,9 @@ OrbitElements computeElements(const OrbitState& s, double mu) {
     el.periapsis = el.p / (1.0 + el.e);
     el.apoapsis = el.e < 1.0 ? el.p / (1.0 - el.e) : std::numeric_limits<double>::infinity();
     const DVec3 n = h > 0.0 ? el.h / h : DVec3{0.0, 1.0, 0.0};
-    el.inclination = std::acos(std::clamp(std::abs(n.y), 0.0, 1.0));
+    el.inclination = std::acos(std::clamp(n.y, -1.0, 1.0));
+    const DVec3 node = cross(DVec3{0.0, 1.0, 0.0}, n);   // linia węzłów: przecięcie płaszczyzny orbity z równikiem
+    el.ascendingNode = length(node) > 1e-6 ? normalize(node) : DVec3{};
     // Prawie okrąg nie ma wyraźnego perycentrum - bierzemy kierunek na statek.
     el.eDir = el.e > 1e-9 ? eVec / el.e : s.r / r;
     el.eDir = normalize(rejectFrom(el.eDir, n));
