@@ -1,0 +1,178 @@
+// Misje i cele: lista celów każdej misji z menu, warunki ich spełnienia, odmiana nazw ciał.
+#include <algorithm>
+#include <cmath>
+
+#include "app/space_app.h"
+#include "feature/audio/audio_system.h"
+
+namespace space {
+
+using namespace engine3d;
+
+namespace {
+const Color kInfo{0.75f, 0.88f, 1.0f, 1.0f}, kGood{0.5f, 1.0f, 0.6f, 1.0f};
+} // namespace
+
+namespace {
+// Odmiana nazw do celów misji: kurs na (kogo? co?), orbita (kogo? czego?), lądowanie na (kim? czym?).
+struct BodyNames {
+    const char *to, *of, *on;
+};
+const BodyNames& bodyNames(int body) {
+    static const BodyNames names[] = {{"Zorzę", "Zorzy", "Zorzy"}, {"Modrą", "Modrej", "Modrej"}, {"Perłę", "Perły", "Perle"},
+                                      {"Rdzę", "Rdzy", "Rdzy"},    {"Żar", "Żaru", "Żarze"},      {"Popiół", "Popiołu", "Popiele"}};
+    return names[body];
+}
+} // namespace
+
+void SpaceApp::newGame(MissionKind mission) {
+    autopilot_.stop();
+    sim_.resetToPad();
+    missionTarget_ = mission == MissionKind::FullInner || mission == MissionKind::LandInner || mission == MissionKind::LandInnerMoon ? kInner : kTarget;
+    missionMoon_ = missionTarget_ == kInner ? kInnerMoon : kMoon;
+    sim_.targetBody = missionTarget_;
+    const BodyNames &name = bodyNames(missionTarget_), &moonName = bodyNames(missionMoon_);
+    const Objective liftoff{Goal::Liftoff, "Start z wyrzutni"}, homeOrbit{Goal::HomeOrbit, "Orbita Modrej"}, course{Goal::CourseTarget, std::string("Kurs na ") + name.to},
+        orbit{Goal::TargetOrbit, std::string("Orbita ") + name.of}, landing{Goal::TargetLanding, std::string("Lądowanie na ") + name.on},
+        back{Goal::TargetLiftoff, std::string("Start z ") + name.of}, courseHome{Goal::CourseHome, "Kurs na Modrą"}, home{Goal::HomeLanding, "Lądowanie na Modrej"},
+        moon{Goal::MoonLanding, std::string("Lądowanie na ") + moonName.on};
+    const Objective undock{Goal::Undock, "Stopień 2 zostaje na orbicie"}, dock{Goal::Dock, "Cumowanie do stopnia 2"};
+    Objective extraMoon = moon;
+    extraMoon.text = "Dodatkowo: " + sim_.system().body(missionMoon_).name;
+    extraMoon.optional = true;
+    switch (mission) {
+    case MissionKind::Full:
+    case MissionKind::FullInner: objectives_ = {liftoff, homeOrbit, course, orbit, landing, back, courseHome, home, extraMoon}; break;
+    case MissionKind::FromOrbit:
+        objectives_ = {course, orbit, landing, back, courseHome, home, extraMoon};
+        sim_.placeInOrbit(kHome, 48000.0, 1);
+        break;
+    case MissionKind::ReturnFromTarget: {
+        objectives_ = {back, courseHome, home};
+        const DVec3 d = normalize(normalize(-sim_.system().absoluteState(kTarget, 0.0).r) + DVec3{0.35, 0.25, 0.4});
+        sim_.placeAbove(kTarget, d, 4.0, {}, kLanderStage);
+        sim_.toggleLegs();
+        sim_.vessel().setFuel(kLanderStage, 1600.0);   // mniej więcej tyle zostaje po lądowaniu
+        sim_.targetBody = kHome;
+        break;
+    }
+    case MissionKind::LandTarget:
+    case MissionKind::LandInner:
+        objectives_ = {landing};
+        sim_.placeInOrbit(missionTarget_, missionTarget_ == kInner ? 25000.0 : 38000.0, kLanderStage);
+        break;
+    case MissionKind::LandMoon:
+    case MissionKind::LandInnerMoon:
+        objectives_ = {moon};
+        sim_.placeInOrbit(missionMoon_, missionMoon_ == kInnerMoon ? 9500.0 : 15000.0, kLanderStage);
+        sim_.targetBody = missionMoon_;
+        break;
+    case MissionKind::LandHome:
+        objectives_ = {home};
+        sim_.placeInOrbit(kHome, 48000.0, kLanderStage);
+        sim_.targetBody = kHome;
+        break;
+    case MissionKind::PolarOrbit:
+        goalInclination_ = 90.0;
+        targetInclination_ = 90.0;
+        objectives_ = {liftoff, {Goal::Inclination, "Orbita biegunowa (nachylenie 90°)"}};
+        break;
+    case MissionKind::PlaneChange:
+        goalInclination_ = 30.0;
+        targetInclination_ = 30.0;
+        objectives_ = {{Goal::Inclination, "Orbita o nachyleniu 30°"}};
+        sim_.placeInOrbit(kHome, 48000.0, 1);
+        sim_.targetBody = kHome;
+        break;
+    case MissionKind::Docking:
+        objectives_ = {dock};
+        sim_.placeForDocking(kTarget, 38000.0, 250.0);
+        sim_.targetBody = kHome;
+        break;
+    }
+    // Wybór z menu: drugi stopień czeka na orbicie - dochodzą dwa cele (można je pominąć, odrzucając stopień po staremu).
+    if (keepStage_ && objectives_.size() > 3 && mission != MissionKind::ReturnFromTarget) {
+        for (size_t i = 0; i < objectives_.size(); ++i) {
+            if (objectives_[i].goal == Goal::TargetLanding) objectives_.insert(objectives_.begin() + static_cast<std::ptrdiff_t>(i++), undock);
+            else if (objectives_[i].goal == Goal::TargetLiftoff) objectives_.insert(objectives_.begin() + static_cast<std::ptrdiff_t>(++i), dock);
+        }
+    }
+    dockingMode_ = mission == MissionKind::Docking;
+    if (dockingMode_) {
+        sim_.controls.sas = SasMode::Dock;
+        sim_.controls.relative = true;
+    }
+    autopilot_.keepStage = keepStage_;
+    stageApproach_ = {};
+    sim_.events().clear();
+    missionComplete_ = false;
+    messages_.clear();
+    camYaw_ = 2.2f;
+    camPitch_ = 0.12f;
+    camDist_ = camDistTarget_ = 62.0f;
+    camUp_ = toFloat(sim_.up());
+    legsShown_ = chuteShown_ = thrustShown_ = 0.0f;
+    pathTimer_ = 0.0f;
+    map_ = false;
+    mapAutoFocus_ = true;
+    mapPan_ = mapFocusOffset_ = {};
+}
+
+// Czy cel jest spełniony w tej chwili? orbit - zamknięta orbita ponad atmosferą i górami.
+bool SpaceApp::goalReached(Goal g, bool orbit) const {
+    const int ref = sim_.refBody();
+    const auto onCourse = [&](int body) {
+        return ref == body || (sim_.targetBody == body && approachTarget_ == body && sim_.nodes.empty() && approach_.valid && approach_.distance < sim_.system().body(body).soi);
+    };
+    switch (g) {
+    case Goal::Liftoff: return sim_.launched();
+    case Goal::HomeOrbit: return ref == kHome && orbit;
+    case Goal::CourseTarget: return onCourse(missionTarget_);
+    case Goal::TargetOrbit: return ref == missionTarget_ && orbit;
+    case Goal::TargetLanding: return ref == missionTarget_ && sim_.landed();
+    case Goal::TargetLiftoff: return ref == missionTarget_ && !sim_.landed() && sim_.heightAboveGround() > 300.0;
+    case Goal::CourseHome: return onCourse(kHome) && ref != missionTarget_;
+    case Goal::HomeLanding: return ref == kHome && sim_.landed() && sim_.launched();
+    case Goal::Undock: return sim_.parked().exists && sim_.parked().body == missionTarget_;
+    case Goal::Dock: return !sim_.parked().exists && sim_.vessel().activeStage() == kOrbiterStage;
+    case Goal::Inclination:
+        return ref == kHome && orbit && std::abs(computeElements(sim_.state(), sim_.ref().mu).inclination * 180.0 / kPi - goalInclination_) < 2.0;
+    case Goal::MoonLanding: return ref == missionMoon_ && sim_.landed();
+    }
+    return false;
+}
+
+void SpaceApp::updateObjectives() {
+    if (objectives_.empty() || sim_.destroyed()) return;
+    const OrbitElements el = computeElements(sim_.state(), sim_.ref().mu);
+    const CelestialBody& b = sim_.ref();
+    const bool orbit = el.closed() && el.periapsis > b.radius + std::max(b.atmosphere.height, b.maxTerrain) && el.apoapsis < b.soi;
+    // Cele główne odhaczamy po kolei ("lądowanie na Modrej" liczy się dopiero po wizycie na Rdzy). Etapy pośrednie można pominąć,
+    // np. wylądować bez wchodzenia na orbitę. Cele dodatkowe nie czekają na nic.
+    const auto skippable = [&objectives = objectives_](const Objective& o) {
+        return o.optional || o.goal == Goal::Undock || (o.goal == Goal::Dock && objectives.size() > 1) || o.goal == Goal::HomeOrbit || o.goal == Goal::CourseTarget || o.goal == Goal::TargetOrbit || o.goal == Goal::CourseHome;
+    };
+    bool blocked = false;
+    for (Objective& o : objectives_) {
+        if (!o.done && (!blocked || o.optional) && goalReached(o.goal, orbit)) {
+            o.done = true;
+            if (mode_ == Mode::Flight) {
+                message("Cel osiągnięty: " + o.text, kGood);
+                engine_.getAudio()->play("good", 0.7f);
+            }
+            // Po lądowaniu u celu czas wracać: cel podróży przełącza się sam.
+            if (o.goal == Goal::TargetLanding && sim_.targetBody == missionTarget_ && objectives_.size() > 1) {
+                sim_.targetBody = kHome;
+                pathTimer_ = 0.0f;
+                if (mode_ == Mode::Flight) message("Pora wracać na Modrą (J - autopilot, L - sam start)", kInfo);
+            }
+        }
+        if (!o.done && !skippable(o)) blocked = true;
+    }
+    if (!blocked && !missionComplete_) {
+        missionComplete_ = true;
+        message("MISJA WYKONANA!", kGood);
+    }
+}
+
+} // namespace space

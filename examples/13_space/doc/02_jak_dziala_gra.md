@@ -150,7 +150,7 @@ tym, co widać. Kolidery powstają dopiero nisko (ok. 120 m + zapas zależny od 
 | Zapłon za | `nodeBurnStart` = czas węzła − pół czasu zapłonu |
 | MANEWR (pozostało) | `nodeRemaining`: przy zapłonie odejmuje `ciąg/masa·dt` w kierunku dzioba |
 | Zbliżenie | `TrajectoryPredictor::closestApproach` |
-| Linie toru na mapie | `TrajectoryPredictor::predict`, rysuje `drawOrbitPath` w [`app_map.cpp`](../app/app_map.cpp) |
+| Linie toru na mapie | `TrajectoryPredictor::predict`, rysuje `drawOrbitPath` w [`app_map.cpp`](../app/app_map.cpp) (edytor manewrów: [`app_node_editor.cpp`](../app/app_node_editor.cpp)) |
 | Znaczniki na kuli | `orbitFrame` + obrót do układu statku - [`app_navball.cpp`](../app/app_navball.cpp) |
 
 ## 2.6. Prognoza toru
@@ -170,6 +170,8 @@ Modra: okrąg ──(węzeł manewru)──> Modra: ucieczka ──(wyjście ze 
 kilkadziesiąt tysięcy km. Mapa rysuje więc całą trasę w **jednym** układzie (`mapFrame`): blisko planety - względem niej, po oddaleniu - względem ciała nadrzędnego. Dzięki temu odcinki
 zawsze się łączą, a blade kółka pokazują, gdzie planeta będzie w chwili zapłonu, wyjścia i spotkania. Orbita powtarzana w kółko jest rysowana wokół ciała w jednym miejscu, bo w
 układzie gwiazdy byłaby spiralą (`segmentPoint`).
+
+Prognoza, planista i autopilot opierają się na strefach wpływu. Jak wyglądałaby wersja z pełną grawitacją - [rozdział 1.15](01_fizyka_orbitalna.md#115-pełna-grawitacja-jak-jest-jak-można-i-co-by-dało).
 
 Z tego samego kodu korzystają mapa, planista i przyspieszenie czasu, więc statek leci tam, gdzie pokazuje mapa.
 
@@ -215,7 +217,7 @@ zmierzona różnica względem prawdziwego lądowania to ok. 2 km.
 Rozłączenie zamienia jedną bryłę w dwie, cumowanie dwie w jedną - w obu przypadkach pęd jest zachowany. Paliwo obu części siedzi cały czas w jednym `Vessel`; zmienia się tylko numer aktywnego
 stopnia, więc po zacumowaniu wraca dokładnie ten sam zestaw. `dockInfo` liczy przyrządy (odległość złączy, odsunięcie, kąt, prędkość). Magnes to siła równa i przeciwna na obie bryły.
 
-Silniczki manewrowe (1200 N) przykładają siłę w środku masy w układzie statku. Autopilot cumowania ([`updateDocking`](../sim/autopilot.cpp)) wybiera punkt docelowy (obok, nad złączem,
+Silniczki manewrowe (1200 N) przykładają siłę w środku masy w układzie statku. Autopilot cumowania ([`updateDocking`](../sim/autopilot_dock.cpp)) wybiera punkt docelowy (obok, nad złączem,
 w złączu) i prędkość, z której zdąży wyhamować.
 
 Spotkanie (`Planner::rendezvous`) to Lambert po siatce (chwila startu, czas lotu) wokół jednej planety; gdy obie orbity mają ten sam okres, najpierw zmienia okres.
@@ -235,7 +237,7 @@ być wskaźnikiem do wnętrza obiektu.
 | opór, spadochron, regulator SAS | [`flight_control.cpp`](../sim/flight_control.cpp) |
 | wytrzymałość (4,5 / 9 m/s), zaczepy | [`flight_vessel.cpp`](../sim/flight_vessel.cpp) |
 | wysokość orbity autopilota (45 km) | `orbitAltitude` w [`autopilot.h`](../sim/autopilot.h) |
-| nowy rodzaj manewru | funkcja w [`planner.cpp`](../sim/planner.cpp) + przycisk w `drawNodeEditor` |
+| nowy rodzaj manewru | funkcja w [`planner.cpp`](../sim/planner.cpp) (wokół jednego ciała) albo [`planner_transfer.cpp`](../sim/planner_transfer.cpp) (przeloty) + przycisk w `drawNodeEditor` ([`app_node_editor.cpp`](../app/app_node_editor.cpp)) |
 
 Po zmianie:
 

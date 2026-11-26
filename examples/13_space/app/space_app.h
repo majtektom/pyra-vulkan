@@ -4,13 +4,15 @@
  *
  * PLIKI (app/)
  *   app_core.cpp    - start, pętla klatki, światło słońca, dźwięk, komunikaty
+ *   app_missions.cpp - misje z menu i ich cele (newGame, goalReached, updateObjectives)
  *   app_input.cpp   - klawisze sterowania, autopilot, przyspieszenie czasu, szybki zapis
  *   app_camera.cpp  - kamera wokół statku
  *   app_vessel.cpp  - modele rakiety, wyrzutni i odłamków; ustawianie ich w miejscach brył fizyki
  *   app_effects.cpp - płomień silnika, dym, pył, wybuch, plazma
  *   app_hud.cpp     - przyrządy lotu, paliwo, cele misji, komunikaty, pomoc
  *   app_navball.cpp - sztuczny horyzont (kula) ze znacznikami kierunków
- *   app_map.cpp     - mapa orbit, planowanie manewrów
+ *   app_map.cpp     - mapa orbit, układ odniesienia, znaczniki (wspólne: map_common.h)
+ *   app_node_editor.cpp - edytor manewrów i guziki planisty na mapie
  *   app_menus.cpp   - menu główne, pauza, ustawienia
  *   app_tests.cpp   - SPACE_TEST=1
  *   planet_renderer - planety (LOD), skala, atmosfery

@@ -270,7 +270,7 @@ korektę. (Szukanie samego najmniejszego minięcia dawało tory, które trafiał
 **Lot w stronę gwiazdy** (na Żar) to ten sam wzór z $r_2 < r_1$: zapłon 1 ma zmniejszyć prędkość wokół gwiazdy (z 2000 do 1732 m/s), a u celu statek jest szybszy od planety (2887 wobec
 2582 m/s). Kąt fazowy wychodzi ujemny, −97°: cel startuje **za** Modrą i ją dogania. Okno co 30 h.
 
-*Kod:* [`solveLambert`](../sim/kepler.cpp), [`Planner::interplanetary`, `toChild`, `correction`](../sim/planner.cpp).
+*Kod:* [`solveLambert`](../sim/kepler.cpp), [`Planner::interplanetary`, `toChild`, `correction`](../sim/planner_transfer.cpp).
 
 ## 1.9. Efekt Obertha: hamuj i przyspieszaj nisko
 
@@ -347,7 +347,7 @@ Przy locie po łuku nie ma prostego wzoru (masa maleje, kierunek się zmienia), 
 zaczyna, gdy przewidywane miejsce zatrzymania wypada ok. 380 m nad ziemią (`brakeStopHeight`). W końcówce trzyma
 $v = \sqrt{2 \cdot 0{,}3\,(a - g)\,h}$, czyli 30% możliwości - reszta to zapas.
 
-*Kod:* [`Autopilot::brakeStopHeight`, `updateBraking`, `updateDescent`](../sim/autopilot.cpp).
+*Kod:* [`Autopilot::brakeStopHeight`, `updateBraking`, `updateDescent`](../sim/autopilot_landing.cpp), [`FlightSim::predictBrake`](../sim/flight_control.cpp).
 
 ## 1.14. Czego gra nie symuluje
 
@@ -357,3 +357,67 @@ $v = \sqrt{2 \cdot 0{,}3\,(a - g)\,h}$, czyli 30% możliwości - reszta to zapas
 - powietrze stoi, nie ma wiatru i nagrzewania przy wejściu w atmosferę,
 - środek masy rakiety nie przesuwa się w miarę spalania paliwa (zmienia się dopiero po odrzuceniu stopnia),
 - odrzucone stopnie znikają po 240 s, 2,5 km od statku albo po przyspieszeniu czasu.
+
+## 1.15. Pełna grawitacja: jak jest, jak można i co by dało
+
+### Jak jest
+
+Na statek działa naraz **jedno** ciało - to, w którego strefie wpływu jest (1.5). Dzięki temu ruch bez silnika to zawsze krzywa stożkowa liczona wzorem (1.4):
+
+- przyspieszenie czasu x100 000 to jeden skok wzorem, bez błędu, który by narastał,
+- tor na mapie to elipsy i hiperbole - dokładnie te, którymi statek poleci,
+- planista może ze sobą porównywać tysiące wariantów (Lambert, Hohmann, vis-viva), bo każdy liczy się w mikrosekundach.
+
+Cena to rozjazd z rzeczywistością (1.5): ten sam zapłon w pełnym modelu daje po 1 h 20 km różnicy, na granicy strefy 267 km, przy Rdzy 76 tys. km. W grze to bez
+znaczenia, bo statek leci według tego samego modelu, którym liczy mapa i planista.
+
+Kilku rzeczy nie ma wcale: nie ma pływów od gwiazdy ani od Perły, nie ma punktów Lagrange'a, a asysta grawitacyjna to dwie sklejone stożkowe.
+
+### Jak można: całkowanie krok po kroku
+
+**1. Siły.** Przyspieszenie od wszystkich ciał naraz:
+
+$$ \ddot{\vec r} = -\sum_i \mu_i \frac{\vec r - \vec r_i}{|\vec r - \vec r_i|^3} $$
+
+Liczymy nadal względem planety (dokładność `double`, krótkie liczby), ale ta planeta sama spada na gwiazdę. W jej układzie dochodzi więc **człon pośredni**: od
+przyspieszenia statku odejmujemy przyspieszenie samej planety. Zostaje różnica - siła pływowa. Tak już liczymy ruch odłamków w bańce (2.2).
+
+**2. Całkowanie.** Krok po kroku, np. RK4 (w testach gry porównujemy nim wzór Keplera, 1.4). Lepsze do długich lotów są metody **symplektyczne** (np. Verlet, "skok żaby"):
+nie liczą idealnie dokładnie, ale nie "pompują" energii - orbita nie rozkręca się przez tysiące obiegów. Krok musi być **zmienny**: blisko planety krótki (sekunda),
+w przestrzeni międzyplanetarnej długi (minuty) - metoda RK45 sama dobiera krok do zadanego błędu.
+
+**3. Metoda Enckego - najbardziej pasująca do tej gry.** Bańka już spada po stożkowej wzorem Keplera. Wystarczy całkować tylko **odchyłkę** od niej, wywołaną resztą ciał.
+Odchyłka jest mała (pływ od Zorzy przy orbicie 48 km: 0,0012 m/s², od Perły do 0,0007 m/s², wobec 6,4 m/s² grawitacji Modrej), więc mieści się w dokładnych liczbach i
+pozwala na długie kroki. Gdy urośnie, "przepinamy" stożkową na nową (rektyfikacja). Tak liczono tory sond, zanim komputery były szybkie.
+
+**4. Przyspieszenie czasu.** Zamiast jednego skoku - setki lub tysiące kroków na klatkę (orbita 48 km: ok. 100 kroków na obieg, czyli przy x100 000 ok. 8000 kroków na klatkę,
+po kilka mikrosekund). To się mieści, ale trzeba pilnować, żeby klatka nie trwała dłużej niż czas, który ma symulować.
+
+**5. Mapa.** Tor to już nie elipsa, tylko lista punktów z całkowania (kilka tysięcy na dobę lotu), liczona od nowa po każdej zmianie węzła - najlepiej na osobnym wątku.
+Strefy wpływu zostają tylko jako podpowiedź ("tu dominuje Rdza").
+
+**6. Planowanie.** Wzory nadal dają **pierwsze przybliżenie** (Lambert, Hohmann). Potem metoda strzałów: zapłon -> całkowanie lotu -> o ile minęliśmy cel -> poprawka zapłonu
+(Newton albo Nelder-Mead, który już mamy). Każda próba to całe całkowanie lotu (milisekundy zamiast mikrosekund), więc planista musiałby liczyć w tle.
+
+Dla porządku: planety dalej krążyłyby po swoich okręgach (efemerydy). Wpływ statku na planety pomijamy, a wpływ planet na siebie nawzajem w grze można pominąć.
+
+### Co by to dało
+
+| Zysk | Przykład w tym układzie |
+|---|---|
+| Prawdziwy koszt ucieczki | 536 zamiast 470 m/s - po wyjściu ze strefy Modra dalej przyciąga statek |
+| Punkty Lagrange'a | L1 między Modrą a Zorzą ok. 3740 km od Modrej, między Perłą a Modrą ok. 230 km od Perły - miejsca, gdzie statek "wisi" przy mniejszym ciele |
+| Zaburzenia orbit | Perła i Zorza powoli zmieniają orbitę parkingową (rząd setek metrów na obieg, w dużej części się uśrednia, ale np. obraca elipsę) |
+| Płynne asysty grawitacyjne | przelot obok Perły jako jeden tor, a nie dwie sklejone krzywe |
+| Ciekawsze trasy | przechwycenie bez hamowania (statek "wpada" na orbitę przez L1), tory z bardzo małym kosztem i długim czasem |
+| Nauka | przełącznik "strefy wpływu / pełna grawitacja" i porównanie torów na mapie |
+
+| Koszt | |
+|---|---|
+| Planista i autopilot | każde przeliczenie wolniejsze o rzędy wielkości; więcej korekt w drodze |
+| Mapa | tor liczony w tle, bez elips i podpisów Ap/Pe wprost ze wzoru |
+| Przewidywalność | po zmianie węzła tor "ustala się" dopiero po przeliczeniu |
+
+Najtańszy pierwszy krok: tryb Enckego tylko dla **ruchu statku** (bańki) i rysowania toru, z planistą nadal na strefach wpływu. Korekty kursu nadrobiłyby różnicę, a gracz
+zobaczyłby, ile one naprawdę kosztują.
+

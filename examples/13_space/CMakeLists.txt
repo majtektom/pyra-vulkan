@@ -12,7 +12,10 @@ add_library(space_sim STATIC
     sim/flight_vessel.cpp
     sim/flight_dock.cpp
     sim/planner.cpp
+    sim/planner_transfer.cpp
     sim/autopilot.cpp
+    sim/autopilot_landing.cpp
+    sim/autopilot_dock.cpp
 )
 target_include_directories(space_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(space_sim PUBLIC engine3d_physics)
@@ -20,6 +23,7 @@ target_link_libraries(space_sim PUBLIC engine3d_physics)
 add_executable(13_space_example
     main.cpp
     app/app_core.cpp
+    app/app_missions.cpp
     app/app_input.cpp
     app/app_camera.cpp
     app/app_vessel.cpp
@@ -27,6 +31,7 @@ add_executable(13_space_example
     app/app_hud.cpp
     app/app_navball.cpp
     app/app_map.cpp
+    app/app_node_editor.cpp
     app/app_menus.cpp
     app/app_tests.cpp
     app/planet_renderer.cpp

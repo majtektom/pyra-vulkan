@@ -239,6 +239,7 @@ mapa (`SpaceApp`, mapa plików w `space_app.h` i `main.cpp`). Wszystko, co dotyc
 `FlightSim` (`sim/flight_sim.h`) trzyma `PhysicsWorld` jako "bańkę" wokół statku (`origin_`): Surface (przy ziemi, grawitacja, kolidery
 z kafli terenu), FreeFall (bańka spada po orbicie Keplera, zero grawitacji), Rails (przyspieszenie czasu - sam wzór Keplera).
 `Autopilot` steruje tylko tak jak gracz (przepustnica, kierunek, stopnie). Planety się nie obracają, orbity w płaszczyźnie XZ.
+Pliki: autopilot (`autopilot.cpp` misja, `autopilot_landing.cpp`, `autopilot_dock.cpp`), planista (`planner.cpp` wokół ciała, `planner_transfer.cpp` przeloty), mapa (`app_map.cpp`, `app_node_editor.cpp`, `map_common.h`), misje `app_missions.cpp`.
 Stopień czekający na orbicie: `ParkedStage` (`sim/flight_dock.cpp`) - daleko wzór Keplera, blisko (< 1,8 km) bryła; `undock`/`dock`, `dockInfo`, `Planner::rendezvous`, `Autopilot::keepStage` (przełącznik w menu).
 Kopia `FlightSim` = szybki zapis (cały stan jest wartością) - nowe pole stanu nie może być wskaźnikiem do wnętrza obiektu.
 Dokumentacja (wzory, gdzie co liczone, podręcznik pilota z liczbami z pomiarów): `examples/13_space/doc/` - zmiana mas, silników, planet,

@@ -8,11 +8,12 @@
 //   sim/  symulacja bez okna i GPU (biblioteka space_sim, testy: tests/space_tests.cpp)
 //     dvec3.h          wektory double                    kepler.*          orbity, propagacja, Lambert
 //     bodies.*         gwiazda, planety, strefy wpływu   planet_terrain.*  kształt i kolor powierzchni, kafle
-//     trajectory.*     prognoza toru, węzły manewru      planner.*         planowanie przelotów i korekt
+//     trajectory.*     prognoza toru, węzły manewru      planner.cpp       manewry wokół jednego ciała, spotkanie, nachylenie
+//                                                        planner_transfer.cpp przeloty między ciałami, korekty
 //     vessel.*         stopnie, paliwo, wzór Ciołkowskiego
 //     flight_sim.*     lot: fizyka w ruchomym układzie odniesienia, przyspieszenie czasu
 //     flight_vessel.cpp bryły, wyrzutnia, kolidery terenu  flight_control.cpp siły i stabilizacja
-//     autopilot.*      start, manewry, lądowanie, cała misja
+//     autopilot.*      start, manewry, cała misja; autopilot_landing.cpp - lądowanie, autopilot_dock.cpp - cumowanie
 //   app/  grafika, wejście, HUD, mapa (space_app.h - mapa plików)
 //
 // DOKUMENTACJA: doc/README.md (równania, gdzie co jest liczone, podręcznik pilota)
