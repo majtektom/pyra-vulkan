@@ -6,6 +6,7 @@
 #include "sim/autopilot.h"
 #include "sim/flight_sim.h"
 #include "sim/kepler.h"
+#include "sim/landing_score.h"
 #include "sim/planner.h"
 
 using namespace space;
@@ -124,7 +125,20 @@ void terrainTests() {
             hi = std::max(hi, t.height({r * std::cos(a), y, r * std::sin(a)}));
         }
         check("góry nie wyższe niż maxTerrain [m]", hi <= sys.body(body).maxTerrain, hi);
+        // Baza: płaski plac na równiku (pod lądowisko precyzyjne).
+        check("ciało ma bazę", t.hasBase());
+        const DVec3 base = t.baseDir(), side = normalize(cross(base, DVec3{0.0, 1.0, 0.0}));
+        double bump = 0.0;
+        for (const double m : {10.0, 25.0, 40.0}) {
+            bump = std::max(bump, std::abs(t.solidHeight(normalize(base + side * (m / sys.body(body).radius))) - t.solidHeight(base)));
+        }
+        check("plac bazy płaski (do 40 m) [m]", bump < 0.5, bump);
     }
+    // Ocena lądowania: progi i kara za twarde przyziemienie.
+    check("ocena: 20 m, miękko = złoto", scoreLanding(20.0, 1.0, 500.0).medal == Medal::Gold);
+    check("ocena: 20 m, twardo = srebro", scoreLanding(20.0, 5.0, 500.0).medal == Medal::Silver);
+    check("ocena: 600 m = brąz", scoreLanding(600.0, 1.0, 500.0).medal == Medal::Bronze);
+    check("ocena: 5 km = bez medalu", scoreLanding(5000.0, 1.0, 500.0).medal == Medal::None);
     const PlanetTerrain home(sys.body(kHome));
     check("wyrzutnia stoi na lądzie", home.launchHeight() > 1.0, home.launchHeight());
 }
@@ -607,6 +621,9 @@ void autopilotTests() {
         }
         const std::string name = "autopilot ląduje: " + sim.system().body(body).name;
         check(name.c_str(), sim.landed() && !sim.destroyed() && !ap.failed(), sim.vessel().totalDeltaV());
+        const std::string atBase = "autopilot trafia w bazę na " + sim.system().body(body).name + " [m]";
+        check(atBase.c_str(), sim.baseDistance() < 250.0, sim.baseDistance());
+        check("przyziemienie miękkie [m/s]", sim.touchdownSpeed() < kSoftTouch, sim.touchdownSpeed());
     }
     // Misja włączona, gdy statek już spada na cel (ćwiczenie lądowania z menu) - ma lądować, a nie planować orbitę.
     {
@@ -633,6 +650,7 @@ void autopilotTests() {
         }
         check("autopilot ląduje na Modrej na spadochronie", chute && sim.landed() && !sim.destroyed() && !ap.failed(), fuel);
         check("lądowisko na lądzie", sim.terrain(kHome).solidHeight(sim.up()) > 0.0, sim.groundHeight());
+        check("spadochron niedaleko wyrzutni (do 5 km) [m]", sim.baseDistance() < 5000.0, sim.baseDistance());
     }
     // Powroty: z orbity Perły (także bez paliwa na orbitę Modrej - prosto w atmosferę).
     for (const double fuel : {2000.0, 300.0}) {

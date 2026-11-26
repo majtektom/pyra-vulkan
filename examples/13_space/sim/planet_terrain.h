@@ -55,6 +55,10 @@ public:
     // Miejsce startu na planecie domowej: kierunek, wysokość wyrównanego placu.
     [[nodiscard]] const DVec3& launchDir() const { return launchDir_; }
     [[nodiscard]] double launchHeight() const { return launchHeight_; }
+    // Baza (lądowisko do lądowania na celność): na Modrej to wyrzutnia, gdzie indziej wyrównany plac na równiku.
+    [[nodiscard]] bool hasBase() const { return hasLaunchSite_; }
+    [[nodiscard]] const DVec3& baseDir() const { return launchDir_; }
+    static constexpr double kBasePadRadius = 30.0;   // jasny plac lądowiska [m]
 
     [[nodiscard]] DVec3 tileDir(const TileKey& key, double u, double v) const;   // u, v w [0, 1] na kaflu
     [[nodiscard]] double tileSize(int level) const;                              // długość boku kafla [m]
@@ -68,13 +72,15 @@ private:
     [[nodiscard]] double craters(const DVec3& dir, double cellSize, double depth, int seed) const;
     [[nodiscard]] engine3d::Vec3 colorAt(const DVec3& dir, double h, double slope) const;
     void chooseLaunchSite();
+    void chooseBaseSite();
 
     TerrainKind kind_;
     double radius_;
     int maxLevel_ = 0;
     DVec3 launchDir_{1.0, 0.0, 0.0};
     double launchHeight_ = 0.0;
-    bool hasLaunchSite_ = false;
+    bool hasLaunchSite_ = false;     // wyrzutnia albo baza: wyrównany plac w launchDir_
+    double flatInner_ = 350.0, flatOuter_ = 1400.0;   // płasko do flatInner_, przejście w teren do flatOuter_ [m]
 };
 
 } // namespace space

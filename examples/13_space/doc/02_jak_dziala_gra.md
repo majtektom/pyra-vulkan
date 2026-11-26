@@ -222,6 +222,18 @@ w złączu) i prędkość, z której zdąży wyhamować.
 
 Spotkanie (`Planner::rendezvous`) to Lambert po siatce (chwila startu, czas lotu) wokół jednej planety; gdy obie orbity mają ten sam okres, najpierw zmienia okres.
 
+## 2.8a. Baza i ocena lądowania
+
+| Co | Gdzie |
+|---|---|
+| wybór miejsca bazy (najrówniejszy punkt równika), wyrównanie terenu i jasny plac | `PlanetTerrain::chooseBaseSite`, `solidHeight`, `colorAt` (`planet_terrain.cpp`) |
+| odległość od bazy po powierzchni (łuk koła wielkiego) | `FlightSim::baseDistance` (`flight_control.cpp`) |
+| prędkość w chwili pierwszego dotknięcia gruntu | `FlightSim::touchdownSpeed` (`flight_vessel.cpp`) |
+| medale i progi | `scoreLanding` (`sim/landing_score.h` - sama reguła, sprawdzana w testach) |
+| celowanie autopilota: chwila zapłonu zejścia | `Autopilot::startDescent`, `landingPoint` (`autopilot_landing.cpp`) |
+| tabliczka, znacznik "Baza", linia "przed / za bazą" | `reportLanding`, `drawLandingReport`, `drawBaseMarker`, `drawBrakeGauge` (`app_hud.cpp`) |
+| cel dodatkowy "przy bazie" | `Goal::BaseLanding` (`app_missions.cpp`) |
+
 ## 2.9. Szybki zapis
 
 Cały `FlightSim` (razem z `PhysicsWorld`) jest zwykłą wartością, więc zapis `F5` to kopia obiektu, a `F9` - przypisanie. Dlatego nowe pole stanu nie może

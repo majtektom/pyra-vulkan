@@ -66,7 +66,8 @@ void FlightSim::createWorld() {
     warpStop_ = 0.0;
     rails_ = false;
     landed_ = destroyed_ = launched_ = false;
-    restTimer_ = landTime_ = 0.0;
+    restTimer_ = landTime_ = touchSpeed_ = 0.0;
+    touching_ = false;
     thrust_ = dynamicPressure_ = 0.0;
     gForce_ = 1.0;
     nodeLocked_ = false;

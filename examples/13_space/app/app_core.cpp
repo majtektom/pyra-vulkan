@@ -107,6 +107,8 @@ bool SpaceApp::initialize() {
         // Lądowisko w słońcu: kierunek do gwiazdy widziany z planety, trochę z boku.
         auto sunny = [&](int body) { return normalize(normalize(-sim_.system().absoluteState(body, 0.0).r) + DVec3{0.35, 0.25, 0.4}); };
         if (s == "landing") sim_.placeAbove(kTarget, sunny(kTarget), 900.0, sunny(kTarget) * -35.0, 2);
+        // Ćwiczenie lądowania precyzyjnego: 2,5 km nad terenem, 1,5 km od bazy Rdzy, opadanie z lekkim dryfem w bok.
+        if (s == "base") newGame(MissionKind::LandBase);
         if (s == "surface" || s == "moonsurface") {
             const int body = s == "surface" ? kTarget : kMoon;
             sim_.placeAbove(body, sunny(body), 4.0, {}, 2);
@@ -231,6 +233,7 @@ void SpaceApp::update(float dt) {
     updateEffects(dt);
     syncModels();
     updateAudio(dt);
+    landingShown_ = sim_.landed() ? landingShown_ - dt : 0.0f;   // tabliczka znika po chwili albo przy starcie
     for (size_t i = 0; i < messages_.size();) {
         messages_[i].time -= dt;
         if (messages_[i].time <= 0.0f) messages_.erase(messages_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -329,7 +332,10 @@ void SpaceApp::processEvents() {
             burst("puff", 40, e.position);
             break;
         case FlightEventType::Touchdown:
-            if (!e.text.empty()) message(e.text, kGood);
+            if (!e.text.empty()) {
+                message(e.text, kGood);
+                if (e.text.rfind("Lądowanie", 0) == 0 || e.text.rfind("Wodowanie", 0) == 0) reportLanding();
+            }
             a->play("touchdown", std::clamp(e.strength * 0.25f, 0.2f, 1.0f));
             if (e.text.rfind("Wodowanie", 0) == 0) burst("steam", 90, e.position);   // rozbryzg
             else burst("dust", 20, e.position);

@@ -77,6 +77,7 @@ struct BrakePrediction {
     double height = 0.0;         // nad terenem w chwili zatrzymania [m]
     double time = 0.0;           // ile trwa hamowanie [s]
     double impactSpeed = 0.0;    // gdy się nie zatrzyma: prędkość uderzenia [m/s]
+    DVec3 stopDir{};             // gdzie (kierunek od środka planety) się zatrzyma albo uderzy
 };
 
 // Luźne bryły: odrzucone stopnie i odłamki.
@@ -173,6 +174,8 @@ public:
     [[nodiscard]] double gForce() const { return gForce_; }
     [[nodiscard]] double pressure() const;
     [[nodiscard]] double landingTimeUniversal() const { return landTime_; }
+    // Prędkość względem gruntu w chwili pierwszego dotknięcia (ostatnie lądowanie) [m/s].
+    [[nodiscard]] double touchdownSpeed() const { return touchSpeed_; }
     [[nodiscard]] const CelestialBody& ref() const { return system_.body(refBody_); }
 
     // Pozostała zmiana prędkości pierwszego węzła (układ świata); zero, gdy brak węzłów.
@@ -220,6 +223,11 @@ public:
     // Gdzie zatrzyma się statek, jeśli od teraz hamuje pełnym ciągiem (stopnie odpadają po wypaleniu; landerOnly - od razu sam lądownik).
     // thrustFactor < 1 to zapas, drag - liczyć opór powietrza, dropHeight - poniżej tej wysokości nad terenem stopnie odpadają (lądownik hamuje sam).
     [[nodiscard]] BrakePrediction predictBrake(bool landerOnly, double thrustFactor = 0.94, bool drag = false, double dropHeight = -1.0) const;
+    // To samo dla dowolnego stanu (np. przyszłego, po zejściu z orbity) i zestawu stopni.
+    [[nodiscard]] BrakePrediction predictBrakeFrom(OrbitState s, Vessel v, double thrustFactor, bool drag, double dropHeight) const;
+    // Baza na ciele, wokół którego leci statek: odległość po powierzchni [m] (nieskończoność, gdy brak bazy) i kierunek.
+    [[nodiscard]] double baseDistance() const;
+    [[nodiscard]] double baseDistance(const DVec3& dir) const;
     // Opór lądownika lecącego tyłem (Cd * pole) i spadochronu [m^2] - dla autopilota.
     [[nodiscard]] static double landerDragArea();
     static constexpr double kChuteDragArea = 1500.0;        // lądownik opada na Modrej 4-7 m/s
@@ -317,6 +325,8 @@ private:
 
     bool landed_ = false, destroyed_ = false, launched_ = false;
     double restTimer_ = 0.0, landTime_ = 0.0;
+    double touchSpeed_ = 0.0;
+    bool touching_ = false;          // statek dotyka gruntu (od pierwszego kontaktu do oderwania się)
     double thrust_ = 0.0, dynamicPressure_ = 0.0, gForce_ = 0.0;
     bool nodeLocked_ = false;
     DVec3 nodeRemaining_{};

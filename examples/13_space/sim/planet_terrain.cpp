@@ -81,6 +81,7 @@ PlanetTerrain::PlanetTerrain(const CelestialBody& body) : kind_(body.terrain), r
     // Najdrobniejszy poziom: kwadrat kafla ok. 2,5 m.
     while (maxLevel_ < 16 && tileSize(maxLevel_) / kQuads > 3.2) ++maxLevel_;
     if (kind_ == TerrainKind::Home) chooseLaunchSite();
+    else if (kind_ != TerrainKind::None) chooseBaseSite();
 }
 
 // Plac startowy: pierwsze miejsce na równiku na płaskim lądzie tuż przy morzu na wschodzie (rakieta po starcie leci
@@ -106,6 +107,32 @@ void PlanetTerrain::chooseLaunchSite() {
             launchHeight_ = h;
         }
     }
+    hasLaunchSite_ = true;
+}
+
+// Baza na innym ciele: najrówniejsze miejsce na równiku (orbity krążą w jego płaszczyźnie, więc każda przelatuje nad bazą).
+// Plac wyrównujemy jak wyrzutnię, tylko mniejszy.
+void PlanetTerrain::chooseBaseSite() {
+    double best = 1e30;
+    for (int i = 0; i < 720; ++i) {
+        const double a = i * kPi / 360.0;
+        const DVec3 d{std::cos(a), 0.0, -std::sin(a)};
+        const double h = rawHeight(d);
+        double rough = 0.0;
+        for (const double dist : {60.0, 250.0, 700.0}) {
+            for (int k = 0; k < 8; ++k) {
+                const DVec3 side = rotateAround(DVec3{0.0, 1.0, 0.0}, d, k * kPi / 4.0);
+                rough += std::abs(rawHeight(normalize(d + side * (dist / radius_))) - h) / dist;
+            }
+        }
+        if (rough < best) {
+            best = rough;
+            launchDir_ = d;
+            launchHeight_ = h;
+        }
+    }
+    flatInner_ = 60.0;
+    flatOuter_ = 260.0;
     hasLaunchSite_ = true;
 }
 
@@ -196,10 +223,10 @@ double PlanetTerrain::rawHeight(const DVec3& d) const {
 double PlanetTerrain::solidHeight(const DVec3& dir) const {
     const double h = rawHeight(dir);
     if (!hasLaunchSite_) return h;
-    // Wyrównany plac startowy: w promieniu 350 m płasko, do 1400 m płynne przejście w teren.
+    // Wyrównany plac (wyrzutnia albo baza): w promieniu flatInner_ płasko, do flatOuter_ płynne przejście w teren.
     const double dist = length(dir - launchDir_) * radius_;
-    if (dist > 1400.0) return h;
-    return launchHeight_ + (h - launchHeight_) * smooth(350.0, 1400.0, dist);
+    if (dist > flatOuter_) return h;
+    return launchHeight_ + (h - launchHeight_) * smooth(flatInner_, flatOuter_, dist);
 }
 
 double PlanetTerrain::height(const DVec3& dir) const {
@@ -260,7 +287,11 @@ Vec3 PlanetTerrain::colorAt(const DVec3& d, double h, double slope) const {
         break;
     case TerrainKind::None: return {1.0f, 1.0f, 1.0f};
     }
-    if (hasLaunchSite_) {   // jaśniejszy, utwardzony plac wokół wyrzutni
+    if (hasLaunchSite_ && kind_ != TerrainKind::Home) {   // baza: jasny krąg z ciemnym obrzeżem - widać go z wysoka
+        const double dist = length(d - launchDir_) * radius_;
+        c = mixColor(c, {0.08f, 0.08f, 0.09f}, 1.0 - smooth(kBasePadRadius + 2.0, kBasePadRadius + 6.0, dist));
+        c = mixColor({0.55f, 0.55f, 0.52f}, c, smooth(kBasePadRadius - 2.0, kBasePadRadius, dist));
+    } else if (hasLaunchSite_) {   // jaśniejszy, utwardzony plac wokół wyrzutni
         const double dist = length(d - launchDir_) * radius_;
         c = mixColor({0.16f, 0.16f, 0.155f}, c, smooth(110.0, 150.0, dist));
     }

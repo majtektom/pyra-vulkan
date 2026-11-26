@@ -59,7 +59,7 @@ const std::vector<ControlHelp>& controlsList() {
         {"Tab", "zmiana celu podróży"},
         {"O", "zaplanuj przelot do celu (węzeł manewru)"},
         {"N", "autopilot: wykonaj manewr"},
-        {"L / K", "autopilot: start na orbitę / lądowanie"},
+        {"L / K", "autopilot: start na orbitę / lądowanie (celuje w bazę - żółte kółko)"},
         {"J", "autopilot: cała misja"},
         {"F5 / F9", "szybki zapis / wczytanie lotu"},
         {"Mysz (przeciąganie)", "obrót kamery i mapy; kółko - odległość; środkowy - przesuwa mapę"},
@@ -304,8 +304,10 @@ void SpaceApp::drawFlightHud() {
     if (map_) return;
     drawDocking();
     drawBrakeGauge();
+    drawLandingReport();
     drawObjectives(12 * u, 456 * u);
     drawBodyLabels();
+    drawBaseMarker();
 }
 
 // Wskaźnik hamowania: gdzie statek się zatrzyma, jeśli TERAZ zapali silnik na pełny ciąg przeciwnie do lotu. Przy ręcznym lądowaniu
@@ -325,8 +327,20 @@ void SpaceApp::drawBrakeGauge() {
         brake_ = sim_.predictBrake(false, 1.0, true);
         brakeShown_ = true;
     }
-    const float u = ui_, w = 420 * u, h = 52 * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ - h - 52 * u;
+    // Ile od bazy wypadnie miejsce zatrzymania - przy lądowaniu precyzyjnym (do 30 km od lądowiska).
+    const double toBase = brake_.stops ? sim_.baseDistance(brake_.stopDir) : 1e30;
+    const bool nearBase = toBase < 30000.0;
+    const float u = ui_, w = 420 * u, h = (nearBase ? 72 : 52) * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ - h - 52 * u;
     panel(x, y, w, h);
+    if (nearBase) {
+        const Color bc = toBase < kGoldDistance ? kGreen : toBase < kSilverDistance ? kCyan : toBase < kBronzeDistance ? kAmber : kDim;
+        // Przed czy za bazą: rzut przesunięcia (miejsce zatrzymania - baza) na kierunek lotu w poziomie.
+        const DVec3 base = sim_.terrain(sim_.refBody()).baseDir();
+        const DVec3 flat = rejectFrom(sim_.state().v, sim_.up());
+        const double along = length(flat) > 0.5 ? dot(normalize(brake_.stopDir) - base, normalize(flat)) : 0.0;
+        const char* where = toBase < kGoldDistance ? " od bazy" : along < 0.0 ? " przed bazą" : " za bazą";
+        textCentered("Stop " + formatDistance(toBase) + where, x + w * 0.5f, y + h - 10 * u, 15.0f, bc);
+    }
     char b[128];
     Color c = kGreen;
     if (!brake_.stops) {
@@ -479,6 +493,92 @@ void SpaceApp::drawHelp() {
         text(c.text, x + 225 * u, ty, 18.0f, kText);
         ty += 25 * u;
     }
+}
+
+// Po przyziemieniu: ocena (landing_score.h) - odległość od środka bazy, prędkość dotknięcia gruntu i zapas Δv.
+void SpaceApp::reportLanding() {
+    const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
+    if (!terr.hasBase()) return;
+    landing_ = scoreLanding(sim_.baseDistance(), sim_.touchdownSpeed(), sim_.vessel().totalDeltaV());
+    landingBody_ = sim_.ref().name;
+    landingShown_ = 12.0f;
+}
+
+void SpaceApp::drawLandingReport() {
+    if (landingShown_ <= 0.0f) return;
+    const float u = ui_, w = 360 * u, h = 132 * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ * 0.5f + 90 * u;
+    panel(x, y, w, h);
+    const Color medal = landing_.medal == Medal::Gold     ? Color{1.0f, 0.82f, 0.25f, 1.0f}
+                        : landing_.medal == Medal::Silver ? Color{0.82f, 0.86f, 0.92f, 1.0f}
+                        : landing_.medal == Medal::Bronze ? Color{0.85f, 0.55f, 0.30f, 1.0f}
+                                                          : kDim;
+    textCentered("LĄDOWANIE: " + landingBody_ + "  -  " + medalName(landing_.medal), x + w * 0.5f, y + 26 * u, 18.0f, medal);
+    char b[64];
+    float ty = y + 32 * u;
+    const auto line = [&](const char* name, const std::string& value, const Color& c) {
+        ty += 23 * u;
+        text(name, x + 18 * u, ty, 15.0f, kDim);
+        textRight(value, x + w - 18 * u, ty, 16.0f, c);
+    };
+    line("Od środka bazy", formatDistance(landing_.baseDistance),
+         landing_.baseDistance < kSilverDistance ? kGreen : landing_.baseDistance < kBronzeDistance ? kAmber : kText);
+    std::snprintf(b, sizeof(b), "%.1f m/s", landing_.touchSpeed);
+    line("Przyziemienie", b, landing_.touchSpeed <= kSoftTouch ? kGreen : kAmber);
+    std::snprintf(b, sizeof(b), "%.0f m/s", landing_.deltaV);
+    line("Zapas Δv", b, kText);
+    std::snprintf(b, sizeof(b), "złoto < %.0f m, srebro < %.0f m, brąz < %.0f m", kGoldDistance, kSilverDistance, kBronzeDistance);
+    textCentered(b, x + w * 0.5f, y + h - 10 * u, 13.0f, kDim);
+}
+
+// Lądowisko na powierzchni: romb z odległością, widoczny z niskiej orbity (do 300 km). Na Modrej baza to wyrzutnia.
+void SpaceApp::drawBaseMarker() {
+    const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
+    if (!terr.hasBase() || sim_.landed() || sim_.heightAboveGround() > 300000.0) return;
+    const DVec3 dir = terr.baseDir();
+    const DVec3 pos = dir * (sim_.ref().radius + terr.solidHeight(dir));
+    const DVec3 to = pos - view_.eyeBody;
+    const double dist = length(to);
+    if (dist < 150.0) return;
+    // Zasłonięte przez planetę? Promień od oka do bazy przechodzi przez kulę, jeśli baza leży po drugiej stronie horyzontu.
+    const DVec3 d = to / dist;
+    const double along = -dot(view_.eyeBody, d), off2 = lengthSq(view_.eyeBody) - along * along;
+    if (along > 0.0 && along < dist - 50.0 && off2 < sim_.ref().radius * sim_.ref().radius * 0.999) return;
+    const Vec3 f = toFloat(d);
+    const float z = dot(f, view_.forward), ty = std::tan(view_.fovY * 0.5f);
+    const Color c{1.0f, 0.85f, 0.35f, 0.9f};
+    const std::string label = "Baza  " + formatDistance(sim_.baseDistance());
+    const float m = 8.0f * ui_;
+    float x = 0.0f, y = 0.0f;
+    if (z > 0.05f) {
+        x = screenW_ * 0.5f * (1.0f + dot(f, view_.right) / (z * ty * view_.aspect));
+        y = screenH_ * 0.5f * (1.0f - dot(f, view_.up) / (z * ty));
+    }
+    const float margin = 60.0f * ui_;
+    if (z > 0.05f && x > margin && x < screenW_ - margin && y > margin && y < screenH_ - margin) {
+        shapes_->circle(x, y, m * 1.4f, 1.6f, c, 24);
+        shapes_->line(x - m * 2.2f, y, x - m * 0.7f, y, 1.6f, c);
+        shapes_->line(x + m * 0.7f, y, x + m * 2.2f, y, 1.6f, c);
+        shapes_->disk(x, y, 2.5f * ui_, c, 12);
+        textCentered(label, x, y + m * 1.4f + 16 * ui_, 14.0f, c);
+        return;
+    }
+    // Baza poza kadrem: strzałka przy krawędzi ekranu w jej stronę (kierunek z rzutu na płaszczyznę ekranu).
+    float sx = dot(f, view_.right), sy = -dot(f, view_.up);
+    const float len = std::hypot(sx, sy);
+    if (len < 1e-4f) return;
+    sx /= len;
+    sy /= len;
+    // Ramka strzałek kończy się nad dolnymi przyrządami (wskaźnik hamowania, kula).
+    const float top = margin, bottom = screenH_ - 190.0f * ui_, cy = (top + bottom) * 0.5f;
+    const float hw = screenW_ * 0.5f - margin, hh = (bottom - top) * 0.5f;
+    const float k = std::min(hw / std::max(std::abs(sx), 1e-4f), hh / std::max(std::abs(sy), 1e-4f));
+    x = screenW_ * 0.5f + sx * k;
+    y = cy + sy * k;
+    const float px = -sy, py = sx;   // prostopadła do kierunku
+    const float tipX = x + sx * m * 1.5f, tipY = y + sy * m * 1.5f;
+    shapes_->line(tipX, tipY, x - sx * m + px * m, y - sy * m + py * m, 2.0f, c);
+    shapes_->line(tipX, tipY, x - sx * m - px * m, y - sy * m - py * m, 2.0f, c);
+    textCentered(label, x - sx * m * 3.0f, y - sy * m * 3.0f + 5 * ui_, 14.0f, c);
 }
 
 } // namespace space

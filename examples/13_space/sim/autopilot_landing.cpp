@@ -9,7 +9,35 @@ namespace space {
 namespace {
 // Drugi stopień hamuje do tej wysokości nad terenem, potem odpada (nie ma nóg). Spada przed lądownik, który dalej zwalnia.
 constexpr double kStageDropHeight = 1200.0;
+constexpr double kBrakeMargin = 260.0;       // hamowanie celuje w zatrzymanie tyle metrów nad terenem (plus zapas na start)
+constexpr double kBaseTrackWidth = 3000.0;   // baza tak blisko pod torem orbity - celujemy w nią
 } // namespace
+
+bool Autopilot::baseUnderTrack() const {
+    const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
+    if (!aimAtBase || !terr.hasBase()) return false;
+    const OrbitElements el = computeElements(sim_.state(), sim_.ref().mu);
+    return std::abs(dot(terr.baseDir(), normalize(el.h))) * sim_.ref().radius < kBaseTrackWidth;
+}
+
+// Lot po zejściu z orbity: kiedy zacząć hamować (bisekcja po czasie - im później, tym niżej się zatrzymamy) i gdzie się zatrzymamy.
+bool Autopilot::landingPoint(const ManeuverNode& node, DVec3& where) const {
+    const double mu = sim_.ref().mu;
+    OrbitState at = propagate(sim_.state(), mu, node.time - sim_.time());
+    at.v += nodeDeltaV(node, at);
+    const double impact = timeToRadius(at, mu, sim_.ref().radius, false);
+    if (impact < 0.0) return false;
+    const auto stopAt = [&](double t) { return sim_.predictBrakeFrom(propagate(at, mu, t), sim_.vessel(), 0.94, false, kStageDropHeight); };
+    double lo = 0.0, hi = impact;
+    for (int i = 0; i < 16; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        const BrakePrediction p = stopAt(mid);
+        ((p.stops && p.height > kBrakeMargin + 120.0) ? lo : hi) = mid;
+    }
+    const BrakePrediction p = stopAt(lo);
+    where = p.stopDir;
+    return p.stops;
+}
 
 void Autopilot::startDescent() {
     const OrbitState s = sim_.state();
@@ -38,9 +66,10 @@ void Autopilot::startDescent() {
         fail("najpierw wejdź na orbitę");
         return;
     }
-    // Zejście z orbity: zapłon wstecz obniża perycentrum pod powierzchnię. Wybieramy chwilę, w której tor kończy się nad
-    // oświetlonym i możliwie równym terenem.
+    // Zejście z orbity: zapłon wstecz obniża perycentrum pod powierzchnię. Wybieramy chwilę, w której tor kończy się przy bazie
+    // (gdy orbita nad nią przechodzi), a w innym razie nad oświetlonym i możliwie równym terenem.
     const double mu = b.mu;
+    const bool aimBase = baseUnderTrack();
     double bestScore = -1e30;
     ManeuverNode best;
     const DVec3 sun = normalize(-sim_.system().absoluteState(sim_.refBody(), sim_.time()).r);
@@ -73,15 +102,46 @@ void Autopilot::startDescent() {
             const DVec3 axis = normalize(cross(normalize(after.r), along));
             for (int k = -4; k <= 4; ++k) water |= terr.solidHeight(rotateAround(d, axis, k * 1500.0 / b.radius)) < 0.0;
         }
-        const double score = std::min(0.5, dot(d, sun)) * 3000.0 - rough - std::max(0.0, h) * 0.2 - (water ? 5000.0 : 0.0);
+        double score = std::min(0.5, dot(d, sun)) * 3000.0 - rough - std::max(0.0, h) * 0.2 - (water ? 5000.0 : 0.0);
+        if (aimBase) {
+            DVec3 stop = d;
+            if (!chute && !landingPoint(n, stop)) continue;
+            score = -sim_.baseDistance(stop);
+        }
         if (score > bestScore) {
             bestScore = score;
             best = n;
         }
     }
+    // Przy bazie: chwilę zapłonu dostrajamy złotym podziałem - lądowisko przesuwa się wzdłuż toru płynnie z czasem zapłonu.
+    if (aimBase && bestScore > -1e29) {
+        const double lowPeri = chute ? entryPeriapsis(sim_.refBody()) : b.radius * 0.90;
+        const auto withTime = [&](double time) {
+            ManeuverNode n = best;
+            n.time = time;
+            const OrbitState at = propagate(s, mu, time - sim_.time());
+            n.dv.x = std::sqrt(mu * (2.0 / length(at.r) - 2.0 / (length(at.r) + lowPeri))) - length(at.v);
+            return n;
+        };
+        const auto miss = [&](double time) {
+            const ManeuverNode n = withTime(time);
+            DVec3 stop;
+            if (!chute) return landingPoint(n, stop) ? sim_.baseDistance(stop) : 1e30;
+            OrbitState after = propagate(s, mu, time - sim_.time());
+            after.v += nodeDeltaV(n, after);
+            return predictEntry(after, stop) ? sim_.baseDistance(stop) : 1e30;
+        };
+        double lo = std::max(sim_.time() + 120.0, best.time - el.period / 48.0), hi = best.time + el.period / 48.0;
+        for (int k = 0; k < 24; ++k) {
+            const double m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618;
+            if (miss(m1) < miss(m2)) hi = m2;
+            else lo = m1;
+        }
+        best = withTime(0.5 * (lo + hi));
+    }
     sim_.nodes.clear();
     sim_.nodes.push_back(best);
-    setStep(Step::DeorbitNode, "Zejście z orbity");
+    setStep(Step::DeorbitNode, aimBase ? "Zejście z orbity - cel: baza" : "Zejście z orbity");
 }
 
 // --- Lądowanie na planecie z gęstą atmosferą ---
@@ -198,7 +258,7 @@ void Autopilot::updateBraking() {
         stopHeight_ = brakeStopHeight(stop);
         lastCheck_ = sim_.time();
     }
-    const double margin = 260.0;
+    const double margin = kBrakeMargin;
     if (!burning_) {
         throttleTo(0.0);
         if (stopHeight_ < margin + 120.0 && dot(s.v, s.r) < 0.0) burning_ = true;
@@ -211,7 +271,7 @@ void Autopilot::updateBraking() {
     }
     if (!sim_.vessel().legsDeployed && ground < 6000.0 && sim_.vessel().activeStage() == kLanderStage) sim_.toggleLegs();
     if (speed < 22.0 || (ground < 400.0 && speed < 40.0)) {
-        spot_ = flatSpot(260.0);
+        spot_ = aimAtBase && sim_.baseDistance() < 2500.0 ? sim_.terrain(sim_.refBody()).baseDir() : flatSpot(260.0);
         setStep(Step::Descent, "Podejście do lądowania");
         return;
     }
@@ -269,7 +329,7 @@ void Autopilot::updateDescent(double dt) {
     const DVec3 vh = rejectFrom(s.v, up);
     const double vv = dot(s.v, up);
     // Nad miejsce: prędkość rośnie z odległością; nad samym punktem zero.
-    DVec3 wantH = dist > 0.5 ? offset / dist * std::min(14.0, dist * 0.22) : DVec3{};
+    DVec3 wantH = dist > 0.5 ? offset / dist * std::min(dist > 300.0 ? 30.0 : 14.0, dist * 0.22) : DVec3{};   // daleko od celu - szybciej
     double wantV = -std::clamp(std::sqrt(2.0 * 0.30 * std::max(0.1, aMax - g) * std::max(0.0, ground - 1.5)), 0.9, 28.0);
     if (dist > 12.0 && ground < 60.0) wantV = std::max(wantV, -0.5 + (60.0 - ground) * 0.05);   // najpierw nad punkt, potem w dół
     if (ground < 12.0) wantH = {};

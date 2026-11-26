@@ -194,6 +194,10 @@ void SpaceApp::runTestStep() {
         check("autopilot wylądował na Rdzy", sim_.landed() && sim_.refBody() == kTarget && !sim_.destroyed());
         LOG_INFO("[test] kafle: widoczne {}, w kolejce {}, kamera {:.0f} m, pochylenie {:.2f}", planets_.visibleTiles(), planets_.pending(), camDist_, camPitch_);
         check("w polu widzenia teren celu", planets_.visibleTiles() > 20);
+        check("raport lądowania: autopilot przy bazie Rdzy", landingBody_ == sim_.ref().name && landing_.medal >= Medal::Silver);
+        for (const Objective& o : objectives_) {
+            if (o.goal == Goal::BaseLanding) check("cel dodatkowy: lądowanie przy bazie", o.done);
+        }
         if (sim_.targetBody != kHome) return;   // cel przełącza się w najbliższej klatce
         returning = true;
         autopilot_.start(AutoTask::Mission);

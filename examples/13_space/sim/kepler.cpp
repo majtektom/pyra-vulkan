@@ -38,7 +38,9 @@ OrbitElements computeElements(const OrbitState& s, double mu) {
     el.p = h * h / mu;
     el.a = std::abs(el.energy) > 1e-12 ? -mu / (2.0 * el.energy) : std::numeric_limits<double>::infinity();
     el.periapsis = el.p / (1.0 + el.e);
-    el.apoapsis = el.e < 1.0 ? el.p / (1.0 - el.e) : std::numeric_limits<double>::infinity();
+    // Apocentrum z a(1+e), nie z p/(1-e): przy torze prawie pionowym (statek stoi na gruncie, e -> 1) p i 1-e są bliskie zera
+    // i iloraz wychodzi przypadkowy (nawet nieskończony), a a(1+e) = 2a to wtedy po prostu najwyższy punkt rzutu w górę.
+    el.apoapsis = el.energy < 0.0 ? el.a * (1.0 + el.e) : std::numeric_limits<double>::infinity();
     const DVec3 n = h > 0.0 ? el.h / h : DVec3{0.0, 1.0, 0.0};
     el.inclination = std::acos(std::clamp(n.y, -1.0, 1.0));
     const DVec3 node = cross(DVec3{0.0, 1.0, 0.0}, n);   // linia węzłów: przecięcie płaszczyzny orbity z równikiem

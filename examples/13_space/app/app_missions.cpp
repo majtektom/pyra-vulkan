@@ -37,12 +37,16 @@ void SpaceApp::newGame(MissionKind mission) {
         back{Goal::TargetLiftoff, std::string("Start z ") + name.of}, courseHome{Goal::CourseHome, "Kurs na Modrą"}, home{Goal::HomeLanding, "Lądowanie na Modrej"},
         moon{Goal::MoonLanding, std::string("Lądowanie na ") + moonName.on};
     const Objective undock{Goal::Undock, "Stopień 2 zostaje na orbicie"}, dock{Goal::Dock, "Cumowanie do stopnia 2"};
+    // Cel dodatkowy: wylądować przy bazie (jasny plac na równiku, na Modrej - wyrzutnia) - patrz landing_score.h.
+    const auto atBase = [&](int body) {
+        return Objective{Goal::BaseLanding, "Dodatkowo: przy bazie (do 250 m)", body, true};
+    };
     Objective extraMoon = moon;
     extraMoon.text = "Dodatkowo: " + sim_.system().body(missionMoon_).name;
     extraMoon.optional = true;
     switch (mission) {
     case MissionKind::Full:
-    case MissionKind::FullInner: objectives_ = {liftoff, homeOrbit, course, orbit, landing, back, courseHome, home, extraMoon}; break;
+    case MissionKind::FullInner: objectives_ = {liftoff, homeOrbit, course, orbit, landing, atBase(missionTarget_), back, courseHome, home, extraMoon}; break;
     case MissionKind::FromOrbit:
         objectives_ = {course, orbit, landing, back, courseHome, home, extraMoon};
         sim_.placeInOrbit(kHome, 48000.0, 1);
@@ -58,20 +62,28 @@ void SpaceApp::newGame(MissionKind mission) {
     }
     case MissionKind::LandTarget:
     case MissionKind::LandInner:
-        objectives_ = {landing};
+        objectives_ = {landing, atBase(missionTarget_)};
         sim_.placeInOrbit(missionTarget_, missionTarget_ == kInner ? 25000.0 : 38000.0, kLanderStage);
         break;
     case MissionKind::LandMoon:
     case MissionKind::LandInnerMoon:
-        objectives_ = {moon};
+        objectives_ = {moon, atBase(missionMoon_)};
         sim_.placeInOrbit(missionMoon_, missionMoon_ == kInnerMoon ? 9500.0 : 15000.0, kLanderStage);
         sim_.targetBody = missionMoon_;
         break;
     case MissionKind::LandHome:
-        objectives_ = {home};
+        objectives_ = {home, atBase(kHome)};
         sim_.placeInOrbit(kHome, 48000.0, kLanderStage);
         sim_.targetBody = kHome;
         break;
+    // Ćwiczenie lądowania precyzyjnego: 2,5 km nad terenem, 1,5 km od bazy Rdzy, opadanie z lekkim dryfem w bok.
+    case MissionKind::LandBase: {
+        const DVec3 base = sim_.terrain(kTarget).baseDir(), side = normalize(cross(base, DVec3{0.0, 1.0, 0.0}));
+        const DVec3 d = normalize(base + side * (1500.0 / sim_.system().body(kTarget).radius));
+        sim_.placeAbove(kTarget, d, 2500.0, d * -60.0 - side * 15.0, kLanderStage);
+        objectives_ = {{Goal::BaseLanding, "Lądowanie przy bazie (do 250 m)", kTarget}};
+        break;
+    }
     case MissionKind::PolarOrbit:
         goalInclination_ = 90.0;
         targetInclination_ = 90.0;
@@ -106,6 +118,7 @@ void SpaceApp::newGame(MissionKind mission) {
     stageApproach_ = {};
     sim_.events().clear();
     missionComplete_ = false;
+    landingShown_ = 0.0f;
     messages_.clear();
     camYaw_ = 2.2f;
     camPitch_ = 0.12f;
@@ -119,7 +132,8 @@ void SpaceApp::newGame(MissionKind mission) {
 }
 
 // Czy cel jest spełniony w tej chwili? orbit - zamknięta orbita ponad atmosferą i górami.
-bool SpaceApp::goalReached(Goal g, bool orbit) const {
+bool SpaceApp::goalReached(const Objective& o, bool orbit) const {
+    const Goal g = o.goal;
     const int ref = sim_.refBody();
     const auto onCourse = [&](int body) {
         return ref == body || (sim_.targetBody == body && approachTarget_ == body && sim_.nodes.empty() && approach_.valid && approach_.distance < sim_.system().body(body).soi);
@@ -138,6 +152,7 @@ bool SpaceApp::goalReached(Goal g, bool orbit) const {
     case Goal::Inclination:
         return ref == kHome && orbit && std::abs(computeElements(sim_.state(), sim_.ref().mu).inclination * 180.0 / kPi - goalInclination_) < 2.0;
     case Goal::MoonLanding: return ref == missionMoon_ && sim_.landed();
+    case Goal::BaseLanding: return ref == o.body && sim_.landed() && sim_.launched() && sim_.baseDistance() < kSilverDistance;
     }
     return false;
 }
@@ -154,7 +169,7 @@ void SpaceApp::updateObjectives() {
     };
     bool blocked = false;
     for (Objective& o : objectives_) {
-        if (!o.done && (!blocked || o.optional) && goalReached(o.goal, orbit)) {
+        if (!o.done && (!blocked || o.optional) && goalReached(o, orbit)) {
             o.done = true;
             if (mode_ == Mode::Flight) {
                 message("Cel osiągnięty: " + o.text, kGood);

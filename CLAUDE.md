@@ -245,10 +245,11 @@ Kopia `FlightSim` = szybki zapis (cały stan jest wartością) - nowe pole stanu
 Dokumentacja (wzory, gdzie co liczone, podręcznik pilota z liczbami z pomiarów): `examples/13_space/doc/` - zmiana mas, silników, planet,
 klawiszy albo planisty wymaga jej aktualizacji.
 Wysokość terenu: jedna funkcja `PlanetTerrain::height`, te same kafle rysuje grafika i dostaje fizyka.
-Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_START=pad|orbit|high|polar|target|moon|landing|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky`,
+Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_START=pad|orbit|high|polar|target|moon|landing|base|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky`,
 `SPACE_AUTO=1`, `SPACE_MAP=1`, `SPACE_HELP=1`, `SPACE_NOHUD=1`, `SPACE_DEBUG=1`, `SPACE_CAM=yaw,pitch,odl`, `SPACE_SPEED=<x>`.
 Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gwiazdy), Popiół (`kInnerMoon`); nowe ciało = `bodies.*`, `planet_terrain.cpp`, `bodyNames`.
-Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
+Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
+`PlanetTerrain::baseDir`, `FlightSim::baseDistance`, ocena lądowania `sim/landing_score.h`; autopilot celuje w bazę (`Autopilot::aimAtBase`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
 Pułapki: ciała połączone przegubem nie zderzają się (zaczepy wyrzutni trzyma osobne ciało `anchor_`, nie platforma); blok push
 constants w HLSL to `[[vk::push_constant]] cbuffer`, nie zmienna struct (glslang); swapchain jest sRGB - kolory HUD liniowe
 (ciemne = bardzo małe wartości); mgła odległości wyłączona (`setFogEnabled(false)` po `applyAll`), bo zastępuje ją atmosfera;

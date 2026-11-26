@@ -74,13 +74,18 @@ $$ \varepsilon = \frac{v^2}{2} - \frac{\mu}{r}, \qquad \vec h = \vec r \times \v
 
 Z nich wynika cała reszta:
 
-$$ a = -\frac{\mu}{2\varepsilon}, \qquad p = \frac{h^2}{\mu}, \qquad \vec e = \frac{\vec v \times \vec h}{\mu} - \frac{\vec r}{r}, \qquad r_{Pe} = \frac{p}{1+e}, \quad r_{Ap} = \frac{p}{1-e} $$
+$$ a = -\frac{\mu}{2\varepsilon}, \qquad p = \frac{h^2}{\mu}, \qquad \vec e = \frac{\vec v \times \vec h}{\mu} - \frac{\vec r}{r}, \qquad r_{Pe} = \frac{p}{1+e}, \quad r_{Ap} = \frac{p}{1-e} = a\,(1+e) $$
 
 - $\varepsilon < 0$: za mało energii na ucieczkę - orbita zamknięta. $\varepsilon \ge 0$: ucieczka (HUD pokazuje "ucieczka").
 - $\vec h$ jest prostopadły do płaszczyzny orbity. Skoro się nie zmienia, **płaszczyzna orbity stoi w miejscu**.
 - $\vec e$ pokazuje ze środka planety na perycentrum. Skoro się nie zmienia, **elipsa się nie obraca**.
 
 Położenie i prędkość w jednej chwili wyznaczają więc orbitę na zawsze. To robi `computeElements` i stąd HUD zna Ap, Pe, e, i.
+
+> **Pułapka numeryczna:** statek stojący na gruncie ma prawie zerową prędkość, więc $h \approx 0$ i $e \approx 1$. Wtedy
+> $p/(1-e)$ to "prawie zero przez prawie zero" i komputer potrafi wyliczyć nawet nieskończoność. Gra liczy Ap ze wzoru
+> $a(1+e)$, który przy $e \to 1$ daje po prostu $2a$ - najwyższy punkt rzutu pionowo w górę. (Przez ten błąd autopilot
+> startujący z dokładnie płaskiego lądowiska uznawał, że "apocentrum już osiągnięte", i wyłączał silnik na ziemi.)
 
 ### Równanie vis-viva - najważniejszy wzór pilota
 

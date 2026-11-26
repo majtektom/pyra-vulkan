@@ -59,6 +59,7 @@ void SpaceApp::setupMenus() {
         {"moon", "Lądowanie na Perle", MissionKind::LandMoon},
         {"ash", "Lądowanie na Popiele", MissionKind::LandInnerMoon},
         {"home", "Lądowanie na Modrej", MissionKind::LandHome},
+        {"base", "Lądowanie przy bazie", MissionKind::LandBase},
         {"dock", "Cumowanie na orbicie", MissionKind::Docking},
         {"polar", "Start na orbitę biegunową", MissionKind::PolarOrbit},
         {"plane", "Zmiana nachylenia orbity", MissionKind::PlaneChange},

@@ -459,6 +459,10 @@ void FlightSim::processContacts() {
     const RigidBody& b = physics_.body(ship_);
     bool touching = false;
     for (const ContactInfo& c : physics_.contactInfos()) touching |= (c.a == ship_ || c.b == ship_) && c.depth > -0.015f;
+    // Pierwsze dotknięcie gruntu: zapamiętaj prędkość (do oceny lądowania). Oderwanie się - kolejne dotknięcie liczy się od nowa.
+    if (touching && !touching_ && !landed_) touchSpeed_ = length(b.linearVelocity);
+    if (touching) touching_ = true;
+    else if (heightAboveGround() > 3.0) touching_ = false;
     const bool still = touching && length(b.linearVelocity) < 0.25f && length(b.angularVelocity) < 0.08f && thrust_ <= 0.0;
     if (landed_) {
         if (thrust_ > 0.0 || length(b.linearVelocity) > 1.0f) landed_ = false;

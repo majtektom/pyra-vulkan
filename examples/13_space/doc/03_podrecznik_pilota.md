@@ -24,6 +24,7 @@ Każdy etap: **co robimy**, **co naciskamy**, **dlaczego**. Liczby pochodzą z l
 | `N` / `L` / `K` / `J` | autopilot: manewr / start / lądowanie / cała misja |
 | "Nachylenie" + "Zmień i" na mapie | orbita nachylona / biegunowa (3.14); `L` startuje z tym nachyleniem |
 | `U` / `V` / `B` / `0` / `Y` | rozłączenie / tryb cumowania / prędkość względem stopnia / oś złącza / autopilot cumowania (3.13) |
+| żółte kółko / strzałka "Baza" | lądowisko na powierzchni; wskaźnik hamowania mówi, ile przed / za bazą się zatrzymasz (3.15) |
 
 ### Kula (sztuczny horyzont)
 
@@ -528,3 +529,50 @@ Z innej szerokości geograficznej najmniejsze możliwe nachylenie to ta szeroko�
   Edytor manewrów ostrzega, gdy zapłon trwa ponad 6% obiegu. Lepiej podzielić go na dwa węzły po połowie, w obu węzłach orbity.
 
 Przeloty na inne planety i spotkania zakładają orbitę w płaszczyźnie planet - z orbity biegunowej najpierw wróć do 0°.
+
+## 3.15. Lądowanie precyzyjne przy bazie
+
+Każde ciało ma **bazę**: płaski plac na równiku (jasne koło o promieniu 30 m z ciemnym brzegiem, wokół wyrównany teren na ok. 250 m).
+Na Modrej bazą jest wyrzutnia. Miejsce gra wybiera sama: najrówniejszy punkt równika (`PlanetTerrain::chooseBaseSite`).
+
+Po każdym lądowaniu tabliczka pokazuje **ocenę**:
+
+| Medal | Odległość od środka bazy |
+|---|---|
+| złoto | do 50 m |
+| srebro | do 250 m |
+| brąz | do 1000 m |
+
+Przyziemienie szybsze niż 3 m/s obniża medal o jeden stopień. Tabliczka podaje też zapas Δv - im więcej zostało, tym lepiej poleciałeś.
+Ćwiczenia lądowania mają cel dodatkowy **"przy bazie (do 250 m)"**, a w menu jest osobne ćwiczenie **"Lądowanie przy bazie"** (na Rdzy)
+(start 2,5 km nad terenem, 1,5 km od bazy).
+
+### Przyrządy
+
+- **Żółte kółko "Baza 1,4 km"** - baza w polu widzenia. Gdy jest poza kadrem, przy krawędzi ekranu pojawia się **strzałka** w jej stronę.
+- **Wskaźnik hamowania** (3.7) ma drugą linię: **"Stop 300 m przed bazą"** / **"za bazą"** - gdzie zatrzymasz się przy pełnym
+  hamowaniu, zaczętym teraz.
+
+### Jak trafić
+
+> **Dlaczego to w ogóle działa:** orbita w płaszczyźnie równika przechodzi nad bazą przy każdym obiegu (planety się nie obracają).
+> Wystarczy więc wybrać **chwilę** zapłonu zejścia - kierunek jest zawsze ten sam (przeciwnie do lotu).
+
+1. **Orbita równikowa** (nachylenie 0°). Na orbicie nachylonej baza leży pod torem tylko w węzłach.
+2. **Zapłon zejścia długo przed bazą.** Od zapłonu do przyziemienia mija 9-12 minut, a statek w tym czasie przelatuje prawie jedną
+   trzecią obiegu - zapłon nad bazą kończy się lądowaniem daleko za nią. Autopilot odpala przeciwnie do lotu, gdy baza jest ok. **110°**
+   przed statkiem (Rdza z orbity 38 km: 196 km po powierzchni, Perła 94 km, Żar 206 km, Popiół 47 km). Potem patrz na wskaźnik: poniżej
+   40 km nad terenem pokazuje, gdzie skończy się hamowanie, a gdy to miejsce wypada bliżej niż 30 km od bazy - także "przed / za bazą".
+3. **"Za bazą"** - lecisz za daleko: zacznij hamować wcześniej (krótki zapłon teraz). **"Przed bazą"** - za krótko: poczekaj z hamowaniem.
+4. **Ostatnie kilkaset metrów:** wytrać prędkość w bok, ustaw się nad jasnym kołem i opadaj pionowo ok. 2 m/s (`K` - autopilot zrobi
+   to sam i nadleci nad bazę, jeśli jest bliżej niż 2,5 km).
+
+### Ile to kosztuje
+
+Autopilot (`K` z orbity) szuka chwili zapłonu tak, żeby przewidziany koniec hamowania wypadł na bazie: najpierw przegląda chwile
+co ułamek obiegu, potem zawęża najlepszą metodą złotego podziału (`Autopilot::landingPoint`, `autopilot_landing.cpp`). Z pomiarów (`tests/space_tests.cpp`): **2-6 m od środka bazy** na
+Rdzy, Perle, Żarze i Popiele, przyziemienie 1,5-2,3 m/s. Celowanie nie kosztuje paliwa - zmienia tylko chwilę zapłonu.
+
+Na Modrej autopilot schodzi przez atmosferę na spadochronie: wiatru nie ma, ale opór zależy od gęstości powietrza, której prognoza nie zna
+dokładnie, więc trafia **1,5-2 km** od wyrzutni (srebro / brąz wymagają tu silnika na ostatnim odcinku).
+

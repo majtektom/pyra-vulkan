@@ -138,17 +138,29 @@ void FlightSim::applyAttitude() {
 // --- Przewidywanie hamowania ---
 
 BrakePrediction FlightSim::predictBrake(bool landerOnly, double thrustFactor, bool drag, double dropHeight) const {
-    BrakePrediction out;
-    OrbitState s = state();
-    const CelestialBody& b = ref();
-    const PlanetTerrain& terr = terrain(refBody_);
     Vessel v = vessel_;
     while (landerOnly && v.activeStage() < kLanderStage) v.dropStage();
+    return predictBrakeFrom(state(), v, thrustFactor, drag, dropHeight);
+}
+
+double FlightSim::baseDistance() const { return baseDistance(up()); }
+
+double FlightSim::baseDistance(const DVec3& dir) const {
+    const PlanetTerrain& terr = terrain(refBody_);
+    if (!terr.hasBase()) return 1e30;
+    return std::acos(std::clamp(dot(normalize(dir), terr.baseDir()), -1.0, 1.0)) * ref().radius;
+}
+
+BrakePrediction FlightSim::predictBrakeFrom(OrbitState s, Vessel v, double thrustFactor, bool drag, double dropHeight) const {
+    BrakePrediction out;
+    const CelestialBody& b = ref();
+    const PlanetTerrain& terr = terrain(refBody_);
     const double dt = 0.25;
     for (int i = 0; i < 2400; ++i) {
         const double speed = length(s.v), r = length(s.r);
         const DVec3 up = s.r / r;
         const double ground = r - b.radius - terr.height(up);
+        out.stopDir = up;
         if (speed < 6.0 || (dot(s.v, up) > 0.0 && speed < 40.0)) {
             out.stops = true;
             out.height = ground;

@@ -29,6 +29,7 @@
 #include "feature/particle/system.h"
 #include "sim/autopilot.h"
 #include "sim/flight_sim.h"
+#include "sim/landing_score.h"
 #include "sim/planner.h"
 
 namespace engine3d {
@@ -55,13 +56,14 @@ struct HudMessage {
 };
 
 // Misje z menu: każda ma własną listę celów.
-enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, Docking, PolarOrbit, PlaneChange };
-enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination };
+enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange };
+enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding };
 
 // Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
 struct Objective {
     Goal goal;
     std::string text;
+    int body = -1;          // BaseLanding: na którym ciele
     bool optional = false;
     bool done = false;
 };
@@ -88,7 +90,8 @@ private:
     void processEvents();
     void updateAudio(float dt);
     void newGame(MissionKind mission = MissionKind::Full);
-    [[nodiscard]] bool goalReached(Goal g, bool orbit) const;
+    [[nodiscard]] bool goalReached(const Objective& o, bool orbit) const;
+    void reportLanding();        // ocena lądowania przy bazie (odległość, przyziemienie, zapas Δv)
     void setMode(Mode m);
     void message(const std::string& text, const Color& color);
     void updateObjectives();
@@ -122,7 +125,9 @@ private:
     void drawObjectives(float x, float y);
     void drawBodyLabels();
     void drawDocking();
-    void drawBrakeGauge();       // "zatrzymasz się X m nad terenem" przy ręcznym lądowaniu          // przyrządy cumowania: celownik i prędkość względem stopnia
+    void drawBrakeGauge();       // "zatrzymasz się X m nad terenem" przy ręcznym lądowaniu
+    void drawLandingReport();    // tabliczka z oceną po lądowaniu
+    void drawBaseMarker();       // znacznik lądowiska w świecie 3D
     void text(const std::string& s, float x, float y, float size, const Color& c);
     void textCentered(const std::string& s, float cx, float y, float size, const Color& c);
     void textRight(const std::string& s, float x, float y, float size, const Color& c);
@@ -245,6 +250,9 @@ private:
     bool missionComplete_ = false;
     BrakePrediction brake_;          // gdzie statek się zatrzyma przy pełnym hamowaniu (wskaźnik przy lądowaniu)
     bool brakeShown_ = false;
+    LandingScore landing_;           // ostatnia ocena lądowania
+    std::string landingBody_;
+    float landingShown_ = 0.0f;      // jak długo jeszcze widać tabliczkę [s]
     bool keepStage_ = false;         // misje: drugi stopień zostaje na orbicie i czeka na lądownik (przełącznik w menu)
     bool dockingMode_ = false;       // stery przesuwają statek (silniczki manewrowe) zamiast go obracać
     ClosestApproach stageApproach_;  // najbliższe spotkanie z czekającym stopniem

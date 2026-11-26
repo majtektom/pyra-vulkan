@@ -35,6 +35,8 @@ public:
     bool keepStage = false;
     // Nachylenie orbity przy starcie autopilotem L [rad]: 0 - na wschód, 90° - biegunowa (na północ). Cała misja leci zawsze z obiegiem planet.
     double launchInclination = 0.0;
+    // Lądować przy bazie (gdy orbita nad nią przechodzi); inaczej - w równym, oświetlonym miejscu.
+    bool aimAtBase = true;
 
 private:
     enum class Step {
@@ -74,7 +76,10 @@ private:
     [[nodiscard]] double entryPeriapsis(int body) const;       // perycentrum do zejścia w atmosferę
     // Symulacja hamowania pełnym ciągiem wstecz: wysokość nad gruntem, na której statek się zatrzyma (< 0 - rozbije się).
     [[nodiscard]] double brakeStopHeight(double& stopTime) const;
-    [[nodiscard]] DVec3 flatSpot(double radius) const;         // najrówniejsze miejsce w pobliżu (kierunek od środka planety)
+    [[nodiscard]] DVec3 flatSpot(double radius) const;
+    // Gdzie wyląduje statek po zejściu z orbity węzłem `node` (hamowanie jak w updateBraking); false - nie da się policzyć.
+    [[nodiscard]] bool landingPoint(const ManeuverNode& node, DVec3& where) const;
+    [[nodiscard]] bool baseUnderTrack() const;   // baza leży pod torem obecnej orbity         // najrówniejsze miejsce w pobliżu (kierunek od środka planety)
 
     FlightSim& sim_;
     Planner planner_;
