@@ -1,13 +1,17 @@
 // SPACE_TEST=1: najpierw lot ręczny (wstrzyknięte klawisze), potem autopilot wykonuje całą misję w oknie.
+// SPACE_TEST=tutorial: "pilot zastępczy" przechodzi samouczek samymi klawiszami, czytając tylko to, co widzi gracz (HUD).
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
+#include <vector>
 
 #include "app/space_app.h"
 #include "core/logger.h"
 #include "feature/gui/shape_overlay.h"
+#include "sim/kepler.h"
 
 namespace space {
 
@@ -212,6 +216,154 @@ void SpaceApp::runTestStep() {
         check("misja wykonana", missionComplete_);
         LOG_INFO("[test] koniec, błędów: {}", testErrors_);
         test_ = false;
+        if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
+    }
+}
+
+// Bot samouczka: w każdej klatce patrzy na bieżący krok i robi to, co mówi panel - jak gracz. Sprawdza, że samouczek da się przejść
+// zwykłymi klawiszami, a wynik to prawdziwa orbita. Czasy w sekundach symulacji (klatki trwają różnie).
+void SpaceApp::runTutorialTest() {
+    const int f = ++testFrame_;
+    static TutorialStep seen = TutorialStep::Ignite;
+    static double mark = 0.0;          // chwila początku bieżącej czynności (czas symulacji)
+    static int phase = 0;              // etap czynności w obrębie kroku
+    static SDL_Scancode held = SDL_SCANCODE_UNKNOWN;
+    static std::vector<std::pair<int, SDL_Scancode>> releases;   // stuknięcie = wciśnięcie teraz, puszczenie 3 klatki później
+    for (size_t i = 0; i < releases.size();) {
+        if (releases[i].first <= f) {
+            pushKey(releases[i].second, false);
+            releases.erase(releases.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+    const auto tap = [&](SDL_Scancode sc) {
+        pushKey(sc, true);
+        releases.emplace_back(f + 3, sc);
+    };
+    const auto press = [&](SDL_Scancode sc) {   // trzymanie klawisza (puszcza release())
+        if (held == sc) return;
+        if (held != SDL_SCANCODE_UNKNOWN) pushKey(held, false);
+        pushKey(sc, true);
+        held = sc;
+    };
+    const auto release = [&]() {
+        if (held != SDL_SCANCODE_UNKNOWN) pushKey(held, false);
+        held = SDL_SCANCODE_UNKNOWN;
+    };
+    if (f < 30) return;   // kafle terenu i HUD
+    if (tutorialStep_ != seen) {
+        LOG_INFO("[test] samouczek: {} (t={:.0f} s)", tutorialTitle(tutorialStep_), sim_.time());
+        seen = tutorialStep_;
+        mark = sim_.time();
+        phase = 0;
+        release();
+    }
+    const CelestialBody& b = sim_.ref();
+    const OrbitElements el = computeElements(sim_.state(), b.mu);
+    const double t = sim_.time() - mark;
+    const auto everyFew = [&](int frames) { return f % frames == 0; };   // odstęp między stuknięciami (klawisz musi zostać zauważony)
+    switch (tutorialStep_) {
+    case TutorialStep::Ignite:
+        if (phase == 0 && f == 40) check("samouczek: panel widoczny na starcie", tutorial_ && tutorialBottom_ > 50.0f);
+        if (phase == 0 && everyFew(20)) {
+            tap(SDL_SCANCODE_F5);
+            phase = 1;
+        } else if (phase == 1 && everyFew(20)) {
+            tap(SDL_SCANCODE_SPACE);
+            phase = 2;
+        }
+        break;
+    case TutorialStep::Pitch:
+        if (phase == 0 && sim_.heightAboveGround() > 500.0) {
+            press(SDL_SCANCODE_S);
+            mark = sim_.time();
+            phase = 1;
+        } else if (phase == 1 && sim_.time() - mark > 0.8) {
+            release();
+            phase = 2;
+        }
+        break;
+    case TutorialStep::Prograde:
+        if (t > 6.0 && everyFew(20)) tap(SDL_SCANCODE_1);
+        break;
+    case TutorialStep::Cutoff:
+        if (el.apoapsis - b.radius > 50000.0 && everyFew(10)) tap(SDL_SCANCODE_X);
+        if (sim_.vessel().fuel(sim_.vessel().activeStage()) <= 0.0 && everyFew(30)) {   // pusty stopień: odrzucić i dalej
+            tap(SDL_SCANCODE_SPACE);
+            phase = 1;
+        } else if (phase == 1 && everyFew(30)) {
+            tap(SDL_SCANCODE_Z);
+            phase = 0;
+        }
+        break;
+    case TutorialStep::Coast:
+        if (phase < 2 && everyFew(30)) {   // x2, x4
+            tap(SDL_SCANCODE_PERIOD);
+            ++phase;
+        }
+        break;
+    case TutorialStep::Plan:
+        // Mapa jak gracz (M), a guzik "Okrąg w Ap" - kliknięciem myszy w jego miejsce na ekranie.
+        if (phase == 0 && everyFew(20)) {
+            if (sim_.warpIndex() > 0) tap(SDL_SCANCODE_COMMA);   // najpierw z powrotem x1
+            else {
+                tap(SDL_SCANCODE_M);
+                phase = 1;
+            }
+        } else if (phase == 1 && map_ && everyFew(20)) {
+            const float u = ui_;
+            pushMouseMove(24 * u + 49 * u, screenH_ - 412 * u + 36 * u + 14 * u);   // środek guzika (drawNodeEditor)
+            phase = 2;
+        } else if (phase == 2 && everyFew(10)) {
+            pushMouseButton(true);
+            phase = 3;
+        } else if (phase == 3 && everyFew(5)) {
+            pushMouseButton(false);
+            phase = 1;
+        }
+        break;
+    case TutorialStep::Point:
+        if (phase == 0 && everyFew(20)) {
+            if (map_) tap(SDL_SCANCODE_M);
+            phase = 1;
+        } else if (phase == 1 && everyFew(20)) {
+            tap(SDL_SCANCODE_7);
+        }
+        break;
+    case TutorialStep::Burn: {
+        const double toBurn = sim_.nodeBurnStart() - sim_.time();
+        if (toBurn > 120.0 && sim_.warp() < 50.0 && everyFew(15)) tap(SDL_SCANCODE_PERIOD);   // gra sama zwolni przed manewrem
+        if (toBurn <= 0.0 && everyFew(5)) tap(SDL_SCANCODE_Z);
+        break;
+    }
+    case TutorialStep::Trim: {
+        const double left = sim_.nodes.empty() ? 0.0 : length(sim_.nodeRemaining());
+        if (left < 40.0 && sim_.controls.throttle > 0.3) press(SDL_SCANCODE_LCTRL);
+        else if (held == SDL_SCANCODE_LCTRL) release();
+        if ((left < 1.0 || sim_.nodes.empty()) && everyFew(5)) tap(SDL_SCANCODE_X);
+        break;
+    }
+    case TutorialStep::Done:
+        if (phase == 0) {
+            check("samouczek: statek na orbicie", el.closed() && el.periapsis > b.radius + b.atmosphere.height && !sim_.destroyed());
+            LOG_INFO("[test] samouczek: Ap {:.1f} km, Pe {:.1f} km, zapas {:.0f} m/s, czas {:.0f} s", (el.apoapsis - b.radius) / 1000.0,
+                     (el.periapsis - b.radius) / 1000.0, sim_.vessel().totalDeltaV(), sim_.time());
+            for (const Objective& o : objectives_) check(o.text.c_str(), o.done);
+            phase = 1;
+            mark = sim_.time();
+        } else if (phase == 1 && f % 120 == 0) {
+            LOG_INFO("[test] koniec, błędów: {}", testErrors_);
+            phase = 2;
+            if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
+        }
+        return;
+    }
+    if (sim_.destroyed() || f > 60 * 60 * 10) {
+        check("samouczek: przejście bez katastrofy i w czasie", false);
+        LOG_INFO("[test] samouczek zatrzymany na kroku: {}", tutorialTitle(tutorialStep_));
+        LOG_INFO("[test] koniec, błędów: {}", testErrors_);
+        tutorialTest_ = false;
         if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
     }
 }

@@ -234,6 +234,10 @@ Spotkanie (`Planner::rendezvous`) to Lambert po siatce (chwila startu, czas lotu
 | tabliczka, znacznik "Baza", linia "przed / za bazą" | `reportLanding`, `drawLandingReport`, `drawBaseMarker`, `drawBrakeGauge` (`app_hud.cpp`) |
 | cel dodatkowy "przy bazie" | `Goal::BaseLanding` (`app_missions.cpp`) |
 
+Samouczek "Pierwsza orbita" (`app_tutorial.cpp`): kroki `TutorialStep`, teksty `kSteps`, warunek zaliczenia każdego kroku
+`tutorialStepDone` (patrzy na stan lotu - SAS, Ap, węzeł manewru - a nie na naciśnięte klawisze). `SPACE_TEST=tutorial` uruchamia
+"pilota zastępczego" (`runTutorialTest` w `app_tests.cpp`), który przechodzi samouczek samymi klawiszami i myszą, jak gracz.
+
 ## 2.9. Szybki zapis
 
 Cały `FlightSim` (razem z `PhysicsWorld`) jest zwykłą wartością, więc zapis `F5` to kopia obiektu, a `F9` - przypisanie. Dlatego nowe pole stanu nie może

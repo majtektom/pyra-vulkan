@@ -45,6 +45,7 @@ void SpaceApp::newGame(MissionKind mission) {
     extraMoon.text = "Dodatkowo: " + sim_.system().body(missionMoon_).name;
     extraMoon.optional = true;
     switch (mission) {
+    case MissionKind::Tutorial: objectives_ = {liftoff, homeOrbit}; break;
     case MissionKind::Full:
     case MissionKind::FullInner: objectives_ = {liftoff, homeOrbit, course, orbit, landing, atBase(missionTarget_), back, courseHome, home, extraMoon}; break;
     case MissionKind::FromOrbit:
@@ -119,6 +120,8 @@ void SpaceApp::newGame(MissionKind mission) {
     sim_.events().clear();
     missionComplete_ = false;
     landingShown_ = 0.0f;
+    tutorial_ = mission == MissionKind::Tutorial;
+    tutorialStep_ = TutorialStep::Ignite;
     messages_.clear();
     camYaw_ = 2.2f;
     camPitch_ = 0.12f;

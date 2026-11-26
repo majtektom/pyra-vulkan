@@ -59,6 +59,10 @@ na wschód pochyla klawisz `S` (zbieżność z literą południa na kuli jest pr
 > **Dlaczego:** orbita to prędkość w bok (ok. 1250 m/s), a nie wysokość. Pionowo lecimy tylko tyle, żeby wyjść z najgęstszego powietrza.
 > **Koszt:** ok. 2240 m/s (pierwszy stopień wystarcza i jeszcze trochę zostaje).
 
+> **Samouczek w grze:** menu **"Samouczek: pierwsza orbita"** prowadzi przez tę tabelę krok po kroku. Panel u góry ekranu mówi, co
+> nacisnąć, dlaczego, i pokazuje liczbę, na którą trzeba patrzeć (np. "Apocentrum 31 km / 50 km"). Krok zalicza się sam, gdy lot to
+> potwierdzi, więc można też wyprzedzać polecenia. `F9` wraca do zapisu z wyrzutni, `R` zaczyna samouczek od nowa.
+
 ![Profil startu](rysunki/start_na_orbite.svg)
 
 | # | Kiedy | Co zrobić | Dlaczego |

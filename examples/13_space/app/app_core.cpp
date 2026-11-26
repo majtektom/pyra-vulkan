@@ -37,6 +37,7 @@ SpaceApp::~SpaceApp() { planets_.shutdown(); }
 bool SpaceApp::initialize() {
     if (!engine_.initialize("engine3d: Szlak Orbitalny", 1440, 900)) return false;
     test_ = std::getenv("SPACE_TEST") != nullptr;
+    tutorialTest_ = test_ && std::string(std::getenv("SPACE_TEST")) == "tutorial";
     if (!test_) settings_.load(kSettingsPath);
     engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
     Renderer* r = engine_.getRenderer();
@@ -149,6 +150,7 @@ bool SpaceApp::initialize() {
         camPitch_ = pitch;
         camDist_ = camDistTarget_ = dist;
     }
+    if (tutorialTest_ || (start && std::string(start) == "tutorial")) newGame(MissionKind::Tutorial);
     if (std::getenv("SPACE_AUTO")) autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : AutoTask::Mission);
     if (std::getenv("SPACE_HELP")) showHelp_ = true;
     if (std::getenv("SPACE_NOHUD")) showHud_ = false;
@@ -233,7 +235,8 @@ void SpaceApp::update(float dt) {
     updateEffects(dt);
     syncModels();
     updateAudio(dt);
-    landingShown_ = sim_.landed() ? landingShown_ - dt : 0.0f;   // tabliczka znika po chwili albo przy starcie
+    landingShown_ = sim_.landed() ? landingShown_ - dt : 0.0f;
+    if (mode_ == Mode::Flight) updateTutorial(dt);   // tabliczka znika po chwili albo przy starcie
     for (size_t i = 0; i < messages_.size();) {
         messages_[i].time -= dt;
         if (messages_[i].time <= 0.0f) messages_.erase(messages_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -252,7 +255,8 @@ void SpaceApp::update(float dt) {
         textCentered(b, screenW_ * 0.5f, 34 * ui_, 18.0f, kWarn);
     }
     gui_->renderGui();
-    if (test_) runTestStep();
+    if (tutorialTest_) runTutorialTest();
+    else if (test_) runTestStep();
 }
 
 // Słońce: kierunek z położenia gwiazdy, barwa z grubości powietrza, cień planety.

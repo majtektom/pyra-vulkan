@@ -5,6 +5,7 @@
  * PLIKI (app/)
  *   app_core.cpp    - start, pętla klatki, światło słońca, dźwięk, komunikaty
  *   app_missions.cpp - misje z menu i ich cele (newGame, goalReached, updateObjectives)
+ *   app_tutorial.cpp - samouczek "Pierwsza orbita": kroki, warunki ich zaliczenia, panel
  *   app_input.cpp   - klawisze sterowania, autopilot, przyspieszenie czasu, szybki zapis
  *   app_camera.cpp  - kamera wokół statku
  *   app_vessel.cpp  - modele rakiety, wyrzutni i odłamków; ustawianie ich w miejscach brył fizyki
@@ -14,7 +15,7 @@
  *   app_map.cpp     - mapa orbit, układ odniesienia, znaczniki (wspólne: map_common.h)
  *   app_node_editor.cpp - edytor manewrów i guziki planisty na mapie
  *   app_menus.cpp   - menu główne, pauza, ustawienia
- *   app_tests.cpp   - SPACE_TEST=1
+ *   app_tests.cpp   - SPACE_TEST=1, SPACE_TEST=tutorial (bot przechodzi samouczek klawiszami)
  *   planet_renderer - planety (LOD), skala, atmosfery
  */
 #include <array>
@@ -56,7 +57,7 @@ struct HudMessage {
 };
 
 // Misje z menu: każda ma własną listę celów.
-enum class MissionKind { Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange };
+enum class MissionKind { Tutorial, Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange };
 enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding };
 
 // Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
@@ -67,6 +68,10 @@ struct Objective {
     bool optional = false;
     bool done = false;
 };
+
+// Kroki samouczka (app_tutorial.cpp) - kolejność jak w podręczniku pilota, rozdział 3.2.
+enum class TutorialStep { Ignite, Pitch, Prograde, Cutoff, Coast, Plan, Point, Burn, Trim, Done };
+const char* tutorialTitle(TutorialStep s);
 
 struct ControlHelp {
     const char* keys;
@@ -167,8 +172,14 @@ private:
     void layoutMenus();
     void showMenu();
 
+    // app_tutorial.cpp
+    [[nodiscard]] bool tutorialStepDone(TutorialStep step, std::string& live) const;
+    void updateTutorial(float dt);
+    float drawTutorial();
+
     // app_tests.cpp
     void runTestStep();
+    void runTutorialTest();
     void check(const char* name, bool ok);
 
     Engine engine_;
@@ -265,7 +276,12 @@ private:
     engine3d::GuiWindow* settingsFrom_ = nullptr;
 
     // Tryby testowe
-    bool test_ = false;
+    bool tutorial_ = false;          // trwa samouczek
+    TutorialStep tutorialStep_ = TutorialStep::Ignite;
+    float tutorialFlash_ = 0.0f;     // podświetlenie po zaliczeniu kroku
+    float tutorialBottom_ = 0.0f;    // dolna krawędź panelu samouczka (komunikaty rysujemy pod nim)
+
+    bool test_ = false, tutorialTest_ = false;
     int testFrame_ = 0, testErrors_ = 0;
     double testLimit_ = 0.0;
     float autoSpeed_ = 1.0f;

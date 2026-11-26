@@ -162,7 +162,7 @@ void SpaceApp::handleFlightInput(float dt) {
             message("Brak zapisu (F5)", kWarn);
         }
     }
-    if (engine_.keyPressed(SDL_SCANCODE_R)) newGame();
+    if (engine_.keyPressed(SDL_SCANCODE_R)) newGame(tutorial_ ? MissionKind::Tutorial : MissionKind::Full);   // samouczek - od nowa
 }
 
 } // namespace space

@@ -49,6 +49,7 @@ void SpaceApp::setupMenus() {
     // Dwie kolumny: misje (z wyborem drugiego stopnia) i ćwiczenia.
     menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 620, 480);
     const struct { const char* name; const char* label; MissionKind mission; } missions[] = {
+        {"tutorial", "Samouczek: pierwsza orbita", MissionKind::Tutorial},
         {"new", "Misja: na Rdzę i z powrotem", MissionKind::Full},
         {"inner", "Misja: na Żar i z powrotem", MissionKind::FullInner},
         {"orbit", "Misja z orbity Modrej", MissionKind::FromOrbit},

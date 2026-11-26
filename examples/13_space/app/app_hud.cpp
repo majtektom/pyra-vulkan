@@ -117,6 +117,8 @@ void SpaceApp::drawHud() {
     }
     if (map_) drawMap();
     if (showHud_ || map_) drawFlightHud();
+    const float tutorialBottom = drawTutorial();
+    tutorialBottom_ = map_ ? 0.0f : tutorialBottom;
     drawMessages();
     if (showHelp_) drawHelp();
 }
@@ -470,7 +472,7 @@ void SpaceApp::drawObjectives(float x, float y) {
 }
 
 void SpaceApp::drawMessages() {
-    float y = 118 * ui_;
+    float y = std::max(118 * ui_, tutorialBottom_ + 30 * ui_);   // pod panelem samouczka
     for (const HudMessage& m : messages_) {
         Color c = m.color;
         c[3] = std::clamp(m.time, 0.0f, 1.0f);
@@ -533,7 +535,8 @@ void SpaceApp::drawLandingReport() {
 // Lądowisko na powierzchni: romb z odległością, widoczny z niskiej orbity (do 300 km). Na Modrej baza to wyrzutnia.
 void SpaceApp::drawBaseMarker() {
     const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
-    if (!terr.hasBase() || sim_.landed() || sim_.heightAboveGround() > 300000.0) return;
+    // Tylko przy opadaniu - przy starcie i na orbicie baza nic nie mówi.
+    if (!terr.hasBase() || sim_.landed() || sim_.heightAboveGround() > 300000.0 || sim_.verticalSpeed() > -1.0) return;
     const DVec3 dir = terr.baseDir();
     const DVec3 pos = dir * (sim_.ref().radius + terr.solidHeight(dir));
     const DVec3 to = pos - view_.eyeBody;

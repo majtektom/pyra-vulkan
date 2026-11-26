@@ -24,6 +24,7 @@ add_executable(13_space_example
     main.cpp
     app/app_core.cpp
     app/app_missions.cpp
+    app/app_tutorial.cpp
     app/app_input.cpp
     app/app_camera.cpp
     app/app_vessel.cpp

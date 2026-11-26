@@ -8,7 +8,7 @@ Gra o locie z wyrzutni na Modrej, przez orbitę, do lądowania na Rdzy albo na �
 | [02_jak_dziala_gra.md](02_jak_dziala_gra.md) | **Gdzie to jest liczone?** Co robi silnik fizyki, a co wzór Keplera, co dzieje się w każdej klatce, mapa plików i funkcji |
 | [03_podrecznik_pilota.md](03_podrecznik_pilota.md) | **Jak latać?** Krok po kroku: start, orbita, zmiany orbity, przelot, korekty, hamowanie, lądowanie - co naciskamy, co to za manewr i dlaczego |
 
-Chcesz od razu polecieć: zacznij od [podręcznika pilota](03_podrecznik_pilota.md). Chcesz zrozumieć kod: czytaj po kolei.
+Chcesz od razu polecieć: w menu gry wybierz **"Samouczek: pierwsza orbita"** albo zacznij od [podręcznika pilota](03_podrecznik_pilota.md). Chcesz zrozumieć kod: czytaj po kolei.
 
 ## Uruchomienie
 
