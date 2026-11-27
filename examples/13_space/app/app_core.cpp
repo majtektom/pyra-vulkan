@@ -117,8 +117,8 @@ bool SpaceApp::initialize() {
         }
         if (s == "inner") newGame(MissionKind::LandInner);
         if (s == "ash") newGame(MissionKind::LandInnerMoon);
-        if (s == "innersurface" || s == "ashsurface") {
-            const int body = s == "innersurface" ? kInner : kInnerMoon;
+        if (s == "innersurface" || s == "ashsurface" || s == "sparksurface" || s == "icesurface") {
+            const int body = s == "innersurface" ? kInner : s == "ashsurface" ? kInnerMoon : s == "sparksurface" ? kSpark : kIce;
             // Najrówniejsze miejsce w okolicy - szczelina lawy albo krater to kiepskie lądowisko.
             const PlanetTerrain& terr = sim_.terrain(body);
             DVec3 best = sunny(body);
@@ -134,6 +134,13 @@ bool SpaceApp::initialize() {
             sim_.placeAbove(body, best, 4.0, {}, 2);
             sim_.toggleLegs();
         }
+        if (s == "spark" || s == "giant" || s == "ice") {   // orbita wokół nowych planet (zrzuty ekranu)
+            const int body = s == "spark" ? kSpark : s == "giant" ? kGiant : kIce;
+            sim_.placeInOrbit(body, s == "giant" ? 90000.0 : 30000.0, 2);
+            sim_.targetBody = body;
+        }
+        if (s == "assistspark") newGame(MissionKind::AssistSpark);
+        if (s == "assistice") newGame(MissionKind::AssistIce);
         if (s == "dock") newGame(MissionKind::Docking);
         if (s == "return") newGame(MissionKind::ReturnFromTarget);
         if (s == "home") newGame(MissionKind::LandHome);
@@ -153,12 +160,21 @@ bool SpaceApp::initialize() {
     if (tutorialTest_ || (start && std::string(start) == "tutorial")) newGame(MissionKind::Tutorial);
     if (std::getenv("SPACE_AUTO")) autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : AutoTask::Mission);
     if (std::getenv("SPACE_HELP")) showHelp_ = true;
+    if (mode_ == Mode::Menu && std::getenv("SPACE_MENU")) {   // SPACE_MENU=exercises - od razu podmenu ćwiczeń (zrzuty ekranu)
+        menuWindow_->setVisible(false);
+        exercisesWindow_->setVisible(true);
+    }
     if (std::getenv("SPACE_NOHUD")) showHud_ = false;
     if (std::getenv("SPACE_MAP")) {
         map_ = true;
         openMap();
         if (const double km = std::atof(std::getenv("SPACE_MAP")); km > 1.0) mapDist_ = mapDistTarget_ = km * 1000.0;   // oddalenie (zrzuty ekranu)
-        if (!sim_.landed()) planTransfer();
+        if (sim_.landed()) {
+        } else if (std::getenv("SPACE_ASSIST")) {
+            planAssist();   // zrzuty ekranu: plan z asystą (wynik po kilku sekundach)
+        } else {
+            planTransfer();
+        }
     }
     if (std::getenv("SPACE_DEBUG")) showDebug_ = true;
     if (const char* v = std::getenv("SPACE_SPEED")) autoSpeed_ = static_cast<float>(std::atof(v));
@@ -186,6 +202,7 @@ void SpaceApp::message(const std::string& text, const Color& color) {
 void SpaceApp::update(float dt) {
     dt = std::min(dt, 0.1f);
     clock_ += dt;
+    frameDt_ = dt;
     screenW_ = static_cast<float>(engine_.getRenderer()->width());
     screenH_ = static_cast<float>(engine_.getRenderer()->height());
     const InputSnapshot& mouse = engine_.input();
@@ -214,6 +231,7 @@ void SpaceApp::update(float dt) {
         if (map_) map_ = false;
         else if (mode_ == Mode::Flight) setMode(Mode::Paused);
         else if (mode_ == Mode::Paused) setMode(Mode::Flight);
+        else if (mode_ == Mode::Menu && exercisesWindow_->isVisible()) setMode(Mode::Menu);   // z podmenu ćwiczeń do menu głównego
     }
     if (mode_ == Mode::Flight) {
         handleFlightInput(dt);
@@ -225,6 +243,8 @@ void SpaceApp::update(float dt) {
         }
     }
     processEvents();
+    pollAssist();
+    trackFlybys();
     updateObjectives();
     updateCamera(dt);
     updateMap(dt);
@@ -276,8 +296,8 @@ void SpaceApp::updateSun() {
     const double r = length(ship), alt = std::max(0.0, r - b.radius);
     const double sinEl = dot(ship / r, dir);
     Vec3 color{1.0f, 0.97f, 0.92f};
-    // Bliżej gwiazdy jest jaśniej (trochę mniej niż naprawdę - oko się przyzwyczaja).
-    float day = 1.0f, intensity = 3.4f * static_cast<float>(std::clamp(std::sqrt(sim_.system().body(kHome).orbitRadius / dist), 1.0, 1.3));
+    // Bliżej gwiazdy jest jaśniej, dalej ciemniej (słabiej niż naprawdę - oko się przyzwyczaja; przy Szronie i tak widać teren).
+    float day = 1.0f, intensity = 3.4f * static_cast<float>(std::clamp(std::sqrt(sim_.system().body(kHome).orbitRadius / dist), 0.55, 1.3));
     if (b.terrain != TerrainKind::None) {
         // Cień planety: punkt za planetą, bliżej osi cienia niż promień.
         const double along = dot(ship, dir);
@@ -302,7 +322,7 @@ void SpaceApp::updateSun() {
     // Otoczenie: w kosmosie prawie ciemno (światło odbite od planety), w dziennej atmosferze - światło nieba.
     const float air = b.atmosphere.height > 0.0 ? static_cast<float>(std::exp(-alt / (b.atmosphere.scaleHeight * 1.6)) * std::min(1.0, b.atmosphere.seaDensity * 2.0 + 0.35)) : 0.0f;
     engine_.setAmbientStrength(0.06f + (0.05f + 0.30f * air) * day);
-    const Vec3 skyColor = b.terrain == TerrainKind::Rust ? Vec3{0.95f, 0.75f, 0.6f} : Vec3{0.65f, 0.8f, 1.0f};
+    const Vec3 skyColor = b.terrain == TerrainKind::Rust ? Vec3{0.95f, 0.75f, 0.6f} : b.terrain == TerrainKind::Storm ? Vec3{0.5f, 0.85f, 0.85f} : Vec3{0.65f, 0.8f, 1.0f};
     const Vec3 amb = lerp(Vec3{0.75f, 0.8f, 0.9f}, skyColor, air);
     engine_.setAmbientColor(amb.x, amb.y, amb.z);
     engine_.setAmbientGroundColor(amb.x * 0.92f, amb.y * 0.92f, amb.z * 0.92f);

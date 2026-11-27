@@ -49,19 +49,20 @@ const std::vector<ControlHelp>& controlsList() {
         {"T", "stabilizacja: utrzymuj / wyłącz"},
         {"1 / 2", "dziób: zgodnie z lotem / przeciwnie do lotu"},
         {"3 / 4 / 5 / 6", "dziób: w górę orbity, w dół, od planety, do planety"},
-        {"7 / 8 / 9", "dziób: na manewr, na cel, pionowo"},
+        {"7 / 8 / 9", "dziób: na manewr, na cel, pionowo (też guziki nad kulą)"},
         {"U / V", "rozłącz (stopień 2 zostaje na orbicie) / tryb cumowania: stery przesuwają"},
         {"B / 0 / Y", "prędkość względem stopnia / oś złącza / autopilot cumowania"},
         {"Mapa: Nachylenie", "\"Zmień i\" - zmiana płaszczyzny w węźle; L startuje z tym nachyleniem"},
         {"G / P", "nogi lądownika / spadochron (lądownik)"},
-        {"M", "mapa orbit i planowanie manewrów"},
+        {"M", "mapa orbit; klik w orbitę - węzeł, uchwyty wokół niego przeciągaj"},
         {", / .", "czas wolniej / szybciej"},
         {"Tab", "zmiana celu podróży"},
         {"O", "zaplanuj przelot do celu (węzeł manewru)"},
+        {"Mapa: Asysta", "przelot na planetę obok księżyca albo innej planety (Iskra - Żar, Szron - Grom)"},
         {"N", "autopilot: wykonaj manewr"},
         {"L / K", "autopilot: start na orbitę / lądowanie (celuje w bazę - żółte kółko)"},
         {"J", "autopilot: cała misja"},
-        {"F5 / F9", "szybki zapis / wczytanie lotu"},
+        {"F5 / F9", "zapis lotu (także na dysk) / wczytanie"},
         {"Mysz (przeciąganie)", "obrót kamery i mapy; kółko - odległość; środkowy - przesuwa mapę"},
         {"Strzałki, PgUp / PgDn", "to samo klawiaturą: obrót, odległość"},
         {"C", "kamera przy planecie / przypięta do statku"},
@@ -112,7 +113,7 @@ void SpaceApp::drawHud() {
     if (mode_ == Mode::Menu) {
         const float cx = screenW_ * 0.5f;
         textCentered("SZLAK ORBITALNY", cx, screenH_ * 0.11f, 62.0f, {1.0f, 0.97f, 0.9f, 1.0f});
-        textCentered("z Modrej na Rdzę, na Żar i z powrotem", cx, screenH_ * 0.11f + 40.0f * ui_, 24.0f, kCyan);
+        textCentered("z Modrej na Rdzę i Żar, a z asystą - na Iskrę i Szron", cx, screenH_ * 0.11f + 40.0f * ui_, 24.0f, kCyan);
         return;
     }
     if (map_) drawMap();
@@ -284,6 +285,7 @@ void SpaceApp::drawFlightHud() {
     // --- Prawy dół: sztuczny horyzont, przepustnica, paliwo (także na mapie - widać położenie statku) ---
     const float r = 92.0f * u, cx = screenW_ - r - 100.0f * u, cy = screenH_ - r - 34.0f * u;
     drawNavball(cx, cy, r);
+    drawSasButtons(cx, cy - r - 70.0f * u);
     // Przepustnica (łuk z lewej).
     const float th = static_cast<float>(sim_.controls.throttle);
     shapes_->arc(cx, cy, r + 17 * u, PI * 0.72f, PI * 1.28f, 9 * u, {0.02f, 0.03f, 0.05f, 0.85f});

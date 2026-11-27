@@ -187,6 +187,10 @@ Z tego samego kodu korzystają mapa, planista i przyspieszenie czasu, więc stat
 | `transfer` → `interplanetary` | `O`, cel: planeta | Lambert po siatce dat + Nelder-Mead (koszt zapłonu, hamowania i korekty) |
 | `transfer` → `toChild` | `O`, cel: księżyc | Hohmann + Nelder-Mead, celuje obok księżyca |
 | `correction` | "Korekta" w drodze | Lambert do punktu obok celu |
+| `bestAssist` | "Asysta" | próbuje księżyców naszej planety i planet leżących między startem a celem, wybiera najtańszy plan (w osobnym wątku) |
+| `planetAssist` | asysta planety (Żar, Grom) | Lambert dla dwóch odcinków (start - planeta przelotu - cel) po siatce dat i czasów; przelot bez silnika: \|vin\| = \|vout\|, obrót najwyżej 2 asin(1/e); odcinki nie mogą zahaczać o inne planety; potem zapłon ucieczki, celowanie z właściwej strony i Nelder-Mead na pełnej prognozie |
+| `assisted` | asysta księżyca (Perła) | przelot bezpośredni jako okno startowe; zapłony, po których tor przecina orbitę księżyca przy nim (siatka chwil i sił zapłonu); 4 najlepsze dostraja Nelder-Mead na pełnej prognozie przez strefy; plan tylko, gdy tańszy |
+| `correctionVia` | "Korekta" przed przelotem obok księżyca | Nelder-Mead po trzech składowych Δv na pełnej prognozie (zapłon + hamowanie + minięcie) |
 | `transfer` → `toParent` | `O`, cel: planeta, gdy statek krąży wokół jej księżyca | ucieczka przeciwnie do ruchu księżyca + Nelder-Mead |
 | `changeInclination` | "Nachylenie" + "Zmień i" | obrót prędkości wokół promienia w węźle orbity (tańszy z dwóch) |
 | `tunePeriapsis` | "Korekta" w strefie celu | najmniejsze Δv radialne albo wzdłuż lotu dające żądane Pe |
@@ -238,10 +242,25 @@ Samouczek "Pierwsza orbita" (`app_tutorial.cpp`): kroki `TutorialStep`, teksty `
 `tutorialStepDone` (patrzy na stan lotu - SAS, Ap, węzeł manewru - a nie na naciśnięte klawisze). `SPACE_TEST=tutorial` uruchamia
 "pilota zastępczego" (`runTutorialTest` w `app_tests.cpp`), który przechodzi samouczek samymi klawiszami i myszą, jak gracz.
 
-## 2.9. Szybki zapis
+## 2.9. Szybki zapis i zapis na dysk
 
-Cały `FlightSim` (razem z `PhysicsWorld`) jest zwykłą wartością, więc zapis `F5` to kopia obiektu, a `F9` - przypisanie. Dlatego nowe pole stanu nie może
+Cały `FlightSim` (razem z `PhysicsWorld`) jest zwykłą wartością, więc zapis `F5` w pamięci to kopia obiektu, a `F9` - przypisanie. Dlatego nowe pole stanu nie może
 być wskaźnikiem do wnętrza obiektu.
+
+Ta kopia znika po wyjściu z gry, więc `F5` zapisuje lot także do pliku `save/space_save.json`. Świata fizyki (bryły, przeguby, kafle
+terenu) nie da się wprost zapisać, więc na dysk idzie tylko to, z czego da się go zbudować od nowa (`FlightRecord`, `sim/flight_record.h`):
+
+| W pliku | Po wczytaniu |
+|---|---|
+| ciało, czas lotu, położenie i prędkość środka masy, orientacja, obroty | `FlightSim::restore` stawia statek w tym samym trybie bańki (przy ziemi / swobodny spadek); kafle terenu i wyrzutnię dobuduje |
+| czas czekający na następny krok fizyki (`pending`) | bez niego odtworzony lot przesuwa się o ułamek kroku 1/60 s - przy 1258 m/s to 21 m po dwóch minutach |
+| aktywny stopień, paliwo, nogi, spadochron, przepustnica, SAS, plan manewrów, cel | to samo |
+| stopień czekający na orbicie (orbita, orientacja) | lata dalej wzorem Keplera, bryłą staje się, gdy statek podleci bliżej niż 1,8 km |
+| (aplikacja) misja, odhaczone cele, samouczek | `SpaceApp::loadFlight` (`app_save.cpp`) zaczyna misję od nowa i odhacza cele z pliku |
+
+Nie są zapisywane odłamki i odrzucone stopnie lecące obok statku. Test `recordTests` (`tests/space_tests.cpp`) leci oryginałem i
+odtworzonym lotem po 120 s - różnica 0 m. Nowe pole stanu, które ma przetrwać wyjście z gry, trzeba dopisać w `FlightRecord`,
+`record`, `restore` i obu funkcjach JSON.
 
 ## 2.10. Co zmienić, żeby poeksperymentować
 

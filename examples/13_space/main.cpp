@@ -10,6 +10,7 @@
 //     bodies.*         gwiazda, planety, strefy wpływu   planet_terrain.*  kształt i kolor powierzchni, kafle
 //     trajectory.*     prognoza toru, węzły manewru      planner.cpp       manewry wokół jednego ciała, spotkanie, nachylenie
 //                                                        planner_transfer.cpp przeloty między ciałami, korekty
+//                                                        planner_assist.cpp asysta grawitacyjna, korekta przez cały tor
 //     vessel.*         stopnie, paliwo, wzór Ciołkowskiego
 //     flight_sim.*     lot: fizyka w ruchomym układzie odniesienia, przyspieszenie czasu
 //     flight_vessel.cpp bryły, wyrzutnia, kolidery terenu  flight_control.cpp siły i stabilizacja

@@ -413,6 +413,10 @@ void PlanetRenderer::applyAtmosphere(AtmosphereFeature& air, const ViewState& vi
             p.rayleigh = {1.05e-5f, 2.45e-5f, 6.0e-5f};
             p.mie = 4.0e-6f;
             p.mieG = 0.78f;
+        } else if (cb.terrain == TerrainKind::Storm) {   // olbrzym: zielononiebieska mgła
+            p.rayleigh = {0.9e-5f, 2.2e-5f, 2.6e-5f};
+            p.mie = 9.0e-6f;
+            p.mieG = 0.75f;
         } else {
             p.rayleigh = {4.6e-5f, 2.5e-5f, 1.15e-5f};
             p.mie = 4.0e-6f;

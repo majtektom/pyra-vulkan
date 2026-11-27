@@ -11,6 +11,7 @@
  */
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "sim/trajectory.h"
 
@@ -21,7 +22,23 @@ struct TransferPlan {
     double departure = 0.0, arrival = 0.0;
     double vInfDeparture = 0.0, vInfArrival = 0.0;
     double miss = 0.0;        // przewidywane minięcie celu [m]
+    // Asysta grawitacyjna (assisted): przez które ciało lecimy i ile kosztuje cały lot (zapłon + hamowanie przy celu) w porównaniu
+    // z przelotem bezpośrednim.
+    int flyby = -1;
+    double cost = 0.0, directCost = 0.0;
 };
+
+// Przelot przez strefę księżyca (albo planety) znaleziony na torze: ciało "obraca" prędkość statku i zmienia jej wartość względem
+// planety (gwiazdy).
+struct FlybyInfo {
+    int body = -1;
+    double time = 0.0;        // chwila perycentrum przy księżycu
+    double periapsis = 0.0;   // odległość od środka księżyca [m]
+    double gain = 0.0;        // zmiana prędkości względem planety: wyjście ze strefy - wejście [m/s]
+    int turn = 1;             // strona przelotu: +1 - statek okrąża ciało zgodnie z ruchem planet (moment pędu w +Y), -1 - przeciwnie
+};
+// Wszystkie przeloty (wejście i wyjście ze strefy księżyca albo planety) na torze; exclude - cel podróży (tam się hamuje).
+[[nodiscard]] std::vector<FlybyInfo> findFlybys(const SolarSystem& system, const std::vector<TrajectorySegment>& path, int exclude = -1);
 
 // Manewr Hohmanna: pierwszy zapłon wydłuża orbitę do nowej wysokości, drugi (pół obiegu później) robi z niej okrąg.
 struct HohmannPlan {
@@ -59,7 +76,21 @@ public:
     // Dowolny cel: wybiera właściwą metodę; text - powód niepowodzenia.
     [[nodiscard]] std::optional<TransferPlan> transfer(const OrbitState& s, int body, double t, int target, std::string& text) const;
     // Poprawka kursu w locie (ten sam układ co orbita celu): perycentrum przy celu = periapsis.
-    [[nodiscard]] std::optional<ManeuverNode> correction(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis) const;
+    // turn != 0: tylko przelot z tej strony celu (FlybyInfo::turn) - przy asyście strona decyduje, czy statek zyska, czy straci prędkość.
+    [[nodiscard]] std::optional<ManeuverNode> correction(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis,
+                                                         int turn = 0) const;
+    // Przelot do planety `target` z asystą grawitacyjną księżyca `flyby` (planner_assist.cpp). Zwraca plan tylko, gdy jest tańszy
+    // od przelotu bezpośredniego; text - porównanie albo powód odmowy.
+    [[nodiscard]] std::optional<TransferPlan> assisted(const OrbitState& s, int body, double t, int target, int flyby, std::string& text) const;
+    // Najlepsza asysta do celu: próbuje księżyców naszej planety i planet leżących po drodze. text - wynik albo powód odmowy.
+    [[nodiscard]] std::optional<TransferPlan> bestAssist(const OrbitState& s, int body, double t, int target, std::string& text) const;
+    // Korekta z dowolnego miejsca toru (także przed przelotem obok księżyca): najtańszy zapłon w trzech kierunkach, który doprowadzi
+    // do celu. Wolniejsza od correction(), ale nie wymaga, żeby statek był już w układzie celu, i zachowuje zaplanowany przelot obok
+    // księżyca / planety. W układzie celu bez przelotu po drodze zwraca nullopt (wtedy correction()).
+    // guess - punkt startowy (prograd, normalna, radialna), np. korekta celująca najpierw w samo mijane ciało. arrival > 0 - planowana
+    // chwila przylotu (gdy obecny tor mija cel daleko, jego "największe zbliżenie" wypada w złym miejscu).
+    [[nodiscard]] std::optional<ManeuverNode> correctionVia(const OrbitState& s, int body, double t, int target, double burnTime,
+                                                            const DVec3& guess = {}, double arrival = 0.0) const;
     // W strefie celu: perycentrum na radius małym zapłonem w poprzek albo wzdłuż lotu.
     [[nodiscard]] ManeuverNode tunePeriapsis(const OrbitState& s, int body, double burnTime, double t, double radius) const;
 
@@ -70,7 +101,17 @@ private:
         double distance = 1e30, time = 0.0;
     };
     // Najmniejsza odległość od celu toru heliocentrycznego s (od chwili t) w oknie wokół arrival.
-    [[nodiscard]] Approach approach(const OrbitState& s, int center, double t, int target, double arrival, double window) const;
+    // until - koniec ważności toru s (np. wejście w inną strefę); dalej nie szukamy.
+    [[nodiscard]] Approach approach(const OrbitState& s, int center, double t, int target, double arrival, double window, double until = 1e300) const;
+    // Zapłon ucieczki z orbity parkingowej: po wyjściu ze strefy `body` prędkość `inf` (względem planety) około chwili departure.
+    [[nodiscard]] ManeuverNode escapeBurn(const OrbitState& s, int body, double t, const DVec3& inf, double departure) const;
+    // Asysta planety krążącej wokół tej samej gwiazdy (planner_assist.cpp): dwa odcinki Lamberta, potem dostrojenie na pełnej prognozie.
+    [[nodiscard]] std::optional<TransferPlan> planetAssist(const OrbitState& s, int body, double t, int target, int flyby, double directCost,
+                                                           const TransferPlan& direct, std::string& text) const;
+    // Koszt dotarcia do celu toru zaczynającego się stanem st (po zapłonie): hamowanie przy celu + kara za minięcie (poprawi je korekta).
+    // Uwzględnia przeloty przez strefy księżyców po drodze. 1e12 - tor nie wychodzi do układu celu albo uderza w powierzchnię.
+    [[nodiscard]] double costToTarget(const OrbitState& st, int body, double time, int target, double arrival, double window,
+                                      Approach* out = nullptr) const;
     const SolarSystem& system_;
 };
 

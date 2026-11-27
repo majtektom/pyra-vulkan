@@ -13,6 +13,8 @@ void Autopilot::start(AutoTask task) {
     burning_ = false;
     simStart_ = sim_.time();
     corrections_ = 0;
+    flybyMid_ = 0;
+    assistBody_ = -1;
     fixedOrbit_ = false;
     directEntry_ = false;
     rendezvousTries_ = 0;
@@ -248,11 +250,13 @@ void Autopilot::update(double dt) {
     const int target = sim_.targetBody;
     const bool travelling = step_ == Step::WaitExit || step_ == Step::WaitEncounter || step_ == Step::CorrectionNode || step_ == Step::TuneNode ||
                             step_ == Step::WaitCapture || step_ == Step::CaptureNode;
-    if (travelling && task_ == AutoTask::Mission && inForeignMoon()) {
+    if (travelling && task_ == AutoTask::Mission && inForeignBody()) {
         sim_.warpTo(0.0);
         sim_.setWarpIndex(0);
         sim_.nodes.clear();
-        setStep(Step::MoonFlyby, "Przelot obok księżyca");
+        flybyFixed_ = false;
+        flybyBody_ = sim_.refBody();
+        setStep(Step::MoonFlyby, "Przelot obok " + sim_.ref().genitive);
     }
     switch (step_) {
     case Step::Idle:
@@ -274,19 +278,51 @@ void Autopilot::update(double dt) {
     case Step::Docking: updateDocking(dt); break;
     case Step::PlanTransfer: {
         std::string text;
-        const auto plan = planner_.transfer(s, sim_.refBody(), now, target, text);
-        if (!plan) {
-            fail(text);
+        std::optional<TransferPlan> plan;
+        const bool planetTrip = sys.body(target).parent == sim_.ref().parent && target != sim_.refBody();
+        if (useAssist && planetTrip) {
+            // Asysta: kilka sekund liczenia w osobnym wątku (planista tylko czyta układ planet i kopię stanu), gra w tym czasie płynie.
+            if (!asyncPlanning) {
+                plan = planner_.bestAssist(s, sim_.refBody(), now, target, planningText_);
+            } else if (!planning_.valid()) {
+                sim_.warpTo(0.0);
+                sim_.setWarpIndex(0);
+                const int body = sim_.refBody();
+                status_ = "Liczę przelot z asystą...";
+                planning_ = std::async(std::launch::async, [this, s, body, now, target] { return planner_.bestAssist(s, body, now, target, planningText_); });
+                break;
+            } else {
+                if (planning_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) break;
+                plan = planning_.get();
+            }
+            if (plan) text = planningText_;
+            else plan = planner_.transfer(s, sim_.refBody(), now, target, text);   // asysta się nie opłaca - lecimy wprost
+        } else {
+            plan = planner_.transfer(s, sim_.refBody(), now, target, text);
+        }
+        if (!plan || plan->node.time < now + 20.0) {
+            fail(plan ? "plan przelotu się spóźnił" : text);
             break;
         }
         originBody_ = sim_.refBody();
         sim_.nodes.clear();
         sim_.nodes.push_back(plan->node);
-        setStep(Step::TransferNode, "Czekam na okno startowe");
+        assistBody_ = -1;
+        if (plan->flyby >= 0) {
+            for (const FlybyInfo& f : findFlybys(sys, sim_.predict(true, 8), target)) {
+                if (f.body != plan->flyby) continue;
+                assistBody_ = f.body;
+                assistPeri_ = f.periapsis;
+                assistArrival_ = plan->arrival;
+                assistTurn_ = f.turn;
+            }
+        }
+        setStep(Step::TransferNode, plan->flyby >= 0 ? text : std::string("Czekam na okno startowe"));
         break;
     }
     case Step::TransferNode:
-        if (updateNode(dt)) setStep(Step::WaitExit, "Ucieczka z orbity");
+        // Przelot obok księżyca jeszcze w strefie planety: korekta od razu (im wcześniej, tym taniej) - potem dopiero ucieczka.
+        if (updateNode(dt)) setStep(assistBody_ >= 0 ? Step::PlanCorrection : Step::WaitExit, assistBody_ >= 0 ? "Korekta przed przelotem" : "Ucieczka z orbity");
         break;
     case Step::WaitExit: {
         release();
@@ -311,7 +347,10 @@ void Autopilot::update(double dt) {
     }
     case Step::PlanCorrection: {
         // Druga poprawka (bliżej celu) jest dokładniejsza - pierwsza usuwa największy błąd.
-        const auto node = planner_.correction(s, sim_.refBody(), now, target, now + 200.0, planner_.safePeriapsis(target));
+        // Z przelotem po drodze (asysta) poprawiamy cały tor naraz - zwykła korekta celowałaby prosto w cel i zgubiła przelot.
+        const auto node = assistBody_ >= 0 ? assistCorrection(s, now)
+                          : flybyAhead()   ? planner_.correctionVia(s, sim_.refBody(), now, target, now + 200.0)
+                                           : planner_.correction(s, sim_.refBody(), now, target, now + 200.0, planner_.safePeriapsis(target));
         ++corrections_;
         if (!node) {
             if (corrections_ > 3) fail("nie mogę policzyć korekty kursu");
@@ -357,6 +396,25 @@ void Autopilot::update(double dt) {
         double tIn = -1.0;
         for (const auto& seg : path) {
             if (seg.body == sim_.refBody() && seg.end == SegmentEnd::SoiEnter && seg.nextBody == target) tIn = seg.tEnd;
+        }
+        // Najpierw przelot obok innego ciała (asysta): lecimy do jego strefy, resztę zrobi krok MoonFlyby. Po korekcie jeszcze
+        // w strefie planety startu - najpierw do jej granicy.
+        if (tIn < 0.0 && !path.empty() && sim_.warpTarget() <= 0.0 &&
+            ((path.front().end == SegmentEnd::SoiEnter && path.front().nextBody != target) || path.front().end == SegmentEnd::SoiExit)) {
+            const double tFly = path.front().tEnd;
+            // Asysta jest bardzo czuła na błąd: druga korekta w ok. 60% drogi do przelotu (jak przed celem).
+            if (path.front().end == SegmentEnd::SoiEnter && flybyMid_ == 0 && tFly - now > 1200.0) {
+                warpTo(now + (tFly - now) * 0.6);
+                flybyMid_ = 1;
+                break;
+            }
+            if (flybyMid_ == 1) {
+                flybyMid_ = 2;
+                setStep(Step::PlanCorrection, "Korekta przed przelotem");
+                break;
+            }
+            warpTo(tFly + 30.0);
+            break;
         }
         if (tIn < 0.0) {
             timer_ += dt;   // tuż przed granicą strefy prognoza bywa chwilowo pusta
@@ -441,27 +499,64 @@ bool Autopilot::clearOfMoons(const OrbitState& s, const ManeuverNode& node) cons
     return true;
 }
 
-bool Autopilot::inForeignMoon() const {
+bool Autopilot::inForeignBody() const {
     const int ref = sim_.refBody();
-    const int parent = sim_.ref().parent;
-    return parent > kStar && ref != sim_.targetBody && ref != originBody_;
+    return ref != kStar && ref != sim_.targetBody && ref != originBody_;
+}
+
+std::optional<ManeuverNode> Autopilot::assistCorrection(const OrbitState& s, double now) {
+    const int ref = sim_.refBody(), target = sim_.targetBody;
+    bool onPath = false;
+    for (const FlybyInfo& f : findFlybys(sim_.system(), sim_.predict(false, 8), target)) onPath |= f.body == assistBody_ && f.turn == assistTurn_;
+    if (onPath) return planner_.correctionVia(s, ref, now, target, now + 200.0, {}, assistArrival_);
+    // Prawdziwy zapłon wyszedł trochę inaczej i tor mija strefę planety przelotu: najpierw celujemy w nią samą (na zaplanowane
+    // perycentrum), potem dostrajamy cały tor od tego punktu.
+    if (sim_.system().body(assistBody_).parent == ref) {
+        if (const auto aim = planner_.correction(s, ref, now, assistBody_, now + 200.0, assistPeri_, assistTurn_)) {
+            if (const auto all = planner_.correctionVia(s, ref, now, target, now + 200.0, aim->dv, assistArrival_)) return all;
+            return aim;
+        }
+    }
+    // Planeta przelotu krąży wokół gwiazdy, a my jeszcze w strefie planety startu: wycelujemy po wyjściu ze strefy.
+    if (ref == originBody_ && sim_.system().body(assistBody_).parent == sim_.ref().parent) return std::nullopt;
+    status_ = "Asysta stracona - lecę wprost";
+    assistBody_ = -1;
+    return planner_.correction(s, ref, now, target, now + 200.0, planner_.safePeriapsis(target));
+}
+
+bool Autopilot::flybyAhead() const {
+    return !findFlybys(sim_.system(), sim_.predict(false, 8), sim_.targetBody).empty();
 }
 
 void Autopilot::updateFlyby(double dt) {
     const OrbitState s = sim_.state();
-    if (!inForeignMoon()) {   // wyszliśmy - wracamy do planu
+    if (!inForeignBody()) {   // wyszliśmy - wracamy do planu
         sim_.nodes.clear();
+        corrections_ = 0;   // nowy odcinek lotu: znowu korekta zaraz i w połowie drogi
+        flybyMid_ = 0;
+        if (flybyBody_ == assistBody_) assistBody_ = -1;   // zaplanowany przelot za nami
         if (sim_.refBody() == sim_.targetBody) setStep(Step::WaitEncounter, "Lot do celu");
         else if (sim_.refBody() == originBody_) setStep(Step::WaitExit, "Ucieczka z orbity");
         else setStep(Step::PlanCorrection, "Korekta kursu");
         return;
     }
     if (step_ == Step::FlybyNode) {
-        if (updateNode(dt)) setStep(Step::MoonFlyby, "Przelot obok księżyca");
+        if (updateNode(dt)) setStep(Step::MoonFlyby, "Przelot obok " + sim_.ref().genitive);
         return;
     }
+    // Zaplanowana asysta: zaraz po wejściu w strefę poprawiamy przelot (perycentrum i kierunek wylotu) - tu każdy metr się liczy.
+    if (useAssist && !flybyFixed_) {
+        flybyFixed_ = true;
+        const auto fix = planner_.correctionVia(s, sim_.refBody(), sim_.time(), sim_.targetBody, sim_.time() + 90.0, {},
+                                                flybyBody_ == assistBody_ ? assistArrival_ : 0.0);
+        if (fix && length(fix->dv) > 0.15) {
+            sim_.nodes.assign(1, *fix);
+            setStep(Step::FlybyNode, "Korekta przelotu obok " + sim_.ref().genitive);
+            return;
+        }
+    }
     const OrbitElements el = computeElements(s, sim_.ref().mu);
-    const double safe = sim_.ref().radius + sim_.ref().maxTerrain + 2000.0;
+    const double safe = sim_.ref().radius + std::max(sim_.ref().maxTerrain, sim_.ref().atmosphere.height) + 2000.0;
     if (el.periapsis < safe && el.timeToPeriapsis > 0.0) {
         sim_.nodes.assign(1, planner_.tunePeriapsis(s, sim_.refBody(), sim_.time() + 25.0, sim_.time(), safe + 1500.0));
         setStep(Step::FlybyNode, "Omijam księżyc");

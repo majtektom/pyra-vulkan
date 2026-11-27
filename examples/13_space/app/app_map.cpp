@@ -128,7 +128,7 @@ void SpaceApp::updateMap(float dt) {
         const DVec3 r = normalize(cross(-dir, DVec3{0.0, 1.0, 0.0})), u = cross(r, -dir);
         mapPan_ += (u * static_cast<double>(mouseDY_) - r * static_cast<double>(mouseDX_)) * scale;
         mapAutoFocus_ = false;
-    } else if (dragging_ && dragDistance_ > 4.0f) {   // mały ruch to kliknięcie, nie obrót
+    } else if (dragging_ && dragDistance_ > 6.0f) {   // mały ruch to kliknięcie, nie obrót
         mapYaw_ += mouseDX_ * 0.005;
         mapPitch_ += mouseDY_ * 0.005;
     }
@@ -249,6 +249,11 @@ void SpaceApp::drawBodyOrbit(int body, const Color& color) {
     }
 }
 
+// Szerokość miejsca na jeden guzik w pasku ciał nad mapą.
+float SpaceApp::mapButtonSlot() const {
+    return std::min(98.0f * ui_, (screenW_ - 560.0f * ui_) / static_cast<float>(sim_.system().count() + 2));
+}
+
 void SpaceApp::drawMap() {
     const float u = ui_;
     shapes_->rect(0, 0, screenW_, screenH_, {0.0008f, 0.0016f, 0.005f, 0.99f});
@@ -322,6 +327,7 @@ void SpaceApp::drawMap() {
         }
     }
     auto drawPath = [&](const std::vector<TrajectorySegment>& path, bool planned) {
+        const std::vector<FlybyInfo> flybys = findFlybys(sys, path);
         int k = 0;
         bool afterNode = false;
         for (size_t i = 0; i < path.size(); ++i) {
@@ -373,6 +379,16 @@ void SpaceApp::drawMap() {
                 const Color red{1.0f, 0.4f, 0.3f, 1.0f};
                 const DVec3 last = place(seg.at(seg.tEnd).r, seg.tEnd);
                 if (seg.end == SegmentEnd::Impact) mapMarker(last, "uderzenie za " + formatTime(seg.tEnd - t), red, 4.5f);
+                // Przelot obok księżyca: ile prędkości (względem planety) statek zyska albo straci - podpowiedź do asysty grawitacyjnej.
+                for (const FlybyInfo& f : flybys) {
+                    if (f.body != seg.body || f.time < seg.tStart || f.time > seg.tEnd) continue;
+                    char label[64];
+                    std::snprintf(label, sizeof(label), "asysta %+.0f m/s", f.gain);
+                    const Color c = f.gain >= 0.0 ? Color{0.45f, 1.0f, 0.55f, 1.0f} : Color{1.0f, 0.62f, 0.35f, 1.0f};
+                    // Pod podpisem perycentrum przy księżycu (tam tor zakręca).
+                    const MapPoint mp = mapProject(place(seg.at(f.time).r, f.time));
+                    if (mp.visible) textCentered(label, mp.x, mp.y + 20.0f * u, 15.0f, c);
+                }
                 if (seg.end == SegmentEnd::SoiExit) {
                     // W szerszym układzie tor biegnie dalej bez przerwy; podpis tylko tam, gdzie linia naprawdę się kończy.
                     if (seg.body == frame) mapMarker(last, "dalej za strefą - oddal widok", col, 3.0f);
@@ -413,12 +429,7 @@ void SpaceApp::drawMap() {
         if (p.visible) {
             shapes_->circle(p.x, p.y, 9 * u, 2.4f, kPlanColor, 28);
             shapes_->disk(p.x, p.y, 3 * u, kPlanColor, 12);
-            // Kierunek zapłonu.
-            const DVec3 dv = nodeDeltaV(sim_.nodes.front(), at);
-            if (length(dv) > 0.01) {
-                const MapPoint q = mapProject(pos + normalize(dv) * mapDist_ * 0.05);
-                if (q.visible) shapes_->line(p.x, p.y, q.x, q.y, 2.0f, kPlanColor);
-            }
+            nodeHandles(p, at, pos);
         }
     }
     // Statek: trójkąt w kierunku lotu.
@@ -434,25 +445,27 @@ void SpaceApp::drawMap() {
     }
 
     // Wybór środka mapy.
-    float x = screenW_ * 0.5f - 49.0f * static_cast<float>(sys.count() + 2) * u;   // Statek, ciała, Zamknij
+    // Statek, ciała, Zamknij - między panelami po bokach (przy wielu ciałach guziki się zwężają).
+    const float slot = mapButtonSlot(), bw = slot - 8 * u;
+    float x = screenW_ * 0.5f - slot * 0.5f * static_cast<float>(sys.count() + 2);
     const float y = 14 * u;
-    if (button(x, y, 90 * u, 30 * u, "Statek", mapFocus_ < 0)) {
+    if (button(x, y, bw, 30 * u, "Statek", mapFocus_ < 0)) {
         mapAutoFocus_ = false;
         focusMap(-1);
     }
-    x += 98 * u;
+    x += slot;
     for (int i = 0; i < sys.count(); ++i) {
-        if (button(x, y, 90 * u, 30 * u, sys.body(i).name, mapFocus_ == i)) {
+        if (button(x, y, bw, 30 * u, sys.body(i).name, mapFocus_ == i)) {
             mapAutoFocus_ = false;
             focusMap(i);
         }
-        x += 98 * u;
+        x += slot;
     }
-    if (button(x, y, 90 * u, 30 * u, "Zamknij M")) map_ = false;
+    if (button(x, y, bw, 30 * u, "Zamknij M")) map_ = false;
     drawNodeEditor();
     textCentered("przeciąganie myszą / strzałki - obrót     środkowy przycisk - przesuwanie     kółko / PageUp, PageDown - odległość", screenW_ * 0.5f, 62 * u, 15.0f, kDimColor);
     // Kliknięcie (bez przeciągania) na torze dodaje węzeł.
-    if (engine_.mouseReleased(0) && dragging_ && dragDistance_ <= 4.0f && !mouseOverUi_) pickOrbit();
+    if (engine_.mouseReleased(0) && dragging_ && dragDistance_ <= 6.0f && !mouseOverUi_) pickOrbit();
 }
 
 } // namespace space

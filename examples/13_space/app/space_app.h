@@ -5,6 +5,7 @@
  * PLIKI (app/)
  *   app_core.cpp    - start, pętla klatki, światło słońca, dźwięk, komunikaty
  *   app_missions.cpp - misje z menu i ich cele (newGame, goalReached, updateObjectives)
+ *   app_save.cpp    - zapis lotu na dysk i wczytanie (stan lotu + misja i cele)
  *   app_tutorial.cpp - samouczek "Pierwsza orbita": kroki, warunki ich zaliczenia, panel
  *   app_input.cpp   - klawisze sterowania, autopilot, przyspieszenie czasu, szybki zapis
  *   app_camera.cpp  - kamera wokół statku
@@ -19,6 +20,8 @@
  *   planet_renderer - planety (LOD), skala, atmosfery
  */
 #include <array>
+#include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,14 +60,17 @@ struct HudMessage {
 };
 
 // Misje z menu: każda ma własną listę celów.
-enum class MissionKind { Tutorial, Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange };
-enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding };
+enum class MissionKind {
+    Tutorial, Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange,
+    AssistSpark, AssistIce   // z orbity Modrej z asystą: na Iskrę przez Żar, na Szron przez Grom
+};
+enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding, Flyby };
 
 // Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
 struct Objective {
     Goal goal;
     std::string text;
-    int body = -1;          // BaseLanding: na którym ciele
+    int body = -1;          // BaseLanding: na którym ciele; Flyby: obok którego ciała
     bool optional = false;
     bool done = false;
 };
@@ -78,6 +84,8 @@ struct ControlHelp {
     const char* text;
 };
 const std::vector<ControlHelp>& controlsList();
+// Symbol kierunku z kuli (app_navball.cpp): 0 prograd, 1 retrogr., 2/3 normalna/anty, 4/5 radialnie na zewn./do środka, 6 manewr, 7 cel.
+void drawDirectionIcon(engine3d::ShapeOverlay& s, float x, float y, float m, const Color& c, int kind, float w = 2.2f);
 
 class SpaceApp {
 public:
@@ -105,6 +113,10 @@ private:
     void setupInput();
     void handleFlightInput(float dt);
     void planTransfer();
+    void planAssist();     // liczy w tle (kilka sekund) - wynik odbiera pollAssist()
+    void pollAssist();
+    [[nodiscard]] bool assistPossible() const;   // cel to inna planeta tej samej gwiazdy
+    void trackFlybys();    // które ciała statek już minął (cel misji "asysta")
     void cycleTarget();
     void toggleAutopilot(AutoTask task);
 
@@ -143,6 +155,7 @@ private:
 
     // app_navball.cpp
     void drawNavball(float cx, float cy, float r);
+    void drawSasButtons(float cx, float y);   // tryby SAS z ikonami nad kulą
 
     // app_map.cpp
     struct MapPoint {
@@ -164,13 +177,21 @@ private:
     void drawBodyOrbit(int body, const Color& color);
     void drawNodeEditor();
     [[nodiscard]] MapPoint mapProject(const DVec3& absolute) const;
+    [[nodiscard]] float mapButtonSlot() const;
     void mapMarker(const DVec3& absolute, const std::string& label, const Color& color, float size);
     void pickOrbit();
+    [[nodiscard]] double orbitTimeAt(float mx, float my, float tol) const;
+    void nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3& pos);
 
     // app_menus.cpp
     void setupMenus();
     void layoutMenus();
     void showMenu();
+
+    // app_save.cpp
+    [[nodiscard]] std::string savePath() const;
+    bool saveFlight();
+    bool loadFlight();
 
     // app_tutorial.cpp
     [[nodiscard]] bool tutorialStepDone(TutorialStep step, std::string& live) const;
@@ -196,7 +217,12 @@ private:
 
     FlightSim sim_;
     Autopilot autopilot_{sim_};
-    std::unique_ptr<FlightSim> quickSave_;
+    std::unique_ptr<FlightSim> quickSave_;   // F5 w pamięci: dokładna kopia (z odłamkami); na dysk idzie FlightRecord
+    MissionKind mission_ = MissionKind::Full;
+    std::future<std::optional<TransferPlan>> assistJob_;   // plan z asystą liczony w osobnym wątku
+    std::string assistText_;
+    uint32_t flybyDone_ = 0;   // bit i - statek wleciał w strefę ciała i i z niej wyleciał
+    int prevRef_ = kHome;
     Planner planner_{sim_.system()};
 
     Mode mode_ = Mode::Menu;
@@ -205,6 +231,10 @@ private:
     float ui_ = 1.0f;               // skala interfejsu (wysokość ekranu / 900)
     float screenW_ = 1440.0f, screenH_ = 900.0f;
     float clock_ = 0.0f;
+    int nodeHandle_ = -1;            // chwycony uchwyt węzła na mapie (0-5 kierunki, 6 - sam węzeł), -1 - żaden
+    float handleGrabX_ = 0.0f, handleGrabY_ = 0.0f;
+    float handleX_[6] = {}, handleY_[6] = {}, handleDirX_ = 0.0f, handleDirY_ = 0.0f;   // uchwyty na ekranie (test UI)
+    float frameDt_ = 0.0f;           // czas tej klatki [s] (przeciąganie uchwytów)
     bool mouseClicked_ = false;      // lewy przycisk w tej klatce (dla przycisków mapy)
     bool mouseOverUi_ = false;
     float repeatTimer_ = 0.0f;
@@ -271,6 +301,7 @@ private:
     int missionTarget_ = kTarget, missionMoon_ = kMoon;   // planeta misji i księżyc celu dodatkowego
 
     engine3d::GuiWindow* menuWindow_ = nullptr;
+    engine3d::GuiWindow* exercisesWindow_ = nullptr;   // podmenu "Ćwiczenia"
     engine3d::GuiWindow* pauseWindow_ = nullptr;
     engine3d::GuiWindow* helpWindow_ = nullptr;
     engine3d::GuiWindow* settingsFrom_ = nullptr;

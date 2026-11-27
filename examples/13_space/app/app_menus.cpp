@@ -46,14 +46,16 @@ void SpaceApp::setupMenus() {
         newGame(mission);
         setMode(Mode::Flight);
     };
-    // Dwie kolumny: misje (z wyborem drugiego stopnia) i ćwiczenia.
-    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 620, 480);
+    // Menu główne: misje (z wyborem drugiego stopnia), a krótkie ćwiczenia w osobnym podmenu.
+    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 640, 336);
     const struct { const char* name; const char* label; MissionKind mission; } missions[] = {
         {"tutorial", "Samouczek: pierwsza orbita", MissionKind::Tutorial},
         {"new", "Misja: na Rdzę i z powrotem", MissionKind::Full},
         {"inner", "Misja: na Żar i z powrotem", MissionKind::FullInner},
         {"orbit", "Misja z orbity Modrej", MissionKind::FromOrbit},
         {"return", "Misja: powrót z Rdzy na Modrą", MissionKind::ReturnFromTarget},
+        {"spark", "Misja: Iskra (asysta Żaru)", MissionKind::AssistSpark},
+        {"ice", "Misja: Szron (asysta Gromu)", MissionKind::AssistIce},
     }, exercises[] = {
         {"landing", "Lądowanie na Rdzy", MissionKind::LandTarget},
         {"landinner", "Lądowanie na Żarze", MissionKind::LandInner},
@@ -65,42 +67,70 @@ void SpaceApp::setupMenus() {
         {"polar", "Start na orbitę biegunową", MissionKind::PolarOrbit},
         {"plane", "Zmiana nachylenia orbity", MissionKind::PlaneChange},
     };
+    // Dwie kolumny: po lewej misje, po prawej ustawienia lotu, podmenu i reszta.
     int row = 16;
     for (const auto& m : missions) {
         addButton(menuWindow_, m.name, row, m.label, [start, kind = m.mission]() { start(kind); });
         row += 40;
     }
-    // Wybór dla misji: odrzucać drugi stopień (po staremu) czy zostawiać go na orbicie i do niego wracać.
-    keepStageButton_ = addButton(menuWindow_, "keepstage", row + 8, "", [this]() {
-        keepStage_ = !keepStage_;
-        keepStageButton_->setText(keepStage_ ? "Stopień 2: zostaje, cumowanie" : "Stopień 2: odrzucany (łatwiej)");
-    });
-    keepStageButton_->setText("Stopień 2: odrzucany (łatwiej)");
+    // Ćwiczenia: osobne okno w miejscu menu głównego, z guzikiem powrotu.
+    exercisesWindow_ = gui_->addWindow("Ćwiczenia", 0, 0, 320, 470);
     int exRow = 16;
     for (const auto& m : exercises) {
-        addButton(menuWindow_, m.name, exRow, std::string("Ćwiczenie: ") + m.label, [start, kind = m.mission]() { start(kind); }, 320);
+        addButton(exercisesWindow_, m.name, exRow, m.label, [start, kind = m.mission]() { start(kind); });
         exRow += 40;
     }
-    addButton(menuWindow_, "settings", 344, "Ustawienia", [this]() {
+    addButton(exercisesWindow_, "back", exRow + 12, "Wróć", [this]() {
+        exercisesWindow_->setVisible(false);
+        menuWindow_->setVisible(true);
+    });
+    int right = 16;
+    addButton(menuWindow_, "exercises", right, "Ćwiczenia...", [this]() {
+        menuWindow_->setVisible(false);
+        exercisesWindow_->setVisible(true);
+    }, 340);
+    // Wybór dla misji: odrzucać drugi stopień (po staremu) czy zostawiać go na orbicie i do niego wracać.
+    keepStageButton_ = addButton(menuWindow_, "keepstage", right += 48, "", [this]() {
+        keepStage_ = !keepStage_;
+        keepStageButton_->setText(keepStage_ ? "Stopień 2: zostaje, cumowanie" : "Stopień 2: odrzucany (łatwiej)");
+    }, 340);
+    keepStageButton_->setText("Stopień 2: odrzucany (łatwiej)");
+    // W menu komunikaty HUD nie są rysowane - brak zapisu pokazuje napis na guziku.
+    GuiButton* load = addButton(menuWindow_, "load", right += 40, "Wczytaj zapisany lot", nullptr, 340);
+    load->setOnClick([this, load]() {
+        engine_.getAudio()->play("click", 0.5f);
+        if (loadFlight()) {
+            setMode(Mode::Flight);
+            message("Wczytano lot z dysku", {0.5f, 1.0f, 0.6f, 1.0f});
+        } else {
+            load->setText("Brak zapisu (F5 w locie)");
+        }
+    });
+    addButton(menuWindow_, "settings", right += 48, "Ustawienia", [this]() {
         menuWindow_->setVisible(false);
         settingsFrom_ = menuWindow_;
         settingsUi_->sync();
         settingsUi_->window()->setVisible(true);
-    });
-    addButton(menuWindow_, "help", 384, "Sterowanie", [this]() { showHelp_ = !showHelp_; });
-    addButton(menuWindow_, "quit", 432, "Wyjście", [this]() { engine_.requestQuit(); });
+    }, 340);
+    addButton(menuWindow_, "help", right += 40, "Sterowanie", [this]() { showHelp_ = !showHelp_; }, 340);
+    addButton(menuWindow_, "quit", right += 48, "Wyjście", [this]() { engine_.requestQuit(); }, 340);
 
-    pauseWindow_ = gui_->addWindow("Pauza", 0, 0, 320, 300);
+    pauseWindow_ = gui_->addWindow("Pauza", 0, 0, 320, 346);
     addButton(pauseWindow_, "resume", 16, "Wróć do lotu", [this]() { setMode(Mode::Flight); });
-    addButton(pauseWindow_, "restart", 62, "Nowy lot z wyrzutni", [=, this]() { start(MissionKind::Full); });
-    addButton(pauseWindow_, "settings2", 108, "Ustawienia", [this]() {
+    addButton(pauseWindow_, "save", 62, "Zapisz lot (F5)", [this]() {
+        quickSave_ = std::make_unique<FlightSim>(sim_);
+        if (saveFlight()) message("Zapisano lot na dysk", {0.5f, 1.0f, 0.6f, 1.0f});
+        else message("Nie można zapisać (statek zniszczony?)", {1.0f, 0.78f, 0.30f, 1.0f});
+    });
+    addButton(pauseWindow_, "restart", 108, "Nowy lot z wyrzutni", [=, this]() { start(MissionKind::Full); });
+    addButton(pauseWindow_, "settings2", 154, "Ustawienia", [this]() {
         pauseWindow_->setVisible(false);
         settingsFrom_ = pauseWindow_;
         settingsUi_->sync();
         settingsUi_->window()->setVisible(true);
     });
-    addButton(pauseWindow_, "menu", 154, "Menu główne", [this]() { showMenu(); });
-    addButton(pauseWindow_, "quit2", 214, "Wyjście", [this]() { engine_.requestQuit(); });
+    addButton(pauseWindow_, "menu", 200, "Menu główne", [this]() { showMenu(); });
+    addButton(pauseWindow_, "quit2", 260, "Wyjście", [this]() { engine_.requestQuit(); });
 
     settingsUi_ = std::make_unique<GameSettingsWindow>(*gui_, engine_, settings_);
     settingsUi_->onBack = [this]() {
@@ -111,11 +141,12 @@ void SpaceApp::setupMenus() {
     settingsUi_->onClick = [this]() { engine_.getAudio()->play("click", 0.5f); };
     settingsUi_->window()->setVisible(false);
     pauseWindow_->setVisible(false);
+    exercisesWindow_->setVisible(false);
 }
 
 void SpaceApp::layoutMenus() {
     const int w = static_cast<int>(screenW_), h = static_cast<int>(screenH_);
-    for (GuiWindow* win : {menuWindow_, pauseWindow_}) win->setPosition((w - win->width()) / 2, (h - win->height()) / 2 + (win == menuWindow_ ? h / 12 : 0));
+    for (GuiWindow* win : {menuWindow_, pauseWindow_, exercisesWindow_}) win->setPosition((w - win->width()) / 2, (h - win->height()) / 2 + (win == pauseWindow_ ? 0 : h / 12));
     GuiWindow* s = settingsUi_->window();
     s->setPosition((w - s->width()) / 2, (h - s->height()) / 2);
 }
@@ -131,6 +162,7 @@ void SpaceApp::setMode(Mode m) {
     map_ = false;
     menuWindow_->setVisible(m == Mode::Menu);
     pauseWindow_->setVisible(m == Mode::Paused);
+    exercisesWindow_->setVisible(false);
     settingsUi_->window()->setVisible(false);
     if (m == Mode::Menu) {
         camYaw_ = 2.6f;

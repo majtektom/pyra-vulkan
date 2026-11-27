@@ -108,7 +108,7 @@ void vesselTests() {
 // Kolider fizyki i wysokość terenu: kafel używany przez grafikę i fizykę leży na funkcji wysokości.
 void terrainTests() {
     const SolarSystem sys;
-    for (const int body : {kHome, kMoon, kTarget, kInner, kInnerMoon}) {
+    for (const int body : {kHome, kMoon, kTarget, kInner, kInnerMoon, kSpark, kGiant, kIce}) {
         const PlanetTerrain t(sys.body(body));
         const DVec3 dir = normalize(DVec3{0.4, 0.3, 0.7});
         const TileKey key = t.tileAt(dir, t.maxLevel());
@@ -348,6 +348,66 @@ void soiTests() {
     check("prędkość wokół gwiazdy wynika z prędkości planety [m/s]", std::abs(speed - length(before.v)) < 1200.0 && speed > 1000.0, speed);
 }
 
+// Zapis lotu na dysk: stan -> JSON -> nowy lot. Odtworzony lot ma lecieć tak samo jak oryginał.
+void recordTests() {
+    const auto roundTrip = [](const FlightSim& from, FlightSim& to) {
+        FlightRecord r;
+        return flightRecordFromJson(flightRecordToJson(from.record()), r) && to.restore(r);
+    };
+    // Orbita nachylona z planem manewru: po 120 s lotu oba statki w tym samym miejscu.
+    {
+        FlightSim a;
+        a.placeInOrbit(kHome, 48000.0, 1, 0.3);
+        a.nodes.push_back({a.time() + 600.0, {50.0, 0.0, 0.0}});
+        a.controls.sas = SasMode::Prograde;
+        run(a, 10.0);
+        FlightSim b;
+        check("zapis lotu: JSON -> odtworzenie", roundTrip(a, b));
+        check("zapis lotu: to samo położenie [m]", length(a.state().r - b.state().r) < 0.01, length(a.state().r - b.state().r));
+        check("zapis lotu: plan manewru, SAS, paliwo, cel", b.nodes.size() == 1 && b.nodes[0].dv.x == 50.0 && b.controls.sas == SasMode::Prograde &&
+              b.vessel().fuel(1) == a.vessel().fuel(1) && b.vessel().activeStage() == 1 && b.targetBody == a.targetBody && b.time() == a.time());
+        run(a, 120.0);
+        run(b, 120.0);
+        check("zapis lotu: po 120 s ten sam tor [m]", length(a.state().r - b.state().r) < 1.0, length(a.state().r - b.state().r));
+    }
+    // Lądownik stojący na Rdzy: po wczytaniu stoi dalej.
+    {
+        FlightSim a;
+        const DVec3 d = normalize(DVec3{0.3, 0.2, 0.9});
+        a.placeAbove(kTarget, d, 3.0, {}, kLanderStage);
+        a.toggleLegs();
+        run(a, 8.0);
+        FlightSim b;
+        check("zapis lotu: lądownik stoi przed zapisem", a.landed());
+        check("zapis lotu: odtworzenie na ziemi", roundTrip(a, b) && b.landed() && b.refBody() == kTarget && b.vessel().legsDeployed);
+        run(b, 8.0);
+        check("zapis lotu: po wczytaniu stoi dalej [m]", b.landed() && !b.destroyed() && length(a.state().r - b.state().r) < 0.5, length(a.state().r - b.state().r));
+    }
+    // Drugi stopień na orbicie obok lądownika: wraca w to samo miejsce.
+    {
+        FlightSim a;
+        a.placeForDocking(kTarget, 38000.0, 250.0);
+        run(a, 5.0);
+        FlightSim b;
+        check("zapis lotu: odtworzenie z czekającym stopniem", roundTrip(a, b) && b.parked().exists);
+        run(a, 30.0);
+        run(b, 30.0);
+        const double da = length(a.parkedState().r - a.state().r), db = length(b.parkedState().r - b.state().r);
+        check("zapis lotu: odległość od stopnia jak w oryginale [m]", std::abs(da - db) < 1.0, da - db);
+    }
+    // Wyrzutnia i zapisy niepoprawne.
+    {
+        FlightSim a, b;
+        b.placeInOrbit(kHome, 48000.0, 1);
+        check("zapis lotu: rakieta na wyrzutni", roundTrip(a, b) && !b.launched() && b.landed() && b.refBody() == kHome);
+        FlightRecord r;
+        check("zapis lotu: zły tekst odrzucony", !flightRecordFromJson("{\"version\": 1}", r) && !flightRecordFromJson("nie json", r));
+        r = a.record();
+        r.refBody = 42;
+        check("zapis lotu: nieistniejące ciało odrzucone (lot bez zmian)", !b.restore(r) && !b.launched());
+    }
+}
+
 // Stopień czekający na orbicie: rozłączenie, lot własną orbitą, spotkanie, cumowanie.
 void dockTests() {
     std::string why;
@@ -517,6 +577,91 @@ void inclinationTests() {
 }
 
 // Planista przelotów: koszt (zapłon + hamowanie przy celu) bliski Hohmannowi, do celów dalej i bliżej gwiazdy.
+// Asysta grawitacyjna Perły w drodze na Rdzę: taniej niż przelot bezpośredni, a prawdziwy (nie chwilowy) zapłon z jedną korektą
+// przed przelotem doprowadza do strefy Rdzy.
+void assistTests() {
+    FlightSim sim;
+    sim.placeInOrbit(kHome, 60000.0, 1);
+    sim.targetBody = kTarget;
+    Planner planner(sim.system());
+    std::string text;
+    const auto plan = planner.assisted(sim.state(), kHome, sim.time(), kTarget, kMoon, text);
+    check("asysta Perły tańsza od przelotu bezpośredniego [m/s]", plan && plan->cost < plan->directCost - 15.0, plan ? plan->directCost - plan->cost : 0.0);
+    if (!plan) return;
+    sim.nodes = {plan->node};
+    std::vector<FlybyInfo> flybys = findFlybys(sim.system(), sim.predict());
+    check("plan asysty przelatuje obok Perły i zyskuje prędkość [m/s]", flybys.size() == 1 && flybys[0].body == kMoon && flybys[0].gain > 20.0,
+          flybys.empty() ? 0.0 : flybys[0].gain);
+    auto execute = [&]() {
+        Autopilot ap(sim);
+        ap.start(AutoTask::ExecuteNode);
+        for (int i = 0; i < 60 * 40000 && ap.active(); ++i) {
+            ap.update(1.0 / 60.0);
+            sim.update(1.0 / 60.0);
+        }
+        return !ap.failed() && sim.nodes.empty();
+    };
+    check("autopilot wykonuje zapłon asysty", execute());
+    const auto fix = planner.correctionVia(sim.state(), sim.refBody(), sim.time(), kTarget, sim.time() + 240.0);
+    check("korekta przed przelotem obok Perły (mała) [m/s]", fix && length(fix->dv) < 15.0, fix ? length(fix->dv) : -1.0);
+    if (fix) {
+        sim.nodes = {*fix};
+        check("autopilot wykonuje korektę", execute());
+    }
+    const auto path = sim.predict();
+    bool reaches = false;
+    for (const auto& seg : path) reaches |= seg.body == kTarget;
+    flybys = findFlybys(sim.system(), path);
+    check("po korekcie tor: przelot obok Perły i strefa Rdzy", reaches && !flybys.empty() && flybys[0].gain > 20.0, flybys.empty() ? 0.0 : flybys[0].gain);
+    // Na Żar (bliżej gwiazdy) z tej samej orbity: asysta albo działa, albo planista uczciwie mówi, że się nie opłaca.
+    const auto inner = planner.assisted(sim.state(), sim.refBody(), sim.time(), kInner, kMoon, text);
+    check("asysta: plan albo wyjaśnienie", inner.has_value() || !text.empty());
+    check("asysta odmawia bez księżyca do minięcia", !planner.assisted(sim.state(), sim.refBody(), sim.time(), kInner, kInnerMoon, text) && !text.empty());
+}
+
+// Asysta planety: Iskra przez Żar, Szron przez Grom. Planista wybiera właściwą planetę i plan jest wyraźnie tańszy; autopilot
+// (prawdziwe zapłony, korekty przed przelotem i w strefie mijanej planety) dolatuje i ląduje, a na orbicie celu ma więcej paliwa
+// niż ten sam autopilot lecący wprost.
+void planetAssistTests() {
+    struct Case {
+        int target, flyby;
+        double saving;   // ile co najmniej taniej w planie [m/s]
+    };
+    for (const Case c : {Case{kSpark, kInner, 200.0}, Case{kIce, kGiant, 100.0}}) {
+        FlightSim sim;
+        sim.placeInOrbit(kHome, 45000.0, 1);
+        const std::string name = sim.system().body(c.target).name;
+        std::string text;
+        const auto plan = Planner(sim.system()).bestAssist(sim.state(), kHome, sim.time(), c.target, text);
+        check(("asysta w drodze na " + name + ": właściwa planeta i oszczędność [m/s]").c_str(),
+              plan && plan->flyby == c.flyby && plan->cost < plan->directCost - c.saving, plan ? plan->directCost - plan->cost : 0.0);
+        double orbitDv[2] = {0.0, 0.0};
+        for (const bool assist : {true, false}) {
+            FlightSim m;
+            m.placeInOrbit(kHome, 45000.0, 1);
+            m.targetBody = c.target;
+            Autopilot ap(m);
+            ap.useAssist = assist;
+            ap.asyncPlanning = false;
+            ap.start(AutoTask::Mission);
+            bool passed = false;
+            for (long i = 0; i < 60L * 20000 && ap.active() && !ap.missionDone(); ++i) {
+                ap.update(1.0 / 60.0);
+                m.update(1.0 / 60.0);
+                passed |= m.refBody() == c.flyby;
+                if (orbitDv[assist ? 0 : 1] == 0.0 && ap.status() == "Orbita celu osiągnięta") orbitDv[assist ? 0 : 1] = m.vessel().totalDeltaV();
+            }
+            if (assist) {
+                check(("autopilot z asystą: przelot i lądowanie na " + name).c_str(), passed && ap.missionDone() && m.landed() && m.refBody() == c.target,
+                      m.time() / 3600.0);
+            } else {
+                check(("autopilot wprost: lądowanie na " + name).c_str(), ap.missionDone() && m.landed() && m.refBody() == c.target, m.time() / 3600.0);
+            }
+        }
+        check(("na orbicie " + name + " z asystą zostaje więcej paliwa [m/s]").c_str(), orbitDv[0] > orbitDv[1] + 50.0, orbitDv[0] - orbitDv[1]);
+    }
+}
+
 void transferTests() {
     const struct { int from, to; double limit; } cases[] = {{kHome, kTarget, 740.0}, {kHome, kInner, 740.0}, {kTarget, kHome, 720.0}, {kInner, kHome, 730.0}};
     for (const auto& c : cases) {
@@ -539,6 +684,26 @@ void transferTests() {
     FlightSim sim;
     sim.placeInOrbit(kHome, 45000.0, 1);
     std::string why;
+    // Z wysokiej orbity wokół Żaru na Popiół (zgłoszenie gracza: 258 km było odrzucane jako "brak orbity parkingowej").
+    for (const double alt : {60000.0, 258000.0}) {
+        FlightSim m;
+        m.placeInOrbit(kInner, alt, 2);
+        std::string reason;
+        const auto plan = Planner(m.system()).transfer(m.state(), kInner, m.time(), kInnerMoon, reason);
+        bool reaches = false;
+        if (plan) {
+            m.nodes = {plan->node};
+            for (const auto& seg : m.predict(true, 4)) reaches |= seg.body == kInnerMoon;
+        }
+        check(("przelot Żar -> Popiół z orbity " + std::to_string(static_cast<int>(alt / 1000)) + " km").c_str(), reaches, plan ? plan->node.dv.x : -1.0);
+    }
+    {
+        FlightSim m;
+        m.placeInOrbit(kInner, 380000.0, 2);
+        std::string reason;
+        check("orbita tuż pod Popiołem: planista mówi, ile obniżyć", !Planner(m.system()).transfer(m.state(), kInner, m.time(), kInnerMoon, reason) &&
+                                                                     reason.find("obniż") != std::string::npos);
+    }
     check("księżyc innej planety: planista każe najpierw lecieć na planetę", !Planner(sim.system()).transfer(sim.state(), kHome, 0.0, kInnerMoon, why) && why.find("Żar") != std::string::npos);
 }
 
@@ -610,7 +775,7 @@ void landingTests() {
 }
 
 void autopilotTests() {
-    for (const int body : {kTarget, kMoon, kInner, kInnerMoon}) {
+    for (const int body : {kTarget, kMoon, kInner, kInnerMoon, kSpark, kIce}) {
         FlightSim sim;
         sim.placeInOrbit(body, body == kMoon ? 15000.0 : body == kInnerMoon ? 9500.0 : 38000.0, 2);
         Autopilot ap(sim);
@@ -731,7 +896,10 @@ int main() {
     hohmannTests();
     soiTests();
     transferTests();
+    assistTests();
+    planetAssistTests();
     inclinationTests();
+    recordTests();
     dockTests();
     brakeTests();
     landingTests();

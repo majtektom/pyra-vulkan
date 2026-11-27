@@ -5,6 +5,8 @@
  * Autopilot steruje statkiem TYLKO tak, jak gracz: przepustnica, kierunek dzioba, odrzucanie stopni, przyspieszenie
  * czasu. Nie przesuwa statku ani nie zmienia prędkości - jeśli coś pójdzie źle, statek się rozbije.
  */
+#include <future>
+#include <optional>
 #include <string>
 
 #include "sim/flight_sim.h"
@@ -37,6 +39,10 @@ public:
     double launchInclination = 0.0;
     // Lądować przy bazie (gdy orbita nad nią przechodzi); inaczej - w równym, oświetlonym miejscu.
     bool aimAtBase = true;
+    // Lot na inną planetę z asystą grawitacyjną (Planner::bestAssist), gdy jest tańsza; plan liczy się w tle (kilka sekund).
+    bool useAssist = false;
+    // Plan z asystą w osobnym wątku (gra płynie dalej). Testy bez okna liczą od razu - wynik nie zależy wtedy od szybkości komputera.
+    bool asyncPlanning = true;
 
 private:
     enum class Step {
@@ -67,7 +73,12 @@ private:
     void updateChute();
     void updateDocking(double dt);
     // Nieplanowane wejście w strefę księżyca: omija jego powierzchnię i czeka na wyjście. true - statek jest w takiej strefie.
-    bool inForeignMoon() const;
+    // W strefie ciała, które nie jest ani startem, ani celem (przelot obok księżyca albo planety)?
+    bool inForeignBody() const;
+    // Na torze jest jeszcze przelot obok innego ciała niż cel (asysta) - korekty liczy wtedy correctionVia.
+    [[nodiscard]] bool flybyAhead() const;
+    // Korekta, która zachowuje (albo odzyskuje) zaplanowany przelot obok assistBody_.
+    [[nodiscard]] std::optional<ManeuverNode> assistCorrection(const OrbitState& s, double now);
     void updateFlyby(double dt);
     // Przesuwanie silniczkami: dąży do prędkości względem stopnia.
     void translateTo(const DVec3& wantVelocity, const DVec3& velocity);
@@ -94,7 +105,16 @@ private:
     double lastCheck_ = -1e9, stopHeight_ = 0.0;
     DVec3 spot_{};
     int corrections_ = 0, rendezvousTries_ = 0;
-    int originBody_ = kHome;     // skąd odlatujemy (wejście w strefę innego księżyca = nieplanowany przelot)
+    int originBody_ = kHome;     // skąd odlatujemy (wejście w strefę innego ciała = przelot)
+    std::future<std::optional<TransferPlan>> planning_;   // plan z asystą liczony w tle
+    std::string planningText_;
+    int assistBody_ = -1;        // zaplanowany przelot (asysta), dopóki statek go nie minie
+    double assistPeri_ = 0.0;    // zaplanowane perycentrum przy nim [m]
+    double assistArrival_ = 0.0; // planowana chwila przylotu do celu
+    int assistTurn_ = 1;         // strona przelotu (FlybyInfo::turn)
+    int flybyMid_ = 0;           // korekta w połowie drogi do przelotu: 0 - jeszcze nie, 1 - lecę do połowy, 2 - zrobiona
+    bool flybyFixed_ = false;
+    int flybyBody_ = -1;         // ciało, obok którego właśnie przelatujemy    // korekta po wejściu w strefę mijanego ciała już policzona
     bool fixedOrbit_ = false;
     bool directEntry_ = false;
     DVec3 ascentNormal_{0.0, 1.0, 0.0};   // płaszczyzna, w której leci start   // brak paliwa na orbitę - prosto w atmosferę celu

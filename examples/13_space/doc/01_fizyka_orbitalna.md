@@ -426,3 +426,53 @@ Dla porządku: planety dalej krążyłyby po swoich okręgach (efemerydy). Wpły
 Najtańszy pierwszy krok: tryb Enckego tylko dla **ruchu statku** (bańki) i rysowania toru, z planistą nadal na strefach wpływu. Korekty kursu nadrobiłyby różnicę, a gracz
 zobaczyłby, ile one naprawdę kosztują.
 
+
+## 1.16. Asysta grawitacyjna: przelot obok księżyca
+
+W układzie księżyca przelot to zwykła hiperbola: statek wlatuje do strefy z prędkością $v_\infty$ i wylatuje z **tą samą** prędkością,
+tylko obróconą o kąt
+
+$$ \delta = 2 \arcsin \frac{1}{e}, \qquad e = 1 + \frac{r_p v_\infty^2}{\mu_{księżyca}} $$
+
+($r_p$ - perycentrum przy księżycu). Im bliżej i wolniej, tym większy obrót. Ale księżyc sam leci wokół planety z prędkością $\vec V$,
+więc względem **planety** statek ma $\vec V + \vec v_\infty$ przed przelotem i $\vec V + \vec v_\infty'$ po nim. Obrót $\vec v_\infty$
+zmienia tę sumę:
+
+- przelot **za** księżycem (od strony, z której odlatuje) obraca prędkość w stronę $\vec V$ - statek przyspiesza,
+- przelot **przed** księżycem - zwalnia (tak można tanio "spaść" na planetę).
+
+Energię daje ruch księżyca (który zwalnia o niezauważalnie mało), więc paliwa to nie kosztuje - wymaga tylko trafienia we właściwe miejsce
+o właściwej porze.
+
+**Ile daje Perła.** Perła leci z prędkością 495 m/s, a $\mu$ ma ok. 110 razy mniejsze niż Modra. Przy przelocie ok. 25 km nad nią tor
+obraca się o 15-20°, a prędkość względem Modrej rośnie o **ok. 50 m/s**. Zapłon z orbity 60 km na Rdzę spada z 452 m/s do ok. 406 m/s,
+cały lot (zapłon + hamowanie przy Rdzy) z 654 do 609 m/s. Mniej niż w prawdziwych misjach przy Jowiszu, ale "za darmo".
+
+Asysta ma swoje warunki: księżyc musi stać we właściwym miejscu w oknie startowym, a tor jest bardzo czuły - błąd zapłonu o 1 m/s
+przesuwa przelot o kilometry, a to zmienia kierunek wylotu. Dlatego po zapłonie zawsze robi się **korektę przed przelotem**
+(zwykle 1-3 m/s).
+
+*Kod:* [`Planner::assisted`, `correctionVia`, `findFlybys`](../sim/planner_assist.cpp).
+
+## 1.17. Asysta przy planecie: Iskra i Szron
+
+To samo co w 1.16, tylko przelatujemy obok planety, a "planetą" układu jest gwiazda. Planeta ma dużo większe $\mu$ niż Perła, więc
+obraca tor znacznie mocniej:
+
+- **Żar** ($\mu$ = 5,4·10¹⁰): statek nadlatuje z $v_\infty$ ≈ 650 m/s, perycentrum 36 km nad powierzchnią: $e$ ≈ 2,1, obrót ok. 56°. Przelot
+  przed Żarem (od strony, w którą on leci) **odbiera** statkowi ok. 850 m/s względem Zorzy - tor schodzi do orbity Iskry. Bez asysty
+  całą tę prędkość musiałby wytracić silnik: przy Iskrze statek nadlatywałby szybciej, a hamowanie byłoby droższe.
+- **Grom** ($\mu$ = 2·10¹²): $v_\infty$ ≈ 340 m/s, perycentrum ok. 1900 km nad chmurami, $e$ ≈ 1,13 - obrót ok. 124°. Przelot za
+  Gromem dodaje ok. 600 m/s; statek dolatuje do Szronu wolniej niż lotem wprost, więc taniej hamuje.
+
+**Jak planuje komputer** ([`planetAssist`](../sim/planner_assist.cpp)): dwa odcinki Lamberta (1.8) - Modra → planeta przelotu
+→ cel - po siatce dat startu i czasów obu odcinków. Przelot bez silnika musi spełniać dwa warunki:
+
+$$ |\vec v_{\infty,we}| = |\vec v_{\infty,wy}|, \qquad \text{obrót} \le \delta_{max} = 2\arcsin\frac{1}{1 + r_{p,min} v_\infty^2/\mu} $$
+
+Złamanie ich to kara w koszcie (różnicę prędkości trzeba by dopłacić silnikiem). Odcinki nie mogą też zahaczać o strefę innej planety
+(np. Rdzy w drodze do Gromu) - taki przypadkowy przelot rozregulowałby tor. Potem zapłon ucieczki z orbity parkingowej, wycelowanie
+w planetę przelotu z właściwej strony i dostrojenie na pełnej prognozie stref wpływu.
+
+Uwaga: przelot przez strefę Żaru przecina orbitę jego księżyca Popiołu - czasem tor zahacza o strefę Popiołu (przelot w przelocie).
+Prognoza to uwzględnia, korekty też.

@@ -26,6 +26,7 @@
 
 #include "physics/physics_world.h"
 #include "sim/bodies.h"
+#include "sim/flight_record.h"
 #include "sim/planet_terrain.h"
 #include "sim/trajectory.h"
 #include "sim/vessel.h"
@@ -132,6 +133,11 @@ public:
     void placeInOrbit(int body, double altitude, int activeStage, double inclination = 0.0);   // nachylenie [rad]
     // Statek nad powierzchnią, lecący ze zadaną prędkością względem powierzchni.
     void placeAbove(int body, const DVec3& dir, double heightAboveGround, const DVec3& velocity, int activeStage);
+
+    // Zapis lotu na dysk (flight_record.cpp): stan do zapisania i odbudowa świata fizyki z niego. restore zwraca false dla
+    // niepoprawnego zapisu (np. nieistniejące ciało) - lot zostaje wtedy bez zmian.
+    [[nodiscard]] FlightRecord record() const;
+    bool restore(const FlightRecord& r);
 
     // Ćwiczenie cumowania: lądownik na orbicie, drugi stopień czeka `distance` metrów przed nim.
     void placeForDocking(int body, double altitude, double distance);

@@ -1,5 +1,6 @@
 // Planowanie przelotów między ciałami: okno startowe (Lambert + Nelder-Mead), księżyce, powrót z księżyca, korekty kursu.
 #include "sim/planner.h"
+#include "sim/nelder_mead.h"
 
 #include <algorithm>
 #include <array>
@@ -7,11 +8,11 @@
 
 namespace space {
 
-Planner::Approach Planner::approach(const OrbitState& s, int center, double t, int target, double arrival, double window) const {
+Planner::Approach Planner::approach(const OrbitState& s, int center, double t, int target, double arrival, double window, double until) const {
     const double mu = system_.body(center).mu;
     auto dist = [&](double time) { return length(propagate(s, mu, time - t).r - system_.relativeState(target, time).r); };
     Approach best;
-    const double a0 = std::max(t, arrival - window), b0 = arrival + window;
+    const double a0 = std::max(t, arrival - window), b0 = std::max(a0 + 1.0, std::min(arrival + window, until));
     constexpr int kSamples = 48;
     for (int i = 0; i <= kSamples; ++i) {
         const double time = a0 + (b0 - a0) * i / kSamples;
@@ -29,69 +30,35 @@ Planner::Approach Planner::approach(const OrbitState& s, int center, double t, i
     return best;
 }
 
-namespace {
-// Minimalizacja funkcji N zmiennych bez pochodnych (Nelder-Mead): sympleks "przeczołguje się" w dół.
-template <size_t N, class F>
-std::array<double, N> nelderMead(std::array<double, N> x0, std::array<double, N> step, F f, int iterations) {
-    std::array<std::array<double, N>, N + 1> p;
-    std::array<double, N + 1> v;
-    for (size_t i = 0; i <= N; ++i) {
-        p[i] = x0;
-        if (i > 0) p[i][i - 1] += step[i - 1];
-        v[i] = f(p[i]);
+
+// Zapłon ucieczki z orbity parkingowej, po którym statek opuści strefę `body` z prędkością `inf` (względem planety) około chwili
+// `departure`. Hiperbola o perycentrum na orbicie parkingowej wychodzi pod kątem nuInf od perycentrum - tam musi wypaść zapłon.
+ManeuverNode Planner::escapeBurn(const OrbitState& s, int body, double t, const DVec3& inf, double departure) const {
+    const CelestialBody& b = system_.body(body);
+    const OrbitElements park = computeElements(s, b.mu);
+    const double rp = park.a;
+    const DVec3 n = normalize(park.h);
+    const DVec3 out = normalize(rejectFrom(inf, n));
+    const double vInf = length(inf);
+    // Strefa wpływu kończy się w skończonej odległości: prędkość vInf ma zostać na jej granicy (zwykle to bardzo wydłużona elipsa,
+    // nie hiperbola). Kąt między perycentrum a kierunkiem lotu na granicy: anomalia granicy + odchylenie toru od promienia.
+    const double vLeave = std::sqrt(vInf * vInf + 2.0 * b.mu * (1.0 / rp - 1.0 / b.soi));
+    const double e = rp * vLeave * vLeave / b.mu - 1.0;
+    const double nuEdge = std::acos(std::clamp((rp * (1.0 + e) / b.soi - 1.0) / e, -1.0, 1.0));
+    const double flight = std::acos(std::clamp(rp * vLeave / (b.soi * vInf), 0.0, 1.0));   // kąt toru nad "poziomem" na granicy
+    const double nuInf = nuEdge + (kPi * 0.5 - flight);
+    const DVec3 periDir = rotateAround(out, n, -nuInf);
+    double burn = departure;
+    for (int i = 0; i < 6; ++i) {
+        const DVec3 r = normalize(propagate(s, b.mu, burn - t).r);
+        const double ang = std::atan2(dot(cross(r, periDir), n), dot(r, periDir));
+        burn += ang / park.meanMotion;
     }
-    for (int it = 0; it < iterations; ++it) {
-        size_t lo = 0, hi = 0;
-        for (size_t i = 1; i <= N; ++i) {
-            if (v[i] < v[lo]) lo = i;
-            if (v[i] > v[hi]) hi = i;
-        }
-        std::array<double, N> c{};
-        for (size_t i = 0; i <= N; ++i) {
-            if (i == hi) continue;
-            for (size_t k = 0; k < N; ++k) c[k] += p[i][k] / static_cast<double>(N);
-        }
-        auto along = [&](double k) {
-            std::array<double, N> q;
-            for (size_t j = 0; j < N; ++j) q[j] = c[j] + (p[hi][j] - c[j]) * k;
-            return q;
-        };
-        const auto r = along(-1.0);
-        const double vr = f(r);
-        if (vr < v[lo]) {
-            const auto e = along(-2.0);
-            const double ve = f(e);
-            p[hi] = ve < vr ? e : r;
-            v[hi] = std::min(ve, vr);
-            continue;
-        }
-        bool worseThanAll = true;
-        for (size_t i = 0; i <= N; ++i) worseThanAll &= i == hi || vr >= v[i];
-        if (!worseThanAll) {
-            p[hi] = r;
-            v[hi] = vr;
-            continue;
-        }
-        const auto k = along(0.5);
-        const double vk = f(k);
-        if (vk < v[hi]) {
-            p[hi] = k;
-            v[hi] = vk;
-            continue;
-        }
-        for (size_t i = 0; i <= N; ++i) {
-            if (i == lo) continue;
-            for (size_t j = 0; j < N; ++j) p[i][j] = 0.5 * (p[i][j] + p[lo][j]);
-            v[i] = f(p[i]);
-        }
-    }
-    size_t lo = 0;
-    for (size_t i = 1; i <= N; ++i) {
-        if (v[i] < v[lo]) lo = i;
-    }
-    return p[lo];
+    ManeuverNode node;
+    node.time = burn;
+    node.dv = {vLeave - length(propagate(s, b.mu, burn - t).v), 0.0, 0.0};
+    return node;
 }
-} // namespace
 
 std::optional<TransferPlan> Planner::interplanetary(const OrbitState& s, int body, double t, int target) const {
     const CelestialBody& b = system_.body(body);
@@ -137,31 +104,13 @@ std::optional<TransferPlan> Planner::interplanetary(const OrbitState& s, int bod
         }
     }
 
-    // 2. Miejsce zapłonu: hiperbola o perycentrum na orbicie parkingowej wychodzi pod kątem nuInf od perycentrum.
-    const DVec3 n = normalize(park.h);
-    const DVec3 out = normalize(rejectFrom(bestInf, n));
-    const double vInf = length(bestInf);
-    // Strefa wpływu kończy się w skończonej odległości: prędkość vInf ma zostać na jej granicy (zwykle to bardzo wydłużona elipsa,
-    // nie hiperbola). Kąt między perycentrum a kierunkiem lotu na granicy: anomalia granicy + odchylenie toru od promienia.
-    const double vLeave = std::sqrt(vInf * vInf + 2.0 * b.mu * (1.0 / rp - 1.0 / b.soi));
-    const double e = rp * vLeave * vLeave / b.mu - 1.0;
-    const double nuEdge = std::acos(std::clamp((rp * (1.0 + e) / b.soi - 1.0) / e, -1.0, 1.0));
-    const double flight = std::acos(std::clamp(rp * vLeave / (b.soi * vInf), 0.0, 1.0));   // kąt toru nad "poziomem" na granicy
-    const double nuInf = nuEdge + (kPi * 0.5 - flight);
-    const DVec3 periDir = rotateAround(out, n, -nuInf);
-    double burn = bestDep;
-    for (int i = 0; i < 6; ++i) {
-        const DVec3 r = normalize(propagate(s, b.mu, burn - t).r);
-        const double ang = std::atan2(dot(cross(r, periDir), n), dot(r, periDir));
-        burn += ang / park.meanMotion;
-    }
-    const double vBurn = length(propagate(s, b.mu, burn - t).v);
+    // 2. Miejsce i siła zapłonu ucieczki (escapeBurn).
+    const ManeuverNode burnNode = escapeBurn(s, body, t, bestInf, bestDep);
     TransferPlan plan;
-    plan.node.time = burn;
-    plan.node.dv = {vLeave - vBurn, 0.0, 0.0};
-    plan.departure = burn;
+    plan.node = burnNode;
+    plan.departure = burnNode.time;
     plan.arrival = bestDep + bestTof;
-    plan.vInfDeparture = vInf;
+    plan.vInfDeparture = length(bestInf);
     plan.vInfArrival = length(bestInfArr);
 
     // 3. Dostrojenie: po wyjściu ze strefy wpływu tor jest trochę inny niż w uproszczeniu - poprawiamy chwilę i siłę zapłonu.
@@ -217,7 +166,9 @@ std::optional<TransferPlan> Planner::toChild(const OrbitState& s, int body, doub
     const CelestialBody& m = system_.body(target);
     if (m.parent != body) return std::nullopt;
     const OrbitElements park = computeElements(s, b.mu);
-    if (!park.closed() || park.apoapsis > m.orbitRadius * 0.6 || park.periapsis < b.radius) return std::nullopt;
+    // Orbita parkingowa musi leżeć wyraźnie pod strefą wpływu księżyca (inaczej przelot Hohmanna jest za krótki, a statek i tak
+    // ociera się o strefę). Mały księżyc (Popiół) ma małą strefę - wystarczy zejść pod nią z zapasem pół jej promienia.
+    if (!park.closed() || park.apoapsis > m.orbitRadius - 1.5 * m.soi || park.periapsis < b.radius) return std::nullopt;
     // Hohmann: wyprzedzenie kątowe celu w chwili zapłonu; czekamy na nie najwyżej jeden obieg względny.
     const double at = 0.5 * (park.a + m.orbitRadius);
     const double tof = kPi * std::sqrt(at * at * at / b.mu);
@@ -331,11 +282,20 @@ std::optional<TransferPlan> Planner::transfer(const OrbitState& s, int body, dou
         else text = "Najpierw wróć na orbitę planety " + system_.body(system_.body(body).parent).name;
         return std::nullopt;
     }
-    if (!plan) text = "Plan wymaga zamkniętej orbity parkingowej";
+    if (!plan) {
+        const OrbitElements el = computeElements(s, system_.body(body).mu);
+        const CelestialBody& tb = system_.body(target);
+        const double limit = tb.orbitRadius - 1.5 * tb.soi - system_.body(body).radius;
+        if (tb.parent == body && el.closed() && el.apoapsis - system_.body(body).radius > limit) {
+            text = "Orbita za blisko celu (" + tb.name + ") - obniż apocentrum poniżej " + std::to_string(static_cast<int>(limit / 1000.0)) + " km";
+        } else {
+            text = "Plan wymaga zamkniętej orbity parkingowej";
+        }
+    }
     return plan;
 }
 
-std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis) const {
+std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis, int turn) const {
     const CelestialBody& tb = system_.body(target);
     if (tb.parent != body) return std::nullopt;
     const double mu = system_.body(body).mu;
@@ -343,7 +303,8 @@ std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, d
     const DVec3 north = normalize(cross(at.r, at.v));
     // Chwila największego zbliżenia obecnego toru.
     const OrbitElements el = computeElements(s, mu);
-    const double horizon = el.closed() ? std::min(el.period, 3.0e5) : 3.0e5;
+    // Szukamy w ciągu jednego obiegu (lot do dalekiego Szronu trwa ponad 10 dni - krótszy horyzont znalazłby złe "zbliżenie").
+    const double horizon = el.closed() ? std::min(el.period, 4.0e6) : 3.0e5;
     const Approach now = approach(at, body, burnTime, target, burnTime + horizon * 0.5, horizon * 0.5);
     const double arrival = now.time;
     TrajectoryPredictor predictor(system_);
@@ -362,11 +323,14 @@ std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, d
             const DVec3 dv = v1 - at.v;
             const OrbitState after{at.r, v1};
             const auto path = predictor.predict(after, body, burnTime, {}, 2);
-            double peri = -1.0;
+            double peri = -1.0, spin = 0.0;
             for (const auto& seg : path) {
-                if (seg.body == target) peri = seg.elements.periapsis;
+                if (seg.body != target) continue;
+                peri = seg.elements.periapsis;
+                spin = seg.elements.h.y;
             }
             if (peri < 0.0) break;
+            if (turn != 0 && spin * turn < 0.0) break;   // przelot z drugiej strony celu - ta strona odpada
             const double err = std::abs(peri - periapsis) + length(dv) * 400.0;   // dokładność i koszt razem
             if (err < bestErr) {
                 bestErr = err;

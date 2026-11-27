@@ -15,38 +15,156 @@ using namespace mapdetail;
 std::string formatDistance(double m);
 std::string formatTime(double s);
 
-// Kliknięcie na tor: nowy węzeł manewru w tym miejscu (albo przeniesienie istniejącego).
-void SpaceApp::pickOrbit() {
-    if (path_.empty() || sim_.landed()) return;
+// Chwila na OBECNEJ orbicie statku najbliższa punktowi ekranu (w promieniu tol pikseli), albo -1. Orbita zamknięta - cały obieg
+// od teraz (także za istniejącym węzłem), otwarta - do wyjścia ze strefy wpływu.
+double SpaceApp::orbitTimeAt(float mx, float my, float tol) const {
+    if (path_.empty() || sim_.landed()) return -1.0;
     const TrajectorySegment& seg = path_.front();
-    if (!insideFrame(seg.body, mapFrame())) return;
-    double nu0, nu1;
-    anomalyRange(seg, nu0, nu1);
-    const float mx = static_cast<float>(engine_.input().mouseX), my = static_cast<float>(engine_.input().mouseY);
-    float best = 16.0f * ui_;
+    if (!insideFrame(seg.body, mapFrame())) return -1.0;
+    const OrbitState now = sim_.state();
+    const OrbitElements el = computeElements(now, sim_.ref().mu);
+    const double t = sim_.time();
+    const double span = el.closed() ? el.period : std::max(0.0, seg.tEnd - t);
+    float best = tol;
     double bestTime = -1.0;
-    for (int i = 0; i <= 720; ++i) {
-        const double nu = nu0 + (nu1 - nu0) * i / 720.0;
-        const double time = timeAtAnomaly(seg, nu);
-        const MapPoint p = mapProject(segmentPoint(seg, true, stateAtTrueAnomaly(seg.elements, nu).r, time));
+    constexpr int kSamples = 720;
+    for (int i = 1; i <= kSamples; ++i) {
+        const double time = t + span * i / kSamples;
+        const MapPoint p = mapProject(segmentPoint(seg, true, propagate(now, el.mu, time - t).r, time));
         const float d = std::hypot(p.x - mx, p.y - my);
         if (p.visible && d < best) {
             best = d;
             bestTime = time;
         }
     }
-    if (bestTime < sim_.time() + 5.0) return;
+    return bestTime < t + 5.0 ? -1.0 : bestTime;
+}
+
+// Kliknięcie na tor: nowy węzeł manewru w tym miejscu (albo przeniesienie istniejącego razem z jego zmianą prędkości).
+void SpaceApp::pickOrbit() {
+    const double time = orbitTimeAt(static_cast<float>(engine_.input().mouseX), static_cast<float>(engine_.input().mouseY), 18.0f * ui_);
+    if (time < 0.0) return;
     ManeuverNode n;
-    n.time = bestTime;
+    n.time = time;
     if (!sim_.nodes.empty()) n.dv = sim_.nodes.front().dv;
     sim_.removeNode();
     sim_.nodes.assign(1, n);
     pathTimer_ = 0.0f;
 }
 
+// Uchwyty węzła (jak w Kerbalu): sześć symboli kierunków wokół węzła. Przeciągnięcie uchwytu od węzła dodaje prędkość w tym
+// kierunku - im dalej odciągniesz mysz, tym szybciej rośnie (kwadratowo: mały ruch = precyzja, duży = setki m/s). Przeciągnięcie
+// środka przesuwa węzeł po orbicie. p - węzeł na ekranie, at - stan statku w chwili węzła, pos - węzeł w układzie mapy.
+void SpaceApp::nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3& pos) {
+    const float u = ui_, mx = static_cast<float>(engine_.input().mouseX), my = static_cast<float>(engine_.input().mouseY);
+    ManeuverNode& node = sim_.nodes.front();
+    // Składowa zmiany prędkości węzła: 0 - prograd (x), 1 - normalna (y), 2 - radialna (z).
+    const auto component = [](DVec3& v, int axis) -> double& { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
+    struct Handle {
+        int axis;       // 0 prograd, 1 normalna, 2 radialna (składowa dv węzła)
+        float sign;
+        int icon;
+        Color color;
+        const char* name;
+    };
+    static const Handle kHandles[6] = {
+        {0, 1.0f, 0, {0.65f, 1.0f, 0.25f, 1.0f}, "Prograd"},    {0, -1.0f, 1, {0.65f, 1.0f, 0.25f, 1.0f}, "Retrogr."},
+        {1, 1.0f, 2, {0.85f, 0.45f, 1.0f, 1.0f}, "Normalna"},   {1, -1.0f, 3, {0.85f, 0.45f, 1.0f, 1.0f}, "Antynormalna"},
+        {2, 1.0f, 4, {0.35f, 0.85f, 1.0f, 1.0f}, "Radialna +"}, {2, -1.0f, 5, {0.35f, 0.85f, 1.0f, 1.0f}, "Radialna -"},
+    };
+    const float reach = 52.0f * u, grabRadius = 13.0f * u;
+    float hx[6], hy[6], dx[6], dy[6], len[6];
+    bool ok[6];
+    for (int k = 0; k < 6; ++k) {
+        DVec3 unit{};
+        component(unit, kHandles[k].axis) = kHandles[k].sign;
+        const DVec3 world = nodeDeltaV({node.time, unit}, at);
+        const MapPoint q = mapProject(pos + world * (mapDist_ * 0.05));
+        dx[k] = q.x - p.x;
+        dy[k] = q.y - p.y;
+        len[k] = std::hypot(dx[k], dy[k]);
+        ok[k] = q.visible;
+    }
+    const float longest = std::max({len[0], len[2], len[4], 1.0f});
+    // Kierunek prawie na wprost kamery (np. normalna, gdy patrzymy na orbitę z góry) ma krótki rzut i wypadłby na innym uchwycie.
+    // Taki uchwyt kładziemy na skosie względem progradu (45° i 225°, 135° i 315°) - tam zawsze jest wolne miejsce.
+    const float pa = std::atan2(dy[0], dx[0]);
+    int hovered = -1;
+    for (int k = 0; k < 6; ++k) {
+        if (!ok[k] || len[k] < 0.35f * longest) {
+            const float diag = (k / 2 == 1 ? 0.25f : 0.75f) * PI + (k % 2 == 0 ? 0.0f : PI);
+            dx[k] = std::cos(pa + diag);
+            dy[k] = std::sin(pa + diag);
+        } else {
+            dx[k] /= len[k];
+            dy[k] /= len[k];
+        }
+        // Rozsuwanie: uchwyt zbyt blisko już postawionego obracamy o 45°, aż trafi w wolne miejsce (najwyżej 7 prób).
+        for (int turn = 0; turn < 8; ++turn) {
+            hx[k] = p.x + dx[k] * reach;
+            hy[k] = p.y + dy[k] * reach;
+            bool clash = false;
+            for (int j = 0; j < k; ++j) clash |= std::hypot(hx[k] - hx[j], hy[k] - hy[j]) < 26.0f * u;
+            if (!clash) break;
+            const float c = std::cos(PI * 0.25f), sn = std::sin(PI * 0.25f), ox = dx[k];
+            dx[k] = ox * c - dy[k] * sn;
+            dy[k] = ox * sn + dy[k] * c;
+        }
+    }
+    for (int k = 0; k < 6; ++k) {
+        if (std::hypot(mx - hx[k], my - hy[k]) < grabRadius) hovered = k;
+    }
+    for (int k = 0; k < 6; ++k) {   // do testu UI
+        handleX_[k] = hx[k];
+        handleY_[k] = hy[k];
+    }
+    handleDirX_ = dx[0];
+    handleDirY_ = dy[0];
+    const bool overCenter = std::hypot(mx - p.x, my - p.y) < 11.0f * u;
+    if (hovered >= 0 || overCenter || nodeHandle_ >= 0) mouseOverUi_ = true;   // nie obracaj mapy i nie stawiaj nowego węzła
+    if (engine_.mousePressed(0) && nodeHandle_ < 0) {
+        if (hovered >= 0) nodeHandle_ = hovered;
+        else if (overCenter) nodeHandle_ = 6;
+        handleGrabX_ = hovered >= 0 ? hx[hovered] : p.x;
+        handleGrabY_ = hovered >= 0 ? hy[hovered] : p.y;
+    }
+    if (!engine_.mouseDown(0)) nodeHandle_ = -1;
+    if (nodeHandle_ == 6) {
+        const double time = orbitTimeAt(mx, my, 80.0f * u);
+        if (time > 0.0 && std::abs(time - node.time) > 0.5) {
+            node.time = time;
+            pathTimer_ = 0.0f;
+        }
+    } else if (nodeHandle_ >= 0) {
+        const Handle& h = kHandles[nodeHandle_];
+        // Odciągnięcie wzdłuż kierunku uchwytu [px]: dodatnie - więcej w tę stronę, ujemne (w stronę węzła) - mniej.
+        const float along = (mx - handleGrabX_) * dx[nodeHandle_] + (my - handleGrabY_) * dy[nodeHandle_];
+        const double rate = std::copysign(std::min(400.0, 2.0 * std::pow(std::abs(along) / (20.0 * u), 2.0)), static_cast<double>(along));
+        if (std::abs(along) > 2.0f * u) {
+            component(node.dv, h.axis) += h.sign * rate * frameDt_;
+            pathTimer_ = 0.0f;
+        }
+        shapes_->line(handleGrabX_, handleGrabY_, mx, my, 1.5f, {h.color[0], h.color[1], h.color[2], 0.6f});
+    }
+    for (int k = 0; k < 6; ++k) {
+        const Handle& h = kHandles[k];
+        const bool active = nodeHandle_ == k || (nodeHandle_ < 0 && hovered == k);
+        const Color c{h.color[0], h.color[1], h.color[2], active ? 1.0f : 0.75f};
+        shapes_->line(p.x + dx[k] * 12.0f * u, p.y + dy[k] * 12.0f * u, hx[k] - dx[k] * 15.0f * u, hy[k] - dy[k] * 15.0f * u, 1.0f, {c[0], c[1], c[2], 0.35f});
+        shapes_->disk(hx[k], hy[k], 12.0f * u, {0.01f, 0.02f, 0.04f, 0.75f}, 20);
+        drawDirectionIcon(*shapes_, hx[k], hy[k], (active ? 7.5f : 6.5f) * u, c, h.icon, active ? 2.2f : 1.6f);
+        if (active) {
+            char b[64];
+            std::snprintf(b, sizeof(b), "%s  %+.1f m/s", h.name, component(node.dv, h.axis));
+            text(b, hx[k] + 16.0f * u, hy[k] - 12.0f * u, 15.0f, c);
+        }
+    }
+    if (overCenter || nodeHandle_ == 6) text("przeciągnij - przesuń węzeł po orbicie", p.x + 14.0f * u, p.y + 26.0f * u, 14.0f, kDimColor);
+}
+
 void SpaceApp::drawNodeEditor() {
     const float u = ui_;
-    const float x = 12 * u, w = 330 * u, h = 400 * u, y = screenH_ - h - 12 * u;
+    const float x = 12 * u, w = 330 * u, h = 434 * u, y = screenH_ - h - 12 * u;
     char b0[32];
     panel(x, y, w, h);
     const InputSnapshot& in = engine_.input();
@@ -68,6 +186,8 @@ void SpaceApp::drawNodeEditor() {
     if (button(x + 12 * u, by, 98 * u, 28 * u, "Korekta") && flying) {
         const double peri = planner_.safePeriapsis(sim_.targetBody);
         if (sim_.refBody() == sim_.targetBody) setNode(planner_.tunePeriapsis(s, sim_.refBody(), sim_.time() + 180.0, sim_.time(), peri));
+        // Przelot obok innego ciała po drodze (asysta) albo jeszcze w strefie planety: korekta "przez cały tor" (zachowuje przelot).
+        else if (auto v = planner_.correctionVia(s, sim_.refBody(), sim_.time(), sim_.targetBody, sim_.time() + 240.0)) setNode(*v);
         else if (auto n = planner_.correction(s, sim_.refBody(), sim_.time(), sim_.targetBody, sim_.time() + 240.0, peri)) setNode(*n);
         else message("Korekta możliwa dopiero na torze do celu", {1.0f, 0.78f, 0.30f, 1.0f});
     }
@@ -76,6 +196,12 @@ void SpaceApp::drawNodeEditor() {
         sim_.removeNode();
         pathTimer_ = 0.0f;
     }
+    // Asysta grawitacyjna: przelot do celu obok księżyca albo planety po drodze (planista sam wybiera, kogo minąć).
+    by += 34 * u;
+    const bool assist = assistPossible();
+    if (button(x + 12 * u, by, 150 * u, 28 * u, assistJob_.valid() ? std::string("Liczę...") : std::string("Asysta"), assistJob_.valid())) planAssist();
+    text(assist ? "przelot obok księżyca" : "cel: inna planeta", x + 170 * u, by + 12 * u, 13.0f, kDimColor);
+    text(assist ? "lub planety = taniej" : "(Tab), start z orbity", x + 170 * u, by + 26 * u, 13.0f, kDimColor);
     // Docelowa wysokość orbity i manewry, które z niej korzystają (Hohmann = dwa węzły naraz).
     by += 36 * u;
     const CelestialBody& ref = sim_.ref();

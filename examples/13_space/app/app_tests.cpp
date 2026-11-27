@@ -82,6 +82,15 @@ void SpaceApp::runTestStep() {
 
     // 3. Orbita: kierunek SAS, plan przelotu, przyspieszenie czasu.
     if (f == 564) sim_.placeInOrbit(kHome, 60000.0, 1);
+    // Zapis lotu na dysk i wczytanie: ten sam stan (cele misji też), plik testowy - nie zapis gracza.
+    if (f == 566) {
+        objectives_[0].done = true;
+        const DVec3 before = sim_.state().r;
+        const bool saved = saveFlight();
+        sim_.placeInOrbit(kTarget, 38000.0, 2);
+        check("zapis lotu na dysk i wczytanie", saved && loadFlight() && sim_.refBody() == kHome && length(sim_.state().r - before) < 0.01 &&
+                                                    sim_.vessel().activeStage() == 1 && objectives_[0].done);
+    }
     tap(566, SDL_SCANCODE_2);
     if (f == 572) check("2 - SAS przeciwnie do lotu", sim_.controls.sas == SasMode::Retrograde);
     tap(576, SDL_SCANCODE_O);
@@ -110,7 +119,7 @@ void SpaceApp::runTestStep() {
     // Mapa: guzik "Hohmann" (kliknięcie myszą) - dwa węzły, po nich okrąg na wybranej wysokości.
     if (f == 672) targetAltitude_ = 320000.0;
     tap(674, SDL_SCANCODE_M);
-    const float mx = (12.0f + 61.0f) * ui_, my = screenH_ - 412.0f * ui_ + (36.0f + 34.0f + 36.0f + 28.0f + 14.0f) * ui_;
+    const float mx = (12.0f + 61.0f) * ui_, my = screenH_ - 446.0f * ui_ + (36.0f + 34.0f + 34.0f + 36.0f + 28.0f + 14.0f) * ui_;
     if (f == 690) pushMouseMove(mx, my);
     if (f == 694) pushMouseButton(true);
     if (f == 697) pushMouseButton(false);
@@ -134,7 +143,7 @@ void SpaceApp::runTestStep() {
     if (f == 712) before = static_cast<float>(mapYaw_);
     drag(712);
     if (f == 726) check("przeciąganie obraca mapę", std::abs(static_cast<float>(mapYaw_) - before) > 0.3f);
-    if (f == 728) pushMouseMove(screenW_ * 0.5f - (49.0f * static_cast<float>(sim_.system().count() + 2) - 45.0f) * ui_, 29.0f * ui_);
+    if (f == 728) pushMouseMove(screenW_ * 0.5f - mapButtonSlot() * 0.5f * static_cast<float>(sim_.system().count() + 2) + mapButtonSlot() * 0.5f - 4.0f * ui_, 29.0f * ui_);
     if (f == 731) pushMouseButton(true);
     if (f == 734) pushMouseButton(false);
     if (f == 740) {
@@ -150,11 +159,11 @@ void SpaceApp::runTestStep() {
     if (f == 790) check("strzałka obraca kamerę lotu", std::abs(camYaw_ - before) > 0.1f);
     // Zmiana celu Perła -> Rdza nie może zaliczyć kursu na Rdzę (stare zbliżenie dotyczyło Perły).
     if (f == 766) sim_.nodes.clear();
-    for (int i = 0; i < sim_.system().count() - 2; ++i) tap(767 + i * 5, SDL_SCANCODE_TAB);   // pełny obieg celów (bez gwiazdy i Modrej)
-    if (f == 790) check("zmiana celu nie zalicza kursu", sim_.targetBody == kTarget && !objectives_[2].done);
+    for (int i = 0; i < sim_.system().count() - 2; ++i) tap(767 + i * 4, SDL_SCANCODE_TAB);   // pełny obieg celów (bez gwiazdy i Modrej)
+    if (f == 797) check("zmiana celu nie zalicza kursu", sim_.targetBody == kTarget && !objectives_[2].done);
     // Cumowanie: ster przesuwa statek zamiast obracać, U rozłącza, przyrządy widoczne.
-    if (f == 791) newGame(MissionKind::Docking);
-    if (f == 792) check("ćwiczenie cumowania zaczyna się w trybie cumowania", dockingMode_ && sim_.parkedHere());
+    if (f == 798) newGame(MissionKind::Docking);
+    if (f == 799) check("ćwiczenie cumowania zaczyna się w trybie cumowania", dockingMode_ && sim_.parkedHere());
     static float spin = 0.0f;
     if (f == 840) before = static_cast<float>(length(sim_.dockInfo().velocity));
     hold(842, 860, SDL_SCANCODE_D);
@@ -183,10 +192,51 @@ void SpaceApp::runTestStep() {
     tap(1524, SDL_SCANCODE_R);
     if (f == 1536) {
         check("R - nowy lot z wyrzutni", !sim_.launched() && sim_.refBody() == kHome && sim_.nodes.empty());
+        sim_.placeInOrbit(kHome, 60000.0, 1);
+        sim_.nodes = {{sim_.time() + 900.0, {}}};
+    }
+    // Guzik SAS nad kulą (myszą): "Retrogr." - trzeci od lewej (Utrzymaj, Prograd, Retrogr.).
+    const float sasX = screenW_ - 192.0f * ui_ - (10.0f * 30.0f + 9.0f * 4.0f) * 0.5f * ui_ + 2.0f * 34.0f * ui_ + 15.0f * ui_;
+    const float sasY = screenH_ - 126.0f * ui_ - 92.0f * ui_ - 70.0f * ui_ + 15.0f * ui_;
+    if (f == 1538) pushMouseMove(sasX, sasY);
+    if (f == 1541) pushMouseButton(true);
+    if (f == 1544) pushMouseButton(false);
+    if (f == 1548) check("guzik SAS nad kulą: przeciwnie do lotu", sim_.controls.sas == SasMode::Retrograde);
+    // Uchwyt węzła na mapie (jak w Kerbalu): przeciągnięcie uchwytu "prograd" od węzła dodaje prędkość w tę stronę.
+    tap(1550, SDL_SCANCODE_M);
+    if (f == 1570) pushMouseMove(handleX_[0], handleY_[0]);
+    if (f == 1573) pushMouseButton(true);
+    if (f == 1576) pushMouseMove(handleX_[0] + handleDirX_ * 60.0f * ui_, handleY_[0] + handleDirY_ * 60.0f * ui_);
+    if (f == 1600) pushMouseButton(false);
+    if (f == 1604) check("uchwyt prograd na mapie dodaje prędkość", !sim_.nodes.empty() && sim_.nodes[0].dv.x > 1.0 && std::abs(sim_.nodes[0].dv.y) < 1e-6);
+    // Guzik "Asysta" (cel Rdza): planista wybiera Perłę - węzeł, po którym tor mija Perłę i zyskuje prędkość.
+    if (f == 1605) sim_.targetBody = kTarget;
+    const float ax = (12.0f + 75.0f) * ui_, ay = screenH_ - 446.0f * ui_ + (36.0f + 34.0f + 34.0f + 14.0f) * ui_;
+    if (f == 1606) pushMouseMove(ax, ay);
+    if (f == 1609) pushMouseButton(true);
+    if (f == 1612) pushMouseButton(false);
+    // Plan liczy się w tle kilka sekund - test stoi w miejscu (ta sama klatka), dopóki wynik nie przyjdzie.
+    if (f == 1616 && assistJob_.valid()) {
+        --testFrame_;
+        return;
+    }
+    if (f == 1616) {
+        const auto flybys = findFlybys(sim_.system(), sim_.predict(), sim_.targetBody);
+        check("guzik Asysta: przelot obok Perły z zyskiem prędkości", sim_.nodes.size() == 1 && !flybys.empty() && flybys[0].body == kMoon && flybys[0].gain > 10.0);
+    }
+    tap(1618, SDL_SCANCODE_M);
+    // Misja z asystą: cel Iskra, pierwszy cel misji to przelot obok Żaru, autopilot (J) leci z asystą.
+    if (f == 1625) newGame(MissionKind::AssistSpark);
+    if (f == 1626) {
+        check("misja Iskra: cel, przelot obok Żaru, autopilot z asystą", sim_.targetBody == kSpark && !objectives_.empty() && objectives_[0].goal == Goal::Flyby &&
+                                                                       objectives_[0].body == kInner && autopilot_.useAssist && sim_.refBody() == kHome);
+    }
+    if (f == 1630) {
+        newGame();
         if (!std::getenv("SPACE_SPEED")) autoSpeed_ = 8.0f;
         autopilot_.start(AutoTask::Mission);
     }
-    if (f < 1556) return;
+    if (f < 1650) return;
     camPitch_ = 0.12f;   // stała kamera, żeby prawdziwa mysz użytkownika nie zmieniała wyniku
     camDistTarget_ = 62.0f;
     camLocked_ = false;
@@ -313,7 +363,7 @@ void SpaceApp::runTutorialTest() {
             }
         } else if (phase == 1 && map_ && everyFew(20)) {
             const float u = ui_;
-            pushMouseMove(24 * u + 49 * u, screenH_ - 412 * u + 36 * u + 14 * u);   // środek guzika (drawNodeEditor)
+            pushMouseMove(24 * u + 49 * u, screenH_ - 446 * u + 36 * u + 14 * u);   // środek guzika (drawNodeEditor)
             phase = 2;
         } else if (phase == 2 && everyFew(10)) {
             pushMouseButton(true);

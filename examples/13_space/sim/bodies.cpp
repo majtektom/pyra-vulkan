@@ -8,6 +8,11 @@
 
 namespace space {
 
+// Fazy nowych planet względem Modrej w chwili 0 [rad] (dobrane pomiarem - okno z asystą wkrótce po starcie).
+namespace {
+constexpr double kSparkPhase = 0.0, kGiantPhase = 0.0, kIcePhase = 0.0, kOuterRewind = 116.0 * 3600.0;
+}
+
 double CelestialBody::density(double altitude) const {
     if (atmosphere.height <= 0.0 || altitude >= atmosphere.height) return 0.0;
     return atmosphere.seaDensity * std::exp(-std::max(0.0, altitude) / atmosphere.scaleHeight);
@@ -21,6 +26,7 @@ double CelestialBody::pressure(double altitude) const {
 SolarSystem::SolarSystem() {
     CelestialBody star;
     star.name = "Zorza";
+    star.genitive = "Zorzy";
     star.mu = 1.6e14;
     star.radius = 6.0e5;
     star.soi = 1e15;
@@ -28,6 +34,7 @@ SolarSystem::SolarSystem() {
 
     CelestialBody home;
     home.name = "Modra";
+    home.genitive = "Modrej";
     home.parent = kStar;
     home.radius = 200000.0;
     home.mu = 9.81 * home.radius * home.radius;
@@ -39,6 +46,7 @@ SolarSystem::SolarSystem() {
 
     CelestialBody moon;
     moon.name = "Perła";
+    moon.genitive = "Perły";
     moon.parent = kHome;
     moon.radius = 50000.0;
     moon.mu = 1.4 * moon.radius * moon.radius;
@@ -50,6 +58,7 @@ SolarSystem::SolarSystem() {
 
     CelestialBody target;
     target.name = "Rdza";
+    target.genitive = "Rdzy";
     target.parent = kStar;
     target.radius = 100000.0;
     target.mu = 3.5 * target.radius * target.radius;
@@ -63,6 +72,7 @@ SolarSystem::SolarSystem() {
     // Planeta wewnętrzna: mała, bez powietrza, z zastygłą lawą. Lądujemy na silniku.
     CelestialBody inner;
     inner.name = "Żar";
+    inner.genitive = "Żaru";
     inner.parent = kStar;
     inner.radius = 110000.0;
     inner.mu = 4.5 * inner.radius * inner.radius;
@@ -74,6 +84,7 @@ SolarSystem::SolarSystem() {
     // Maleńki księżyc: grawitacja 12 razy słabsza niż na Modrej, strefa wpływu tylko 3 promienie.
     CelestialBody ash;
     ash.name = "Popiół";
+    ash.genitive = "Popiołu";
     ash.parent = kInner;
     ash.radius = 25000.0;
     ash.mu = 0.8 * ash.radius * ash.radius;
@@ -83,7 +94,46 @@ SolarSystem::SolarSystem() {
     ash.terrain = TerrainKind::Ash;
     ash.color = {0.62f, 0.56f, 0.52f};
 
-    bodies_ = {star, home, moon, target, inner, ash};
+    // Iskra: spieczona kulka blisko Zorzy. Lot prosto z Modrej jest drogi (trzeba wytracić prędkość Modrej wokół gwiazdy, a przy
+    // Iskrze statek nadlatuje bardzo szybko); przelot obok Żaru robi część tej roboty za darmo.
+    CelestialBody spark;
+    spark.name = "Iskra";
+    spark.genitive = "Iskry";
+    spark.parent = kStar;
+    spark.radius = 70000.0;
+    spark.mu = 2.5 * spark.radius * spark.radius;
+    spark.orbitRadius = 1.2e7;
+    spark.maxTerrain = 3000.0;
+    spark.terrain = TerrainKind::Cinder;
+    spark.color = {1.0f, 0.86f, 0.62f};
+
+    // Grom: olbrzym w gęstej atmosferze, grawitacja 12,5 m/s^2 - wylądować się nie da (za mało paliwa), ale przelot obok niego
+    // obraca tor nawet o ponad 100 stopni. To "proca" do Szronu.
+    CelestialBody giant;
+    giant.name = "Grom";
+    giant.genitive = "Gromu";
+    giant.parent = kStar;
+    giant.radius = 400000.0;
+    giant.mu = 12.5 * giant.radius * giant.radius;
+    giant.orbitRadius = 1.1e8;
+    giant.maxTerrain = 4000.0;
+    giant.atmosphere = {70000.0, 9000.0, 2.5, 2.5};
+    giant.terrain = TerrainKind::Storm;
+    giant.color = {0.45f, 0.75f, 0.85f};
+
+    // Szron: lodowa planeta daleko od Zorzy, ciemno i zimno. Lot trwa ok. dwóch tygodni gry.
+    CelestialBody ice;
+    ice.name = "Szron";
+    ice.genitive = "Szronu";
+    ice.parent = kStar;
+    ice.radius = 95000.0;
+    ice.mu = 1.0 * ice.radius * ice.radius;
+    ice.orbitRadius = 4.5e8;
+    ice.maxTerrain = 3000.0;
+    ice.terrain = TerrainKind::Ice;
+    ice.color = {0.80f, 0.90f, 1.0f};
+
+    bodies_ = {star, home, moon, target, inner, ash, spark, giant, ice};
     for (auto& b : bodies_) {
         if (b.parent < 0) continue;
         const CelestialBody& p = bodies_[static_cast<size_t>(b.parent)];
@@ -103,6 +153,16 @@ SolarSystem::SolarSystem() {
     };
     openWindow(kTarget, 3.0 * 3600.0);
     openWindow(kInner, 2.0 * 3600.0);
+    // Iskra, Grom, Szron: fazy dobrane tak, żeby wkrótce po starcie otwierało się okno na przelot z asystą (Żaru albo Gromu).
+    // Grom i Szron "przewijamy" o 116 h względem ustawienia w jednej linii z Modrą: wtedy okno z asystą Gromu otwiera się ok. 8 h
+    // po starcie, a tor nie zahacza o strefę Rdzy (dobrane pomiarem). Liczy się tylko wzajemne położenie planet.
+    const auto rewind = [&](int body, double phase, double seconds) {
+        CelestialBody& c = bodies_[static_cast<size_t>(body)];
+        c.phase0 = bodies_[kHome].phase0 + phase + (c.angularSpeed - bodies_[kHome].angularSpeed) * seconds;
+    };
+    rewind(kSpark, kSparkPhase, 0.0);
+    rewind(kGiant, kGiantPhase, kOuterRewind);
+    rewind(kIce, kIcePhase, kOuterRewind);
 }
 
 OrbitState SolarSystem::relativeState(int i, double t) const {

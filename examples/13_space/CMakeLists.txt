@@ -11,8 +11,10 @@ add_library(space_sim STATIC
     sim/flight_control.cpp
     sim/flight_vessel.cpp
     sim/flight_dock.cpp
+    sim/flight_record.cpp
     sim/planner.cpp
     sim/planner_transfer.cpp
+    sim/planner_assist.cpp
     sim/autopilot.cpp
     sim/autopilot_landing.cpp
     sim/autopilot_dock.cpp
@@ -25,6 +27,7 @@ add_executable(13_space_example
     app/app_core.cpp
     app/app_missions.cpp
     app/app_tutorial.cpp
+    app/app_save.cpp
     app/app_input.cpp
     app/app_camera.cpp
     app/app_vessel.cpp

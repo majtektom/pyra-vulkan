@@ -20,11 +20,17 @@ Każdy etap: **co robimy**, **co naciskamy**, **dlaczego**. Liczby pochodzą z l
 | mysz (przeciąganie) / strzałki | obrót kamery lub mapy; kółko / `PageUp`, `PageDown` - odległość |
 | `Tab` / `O` | zmiana celu / zaplanuj przelot do celu |
 | `G` / `P` | nogi / spadochron (tylko lądownik) |
-| `F5` / `F9` | szybki zapis / wczytanie - **używaj przed każdym trudnym etapem** |
+| `F5` / `F9` | szybki zapis / wczytanie - **używaj przed każdym trudnym etapem**. `F5` zapisuje też na dysk: po ponownym uruchomieniu gry `F9` w locie albo "Wczytaj zapisany lot" w menu |
 | `N` / `L` / `K` / `J` | autopilot: manewr / start / lądowanie / cała misja |
 | "Nachylenie" + "Zmień i" na mapie | orbita nachylona / biegunowa (3.14); `L` startuje z tym nachyleniem |
 | `U` / `V` / `B` / `0` / `Y` | rozłączenie / tryb cumowania / prędkość względem stopnia / oś złącza / autopilot cumowania (3.13) |
 | żółte kółko / strzałka "Baza" | lądowisko na powierzchni; wskaźnik hamowania mówi, ile przed / za bazą się zatrzymasz (3.15) |
+
+### Guziki SAS nad kulą
+
+Rząd guzików nad kulą to te same tryby co klawisze `T`, `1`-`9`: utrzymaj, prograd, retrogr., normalna, antynormalna, radialnie od / do planety,
+manewr, cel, pionowo. Symbol na guziku = symbol na kuli, cyfra w rogu = klawisz. Po najechaniu myszą pojawia się opis: co robi dany kierunek i do
+czego się przydaje. Aktywny tryb ma zieloną ramkę; przygaszone guziki nie mają teraz sensu (brak węzła manewru, brak celu).
 
 ### Kula (sztuczny horyzont)
 
@@ -150,8 +156,11 @@ Im płaszej, tym mniej zostaje do dołożenia w Ap. Różnica między 0,7 a 0,8 
 
 1. `M` - mapa. Przeciąganie lewym lub prawym przyciskiem (albo strzałki) obraca, kółko (albo `PageUp`/`PageDown`) przybliża, środkowy przycisk przesuwa. Guziki u góry ustawiają środek:
    "Statek", gwiazdę albo planetę. Trasa jest rysowana względem planety, a po oddaleniu względem gwiazdy; blade kółka to przyszłe położenia planet. Biały trójkąt pokazuje kierunek lotu statku, pomarańczowa kreska - dziób.
-2. Kliknij (bez przeciągania) na linii toru - powstaje węzeł (pomarańczowe kółko).
-3. Przyciskami `-- - + ++` zmieniaj **Prograd**, **Normalna**, **Radialna** [m/s] i **Czas**. Przerywana pomarańczowa linia to tor po manewrze.
+2. Kliknij (bez przeciągania) w dowolnym miejscu orbity - powstaje węzeł (pomarańczowe kółko). Kolejne kliknięcie przenosi go razem z ustawioną prędkością.
+3. **Uchwyty** wokół węzła (te same symbole co na kuli): zielone prograd / retrogr., fioletowe normalna / antynormalna, niebieskie radialnie.
+   Chwyć uchwyt i odciągnij mysz **od węzła** - prędkość w tym kierunku rośnie, tym szybciej, im dalej odciągniesz (kilka pikseli = dziesiąte
+   części m/s, ponad 100 px = setki m/s na sekundę). Przesunięcie w stronę węzła ją zmniejsza. Chwycenie samego węzła przesuwa go po orbicie.
+   Dokładnie, po 1 m/s: przyciski `-- - + ++` przy **Prograd**, **Normalna**, **Radialna** i **Czas**. Przerywana pomarańczowa linia to tor po manewrze.
 4. Wykonanie: `7` → przyspiesz czas `.` (sam zwolni 20 s przed zapłonem) → w zerze `Z` → przy końcu zmniejsz ciąg → `X` → "Usuń".
    Albo `N`: autopilot wykona węzeł.
 
@@ -387,7 +396,7 @@ Zapas jest duży. Ambitne wersje: zostaw stopień 2 na orbicie (3.13); poleć na
 | Pe "pod ziemią" | lecisz na zderzenie: zapal prograd w apocentrum |
 | `O` mówi "Plan wymaga zamkniętej orbity parkingowej" | orbita za wysoka albo nie jest zamknięta - zrób okrąg nisko |
 | `O` mówi "Najpierw wróć na orbitę planety..." | jesteś przy księżycu; planetę wybiera się z orbity wokół planety |
-| "Korekta możliwa dopiero na torze do celu" | nie krążysz wokół tego ciała, co cel - poczekaj na wyjście ze strefy |
+| "Korekta możliwa dopiero na torze do celu" | tor nie prowadzi do układu celu (np. statek nie opuszcza strefy planety) - najpierw `O` albo "Asysta" |
 | statek się kręci | `T` (SAS), poczekaj; w powietrzu zmniejsz ciąg |
 
 ---
@@ -426,7 +435,8 @@ Powrót jest wykonalny, ale **z małym zapasem** - nie marnuj paliwa przy lądow
 | orbita 9,5 km | 120 m/s |
 | ucieczka z powierzchni | 200 m/s |
 
-1. Z orbity Żaru 45 km: `Tab` = Popiół, `O` - ok. 155 m/s. Przelot ok. 25 min.
+1. Z orbity Żaru 45 km: `Tab` = Popiół, `O` - ok. 155 m/s. Przelot ok. 25 min. Z wysokiej orbity (np. 258 km) wystarczy ok. 45 m/s.
+   Orbita musi leżeć pod strefą wpływu Popiołu z zapasem: apocentrum poniżej ok. 275 km nad Żarem (komputer poda dokładną liczbę, gdy będzie za wysoko).
 2. W strefie "Korekta", "Okrąg w Pe" (ok. 60 m/s). Strefa jest mała, więc jest na to tylko ok. 10 min - nie przyspieszaj czasu ponad x50.
 3. Lądowanie: zejście ok. 14 m/s, ciąg równowagi **ok. 7%**. Autopilot zużywa 280-380 m/s.
 
@@ -580,3 +590,64 @@ Rdzy, Perle, Żarze i Popiele, przyziemienie 1,5-2,3 m/s. Celowanie nie kosztuje
 Na Modrej autopilot schodzi przez atmosferę na spadochronie: wiatru nie ma, ale opór zależy od gęstości powietrza, której prognoza nie zna
 dokładnie, więc trafia **1,5-2 km** od wyrzutni (srebro / brąz wymagają tu silnika na ostatnim odcinku).
 
+
+---
+
+## 3.16. Asysta grawitacyjna Perły
+
+> **Co to za manewr:** zamiast uciekać z Modrej prosto na Rdzę, lecisz najpierw obok Perły. Przelot za nią dodaje ok. 50 m/s
+> względem Modrej - tyle mniej musi dać silnik ([1.16](01_fizyka_orbitalna.md#116-asysta-grawitacyjna-przelot-obok-księżyca)).
+> **Koszt:** zapłon ok. 406 m/s zamiast 452 m/s (z orbity 60 km na Rdzę), do tego korekta przed przelotem 1-3 m/s.
+
+1. Orbita parkingowa wokół Modrej w płaszczyźnie planet (0°), cel `Tab` = Rdza albo Żar.
+2. `M` → **"Asysta"** (panel planowania; planista sam wybiera, kogo minąć - tu Perłę). Komunikat porównuje koszt całego lotu, np. *"Asysta Perły: 609 m/s zamiast 654 m/s"*.
+   Gdy asysta się nie opłaca albo Perła stoi w złym miejscu, planista mówi to wprost i nie zmienia węzła - wtedy zwykłe `O`.
+   Liczenie trwa kilka sekund i idzie w tle (guzik pokazuje "Liczę...", gra się nie zatrzymuje).
+3. Na mapie przy wyjściu ze strefy Perły jest podpis **"asysta +49 m/s"**: o tyle przelot zmieni prędkość względem Modrej
+   (zielony - przyspiesza, pomarańczowy - hamuje). Ten sam podpis widać przy każdym torze przez strefę księżyca albo planety - także ręcznym.
+4. `7`, `N` (albo zapłon ręcznie). Zapłon nigdy nie wychodzi idealnie, a tor przez Perłę jest bardzo czuły.
+5. **Zaraz po zapłonie** `M` → **"Korekta"**: przed przelotem planista poprawia cały tor naraz (przelot i dalszą drogę do Rdzy),
+   zwykle 1-3 m/s. Wykonaj ją, zanim wlecisz w strefę Perły - później ta sama poprawka kosztuje więcej.
+6. Dalej jak w 3.5: po wyjściu ze strefy Modrej jeszcze jedna "Korekta", przylot i hamowanie.
+
+Wskazówka: okno startowe na Rdzę trwa kilka godzin, a Perła obiega Modrą w 5,6 h - przy niektórych oknach nie ma dobrego przelotu
+("brak dobrego przelotu w tym oknie startowym"). Asysta w drodze na Żar też działa (np. 661 zamiast 694 m/s), ale rzadziej.
+
+---
+
+## 3.17. Iskra, Grom i Szron - dalej tylko z asystą
+
+> **Po co:** trzy nowe ciała, do których lot wprost jest drogi albo bardzo długi, a przelot obok innej planety robi część pracy
+> za silnik ([1.17](01_fizyka_orbitalna.md#117-asysta-przy-planecie-iskra-i-szron)). Najłatwiej: menu → **"Misja: Iskra (asysta Żaru)"**
+> albo **"Misja: Szron (asysta Gromu)"** - start z orbity Modrej, `J` leci całość z asystą.
+
+| Ciało | Gdzie | Grawitacja | Uwagi |
+|---|---|---|---|
+| **Iskra** | 12 mln m od Zorzy (Modra: 40 mln m) | 2,5 m/s² | spieczona, bez powietrza; statek nadlatuje szybko - hamowanie drogie |
+| **Grom** | 110 mln m | 12,5 m/s² | olbrzym w gęstej atmosferze; wylądować się nie da, służy jako "proca" |
+| **Szron** | 450 mln m | 1,0 m/s² | lodowa, ciemno (daleko od gwiazdy); lot ok. 11-17 dni gry |
+
+Koszt z orbity Modrej 45 km (pomiar autopilota, `tests/space_tests.cpp`) - ile paliwa zostaje **na orbicie celu**:
+
+| Cel | Wprost | Z asystą | Zysk | Czas lotu |
+|---|---|---|---|---|
+| Iskra | 4577 m/s | 4855 m/s (przez Żar) | **+278 m/s** | 9 h wprost, 25 h z asystą |
+| Szron | 4932 m/s | 5082 m/s (przez Grom) | **+150 m/s** | 11 dni wprost, 17 dni z asystą |
+
+Asysta oszczędza paliwo, ale **wydłuża lot** - jak w prawdziwych misjach (sondy do Merkurego krążą latami między Wenus i Ziemią).
+
+### Ręcznie
+
+1. Orbita parkingowa Modrej (0°), `Tab` = Iskra albo Szron.
+2. `M` → **"Asysta"** - planista sam sprawdzi Perłę i planety po drodze i wybierze najtańszy przelot. Komunikat:
+   *"Asysta Żaru: 828 m/s zamiast 1136 m/s (zapłon + hamowanie), lot 21 h"*. Okna: na Iskrę zaraz po starcie gry (ok. 3 h), na Szron
+   po ok. 8 h - potem następne.
+3. Zapłon (`7`, `N`). Na mapie przy planecie przelotu podpis "asysta -843 m/s" (Iskra: przelot **hamuje** - tor ma zejść w stronę
+   Zorzy) albo "asysta +597 m/s" (Szron: Grom wyrzuca statek dalej).
+4. **Korekty są tu ważniejsze niż zwykle.** Po wyjściu ze strefy Modrej "Korekta" (zachowuje przelot), w połowie drogi do planety
+   przelotu jeszcze jedna, i ostatnia zaraz po wejściu w jej strefę. Przelot 36 km nad Żarem zmienia prędkość o 850 m/s - błąd
+   perycentrum o kilka kilometrów to setki m/s przy celu.
+5. Po wyjściu ze strefy planety przelotu: "Korekta" jak w 3.5, przylot i hamowanie.
+
+Uwaga na stronę przelotu: ten sam przelot 36 km nad Żarem, ale z drugiej strony planety, **przyspiesza** zamiast hamować. Autopilot
+pamięta stronę z planu (`FlybyInfo::turn`); patrz na znak w podpisie "asysta".

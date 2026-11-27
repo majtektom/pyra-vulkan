@@ -111,7 +111,9 @@ std::vector<TrajectorySegment> TrajectoryPredictor::predict(const OrbitState& s0
     size_t node = 0;
     while (node < nodes.size() && nodes[node].time < t) ++node;
     while (static_cast<int>(out.size()) < maxSegments) {
-        TrajectorySegment seg = nextEvent(s, body, t, t + 4.0e5);
+        // Wokół gwiazdy loty trwają dłużej (do Szronu ponad 10 dni) - tam odcinek może sięgać dalej.
+        const double horizon = system_.body(body).parent < 0 ? 2.0e6 : 4.0e5;
+        TrajectorySegment seg = nextEvent(s, body, t, t + horizon);
         if (node < nodes.size() && (seg.end == SegmentEnd::None || nodes[node].time < seg.tEnd)) {
             // Zapłon przed najbliższym zdarzeniem: odcinek kończy się w węźle.
             if (nodes[node].time - t > 1e-6 || out.empty()) {

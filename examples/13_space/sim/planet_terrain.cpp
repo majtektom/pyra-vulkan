@@ -215,6 +215,28 @@ double PlanetTerrain::rawHeight(const DVec3& d) const {
         h += fbm(d, 800.0, 4, 77) * 9.0;
         return h;
     }
+    case TerrainKind::Cinder: {
+        // Spieczona skorupa: niskie wzgórza, mnóstwo kraterów (blisko gwiazdy dużo okruchów), płytkie spękania.
+        double h = fbm(d, 2.4, 5, 81) * 1200.0 + fbm(d, 20.0, 5, 83) * 260.0;
+        h += craters(d, 18000.0, 1600.0, 45) + craters(d, 5000.0, 520.0, 46) + craters(d, 1300.0, 130.0, 47) + craters(d, 300.0, 30.0, 48);
+        h -= (1.0 - smooth(0.0, 0.02, lavaCrack(d * 1.7))) * 120.0;
+        h += fbm(d, 1200.0, 4, 87) * 10.0;
+        return h;
+    }
+    case TerrainKind::Storm: {
+        // Pod chmurami olbrzyma: łagodne, rozległe wyżyny - i tak nikt tu nie ląduje.
+        const DVec3 warp{fbm(d, 2.0, 3, 900), fbm(d, 2.0, 3, 911), fbm(d, 2.0, 3, 923)};
+        return fbm(d + warp * 0.2, 1.6, 6, 91) * 2600.0 + fbm(d, 30.0, 4, 93) * 300.0;
+    }
+    case TerrainKind::Ice: {
+        // Lodowe równiny pocięte grzbietami (pęknięcia skorupy zamarzniętego oceanu) i nieliczne kratery.
+        double h = fbm(d, 1.8, 5, 101) * 1100.0;
+        h += ridged(d, 6.0, 5, 1010) * 1500.0 * smooth(0.0, 0.25, fbm(d, 2.2, 3, 1020));
+        h += (1.0 - smooth(0.0, 0.025, lavaCrack(d * 1.3))) * 260.0;   // grzbiety wzdłuż pęknięć
+        h += craters(d, 16000.0, 900.0, 55) + craters(d, 2500.0, 200.0, 56);
+        h += fbm(d, 900.0, 4, 107) * 8.0;
+        return h;
+    }
     case TerrainKind::None: return 0.0;
     }
     return 0.0;
@@ -285,6 +307,22 @@ Vec3 PlanetTerrain::colorAt(const DVec3& d, double h, double slope) const {
     case TerrainKind::Ash:
         c = mixColor({0.055f, 0.050f, 0.048f}, {0.20f, 0.175f, 0.155f}, 0.5 + n1 * 0.9 + h / 4000.0);
         break;
+    case TerrainKind::Cinder:
+        c = mixColor({0.16f, 0.12f, 0.09f}, {0.48f, 0.40f, 0.30f}, 0.5 + n1 * 0.9 + h / 5000.0);
+        c = mixColor(c, {0.10f, 0.07f, 0.05f}, smooth(0.08, 0.25, slope));
+        break;
+    case TerrainKind::Storm: {
+        // Pasy jak chmury olbrzyma, ale na ziemi: szerokość geograficzna + zawirowania.
+        const double band = std::sin((d.y + n1 * 0.12) * 18.0);
+        c = mixColor({0.10f, 0.22f, 0.27f}, {0.35f, 0.52f, 0.55f}, 0.5 + 0.5 * band);
+        break;
+    }
+    case TerrainKind::Ice: {
+        c = mixColor({0.42f, 0.50f, 0.60f}, {0.80f, 0.86f, 0.92f}, 0.5 + n1 * 0.8 + h / 4000.0);
+        c = mixColor({0.30f, 0.20f, 0.16f}, c, smooth(0.004, 0.02, lavaCrack(d * 1.3) + n2 * 0.003) * 0.6 + 0.4);   // rdzawe pęknięcia
+        c = mixColor(c, {0.25f, 0.30f, 0.38f}, smooth(0.08, 0.25, slope));
+        break;
+    }
     case TerrainKind::None: return {1.0f, 1.0f, 1.0f};
     }
     if (hasLaunchSite_ && kind_ != TerrainKind::Home) {   // baza: jasny krąg z ciemnym obrzeżem - widać go z wysoka

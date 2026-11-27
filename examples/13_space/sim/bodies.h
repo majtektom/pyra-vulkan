@@ -17,7 +17,7 @@
 
 namespace space {
 
-enum class TerrainKind { None, Home, Moon, Rust, Lava, Ash };
+enum class TerrainKind { None, Home, Moon, Rust, Lava, Ash, Cinder, Storm, Ice };
 
 struct Atmosphere {
     double height = 0.0;        // granica atmosfery nad poziomem 0 [m]; 0 = brak
@@ -28,6 +28,7 @@ struct Atmosphere {
 
 struct CelestialBody {
     std::string name;
+    std::string genitive;       // dopełniacz ("asysta Perły") do komunikatów
     int parent = -1;            // ciało, wokół którego krąży (-1 - gwiazda)
     double mu = 0.0;            // G * masa
     double radius = 0.0;        // poziom 0 (morze)
@@ -46,8 +47,9 @@ struct CelestialBody {
 };
 
 // Numery ciał w SolarSystem::bodies.
-// Żar (kInner) krąży bliżej gwiazdy niż Modra, Popiół (kInnerMoon) to jego księżyc.
-enum BodyIndex { kStar = 0, kHome = 1, kMoon = 2, kTarget = 3, kInner = 4, kInnerMoon = 5 };
+// Żar (kInner) krąży bliżej gwiazdy niż Modra, Popiół (kInnerMoon) to jego księżyc. Dalej trzy ciała, do których najtaniej leci się
+// z asystą grawitacyjną: Iskra (kSpark, tuż przy Zorzy - przez Żar), olbrzym Grom (kGiant) i lodowy Szron (kIce, daleko - przez Grom).
+enum BodyIndex { kStar = 0, kHome = 1, kMoon = 2, kTarget = 3, kInner = 4, kInnerMoon = 5, kSpark = 6, kGiant = 7, kIce = 8 };
 
 class SolarSystem {
 public:

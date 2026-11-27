@@ -1,6 +1,9 @@
 // Wejście: stery, ciąg, stopnie, stabilizacja, czas, autopilot, szybki zapis.
 #include <SDL3/SDL.h>
 
+#include <chrono>
+#include <future>
+
 #include <algorithm>
 #include <cmath>
 
@@ -73,6 +76,46 @@ void SpaceApp::planTransfer() {
     sim_.nodes.assign(1, plan->node);
     pathTimer_ = 0.0f;
     message("Zaplanowano przelot: " + sim_.system().body(sim_.targetBody).name, kGood);
+}
+
+// Przelot do celu z asystą grawitacyjną (księżyc naszej planety albo planeta po drodze - Planner::bestAssist). Liczenie trwa kilka
+// sekund, więc idzie w osobnym wątku: planista tylko czyta układ planet i kopię stanu statku, gra w tym czasie płynie dalej.
+void SpaceApp::planAssist() {
+    if (assistJob_.valid()) return;   // już liczy
+    if (sim_.landed() || sim_.destroyed() || !assistPossible()) {
+        message("Asysta: z orbity planety na inną planetę (Tab - cel)", kWarn);
+        return;
+    }
+    const OrbitState s = sim_.state();
+    const int body = sim_.refBody(), target = sim_.targetBody;
+    const double t = sim_.time();
+    sim_.setWarpIndex(0);
+    assistJob_ = std::async(std::launch::async, [this, s, body, t, target] { return planner_.bestAssist(s, body, t, target, assistText_); });
+    message("Liczę przelot z asystą...", kInfo);
+}
+
+// Co klatkę: odbiera gotowy plan z asystą (jeśli zapłon nie minął w trakcie liczenia).
+void SpaceApp::pollAssist() {
+    if (!assistJob_.valid() || assistJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const auto plan = assistJob_.get();
+    if (!plan) {
+        message(assistText_, kWarn);
+        return;
+    }
+    if (plan->node.time < sim_.time() + 10.0) {
+        message("Asysta: zapłon minął w trakcie liczenia - spróbuj jeszcze raz", kWarn);
+        return;
+    }
+    sim_.removeNode();
+    sim_.nodes.assign(1, plan->node);
+    pathTimer_ = 0.0f;
+    message(assistText_, kGood);
+}
+
+bool SpaceApp::assistPossible() const {
+    const SolarSystem& sys = sim_.system();
+    const int body = sim_.refBody();
+    return sys.body(body).parent >= 0 && sys.body(sim_.targetBody).parent == sys.body(body).parent && sim_.targetBody != body;
 }
 
 void SpaceApp::handleFlightInput(float dt) {
@@ -150,14 +193,18 @@ void SpaceApp::handleFlightInput(float dt) {
     if (engine_.keyPressed(SDL_SCANCODE_F3)) showDebug_ = !showDebug_;
     if (engine_.keyPressed(SDL_SCANCODE_F5)) {
         quickSave_ = std::make_unique<FlightSim>(sim_);
-        message("Zapisano lot", kGood);
+        message(saveFlight() ? "Zapisano lot (także na dysk)" : "Zapisano lot", kGood);
     }
     if (engine_.keyPressed(SDL_SCANCODE_F9)) {
         if (quickSave_) {
             autopilot_.stop();
             sim_ = *quickSave_;
+            prevRef_ = sim_.refBody();   // zmiana strefy przez wczytanie to nie przelot
             pathTimer_ = 0.0f;
             message("Wczytano lot", kGood);
+        } else if (loadFlight()) {   // po ponownym uruchomieniu gry - zapis z dysku
+            pathTimer_ = 0.0f;
+            message("Wczytano lot z dysku", kGood);
         } else {
             message("Brak zapisu (F5)", kWarn);
         }

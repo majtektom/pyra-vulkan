@@ -240,14 +240,16 @@ mapa (`SpaceApp`, mapa plików w `space_app.h` i `main.cpp`). Wszystko, co dotyc
 z kafli terenu), FreeFall (bańka spada po orbicie Keplera, zero grawitacji), Rails (przyspieszenie czasu - sam wzór Keplera).
 `Autopilot` steruje tylko tak jak gracz (przepustnica, kierunek, stopnie). Planety się nie obracają, orbity w płaszczyźnie XZ.
 Pliki: autopilot (`autopilot.cpp` misja, `autopilot_landing.cpp`, `autopilot_dock.cpp`), planista (`planner.cpp` wokół ciała, `planner_transfer.cpp` przeloty), mapa (`app_map.cpp`, `app_node_editor.cpp`, `map_common.h`), misje `app_missions.cpp`.
+Asysta grawitacyjna: `planner_assist.cpp` (`bestAssist` wybiera ciało, `assisted` - księżyc, `planetAssist` - planeta: Lambert dla dwóch odcinków, `correctionVia` - korekta na pełnej prognozie, `findFlybys` - podpis "asysta" na mapie; liczy się w tle - `std::async`). Autopilot z `useAssist` pamięta planowany przelot (`assistBody_`, strona `turn`, chwila przylotu) - korekty celują najpierw w mijaną planetę. Prognoza wokół gwiazdy sięga 2e6 s (Szron).
 Stopień czekający na orbicie: `ParkedStage` (`sim/flight_dock.cpp`) - daleko wzór Keplera, blisko (< 1,8 km) bryła; `undock`/`dock`, `dockInfo`, `Planner::rendezvous`, `Autopilot::keepStage` (przełącznik w menu).
 Kopia `FlightSim` = szybki zapis (cały stan jest wartością) - nowe pole stanu nie może być wskaźnikiem do wnętrza obiektu.
+Zapis na dysk: `FlightRecord` (`sim/flight_record.*`, `record`/`restore`, test `recordTests`) + `app_save.cpp` (misja, cele) - nowe pole stanu dopisać tam.
 Dokumentacja (wzory, gdzie co liczone, podręcznik pilota z liczbami z pomiarów): `examples/13_space/doc/` - zmiana mas, silników, planet,
 klawiszy albo planisty wymaga jej aktualizacji.
 Wysokość terenu: jedna funkcja `PlanetTerrain::height`, te same kafle rysuje grafika i dostaje fizyka.
-Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_TEST=tutorial` (bot przechodzi samouczek `app_tutorial.cpp` klawiszami), `SPACE_START=tutorial|pad|orbit|high|polar|target|moon|landing|base|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky`,
-`SPACE_AUTO=1`, `SPACE_MAP=1`, `SPACE_HELP=1`, `SPACE_NOHUD=1`, `SPACE_DEBUG=1`, `SPACE_CAM=yaw,pitch,odl`, `SPACE_SPEED=<x>`.
-Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gwiazdy), Popiół (`kInnerMoon`); nowe ciało = `bodies.*`, `planet_terrain.cpp`, `bodyNames`.
+Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_TEST=tutorial` (bot przechodzi samouczek `app_tutorial.cpp` klawiszami), `SPACE_START=tutorial|pad|orbit|high|polar|target|moon|landing|base|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky|spark|giant|ice|sparksurface|icesurface|assistspark|assistice`, `SPACE_MENU=exercises` (podmenu ćwiczeń),
+`SPACE_AUTO=1`, `SPACE_MAP=1` (+ `SPACE_ASSIST=1` - plan z asystą Perły), `SPACE_HELP=1`, `SPACE_NOHUD=1`, `SPACE_DEBUG=1`, `SPACE_CAM=yaw,pitch,odl`, `SPACE_SPEED=<x>`.
+Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gwiazdy), Popiół (`kInnerMoon`), Iskra (`kSpark`, przy Zorzy - przez Żar), olbrzym Grom (`kGiant`), Szron (`kIce`, daleko - przez Grom); nowe ciało = `bodies.*` (z `genitive`), `planet_terrain.cpp`, `bodyNames`. Fazy Gromu i Szronu (`kOuterRewind`) dobrane tak, żeby okno z asystą nie zahaczało o Rdzę.
 Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
 `PlanetTerrain::baseDir`, `FlightSim::baseDistance`, ocena lądowania `sim/landing_score.h`; autopilot celuje w bazę (`Autopilot::aimAtBase`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
 Pułapki: ciała połączone przegubem nie zderzają się (zaczepy wyrzutni trzyma osobne ciało `anchor_`, nie platforma); blok push
