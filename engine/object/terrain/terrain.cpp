@@ -662,6 +662,11 @@ void Terrain::generatePlasma(int size, float roughness) {
     ++heightmapVersion_;
 }
 
+void Terrain::generateNoise(int size, int seed, float features, float mountains) {
+    TerrainHeightmapGenerator::generateNoise(size, seed, features, mountains, heightmap_, hmSize_);
+    ++heightmapVersion_;
+}
+
 void Terrain::generateDeposition(int size, int jumps, int peakWalk, int minPart, int maxPart, float caldera) {
     TerrainHeightmapGenerator::generateDeposition(size, jumps, peakWalk,
                                                    minPart, maxPart, caldera, heightmap_, hmSize_);

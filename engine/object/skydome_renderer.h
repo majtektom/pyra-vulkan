@@ -9,12 +9,14 @@
 #include "core/math.h"
 #include "core/types.h"
 #include "render/backend/vulkan_resources.h"
+#include "object/sky_atmosphere.h"
 #include "render/render_feature.h"
 
 namespace engine3d {
 
+// Układ = blok SkydomePushConstants w assets/shaders/skydome/skydome.hlsl.
 struct SkydomePushConstants {
-    float cameraPosition[4];
+    float cameraPosition[4];   // w - ekspozycja
     float time;
     float domeScale;
     float cloudCoverage;
@@ -25,21 +27,26 @@ struct SkydomePushConstants {
     float sunDirX;
     float sunDirY;
     float sunDirZ;
-    float sunSize;
-    float _padX;
-    float skyTopColor[4];
-    float skyHorizonColor[4];
-    float sunColor[4];
+    float sunRadius;           // promień kątowy tarczy [rad]
+    float sunIntensity;        // natężenie słońca w rachunku rozpraszania
+    float atmosphere[4];       // promień planety, grubość atmosfery, skala wysokości, Mie
+    float rayleighG[4];        // Rayleigh RGB, kierunkowość Mie
+    float skyMisc[4];          // jasność gwiazd, wysokość kamery [m], jasność drogi mlecznej, metry na jednostkę świata
+    float cloudParams[4];      // burza 0..1, ilość cirrusów, wysokość warstwy chmur [jednostki], -
 };
-
-void computeSkyColors(float timeOfDay,
-                      std::array<float, 4>& topColor,
-                      std::array<float, 4>& horizonColor,
-                      std::array<float, 4>& sunColorOut);
+static_assert(sizeof(SkydomePushConstants) == 128, "układ musi się zgadzać z blokiem w skydome.hlsl (128 B - minimum Vulkana)");
 
 class Renderer;
 
-class SkydomeRenderer : public IRenderFeature {
+class SkydomeCloudsPass;
+
+/**
+ * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (assets/shaders/skydome/skydome.hlsl). Mimo nazwy nie ma
+ * siatki kopuły - niebo to kierunki patrzenia (trójkąt na cały ekran), a chmury leżą na zakrzywionych warstwach.
+ * Dwa przebiegi: niebo jako tło sceny (przed obiektami) i - dodawany automatycznie - SkydomeCloudsPass, który po scenie
+ * dorysowuje chmury bliższe niż teren (widziane z góry albo przed szczytem wysokiej góry).
+ */
+class SkydomeRenderer : public IRenderFeature, public std::enable_shared_from_this<SkydomeRenderer> {
 public:
     SkydomeRenderer();
     ~SkydomeRenderer() override;
@@ -72,7 +79,20 @@ public:
     float getSunIntensity() const;
     float getAmbientStrength() const;
     Vec3 getAmbientColor() const;
-    float getTimeOfDay() const { return config_.timeOfDay; }
+    float getTimeOfDay() const { return hour(); }
+    // Kolor nieba przy horyzoncie (średnia od strony słońca i przeciwnej) - np. na kolor mgły, żeby teren w oddali
+    // zlewał się z niebem.
+    Vec3 getHorizonColor() const;
+    // Siła burzy 0..1 (z SkydomeConfig::storminess albo z zachmurzenia); przyciemnia też słońce i otoczenie.
+    float getStorminess() const;
+    // Parametry powietrza (barwa nieba, zachody, jasność). Domyślne jak na Modrej z 13_space.
+    const SkyAtmosphere& atmosphere() const { return atmosphere_; }
+    void setAtmosphere(const SkyAtmosphere& a) { atmosphere_ = a; }
+    // Jasność gwiazd i drogi mlecznej w nocy (0 - bez gwiazd).
+    void setStarBrightness(float stars, float milkyWay = 1.0f) {
+        starBrightness_ = stars;
+        milkyWay_ = milkyWay;
+    }
     const SkydomeConfig& getConfig() const { return config_; }
     void setConfig(const SkydomeConfig& config) { config_ = config; }
 
@@ -87,24 +107,48 @@ private:
     std::string descName_;
     float time_ = 0.0f;
     float cloudTime_ = -1.0f;   // < 0 - chmury płyną z time_ (jak dawniej)
+    SkyAtmosphere atmosphere_;
+    float starBrightness_ = 1.0f, milkyWay_ = 1.0f;
+    float cameraHeight_ = 0.0f;   // wysokość kamery z ostatniej klatki (barwa słońca liczona z tej wysokości)
     Renderer* renderer_ = nullptr;
     bool lastWireframe_ = false;
 
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    std::unique_ptr<VulkanBuffer> vertexBuffer_;
-    std::unique_ptr<VulkanBuffer> indexBuffer_;
-    uint32_t indexCount_ = 0;
+    VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;   // przebieg 2: chmury przed obiektami (czyta głębokość sceny)
+    std::shared_ptr<SkydomeCloudsPass> cloudsPass_;
 
-    void recordDrawCommands(
-        VkCommandBuffer commandBuffer,
-        const Vec3& cameraPosition,
-        float time,
-        VkDescriptorSet cloudDescriptorSet,
-        const SkydomeConfig& config
-    ) const;
+    friend class SkydomeCloudsPass;
+    void renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view);
+    // depthIndex < 0 - przebieg nieba, inaczej przebieg chmur z tą teksturą głębokości.
+    void recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time, VkDescriptorSet descriptorSet,
+                            const SkydomeConfig& config, VkPipeline pipeline, int depthIndex) const;
 
-    static constexpr int kSegments = 30;
+    [[nodiscard]] float hour() const;
+    [[nodiscard]] float cloudCoverage() const;
+    [[nodiscard]] float sunElevationDegrees() const;
+
+};
+
+// Przebieg 2 nieba: po scenie dorysowuje chmury leżące między kamerą a obiektami. Tworzy go i dodaje do renderera sam
+// SkydomeRenderer (nazwa "SkydomeClouds"); gdy niebo zniknie, przebieg nic nie robi.
+class SkydomeCloudsPass : public IRenderFeature {
+public:
+    explicit SkydomeCloudsPass(std::weak_ptr<SkydomeRenderer> sky) : sky_(std::move(sky)) {}
+    void init(Renderer*) override {}
+    void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override {
+        if (auto sky = sky_.lock()) sky->renderClouds(cmd, frameIndex, view);
+    }
+    bool isActive() const override {
+        auto sky = sky_.lock();
+        return sky && sky->isActive();
+    }
+    const std::string& getName() const override { return name_; }
+    Stage getStage() const override { return Stage::AfterTransparent; }
+
+private:
+    std::weak_ptr<SkydomeRenderer> sky_;
+    std::string name_ = "SkydomeClouds";
 };
 
 }  // namespace engine3d

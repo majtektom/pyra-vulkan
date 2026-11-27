@@ -49,6 +49,22 @@ public:
                                std::vector<float>& outHeightmap, int& outSize);
 
     /**
+     * @brief Teren z szumu gradientowego (core/noise.h): łagodne wzgórza z fbm, a na nich pasma gór z szumu grzbietowego.
+     *
+     * Te same generatory szumu co planety w 13_space. Dzięki zniekształceniu dziedziny (próbkujemy szum w punkcie
+     * przesuniętym o inny szum) grzbiety są kręte, a nie proste. Wynik znormalizowany do 0-300 jak w pozostałych algorytmach.
+     *
+     * @param size Rozmiar mapy wysokości (size x size).
+     * @param seed Ziarno (ten sam seed = ten sam teren).
+     * @param features Ile dużych form na szerokość mapy (np. 3 - trzy grupy wzgórz).
+     * @param mountains Udział gór grzbietowych 0..1 (0 - same wzgórza).
+     * @param outHeightmap Wektor wyjściowy na wartości wysokości.
+     * @param outSize Rozmiar wyjściowy mapy.
+     */
+    static void generateNoise(int size, int seed, float features, float mountains,
+                              std::vector<float>& outHeightmap, int& outSize);
+
+    /**
      * @brief Algorytm Particle Deposition (osadzanie cząstek).
      *
      * Symuluje osadzanie się cząstek (np. lawy) poprzez losowe spacery.

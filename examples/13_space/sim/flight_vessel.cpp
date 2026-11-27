@@ -8,6 +8,8 @@
 #include "physics/triangle_mesh.h"
 #include "sim/flight_sim.h"
 
+#include "core/noise.h"
+
 namespace space {
 
 using namespace engine3d::physics;
@@ -516,7 +518,7 @@ void FlightSim::destroyShip(const std::string& reason) {
     const Vec3 axis = engine3d::rotateVector(old.orientation, {0.0f, 1.0f, 0.0f});
     const Vec3 upv = toFloat(normalize(origin_ + toDouble(old.position)));
     for (int i = 0; i < 18; ++i) {
-        const auto rnd = [&](int k) { return std::fmod(std::sin(static_cast<double>(i * 37 + k * 91)) * 43758.5453, 1.0); };
+        const auto rnd = [&](int k) { return engine3d::noise::random01(i, k, 0, 91) * 2.0 - 1.0; };   // -1..1, zawsze to samo
         Debris deb;
         deb.size = {0.35f + 0.5f * static_cast<float>(std::abs(rnd(1))), 0.2f + 0.8f * static_cast<float>(std::abs(rnd(2))),
                     0.3f + 0.4f * static_cast<float>(std::abs(rnd(3)))};

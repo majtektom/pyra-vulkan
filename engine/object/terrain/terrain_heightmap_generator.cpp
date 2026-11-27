@@ -1,6 +1,7 @@
 #include "object/terrain/terrain_heightmap_generator.h"
 #include <algorithm>
 #include <cmath>
+#include "core/noise.h"
 #include "core/random.h"
 
 namespace engine3d {
@@ -96,6 +97,32 @@ void TerrainHeightmapGenerator::generatePlasma(
         rectSize /= 2;
         dh *= (float)pow(2.0, -roughness);
     }
+}
+
+void TerrainHeightmapGenerator::generateNoise(int size, int seed, float features, float mountains,
+                                              std::vector<float>& outHeightmap, int& outSize) {
+    outSize = size;
+    outHeightmap.assign(static_cast<size_t>(size) * size, 0.0f);
+    float minV = 1e30f, maxV = -1e30f;
+    for (int z = 0; z < size; ++z) {
+        for (int x = 0; x < size; ++x) {
+            // Punkt na płaszczyźnie y = stała (szum jest 3D - teren to jego "przekrój").
+            const double u = static_cast<double>(x) / size * features, v = static_cast<double>(z) / size * features, y = 0.37;
+            // Zniekształcenie dziedziny: przesunięcie o dwa inne szumy - kręte doliny zamiast okrągłych plam.
+            const double wu = u + 0.35 * noise::fbm3(u, y, v, 1.0, 3, seed + 900);
+            const double wv = v + 0.35 * noise::fbm3(u, y, v, 1.0, 3, seed + 911);
+            const double hills = noise::fbm3(wu, y, wv, 1.0, 6, seed);
+            // Góry tylko tam, gdzie wolny szum "pozwala" (pasma, a nie góry wszędzie).
+            const double belt = std::clamp(noise::fbm3(u, y, v, 0.5, 3, seed + 77) * 2.5 + 0.5, 0.0, 1.0);
+            const double ridges = noise::ridged3(wu, y, wv, 1.6, 5, seed + 300) * belt;
+            const float h = static_cast<float>(hills * (1.0 - 0.5 * mountains) + ridges * mountains);
+            outHeightmap[static_cast<size_t>(z) * size + x] = h;
+            minV = std::min(minV, h);
+            maxV = std::max(maxV, h);
+        }
+    }
+    const float dh = std::max(1e-6f, maxV - minV);
+    for (auto& h : outHeightmap) h = (h - minV) / dh * 300.0f;
 }
 
 void TerrainHeightmapGenerator::generateDeposition(

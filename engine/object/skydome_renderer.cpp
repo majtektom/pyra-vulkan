@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 #include "render/renderer.h"
@@ -11,121 +12,6 @@
 #include "object/skydome_renderer.h"
 
 namespace engine3d {
-
-namespace {
-
-void lerpColor(const std::array<float, 4>& a, const std::array<float, 4>& b,
-               float t, std::array<float, 4>& out) {
-    for (int i = 0; i < 4; ++i) out[i] = a[i] + (b[i] - a[i]) * t;
-}
-
-void generateDomeGeometry(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
-    constexpr int n = 30;
-    constexpr float r = 500.0f;
-    constexpr float rh = 10000.0f;
-    constexpr double theta1 = 0.0;
-    constexpr double theta2 = PI;
-    constexpr double phi1 = -PI / 2.0;
-    constexpr double phi2 = 0.0;
-
-    int numVertices = n * n;
-    vertices.resize(numVertices);
-
-    int idx = 0;
-    for (int y = 0; y < n; ++y) {
-        double t2 = phi1 + (y + 1) * (phi2 - phi1) / (n / 2.0);
-        for (int x = 0; x < n; ++x) {
-            double t1 = theta1 + x * (theta2 - theta1) / n;
-            float px = static_cast<float>(x - n / 2) * r;
-            float py = static_cast<float>(cos(t2) * sin(t1)) * rh;
-            float pz = static_cast<float>(y - n / 2) * r;
-            float u = static_cast<float>(x) / static_cast<float>(n);
-            float v = static_cast<float>(y) / static_cast<float>(n);
-            vertices[idx++] = {{{px, py, pz}}, {{0, 1, 0}}, {{1, 1, 1}}, {{u, v}}};
-        }
-    }
-
-    int numIndices = (n - 1) * n * 2;
-    indices.resize(numIndices);
-    uint32_t* idxPtr = indices.data();
-    int y;
-    for (y = 0; y < n - 2; y += 2) {
-        for (int x = 0; x < n; ++x) {
-            *idxPtr++ = static_cast<uint32_t>(x + (y + 1) * n);
-            *idxPtr++ = static_cast<uint32_t>(x + y * n);
-        }
-        for (int x = n - 1; x >= 0; --x) {
-            *idxPtr++ = static_cast<uint32_t>(x + (y + 1) * n);
-            *idxPtr++ = static_cast<uint32_t>(x + (y + 2) * n);
-        }
-    }
-    for (int x = 0; x < n; ++x) {
-        *idxPtr++ = static_cast<uint32_t>(x + (y + 1) * n);
-        *idxPtr++ = static_cast<uint32_t>(x + y * n);
-    }
-}
-
-}  // namespace
-
-void computeSkyColors(float timeOfDay,
-                      std::array<float, 4>& topColor,
-                      std::array<float, 4>& horizonColor,
-                      std::array<float, 4>& sunColorOut) {
-    using Arr4 = std::array<float, 4>;
-
-    const Arr4 nightTop       = {0.003f, 0.003f, 0.015f, 0.0f};
-    const Arr4 nightHorizon   = {0.001f, 0.001f, 0.008f, 0.0f};
-    const Arr4 nightSun       = {0.0f, 0.0f, 0.0f, 0.0f};
-
-    const Arr4 sunriseTop     = {0.18f, 0.28f, 0.72f, 0.0f};
-    const Arr4 sunriseHorizon = {0.92f, 0.52f, 0.28f, 0.0f};
-    const Arr4 sunriseSun     = {1.0f, 0.40f, 0.05f, 0.6f};
-
-    const Arr4 dayTop         = {0.20f, 0.45f, 0.95f, 0.0f};
-    const Arr4 dayHorizon     = {0.50f, 0.75f, 0.98f, 0.0f};
-    const Arr4 daySun         = {1.0f, 0.96f, 0.65f, 4.5f};
-
-    const Arr4 sunsetTop      = {0.28f, 0.15f, 0.48f, 0.0f};
-    const Arr4 sunsetHorizon  = {1.0f, 0.30f, 0.05f, 0.0f};
-    const Arr4 sunsetSun      = {1.0f, 0.25f, 0.02f, 0.6f};
-
-    float t = std::fmod(timeOfDay, 24.0f);
-    if (t < 0.0f) t += 24.0f;
-
-    if (t < 5.0f) {
-        topColor = nightTop;
-        horizonColor = nightHorizon;
-        sunColorOut = nightSun;
-    } else if (t < 6.0f) {
-        float f = (t - 5.0f) / 1.0f;
-        lerpColor(nightTop, sunriseTop, f, topColor);
-        lerpColor(nightHorizon, sunriseHorizon, f, horizonColor);
-        lerpColor(nightSun, sunriseSun, f, sunColorOut);
-    } else if (t < 8.0f) {
-        float f = (t - 6.0f) / 2.0f;
-        lerpColor(sunriseTop, dayTop, f, topColor);
-        lerpColor(sunriseHorizon, dayHorizon, f, horizonColor);
-        lerpColor(sunriseSun, daySun, f, sunColorOut);
-    } else if (t < 16.0f) {
-        topColor = dayTop;
-        horizonColor = dayHorizon;
-        sunColorOut = daySun;
-    } else if (t < 17.0f) {
-        float f = (t - 16.0f) / 1.0f;
-        lerpColor(dayTop, sunsetTop, f, topColor);
-        lerpColor(dayHorizon, sunsetHorizon, f, horizonColor);
-        lerpColor(daySun, sunsetSun, f, sunColorOut);
-    } else if (t < 19.0f) {
-        float f = (t - 17.0f) / 2.0f;
-        lerpColor(sunsetTop, nightTop, f, topColor);
-        lerpColor(sunsetHorizon, nightHorizon, f, horizonColor);
-        lerpColor(sunsetSun, nightSun, f, sunColorOut);
-    } else {
-        topColor = nightTop;
-        horizonColor = nightHorizon;
-        sunColorOut = nightSun;
-    }
-}
 
 SkydomeRenderer::SkydomeRenderer() : name_("SkydomeRenderer") {}
 SkydomeRenderer::~SkydomeRenderer() {
@@ -153,7 +39,7 @@ void SkydomeRenderer::init(Renderer* renderer) {
     VkFormat colorFormat = renderer_->colorFormat();
     VkFormat depthFormat = renderer_->depthFormat();
 
-    // Kopuła oglądana od środka: bez cullingu, głębokość tylko testowana (LEQUAL) - niebo zostaje w tle.
+    // Trójkąt na cały ekran: bez cullingu, głębokość tylko testowana (LEQUAL) - niebo zostaje w tle.
     const vk::ShaderModule vert(device, shaderDir_ + "/skydome.vert.spv");
     const vk::ShaderModule frag(device, shaderDir_ + "/skydome.frag.spv");
 
@@ -161,26 +47,38 @@ void SkydomeRenderer::init(Renderer* renderer) {
                                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, "skydome");
     pipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)
-        .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
-        .topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP)
+
         .polygonMode(renderer_->isWireframeEnabled() ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL)
         .cull(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE)
         .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
         .colorFormat(colorFormat)
         .depthFormat(depthFormat)
         .build(device, pipelineLayout_, "skydome");
-
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
-    generateDomeGeometry(vertices, indices);
-    indexCount_ = static_cast<uint32_t>(indices.size());
-
-    vertexBuffer_ = VulkanBuffer::createDeviceLocal(renderer_->context(), vertices.data(),
-        sizeof(Vertex) * vertices.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    indexBuffer_ = VulkanBuffer::createDeviceLocal(renderer_->context(), indices.data(),
-        sizeof(uint32_t) * indices.size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    // Przebieg 2: chmury przed obiektami - bez testu głębokości (shader sam porównuje odległość chmur z głębokością
+    // sceny), mieszanie premultiplied: obraz * (1 - krycie) + światło chmur.
+    const vk::ShaderModule cloudsFrag(device, shaderDir_ + "/skydome_clouds.frag.spv");
+    cloudsPipeline_ = vk::GraphicsPipelineBuilder()
+        .shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
+        .shader(VK_SHADER_STAGE_FRAGMENT_BIT, cloudsFrag, "fragmentClouds")
+        .cull(VK_CULL_MODE_NONE)
+        .depth(false, false)
+        .colorFormat(colorFormat, vk::BlendMode::Premultiplied)
+        .depthFormat(depthFormat)
+        .build(device, pipelineLayout_, "skydome_clouds");
 
     ready_ = true;
+    // Raz: dołączamy przebieg chmur do renderera (gry nie muszą o nim wiedzieć).
+    if (!cloudsPass_ && !renderer_->getFeature("SkydomeClouds")) {
+        cloudsPass_ = std::make_shared<SkydomeCloudsPass>(weak_from_this());
+        renderer_->addFeature(cloudsPass_);
+    }
+}
+
+void SkydomeRenderer::renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
+    if (!enabled_ || !ready_ || cloudsPipeline_ == VK_NULL_HANDLE) return;
+    const int depthIndex = static_cast<int>(renderer_->getTextureIndex("ocean_scene_depth"));
+    VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
+    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, set, config_, cloudsPipeline_, depthIndex);
 }
 
 void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
@@ -201,6 +99,7 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     // Upływ pory dnia i wysokość słońca (cykl dnia i nocy)
     config_.timeOfDay = std::fmod(11.0f + time_ * 0.05f, 24.0f);
     if (config_.timeOfDay < 0.0f) config_.timeOfDay += 24.0f;
+    config_.timeOfDay = hour();
     
     float hourAngle = (config_.timeOfDay - 6.0f) / 12.0f * PI;
     float tiltRad = 35.0f * PI / 180.0f;
@@ -208,16 +107,19 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     config_.sunElevation = std::asin(y) * 180.0f / PI;
     config_.sunAzimuth = std::atan2(std::sin(hourAngle) * std::sin(tiltRad), -std::cos(hourAngle)) * 180.0f / PI;
 
+    cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_);
+    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, pipeline_, -1);
 }
 
 void SkydomeRenderer::cleanup(VkDevice device) {
-    vertexBuffer_.reset();
-    indexBuffer_.reset();
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;
+    }
+    if (cloudsPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, cloudsPipeline_, nullptr);
+        cloudsPipeline_ = VK_NULL_HANDLE;
     }
     if (pipelineLayout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
@@ -226,64 +128,89 @@ void SkydomeRenderer::cleanup(VkDevice device) {
     ready_ = false;
 }
 
-void SkydomeRenderer::recordDrawCommands(
-    VkCommandBuffer commandBuffer,
-    const Vec3& cameraPosition,
-    float time,
-    VkDescriptorSet cloudDescriptorSet,
-    const SkydomeConfig& config
-) const {
+void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time,
+                                         VkDescriptorSet cloudDescriptorSet, const SkydomeConfig& config, VkPipeline pipeline,
+                                         int depthIndex) const {
     if (!ready_ || !enabled_) return;
 
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             pipelineLayout_, 0, 1, &cloudDescriptorSet, 0, nullptr);
 
-    std::array<float, 4> topCol, horCol, sunCol;
-    computeSkyColors(config.timeOfDay, topCol, horCol, sunCol);
-
-    Vec3 sunDir = getSunDirection();
-    float sunDirX = sunDir.x;
-    float sunDirY = sunDir.y;
-    float sunDirZ = sunDir.z;
+    const Vec3 sunDir = getSunDirection();
+    const SkyAtmosphere& air = atmosphere_;
 
     SkydomePushConstants push{};
     push.cameraPosition[0] = cameraPosition.x;
     push.cameraPosition[1] = cameraPosition.y;
     push.cameraPosition[2] = cameraPosition.z;
-    push.cameraPosition[3] = 0.0f;
+    push.cameraPosition[3] = air.exposure;
     push.time = time;
     push.domeScale = config.domeScale;
     push.cloudCoverage = config.cloudCoverage;
+    push.cloudCoverage = cloudCoverage();
     push.cloudSpeed0 = config.cloudSpeed0;
     push.cloudSpeed1 = config.cloudSpeed1;
     push.cloudScale0 = config.cloudScale0;
     push.cloudScale1 = config.cloudScale1;
-    push.sunDirX = sunDirX;
-    push.sunDirY = sunDirY;
-    push.sunDirZ = sunDirZ;
-    push.sunSize = 120.0f;
-    push.skyTopColor[0] = topCol[0]; push.skyTopColor[1] = topCol[1];
-    push.skyTopColor[2] = topCol[2]; push.skyTopColor[3] = topCol[3];
-    push.skyHorizonColor[0] = horCol[0]; push.skyHorizonColor[1] = horCol[1];
-    push.skyHorizonColor[2] = horCol[2]; push.skyHorizonColor[3] = horCol[3];
-    push.sunColor[0] = sunCol[0]; push.sunColor[1] = sunCol[1];
-    push.sunColor[2] = sunCol[2]; push.sunColor[3] = sunCol[3];
+    push.sunDirX = sunDir.x;
+    push.sunDirY = sunDir.y;
+    push.sunDirZ = sunDir.z;
+    push.sunRadius = 0.012f;
+    push.sunIntensity = air.sunIntensity;
+    push.atmosphere[0] = air.radius;
+    push.atmosphere[1] = air.height;
+    push.atmosphere[2] = air.scaleHeight;
+    push.atmosphere[3] = air.mie;
+    push.rayleighG[0] = air.rayleigh.x;
+    push.rayleighG[1] = air.rayleigh.y;
+    push.rayleighG[2] = air.rayleigh.z;
+    push.rayleighG[3] = air.mieG;
+    push.skyMisc[0] = starBrightness_;
+    push.skyMisc[1] = cameraHeight_;
+    push.skyMisc[2] = milkyWay_;
+    push.skyMisc[3] = atmosphere_.metersPerUnit;
+    push.cloudParams[0] = getStorminess();
+    push.cloudParams[1] = config.cirrus;
+    push.cloudParams[2] = config.cloudHeight;
+    push.cloudParams[3] = static_cast<float>(std::max(depthIndex, 0));   // przebieg chmur: tekstura głębokości sceny
 
     vkCmdPushConstants(commandBuffer, pipelineLayout_,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(SkydomePushConstants), &push);
 
-    VkBuffer vb[] = {vertexBuffer_->handle()};
-    VkDeviceSize offset[] = {0};
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, vb, offset);
-    vkCmdBindIndexBuffer(commandBuffer, indexBuffer_->handle(), 0, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(commandBuffer, indexCount_, 1, 0, 0, 0);
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);   // jeden trójkąt na cały ekran (wierzchołki z SV_VertexID)
+}
+
+// Pora dnia; ENGINE_SKY_HOUR=<godzina> ustawia ją na stałe w każdej grze (porównania zrzutów nieba).
+float SkydomeRenderer::hour() const {
+    static const char* fixedHour = std::getenv("ENGINE_SKY_HOUR");
+    return fixedHour ? static_cast<float>(std::atof(fixedHour)) : config_.timeOfDay;
+}
+
+// Zachmurzenie; ENGINE_SKY_CLOUDS=<0..1> ustawia je na stałe (porównania zrzutów nieba, razem z ENGINE_SKY_HOUR).
+float SkydomeRenderer::cloudCoverage() const {
+    static const char* fixedClouds = std::getenv("ENGINE_SKY_CLOUDS");
+    return fixedClouds ? static_cast<float>(std::atof(fixedClouds)) : config_.cloudCoverage;
+}
+
+// Burza: z konfiguracji albo (storminess < 0) sama narasta przy dużym zachmurzeniu. ENGINE_SKY_STORM=<0..1> - na stałe.
+float SkydomeRenderer::getStorminess() const {
+    static const char* fixedStorm = std::getenv("ENGINE_SKY_STORM");
+    if (fixedStorm) return std::clamp(static_cast<float>(std::atof(fixedStorm)), 0.0f, 1.0f);
+    if (config_.storminess >= 0.0f) return std::min(config_.storminess, 1.0f);
+    const float t = std::clamp((cloudCoverage() - 0.6f) / 0.35f, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Wysokość słońca nad horyzontem [stopnie] - z tego samego kierunku, z którego rysowane jest niebo.
+float SkydomeRenderer::sunElevationDegrees() const {
+    return std::asin(std::clamp(getSunDirection().y, -1.0f, 1.0f)) * 180.0f / PI;
 }
 
 Vec3 SkydomeRenderer::getSunDirection() const {
-    float hourAngle = (config_.timeOfDay - 6.0f) / 12.0f * PI;
+    float hourAngle = (hour() - 6.0f) / 12.0f * PI;
     float tiltRad = 35.0f * PI / 180.0f;
     float x = -std::cos(hourAngle);
     float y = std::sin(hourAngle) * std::cos(tiltRad);
@@ -291,14 +218,13 @@ Vec3 SkydomeRenderer::getSunDirection() const {
     return Vec3{x, y, z};
 }
 
-// Barwa słońca z tabeli pory dnia (biała w dzień, pomarańczowa o świcie i zmierzchu), znormalizowana do
-// jasności 1 - o sile światła decyduje getSunIntensity() (wysokość słońca), a nie przyciemniony kolor.
+// Barwa słońca z modelu atmosfery (ta sama, w jakiej rysowana jest tarcza): biała w południe, pomarańczowa i czerwona
+// przy horyzoncie. Znormalizowana do jasności 1 - o sile światła decyduje getSunIntensity() (wysokość słońca).
 Vec3 SkydomeRenderer::getSunColor() const {
-    std::array<float, 4> topCol, horCol, sunCol;
-    computeSkyColors(config_.timeOfDay, topCol, horCol, sunCol);
-    const float m = std::max({sunCol[0], sunCol[1], sunCol[2]});
-    if (m < 1e-3f) return Vec3{1.0f, 0.25f, 0.02f};   // noc: barwa zachodu (siła i tak bliska zeru)
-    return Vec3{sunCol[0] / m, sunCol[1] / m, sunCol[2] / m};
+    const Vec3 t = skySunTransmittance(atmosphere_, cameraHeight_, std::max(getSunDirection().y, -0.05f));
+    const float m = std::max({t.x, t.y, t.z});
+    if (m < 1e-4f) return Vec3{1.0f, 0.25f, 0.02f};   // noc: barwa zachodu (siła i tak bliska zeru)
+    return Vec3{t.x / m, t.y / m, t.z / m};
 }
 
 // Siła słońca zależy od jego wysokości nad horyzontem: pełna od ~18°, łagodnie słabnie aż do horyzontu
@@ -306,14 +232,14 @@ Vec3 SkydomeRenderer::getSunColor() const {
 // horyzontem) - cienie gasły długo przed zachodem.
 float SkydomeRenderer::getSunIntensity() const {
     constexpr float kDayIntensity = 4.5f;
-    float k = std::clamp((config_.sunElevation + 2.0f) / 20.0f, 0.0f, 1.0f);
+    float k = std::clamp((sunElevationDegrees() + 2.0f) / 20.0f, 0.0f, 1.0f);
     k = k * k * (3.0f - 2.0f * k);   // smoothstep
-    return kDayIntensity * k;
+    return kDayIntensity * k * (1.0f - 0.65f * getStorminess());   // gęste chmury burzowe zasłaniają słońce
 }
 
 float SkydomeRenderer::getAmbientStrength() const {
     // Światło otoczenia gaśnie, gdy słońce schodzi z +10 do -12 stopni
-    float ambientFactor = std::clamp((config_.sunElevation + 12.0f) / 22.0f, 0.0f, 1.0f);
+    float ambientFactor = std::clamp((sunElevationDegrees() + 12.0f) / 22.0f, 0.0f, 1.0f);
     ambientFactor = ambientFactor * ambientFactor * (3.0f - 2.0f * ambientFactor); // Smoothstep
     
     float nightStrength = 0.065f;
@@ -321,18 +247,27 @@ float SkydomeRenderer::getAmbientStrength() const {
     return nightStrength + (dayStrength - nightStrength) * ambientFactor;
 }
 
+// Barwa otoczenia: kolor nieba w zenicie z modelu atmosfery (błękit w dzień, róż i fiolet o zmierzchu), w nocy chłodny
+// granat. Znormalizowana tak, żeby najjaśniejsza składowa wynosiła ok. 0,45 - siłę daje getAmbientStrength().
 Vec3 SkydomeRenderer::getAmbientColor() const {
-    float ambientFactor = std::clamp((config_.sunElevation + 12.0f) / 22.0f, 0.0f, 1.0f);
-    ambientFactor = ambientFactor * ambientFactor * (3.0f - 2.0f * ambientFactor); // Smoothstep
-    
-    Vec3 nightColor{0.08f, 0.10f, 0.18f};
-    Vec3 dayColor{0.35f, 0.38f, 0.45f};
-    
-    return Vec3{
-        nightColor.x + (dayColor.x - nightColor.x) * ambientFactor,
-        nightColor.y + (dayColor.y - nightColor.y) * ambientFactor,
-        nightColor.z + (dayColor.z - nightColor.z) * ambientFactor
-    };
+    float ambientFactor = std::clamp((sunElevationDegrees() + 12.0f) / 22.0f, 0.0f, 1.0f);
+    ambientFactor = ambientFactor * ambientFactor * (3.0f - 2.0f * ambientFactor);   // smoothstep
+    const Vec3 nightColor{0.08f, 0.10f, 0.18f};
+    const Vec3 zenith = skyRadiance(atmosphere_, Vec3{0.0f, 1.0f, 0.0f}, getSunDirection(), cameraHeight_, 12);
+    const float m = std::max({zenith.x, zenith.y, zenith.z});
+    Vec3 day = m > 1e-4f ? Vec3{zenith.x / m * 0.45f, zenith.y / m * 0.45f, zenith.z / m * 0.45f} : nightColor;
+    day = lerp(day, Vec3{0.30f, 0.32f, 0.35f}, getStorminess());   // pod chmurami burzowymi światło szare
+    return lerp(nightColor, day, ambientFactor);
+}
+
+Vec3 SkydomeRenderer::getHorizonColor() const {
+    const Vec3 sun = getSunDirection();
+    Vec3 flat{sun.x, 0.0f, sun.z};
+    if (flat.x * flat.x + flat.z * flat.z < 1e-6f) flat = {1.0f, 0.0f, 0.0f};
+    flat = normalize(flat);
+    const Vec3 a = skyRadiance(atmosphere_, Vec3{flat.x, 0.04f, flat.z}, sun, cameraHeight_, 12);
+    const Vec3 b = skyRadiance(atmosphere_, Vec3{-flat.x, 0.04f, -flat.z}, sun, cameraHeight_, 12);
+    return Vec3{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
 }
 
 }  // namespace engine3d

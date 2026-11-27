@@ -149,6 +149,7 @@ void Engine::clearMapFeatures() {
     if (renderer) {
         renderer->waitIdle();
         renderer->removeFeature("SkydomeRenderer");
+        renderer->removeFeature("SkydomeClouds");   // przebieg chmur dodawany przez SkydomeRenderer
         renderer->removeFeature("OceanRenderer");
         renderer->removeFeature("VolumetricFogRenderer");
     }

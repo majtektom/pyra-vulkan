@@ -4,12 +4,13 @@
  * Teren to siatka wysokości podzielona na węzły; bliskie węzły mają gęstą siatkę, dalekie rzadką (LOD),
  * a teselacja na GPU dodaje szczegóły blisko kamery. Tekstury warstw (trawa, skała, piasek...) są mieszane
  * według masek (texture splatting). Do tego ocean, kopuła nieba z cyklem dnia i mgła w dolinach.
- * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, G - przy ziemi, 1/2/3 - nowy teren (plazma, uskoki,
- * osypywanie), B - napisy debug, T - teselacja, +/- - poziom teselacji, F1 - kursor, Esc - wyjście.
+ * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, G - przy ziemi, 1/2/3/4 - nowy teren (plazma, uskoki,
+ * osypywanie, szum gradientowy z core/noise.h), B - napisy debug, T - teselacja, +/- - poziom teselacji, F1 - kursor, Esc - wyjście.
  */
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -39,15 +40,17 @@ constexpr const char* kActionTogglePointer = "ui.toggle_pointer";
 constexpr const char* kActionTerrainModePlasma = "terrain.mode_plasma";
 constexpr const char* kActionTerrainModeFault = "terrain.mode_fault";
 constexpr const char* kActionTerrainModeDeposition = "terrain.mode_deposition";
+constexpr const char* kActionTerrainModeNoise = "terrain.mode_noise";
 
 constexpr float kWaterLevel = 60.0f;
 
-enum class TerrainGenerator { Plasma, Fault, Deposition };
+enum class TerrainGenerator { Plasma, Fault, Deposition, Noise };
 const char* generatorName(TerrainGenerator g) {
     switch (g) {
         case TerrainGenerator::Plasma: return "Plazma";
         case TerrainGenerator::Fault: return "Uskoki";
         case TerrainGenerator::Deposition: return "Osypywanie";
+        case TerrainGenerator::Noise: return "Szum (wzgórza + granie)";
     }
     return "";
 }
@@ -61,6 +64,7 @@ void configureBindings(Engine& engine) {
     map.bindKey(kActionTerrainModePlasma, SDL_SCANCODE_1);
     map.bindKey(kActionTerrainModeFault, SDL_SCANCODE_2);
     map.bindKey(kActionTerrainModeDeposition, SDL_SCANCODE_3);
+    map.bindKey(kActionTerrainModeNoise, SDL_SCANCODE_4);
 }
 
 // Lokalna mgła osiada w trzech najniższych (nad wodą), oddalonych od siebie dolinach.
@@ -241,6 +245,14 @@ void regenerateTerrain(Engine& engine, Terrain& terrain, TerrainComponent& tc, V
             terrain.generateDeposition(256, 100, 30, 10, 20, 0.8f);
             terrain.setScale(15.0f, 7.0f, 20.0f, 6);
             break;
+        case TerrainGenerator::Noise: {
+            // Szum gradientowy (te same generatory co planety w 13_space): wzgórza z fbm i kręte granie z szumu
+            // grzbietowego. Za każdym razem inne ziarno.
+            static int seed = 1;
+            terrain.generateNoise(256, seed++, 3.0f, 0.6f);
+            terrain.setScale(15.0f, 2.2f, 20.0f, 6);
+            break;
+        }
     }
     terrain.smoothEdges();
     terrain.buildMesh();
@@ -265,9 +277,13 @@ void snapCameraToGround(Engine& engine, const Terrain& terrain) {
 void setupCamera(Engine& engine, Scene* scene, const Terrain& terrain) {
     auto* camera = scene->createEntity("main_camera")->addComponent<CameraComponent>();
     camera->getOwner()->transform().position = {0.0f, std::max(120.0f, terrain.getHeight(0.0f, 0.0f) + 40.0f), 0.0f};
+    // TERRAIN06_CAMY=<wysokość> - kamera wysoko (zrzuty chmur z góry; warstwa chmur leży na ok. 1500).
+    if (const char* y = std::getenv("TERRAIN06_CAMY")) camera->getOwner()->transform().position.y = static_cast<float>(std::atof(y));
     // Patrzymy przed siebie i lekko w dół (na krajobraz, nie pionowo pod nogi).
     const Vec3 start = camera->getOwner()->transform().position;
     camera->target = {start.x + 100.0f, start.y - 25.0f, start.z + 100.0f};
+    // TERRAIN06_LOOKUP=<wysokość celu> - kamera patrzy w górę (zrzuty nieba, razem z ENGINE_SKY_HOUR=<godzina>).
+    if (const char* up = std::getenv("TERRAIN06_LOOKUP")) camera->target.y = start.y + static_cast<float>(std::atof(up));
     camera->fieldOfViewDegrees = 60.0f;
     camera->nearPlane = 0.5f;
     camera->farPlane = 18000.0f;
@@ -294,7 +310,7 @@ void handleTessellationKeys(Engine& e) {
 void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
-    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie | B - debug | T - teselacja | +/- - poziom", "ui", 10, 50,
+    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom", "ui", 10, 50,
                    0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
 
     if (showDebug) {
@@ -353,7 +369,7 @@ int main() {
     valleyFog->configure("bin/assets/shaders/fog");
     valleyFog->setFogRadius(2200.0f);
     valleyFog->setLocalVolumes(findValleyFogVolumes(*terrain, kWaterLevel));
-    valleyFog->setEnabled(true);
+    valleyFog->setEnabled(std::getenv("TERRAIN06_NOFOG") == nullptr);   // TERRAIN06_NOFOG=1 - bez mgły (porównania nieba)
     engine.getRenderer()->addFeature(valleyFog);
 
     setupCamera(engine, scene, *terrain);
@@ -372,6 +388,11 @@ int main() {
         skydome->setTime(animTime);
         ocean->setTime(animTime);
         weather.update(*skydome, dt);
+        // Mgła w kolorze nieba przy horyzoncie (model atmosfery skydome): teren w oddali zlewa się z niebem,
+        // a w nocy mgła ciemnieje razem z nim.
+        const Vec3 horizon = skydome->getHorizonColor();
+        e.setFogColor(horizon.x, horizon.y, horizon.z);
+        valleyFog->setFogColor(horizon);
 
         FlyCamera::update(e, dt, 150.0f);
         if (e.actionDown(kActionSnapToGround)) snapCameraToGround(e, *terrain);
@@ -382,12 +403,13 @@ int main() {
         }
         handleTessellationKeys(e);
 
-        // Klawisze 1/2/3: nowy teren wybranym algorytmem, kamera ląduje na jego powierzchni.
+        // Klawisze 1/2/3/4: nowy teren wybranym algorytmem, kamera ląduje na jego powierzchni.
         const bool regenerate = e.actionPressed(kActionTerrainModePlasma) || e.actionPressed(kActionTerrainModeFault) ||
-                                e.actionPressed(kActionTerrainModeDeposition);
+                                e.actionPressed(kActionTerrainModeDeposition) || e.actionPressed(kActionTerrainModeNoise);
         if (e.actionPressed(kActionTerrainModePlasma)) generator = TerrainGenerator::Plasma;
         if (e.actionPressed(kActionTerrainModeFault)) generator = TerrainGenerator::Fault;
         if (e.actionPressed(kActionTerrainModeDeposition)) generator = TerrainGenerator::Deposition;
+        if (e.actionPressed(kActionTerrainModeNoise)) generator = TerrainGenerator::Noise;
         if (regenerate) {
             regenerateTerrain(e, *terrain, *terrainComponent, *valleyFog, generator);
             snapCameraToGround(e, *terrain);

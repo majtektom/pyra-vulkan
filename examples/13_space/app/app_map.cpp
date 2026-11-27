@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "app/map_common.h"
+#include "core/noise.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/shape_overlay.h"
 
@@ -258,7 +259,7 @@ void SpaceApp::drawMap() {
     const float u = ui_;
     shapes_->rect(0, 0, screenW_, screenH_, {0.0008f, 0.0016f, 0.005f, 0.99f});
     for (int i = 0; i < 260; ++i) {   // gwiazdy tła
-        const float x = std::fmod(std::sin(static_cast<float>(i) * 12.9898f) * 43758.5f, 1.0f), y = std::fmod(std::sin(static_cast<float>(i) * 78.233f) * 12543.7f, 1.0f);
+        const float x = static_cast<float>(noise::random01(i, 0, 0, 7)), y = static_cast<float>(noise::random01(i, 1, 0, 7));
         shapes_->disk(std::abs(x) * screenW_, std::abs(y) * screenH_, 0.8f + 0.7f * std::abs(x * y), {0.8f, 0.85f, 1.0f, 0.25f + 0.3f * std::abs(y)}, 6);
     }
     const double t = sim_.time();

@@ -1,267 +1,321 @@
 #include "shared/light_types.hlsl"
 
-#include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
+#include "shared/globals.hlsl"              // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
+#include "shared/noise.hlsl"                // szum wartości i fbm (chmury)
+#include "shared/atmosphere_scatter.hlsl"   // rozpraszanie Rayleigha i Mie - to samo co atmosfera planet w 13_space
+#include "shared/night_sky.hlsl"            // gwiazdy, droga mleczna i tarcza słońca - to samo co niebo kosmosu
 
-// Parametry przesyłane co klatkę określające stan atmosfery
+// Niebo jest liczone z fizyki, a nie z tabeli kolorów pór dnia: kamera stoi na planecie otoczonej atmosferą, a kolor
+// każdego piksela to światło słońca rozproszone w powietrzu po drodze (Rayleigh - błękit, Mie - poświata wokół słońca).
+// Świt, zachód i noc wynikają same z położenia słońca. Gdy niebo ciemnieje, prześwitują przez nie gwiazdy.
+
 [[vk::push_constant]]
 cbuffer SkydomePushConstants
 {
-    float4 cameraPosition; // Pozycja kamery
-    float time;             // Czas gry (animacja chmur, migotanie gwiazd)
+    float4 cameraPosition;  // xyz - pozycja kamery, w - ekspozycja (kolor = 1 - exp(-światło * ekspozycja))
+    float time;             // Czas gry (animacja chmur)
     float domeScale;        // Skala rozciągnięcia kopuły
     float cloudCoverage;    // Zachmurzenie [0.0 (czyste niebo) - 1.0 (całkowite zachmurzenie)]
     float cloudSpeed0;      // Prędkość wiatru warstwy chmur 1
     float cloudSpeed1;      // Prędkość wiatru warstwy chmur 2
     float cloudScale0;      // Skala chmur warstwy 1
     float cloudScale1;      // Skala chmur warstwy 2
-    float sunDirX;          // Kierunek X do słońca
-    float sunDirY;          // Kierunek Y do słońca
-    float sunDirZ;          // Kierunek Z do słońca
-    float sunSize;          // Rozmiar tarczy słonecznej (odwrotność rozmycia glow)
-    float padX;
-    float4 skyTopColor;     // Kolor nieba w zenicie
-    float4 skyHorizonColor; // Kolor nieba na horyzoncie
-    float4 sunColor;        // Kolor słońca (RGB) + intensywność/widoczność słońca (Alpha)
+    float sunDirX;          // Kierunek do słońca
+    float sunDirY;
+    float sunDirZ;
+    float sunRadius;        // Promień kątowy tarczy słońca [rad]
+    float sunIntensity;     // Natężenie słońca w rachunku rozpraszania
+    float4 atmosphere;      // x - promień planety [m], y - grubość atmosfery, z - skala wysokości, w - rozpraszanie Mie
+    float4 rayleighG;       // rgb - rozpraszanie Rayleigha [1/m], w - kierunkowość Mie
+    float4 skyMisc;         // x - jasność gwiazd, y - wysokość kamery nad poziomem 0 [m], z - jasność drogi mlecznej, w - metry na jednostkę
+    float4 cloudParams;     // x - burza 0..1, y - ilość cirrusów, z - wysokość chmur nad poziomem 0 [jednostki], w - indeks głębokości sceny (przebieg 2)
 };
 
-// Pomocnicza funkcja generująca pseudolosową wartość float [0.0, 1.0] na podstawie pozycji 2D.
-float hash21(float2 p)
+// =====================================================================================
+// CHMURY. Każda warstwa to cienka powłoka na stałej wysokości nad zakrzywioną ziemią: promień patrzenia przecinamy z nią
+// i w punkcie przecięcia pytamy szum o gęstość. Dzięki temu chmury maleją ku horyzontowi (perspektywa), a nie są
+// rozciągniętą teksturą kopuły.
+//   cumulusy - kłęby: fbm ze zniekształconą dziedziną (kształt plamy) + szum komórkowy (kopułki na brzegach),
+//   cirrusy  - wysokie smugi lodu: szum mocno rozciągnięty wzdłuż wiatru,
+//   burza    - gęstsze, grubsze chmury z ciemnym spodem i błyskawicami.
+// Oświetlenie: gęstość sprawdzamy jeszcze raz kawałek w stronę słońca - im więcej chmury po drodze, tym głębszy cień
+// własny. Pod słońce brzegi świecą (rozpraszanie do przodu, "srebrna podszewka").
+// =====================================================================================
+
+// Gęstość cumulusów 0..1 w punkcie uv warstwy (jednostki = skala chmur). coverage - zachmurzenie, storm - burza.
+float cumulusDensity(float2 uv, float coverage, float storm, float t)
 {
-    p = frac(p * float2(443.8975, 397.2973));
-    p += dot(p, p.yx + 19.19);
-    return frac(p.x * p.y);
+    // Zniekształcenie dziedziny: kręte, nieregularne plamy zamiast okrągłych. Powoli się zmienia (chmury "żyją").
+    float2 warp = float2(fbm2(uv * 0.6 + float2(t * 0.003, 1.7), 4), fbm2(uv * 0.6 + float2(5.2, t * 0.002), 4));
+    float2 q = uv + (warp - 0.5) * 0.55;
+    float shape = fbm2(q * 0.8, 5);                                   // duże formy
+    float billow = saturate(1.0 - smoothWorley2(q * 2.2 + 3.1, 6.0));  // kłęby (gładkie kopułki)
+    float puffs = saturate(1.0 - smoothWorley2(q * 5.3 + 7.7, 6.0));   // drobne kopułki na brzegach
+    float n = shape * 0.66 + billow * 0.24 + puffs * 0.10;
+    float cov = saturate(coverage + storm * 0.3);
+    float threshold = lerp(0.70, 0.32, cov);
+    float d = saturate((n - threshold) / (1.0 - threshold) * (1.6 + storm * 1.6));
+    return d * d * (3.0 - 2.0 * d);   // miękki brzeg
 }
 
-// Pomocniczy generator pseudolosowego wektora 2D
-float hash22(float2 p)
+// Gęstość cirrusów 0..1: smugi rozciągnięte wzdłuż wiatru (oś x), poszarpane drobniejszym szumem.
+float cirrusDensity(float2 uv, float t)
 {
-    float2 r = frac(p * float2(123.34, 345.45) + dot(p, p.yx + 21.42));
-    return frac(r.x * r.y + dot(r, r.yx + 17.31));
+    float2 s = float2(uv.x * 0.25, uv.y * 2.2);
+    float streak = fbm2(s + fbm2(s * 0.7 + t * 0.002, 3) * 1.6, 5);
+    float holes = fbm2(uv * 0.5 + 9.0, 3);
+    return saturate((streak - 0.52) * 3.2) * smoothstep(0.35, 0.6, holes);
 }
 
-// Dwuwymiarowy szum interpolowany (Value Noise)
-float noise(float2 p)
+// Warstwa chmur to powłoka kuli o promieniu curve + altitude, której szczyt leży na wysokości altitude [jednostki
+// świata, nad poziomem 0]. Środek kuli jest zawsze pod kamerą (kopuła "idzie" za kamerą w poziomie), ale wysokość
+// warstwy jest stała - gdy kamera się wznosi, zbliża się do chmur, a nad nimi widzi je od góry.
+// grazing - jak bardzo skośnie promień przecina warstwę (0 - stycznie, 1 - prostopadle).
+bool cloudLayerHit(float3 dir, float altitude, float curve, out float3 pos, out float t, out float grazing)
 {
-    float2 i = floor(p); // Współrzędne całkowite siatki
-    float2 f = frac(p);  // Część ułamkowa (pozycja wewnątrz komórki)
-    f = f * f * (3.0 - 2.0 * f); // Gładka interpolacja Hermite'a (Smoothstep)
-
-    // Haszowanie wartości w czterech rogach siatki
-    float a = hash21(i);
-    float b = hash21(i + float2(1.0, 0.0));
-    float c = hash21(i + float2(0.0, 1.0));
-    float d = hash21(i + float2(1.0, 1.0));
-
-    // Biliniowa interpolacja wartości z rogów
-    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+    float3 center = float3(0.0, -curve - cameraPosition.y, 0.0);   // względem kamery
+    float radius = curve + altitude;
+    float t0, t1;
+    pos = float3(0, 0, 0);
+    t = 0.0;
+    grazing = 0.0;
+    if (!sphereHit(center, radius, dir, t0, t1)) return false;
+    // Kamera pod warstwą (wewnątrz kuli) - promień wychodzi przez powłokę (t1); nad warstwą - trafia ją z góry (t0).
+    bool inside = dot(center, center) < radius * radius;
+    t = inside ? t1 : t0;
+    if (t <= 0.0) return false;
+    pos = cameraPosition.xyz + dir * t;
+    grazing = abs(dot(normalize(dir * t - center), dir));
+    return true;
 }
 
-/**
- * @brief Szum FBM (Fractal Brownian Motion).
- * 
- * Generuje szum fraktalny poprzez nakładanie na siebie wielu oktaw szumu Value Noise.
- * Każda kolejna oktawa ma wyższą częstotliwość (mniejsze detale) i mniejszą amplitudę (siłę wpływu).
- * Pozwala to uzyskać strukturę przypominającą naturalne chmury lub ukształtowanie terenu.
- */
-float fbm(float2 p)
+// Faza Henyeya-Greensteina: ile światła rozprasza się pod kątem (g > 0 - do przodu, czyli pod słońce).
+float phaseHG(float cosA, float g)
 {
-    float2x2 rot = float2x2(0.8, 0.6, -0.6, 0.8); // Macierz rotacji zapobiegająca pokrywaniu się osi kolejnych oktaw
-    float val = 0.0;
-    float amp = 0.5;
-    float freq = 1.0;
-    float lacunarity = 2.3; // Mnożnik częstotliwości kolejnej oktawy
-    
-    // Łączenie 6 oktaw szumu
-    for (int i = 0; i < 6; i++)
-    {
-        val += amp * noise(p * freq);
-        freq *= lacunarity;
-        amp *= 0.5;
-        p = mul(p, rot) * 1.3;
-    }
-    return val;
+    float g2 = g * g;
+    return 0.0795775 * (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * cosA), 1.5);
 }
 
-// Generator zniekształconego szumu FBM (Domain Warping) dla ciekawszych struktur chmur
-float cloudFbm(float2 p)
-{
-    float2 q0 = p;
-    // Domain warping: przesunięcie współrzędnych wejściowych (p) o wynik innego szumu
-    float2 q1 = p + float2(fbm(p * 2.0 + 0.5) * 0.7, fbm(p * 2.0 + 2.7) * 0.7);
-    return fbm(q1 * 1.1) * 0.65 + fbm(q0 * 0.5 + 1.2) * 0.35;
-}
-
-struct VertexInput
-{
-    [[vk::location(0)]] float3 position : POSITION;
-    [[vk::location(1)]] float3 normal : NORMAL;
-    [[vk::location(2)]] float3 color : COLOR;
-    [[vk::location(3)]] float2 texCoord : TEXCOORD0;
-};
-
+// Niebo rysujemy jednym trójkątem na cały ekran (bez geometrii kopuły): kierunek patrzenia liczymy dla każdego piksela
+// z macierzy kamery. Dawna kopuła była siatką nad kwadratem i w narożnikach nie schodziła pod horyzont - prześwitywało
+// czarne tło. Teraz niebo jest w każdym kierunku, także w dół.
 struct VertexOutput
 {
     float4 position : SV_Position;
-    [[vk::location(0)]] float2 tc : TEXCOORD0;       // Współrzędne UV dla mapowania chmur
-    [[vk::location(1)]] float heightFrac : TEXCOORD1; // Wysokość wierzchołka [0.0 - 1.0] (dla gradientu nieba)
-    [[vk::location(2)]] float3 worldPos : TEXCOORD2;  // Pozycja w świecie do obliczeń wektora słońca
+    [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
 struct FragmentInput
 {
-    [[vk::location(0)]] float2 tc : TEXCOORD0;
-    [[vk::location(1)]] float heightFrac : TEXCOORD1;
-    [[vk::location(2)]] float3 worldPos : TEXCOORD2;
+    float4 position : SV_Position;
+    [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
-VertexOutput vertexMain(VertexInput input)
+VertexOutput vertexMain(uint vid : SV_VertexID)
 {
-    VertexOutput output;
+    VertexOutput o;
+    float2 uv = float2((vid << 1) & 2, vid & 2);
+    o.ndc = uv * 2.0 - 1.0;
+    // Na samym końcu zakresu głębi: teren i obiekty zasłaniają niebo (test LESS_OR_EQUAL, niebo nie zapisuje głębi).
+    o.position = float4(o.ndc, 0.999999, 1.0);
+    return o;
+}
 
-    // Przesunięcie kopuły wraz z pozycją kamery (podobnie jak w Skyboxie, gracz nigdy nie ucieknie z kopuły)
-    float3 localPos = float3(
-        input.position.x * domeScale,
-        input.position.y,
-        input.position.z * domeScale);
-    // Obniżamy niebo o 1500 jednostek w pionie, aby dół kopuły schodził pod horyzont (unikamy czarnej dziury przy wchodzeniu na góry)
-    float3 worldPos = localPos + float3(cameraPosition.x, -500.0, cameraPosition.z);
+// Powietrze planety z push constants (kamera na wysokości skyMisc.y nad poziomem 0).
+AtmosphereLayer skyAir()
+{
+    AtmosphereLayer air;
+    air.radius = atmosphere.x;
+    air.height = atmosphere.y;
+    air.scaleHeight = atmosphere.z;
+    air.mie = atmosphere.w;
+    air.rayleigh = rayleighG.rgb;
+    air.mieG = rayleighG.w;
+    air.center = float3(0.0, -(air.radius + skyMisc.y), 0.0);
+    return air;
+}
 
-    output.position = mul(proj, mul(view, float4(worldPos, 1.0)));
-    // Niebo zawsze na końcu zakresu głębi (z = w, czyli głębia 1 po podzieleniu przez w, minus margines):
-    // kopuła ma ok. 12 km promienia, a płaszczyzna odcięcia kamery bywa bliżej (np. 9000) - bez tego dalsza
-    // część kopuły była ucinana i w niebie pojawiała się jasna łata w kolorze tła, jeżdżąca za kamerą.
-    // Teren i obiekty i tak zasłaniają niebo (test głębi LESS_OR_EQUAL, niebo nie zapisuje głębi).
-    output.position.z = output.position.w * 0.999999;
+// Kolor nieba w kierunku dir (rozpraszanie w atmosferze, po ekspozycji). tGround - gdzie promień trafia w planetę.
+float3 skyColor(AtmosphereLayer air, float3 dir, float3 sunDir, out float tGround)
+{
+    float g0, g1;
+    tGround = 1e12;
+    if (sphereHit(air.center, air.radius, dir, g0, g1) && g0 > 0.0) tGround = g0;
+    float3 light = float3(0, 0, 0), transmittance = float3(1, 1, 1);
+    scatterAtmosphere(air, dir, tGround, 0.0, sunDir, sunIntensity, light, transmittance);
+    return 1.0 - exp(-light * cameraPosition.w);
+}
 
-    // Rzutowanie współrzędnych w płaszczyźnie poziomej (XZ) dla chmur
-    float distX = input.position.x / max(cloudScale0, 1.0);
-    float distZ = input.position.z / max(cloudScale0, 1.0);
-    output.tc = float2(distX, distZ);
+// Krzywizna warstw chmur: dużo mocniejsza niż prawdziwej planety (promień ok. 12x wysokości chmur). Z prawdziwym
+// promieniem chmury leżałyby na prawie płaskiej płaszczyźnie i ciągnęły do horyzontu; tak warstwa schodzi w dół jak
+// kopuła nieba.
+float cloudCurve() { return cloudParams.z * 12.0; }
 
-    // Zmapowanie wysokości w pionie w celu wyznaczenia gradientu horyzont-zenit.
-    // Początek nieba (gradientu) ma być dokładnie na Y = 0 w świecie.
-    // Skoro worldPos.y = localPos.y - 1500.0, to worldPos.y = 0 oznacza localPos.y = 1500.0.
-    // Od worldPos.y = 0 (Y=0 w świecie) gradient rośnie do worldPos.y = 3500.0 (top kopuły, local Y = 5000.0).
-    output.heightFrac = saturate(worldPos.y / 5000.0);
-    output.worldPos = worldPos;
+// Najbliższa odległość, w jakiej promień dir może trafić w chmury (spód warstwy od dołu albo wierzch od góry).
+float nearestCloudDistance(float3 dir)
+{
+    float3 p;
+    float t, g;
+    bool above = cameraPosition.y > cloudParams.z * 1.2;
+    float h = above ? cloudParams.z * (1.0 + 0.35 * (1.0 + cloudParams.x)) : cloudParams.z;   // wierzch albo spód
+    return cloudLayerHit(dir, h, cloudCurve(), p, t, g) ? t : 1e12;
+}
 
-    return output;
+// Chmury wzdłuż promienia dir, tylko bliżej niż maxDist (dalej zasłania je teren). Wynik: rgb - światło chmur
+// (już pomnożone przez ich krycie), a - krycie (ile tła zasłaniają). sky - kolor nieba w tym kierunku (światło
+// otoczenia i zamglenie dalekich chmur).
+float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, float maxDist)
+{
+    float storm = cloudParams.x;
+    float curve = cloudCurve();
+    float cosSun = dot(dir, sunDir);
+    // Słońce widziane z wysokości chmur: tam zachodzi później niż przy ziemi, więc o zmierzchu chmury jeszcze świecą
+    // pomarańczowo, gdy na dole jest już szaro.
+    float cloudAltitude = skyMisc.y + cloudParams.z * max(skyMisc.w, 1e-4);
+    float3 cloudSun = sunTransmittance(air, cloudAltitude, sunDir.y + 0.03) * smoothstep(-0.14, 0.04, sunDir.y) * 1.3;
+    float3 sunLight = sunTransmittance(air, skyMisc.y, sunDir.y);
+    // Światło nieba na chmurach: kolor nieba w tym kierunku plus odrobina nocnej poświaty.
+    float3 skyAmbient = sky * 0.65 + float3(0.008, 0.009, 0.014);
+    float2 wind = float2(1.0, 0.35) * time * cloudSpeed0 * 6.0;   // przesunięcie warstwy [jednostki]
+    float3 hitPos;
+    float tHit, grazing;
+
+    float3 light = float3(0, 0, 0);
+    float T = 1.0;   // ile tła jeszcze prześwituje przez chmury bliżej kamery
+
+    // Cumulusy (i chmury burzowe): chmura ma grubość - trzy przekroje (spód, środek, wierzch) składane od najbliższego.
+    // Nad głową wyglądają jak jeden kłąb, a z boku przekroje rozsuwają się i widać pionową budowę chmury.
+    // Wierzch jest mniejszy (chmura zwęża się ku górze) i jaśniejszy (bliżej słońca), spód ciemniejszy.
+    float2 toSun = normalize(sunDir.xz + 1e-4) * 0.10;
+    float slot = floor(time * 4.0);
+    float strike = step(1.0 - 0.05 * storm, hash21(float2(slot, 3.7)));
+    float2 flashAt = (float2(hash21(float2(slot, 11.0)), hash21(float2(slot, 23.0))) - 0.5) * 3.0;
+    float2 camUv = (cameraPosition.xz + wind) / max(cloudScale0, 1.0);
+    bool aboveClouds = cameraPosition.y > cloudParams.z * 1.2;   // znad chmur składamy od wierzchu
+    [unroll] for (int k = 0; k < 3; ++k)
+    {
+        float frac01 = aboveClouds ? 1.0 - k * 0.5 : k * 0.5;   // 0 - spód, 1 - wierzch
+        float layerH = cloudParams.z * (1.0 + 0.35 * frac01 * (1.0 + storm));   // burzowe są wyższe (kowadło)
+        if (!cloudLayerHit(dir, layerH, curve, hitPos, tHit, grazing) || tHit > maxDist) continue;
+        float2 uv = (hitPos.xz + wind) / max(cloudScale0, 1.0);
+        float d = saturate(cumulusDensity(uv, cloudCoverage, storm, time) - frac01 * (0.30 - 0.2 * storm));
+        if (d < 0.002) continue;
+        // Cień własny: gęstość kawałek w stronę słońca.
+        float dSun = cumulusDensity(uv + toSun, cloudCoverage, storm, time);
+        float shadow = exp(-dSun * (2.2 + 3.0 * storm) * (1.0 - 0.4 * frac01));
+        // Pod słońce brzegi (mała gęstość) świecą najmocniej - światło przechodzi przez cienką chmurę.
+        float silver = phaseHG(cosSun, 0.75) * 3.0 * (1.0 - d);
+        float3 sunPart = cloudSun * (shadow * (0.65 + 0.35 * saturate(sunDir.y * 3.0)) + silver) * (1.0 - 0.75 * storm);
+        // Spód ciemny (zwłaszcza gruby i burzowy), wierzch jasny.
+        float bottom = lerp(lerp(1.0, 0.45, d) * lerp(1.0, 0.35, storm * d), 1.0, frac01 * 0.6);
+        float3 col = (sunPart * (0.75 + 0.35 * frac01) + skyAmbient * (0.75 + 0.25 * (1.0 - d))) * bottom;
+        col = lerp(col, col * float3(0.82, 0.86, 0.95), storm);   // chłodny odcień burzy
+        // Spód chmury burzowej nie jest jednolity: ciemniejsze i jaśniejsze płaty.
+        float mottle = smoothstep(0.3, 0.7, fbm2(uv * 1.7 + float2(time * 0.004, 2.3), 4));
+        col *= lerp(1.0, 0.45 + 1.1 * mottle, storm * smoothstep(0.3, 0.9, d) * (1.0 - frac01));
+        // Błyskawica: w burzy czasem rozświetla chmury od środka (silniej grube miejsca).
+        float flash = strike * storm * exp(-length(uv - camUv - flashAt) * 1.2) * (0.6 + 0.4 * sin(time * 60.0));
+        col += float3(0.75, 0.8, 1.0) * flash * d * 2.0;
+        float haze = 1.0 - exp(-tHit / (cloudParams.z * 18.0));   // dalekie chmury bledną w powietrzu
+        col = lerp(col, sky, haze * 0.85);
+        float alpha = smoothstep(0.0, 0.3, d) * smoothstep(0.02, 0.15, grazing) * 0.85;   // stycznie - przezroczyste
+        light += T * alpha * saturate(col);
+        T *= 1.0 - alpha;
+    }
+
+    // Cirrusy (za cumulusami): cienkie, jasne, przy zachodzie różowo-złote.
+    if (cloudParams.y > 0.0 && cloudLayerHit(dir, cloudParams.z * 2.2, curve, hitPos, tHit, grazing) && tHit < maxDist)
+    {
+        float2 uv = (hitPos.xz + wind * 2.0) / max(cloudScale1 * 4.0, 1.0);
+        float c = cirrusDensity(uv, time) * cloudParams.y * (1.0 - storm * 0.7);
+        float3 highSun = sunTransmittance(air, skyMisc.y + 9000.0, sunDir.y) * smoothstep(-0.16, 0.02, sunDir.y);
+        float3 col = highSun * (0.55 + 1.6 * phaseHG(cosSun, 0.5)) + skyAmbient;
+        float haze = 1.0 - exp(-tHit / (cloudParams.z * 20.0));   // daleko toną w niebie
+        float alpha = saturate(c * 0.7) * smoothstep(0.02, 0.15, grazing);
+        light += T * alpha * lerp(col, sky, haze);
+        T *= 1.0 - alpha;
+    }
+    return float4(light, 1.0 - T);
 }
 
 /**
- * @brief Shader pikseli Skydome (Kompozycja Nieba).
- * 
- * 1. Tworzy gradient pionowy tła nieba (horyzont -> zenit).
- * 2. Oblicza dwuwarstwowy, animowany wiatrem szum chmur FBM.
- * 3. Rysuje tarczę słoneczną oraz poświatę (Glow) za pomocą iloczynu skalarnego.
- * 4. Generuje proceduralne gwiazdy (twinkling stars) na podstawie podziału siatki komórkowej,
- *    widoczne tylko w nocy.
+ * @brief Przebieg 1 - niebo (tło sceny, przed obiektami).
+ *
+ * 1. Kolor nieba z rozpraszania w atmosferze (wspólne z atmosferą planet w 13_space).
+ * 2. Gwiazdy i droga mleczna prześwitują przez ciemne niebo (jasne niebo je zasłania - oko się do niego przyzwyczaja).
+ * 3. Tarcza słońca w barwie światła, które przeszło przez powietrze (czerwona przy horyzoncie).
+ * 4. Chmury (cumulusy, cirrusy, burza) - te, które leżą w tle.
+ * 5. Przy horyzoncie przejście w kolor mgły sceny.
+ * Chmury przed terenem (np. widziane znad nich) rysuje przebieg 2 - fragmentClouds.
  */
 float4 fragmentMain(FragmentInput input) : SV_Target0
 {
     float3 sunDir = normalize(float3(sunDirX, sunDirY, sunDirZ));
-    float3 viewDir = normalize(float3(
-        input.worldPos.x - cameraPosition.x,
-        input.worldPos.y - cameraPosition.y,
-        input.worldPos.z - cameraPosition.z));
-    float sunDot = dot(viewDir, sunDir);
+    float4 nearPoint = mul(invViewProj, float4(input.ndc, 0.0, 1.0));
+    float3 rayDir = normalize(nearPoint.xyz / nearPoint.w - cameraPosition.xyz);
+    // Pod horyzontem (gdy teren czegoś nie zasłania) widać dalszy ciąg zamglonego horyzontu, lekko przygaszony -
+    // jak daleka równina albo morze, a nie czarną dziurę.
+    float belowHorizon = saturate(-rayDir.y * 6.0);
+    float3 viewDir = normalize(float3(rayDir.x, max(rayDir.y, 0.002), rayDir.z));
 
-    // KROK 1: GRADIENT NIEBA (Zlokalizowany na horyzoncie)
-    float3 coolHorizon = lerp(float3(0.015, 0.015, 0.08), float3(0.48, 0.65, 0.90), saturate(sunColor.a * 0.6));
-    float3 warmHorizon = skyHorizonColor.rgb;
-    
-    // Mieszamy je w zależności od kąta do słońca (sunDot)
-    float horizonBlend = pow(max(sunDot, 0.0), 6.0);
-    float3 finalHorizon = lerp(coolHorizon, warmHorizon, horizonBlend);
+    AtmosphereLayer air = skyAir();
+    float tGround;
+    float3 sky = skyColor(air, viewDir, sunDir, tGround);
 
-    float3 skyGradient = lerp(finalHorizon, skyTopColor.rgb,
-                               smoothstep(0.0, 0.55, input.heightFrac));
+    // Niebo nocne: gwiazdy widać tylko tam, gdzie niebo jest ciemne.
+    float skyBright = saturate(dot(sky, float3(0.3, 0.5, 0.2)) * 9.0);
+    float pixel = length(fwidth(viewDir)) * 0.8;
+    float3 night = nightSky(viewDir, pixel, skyMisc.x, skyMisc.z) * (1.0 - skyBright);
+    night *= smoothstep(-0.02, 0.12, viewDir.y);   // przy horyzoncie gruba warstwa powietrza gasi gwiazdy
+    float3 result = sky + night;
 
-    // KROK 2: DYNAMICZNE CHMURY (Wiatr przesuwa współrzędne w czasie)
-    float2 tc0 = float2(input.tc.x + time * cloudSpeed0 * 0.015, input.tc.y);
-    float2 tc1 = float2(input.tc.x + time * cloudSpeed1 * 0.015, input.tc.y);
+    // Słońce w barwie światła po przejściu przez powietrze (przy horyzoncie czerwone i przygaszone).
+    float3 sunLight = sunTransmittance(air, skyMisc.y, sunDir.y);
+    float sunVisible = tGround > 1e11 ? 1.0 : 0.0;   // tarcza pod horyzontem jest zasłonięta przez planetę
+    result += sunDisc(viewDir, sunDir, sunRadius) * sunLight * 0.9 * sunVisible;
 
-    float noise0 = cloudFbm(tc0 * 2.8);
-    float noise1 = cloudFbm(tc1 * 4.2);
-    float cloudDensity = noise0 * 0.6 + noise1 * 0.4; // Połączenie dwóch warstw chmur
+    // Chmury (prawdziwy kierunek - znad chmur widać je też pod horyzontem).
+    float4 clouds = cloudLayers(rayDir, sunDir, air, sky, 1e12);
+    result = result * (1.0 - clouds.a) + clouds.rgb;
 
-    // Próg odcięcia gęstości chmur na podstawie parametru cloudCoverage
-    float threshold = 0.82 - cloudCoverage * 0.77;
-    float cloudFactor = smoothstep(threshold - 0.06, threshold + 0.06, cloudDensity);
-
-    // Drobny szum na krawędziach chmur dla realizmu (turbulencje)
-    float detailNoise = fbm(tc0 * 8.0 + time * 0.005) * 0.15;
-    cloudFactor = saturate(cloudFactor + detailNoise * cloudCoverage);
-
-    // Cieniowanie spodu chmur (im większe zachmurzenie, tym ciemniejsze chmury)
-    float darkness = pow(saturate(cloudCoverage), 2.5);
-    float3 cloudLight = lerp(float3(0.03, 0.03, 0.06), float3(0.94, 0.92, 0.90), saturate(sunColor.a * 1.5));
-    float3 cloudDark  = lerp(float3(0.01, 0.01, 0.02), float3(0.16, 0.15, 0.14), saturate(sunColor.a * 1.5));
-    float3 cloudBase = lerp(cloudLight, cloudDark, darkness);
-
-    float cloudVar = (cloudDensity - 0.5) * 0.35 * darkness;
-    cloudBase = saturate(cloudBase + cloudVar);
-
-    // Przyciemnianie chmur bliżej horyzontu (perspektywa powietrzna)
-    float heightShade = 1.0 - smoothstep(0.25, 0.75, input.heightFrac) * 0.25 * darkness;
-    cloudBase *= heightShade;
-
-    // Połączenie nieba i chmur
-    float3 result = lerp(skyGradient, cloudBase, cloudFactor);
-
-    // KROK 3: RYSOWANIE SŁOŃCA I POŚWIATY (Sun Disk & Glow)
-    // sunDir, viewDir i sunDot obliczone powyżej
-    
-    // Potęgowanie eksponencjalne tworzy gładką, nieliniową poświatę (glow) wokół słońca
-    float sunGlow = exp((sunDot - 1.0) * sunSize) * sunColor.a;
-    // Ostra krawędź samej tarczy słonecznej
-    float sunDisc = smoothstep(0.9993, 0.9999, sunDot);
-
-    result += sunColor.rgb * (sunDisc + sunGlow * 0.12);
-
-    // KROK 4: PROCEDURALNE GWIAZDY (Aktywne w nocy: starVis > 0)
-    float starVis = saturate(1.0 - sunColor.a * 5.0); // Widoczność gwiazd zależy od zachodu słońca
-    if (starVis > 0.01)
-    {
-        // Podział nieba na małe komórki (Siatka gwiazd)
-        float2 starP = input.tc * 4.0;
-        float2 starCell = floor(starP * 60.0); // ID komórki
-        float2 starUv = frac(starP * 60.0);   // UV wewnątrz komórki
-
-        // Losowanie pozycji gwiazdy wewnątrz danej komórki
-        float2 starPos = float2(hash21(starCell), hash21(starCell + 17.0));
-        float dist = length(starUv - starPos); // Odległość piksela od losowej gwiazdy
-        
-        float starBright = hash21(starCell + 31.0); // Losowa jasność danej gwiazdy
-        starBright = starBright * 0.5 + 0.5;
-
-        // Migotanie (twinkle) gwiazd oparte na sinusie i haszu komórki (gwiazdy migotają asynchronicznie)
-        float twinkle = 0.6 + 0.4 * sin(time * 2.5 + hash21(starCell + 7.0) * 200.0);
-        starBright *= twinkle;
-
-        // Narysowanie małego punktu (gwiazdy)
-        float star = (1.0 - smoothstep(0.0, 0.018, dist)) * starBright;
-
-        // Wygaszenie gwiazd blisko horyzontu (perspektywa grubej atmosfery)
-        float horizonFade = smoothstep(0.0, 0.25, input.heightFrac);
-        star *= horizonFade;
-
-        // Gwiazdy są zasłaniane przez chmury (1.0 - cloudFactor)
-        star *= starVis * (1.0 - cloudFactor);
-
-        // Nadanie losowego odcienia gwiazdy (ciepła pomarańczowa / zimna niebieska)
-        float3 starColor = lerp(float3(0.7, 0.8, 1.0), float3(1.0, 0.85, 0.6), starBright * 0.3);
-        result += starColor * star;
-    }
+    result *= lerp(1.0, 0.75, belowHorizon);
 
     if (fogEnabled != 0u)
     {
-        // Horizon fog blending for skydome
-        float horizonThickness = 0.22; // Height thickness of the horizon fog layer in sky space
-        float skyFogFactor = saturate(1.0 - max(viewDir.y, 0.0) / horizonThickness);
-        skyFogFactor = pow(skyFogFactor, 2.5); // Sharp transition to blend perfectly at the horizon
+        // Przejście w kolor mgły sceny przy horyzoncie (teren w oddali i niebo stykają się bez szwu).
+        // Wąski pas (ok. 5 stopni): szerszy zasłaniał chmury nad horyzontem, gdy kamera jest wysoko.
+        float horizonThickness = 0.09;
+        float skyFogFactor = saturate(1.0 - max(rayDir.y, 0.0) / horizonThickness);
+        skyFogFactor = pow(skyFogFactor, 3.0);
         result = lerp(result, fogColor.rgb, skyFogFactor);
     }
 
     return float4(result, 1.0);
+}
+
+/**
+ * @brief Przebieg 2 - chmury przed obiektami (po scenie, mieszanie premultiplied: obraz * (1 - a) + rgb).
+ *
+ * Niebo jest tłem, więc teren zasłoniłby chmury leżące między nim a kamerą: widziane z góry, albo przed szczytem
+ * wysokiej góry. Ten przebieg czyta głębokość sceny i dorysowuje tylko chmury bliższe niż obiekt w danym pikselu.
+ * Piksele nieba (głębokość 1) pomija - tam chmury narysował już przebieg 1. cloudParams.w = indeks tekstury głębokości.
+ */
+float4 fragmentClouds(FragmentInput input) : SV_Target0
+{
+    float depth = textures[(uint)cloudParams.w].Load(int3(int2(input.position.xy), 0)).r;
+    if (depth >= 1.0) discard;
+    float4 nearPoint = mul(invViewProj, float4(input.ndc, 0.0, 1.0));
+    float3 rayDir = normalize(nearPoint.xyz / nearPoint.w - cameraPosition.xyz);
+    float4 world = mul(invViewProj, float4(input.ndc, depth, 1.0));
+    float sceneDist = distance(world.xyz / world.w, cameraPosition.xyz);
+    // Szybkie odrzucenie: najbliższa możliwa chmura i tak jest za obiektem (zwykły widok z ziemi na teren).
+    if (nearestCloudDistance(rayDir) > sceneDist) discard;
+
+    float3 sunDir = normalize(float3(sunDirX, sunDirY, sunDirZ));
+    AtmosphereLayer air = skyAir();
+    float tGround;
+    float3 sky = skyColor(air, normalize(float3(rayDir.x, max(rayDir.y, 0.002), rayDir.z)), sunDir, tGround);
+    float4 clouds = cloudLayers(rayDir, sunDir, air, sky, sceneDist);
+    if (clouds.a < 0.002) discard;
+    return clouds;
 }

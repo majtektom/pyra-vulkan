@@ -191,6 +191,15 @@ public:
     void generatePlasma(int size, float roughness);
 
     /**
+     * @brief Generuje teren z szumu gradientowego: wzgórza (fbm) + kręte pasma gór (szum grzbietowy) - core/noise.h.
+     * @param size Rozmiar mapy (size x size), np. 256.
+     * @param seed Ziarno - ten sam teren przy tym samym ziarnie.
+     * @param features Ile dużych form na szerokość mapy (np. 3).
+     * @param mountains Udział gór 0..1.
+     */
+    void generateNoise(int size, int seed, float features = 3.0f, float mountains = 0.6f);
+
+    /**
      * @brief Generuje teren algorytmem Particle Deposition (osadzanie cząstek).
      *
      * Działanie:

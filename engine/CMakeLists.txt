@@ -86,6 +86,7 @@ add_library(engine3d SHARED
     object/grid_renderer.cpp
     object/skybox_renderer.cpp
     object/skydome_renderer.cpp
+    object/sky_atmosphere.cpp
     object/ocean_renderer.cpp
     object/terrain/terrain.cpp
     object/terrain/terrain_index_generator.cpp
@@ -180,6 +181,7 @@ add_shader_bundle(
     skydome
     skydome.vert.hlsl=skydome.hlsl@vertexMain
     skydome.frag.hlsl=skydome.hlsl@fragmentMain
+    skydome_clouds.frag.hlsl=skydome.hlsl@fragmentClouds
 )
 
 add_shader_bundle(

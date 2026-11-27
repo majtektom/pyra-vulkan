@@ -1,6 +1,8 @@
 // Planety: wybór kafli (LOD), budowa siatek na wątkach, skala względem kamery, atmosfery.
 #include "app/planet_renderer.h"
 
+#include "core/noise.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -24,29 +26,16 @@ constexpr double kScaleStart = 1800.0;      // skalowana planeta zaczyna się ni
 
 // Szara, kafelkowalna tekstura szczegółów (mnoży kolor wierzchołków) - z bliska grunt nie jest gładką plamą.
 std::vector<uint8_t> detailTexture(int size) {
+    // Kafelkowalny szum wartości z silnika (core/noise.h): okresy 16..128 dzielą rozmiar, więc tekstura łączy się na brzegach.
     std::vector<float> h(static_cast<size_t>(size) * size, 0.0f);
-    auto hash = [](int x, int y, int seed) {
-        uint32_t v = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + static_cast<uint32_t>(seed) * 974711u;
-        v = (v ^ (v >> 13)) * 1274126177u;
-        return static_cast<float>((v ^ (v >> 16)) & 0xFFFFu) / 65535.0f;
-    };
-    float amp = 1.0f, norm = 0.0f;
-    for (int period = 16; period <= 128; period *= 2) {   // okresy dzielą rozmiar - tekstura łączy się na brzegach
-        for (int y = 0; y < size; ++y) {
-            for (int x = 0; x < size; ++x) {
-                const float fx = static_cast<float>(x) * period / size, fy = static_cast<float>(y) * period / size;
-                const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
-                float tx = fx - ix, ty = fy - iy;
-                tx = tx * tx * (3.0f - 2.0f * tx);
-                ty = ty * ty * (3.0f - 2.0f * ty);
-                const int x1 = (ix + 1) % period, y1 = (iy + 1) % period;
-                const float a = hash(ix, iy, period), b = hash(x1, iy, period), c = hash(ix, y1, period), d = hash(x1, y1, period);
-                h[static_cast<size_t>(y) * size + x] += amp * ((a + (b - a) * tx) * (1.0f - ty) + (c + (d - c) * tx) * ty);
-            }
+    const ValueNoise noise{974711u};
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const float v = noise.fbmTiled(static_cast<float>(x) / size, static_cast<float>(y) / size, 16, 4, 0.72f);
+            h[static_cast<size_t>(y) * size + x] = v * 0.5f + 0.5f;   // -1..1 -> 0..1
         }
-        norm += amp;
-        amp *= 0.72f;
     }
+    const float norm = 1.0f;
     std::vector<uint8_t> out(h.size() * 4);
     auto at = [&](int x, int y) { return h[static_cast<size_t>((y + size) % size) * size + (x + size) % size] / norm; };
     for (int y = 0; y < size; ++y) {

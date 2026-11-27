@@ -1,4 +1,5 @@
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur (głębokość sceny)
+#include "shared/atmosphere_scatter.hlsl"   // rozpraszanie Rayleigha i Mie (wspólne ze skydome)
 
 // =====================================================================================
 // Atmosfera planet: rozpraszanie Rayleigha (niebieskie niebo, czerwone zachody) i Mie (zamglenie wokół słońca).
@@ -40,78 +41,18 @@ VertexOutput vertexMain(uint vid : SV_VertexID)
     return o;
 }
 
-// Ilość powietrza na drodze do słońca z wysokości h (przybliżenie funkcji Chapmana): mu - kosinus kąta słońca od pionu.
-// x = promień / skala wysokości. Gdy słońce jest pod horyzontem, droga biegnie przez gęste warstwy (albo przez planetę).
-float chapman(float x, float mu)
+// Parametry k-tej atmosfery z push constants.
+AtmosphereLayer layer(int k)
 {
-    float c = sqrt(1.5707963 * x);
-    if (mu >= 0.0) return c / ((c - 1.0) * mu + 1.0);
-    float s = sqrt(max(0.0, 1.0 - mu * mu));
-    float x0 = x * s;
-    float c0 = sqrt(1.5707963 * x0);
-    return 2.0 * c0 * exp(min(60.0, x - x0)) - c / ((c - 1.0) * -mu + 1.0);
-}
-
-// Wejście i wyjście promienia z kuli (wzór przez najbliższy punkt - dokładny także dla bardzo dalekich planet).
-bool sphereHit(float3 center, float radius, float3 dir, out float t0, out float t1)
-{
-    float tca = dot(center, dir);
-    float3 perp = center - dir * tca;
-    float d2 = dot(perp, perp);
-    t0 = t1 = 0.0;
-    if (d2 > radius * radius) return false;
-    float thc = sqrt(radius * radius - d2);
-    t0 = tca - thc;
-    t1 = tca + thc;
-    return t1 > 0.0;
-}
-
-void scatter(int k, float3 dir, float tScene, float jitter, inout float3 light, inout float3 transmittance)
-{
-    float3 center = planet[k].xyz;
-    float radius = planet[k].w;
-    float height = shape[k].x, scaleH = shape[k].y, mie = shape[k].z, g = shape[k].w;
-    float3 betaR = rayleigh[k].rgb;
-    float t0, t1;
-    if (!sphereHit(center, radius + height, dir, t0, t1)) return;
-    t0 = max(t0, 0.0);
-    t1 = min(t1, tScene);
-    if (t1 <= t0) return;
-
-    float cosS = dot(dir, sun.xyz);
-    float phaseR = 0.0596831 * (1.0 + cosS * cosS);
-    float g2 = g * g;
-    float phaseM = 0.0795775 * (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * cosS), 1.5);
-
-    const int steps = 24;
-    float3 sumR = float3(0, 0, 0), sumM = float3(0, 0, 0);
-    float depthView = 0.0;
-    float prev = t0;
-    for (int i = 0; i < steps; ++i)
-    {
-        // Próbki gęściej przy kamerze, gdy stoimy w atmosferze (kwadratowo); z kosmosu równomiernie.
-        float u1 = (i + 1.0) / steps;
-        float w = t0 > 0.0 ? u1 : u1 * u1;
-        float next = t0 + (t1 - t0) * w;
-        float dt = next - prev;
-        float t = prev + dt * (0.5 + jitter);
-        prev = next;
-        float3 p = dir * t - center;
-        float r = length(p);
-        float h = max(0.0, r - radius);
-        float rho = exp(-h / scaleH);
-        depthView += rho * dt;
-        float mu = dot(p, sun.xyz) / r;
-        float depthSun = rho * scaleH * chapman(r / scaleH, mu);
-        float3 tau = betaR * (depthView + depthSun) + mie * 1.1 * (depthView + depthSun);
-        float3 att = exp(-tau) * rho * dt;
-        sumR += att;
-        sumM += att;
-    }
-    float3 L = sun.w * (sumR * betaR * phaseR + sumM * mie * phaseM);
-    float3 T = exp(-(betaR + mie * 1.1) * depthView);
-    light = light * T + L;
-    transmittance *= T;
+    AtmosphereLayer a;
+    a.center = planet[k].xyz;
+    a.radius = planet[k].w;
+    a.height = shape[k].x;
+    a.scaleHeight = shape[k].y;
+    a.mie = shape[k].z;
+    a.mieG = shape[k].w;
+    a.rayleigh = rayleigh[k].rgb;
+    return a;
 }
 
 float4 fragmentMain(VertexOutput input) : SV_Target0
@@ -139,7 +80,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     // Atmosfery posortowane od dalszej do bliższej.
     for (int k = 0; k < MAX_ATMOSPHERES; ++k)
     {
-        if (rayleigh[k].w > 0.0) scatter(k, dir, tScene, jitter, light, transmittance);
+        if (rayleigh[k].w > 0.0) scatterAtmosphere(layer(k), dir, tScene, jitter, sun.xyz, sun.w, light, transmittance);
     }
     float3 color = 1.0 - exp(-light * misc.z);
     float alpha = 1.0 - dot(transmittance, float3(0.333, 0.334, 0.333));

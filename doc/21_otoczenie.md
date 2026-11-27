@@ -78,12 +78,49 @@ engine.getRenderer()->addFeature(skydome);
 skydome->setTime(czasGry);
 ```
 
-`computeSkyColors(timeOfDay, top, horizon, sun)` liczy kolory nieba dla pory dnia.
-`getSunDirection()`, `getSunColor()`, `getSunIntensity()`, `getAmbientStrength()`,
-`getAmbientColor()` pozwalają zsynchronizować oświetlenie sceny z niebem.
+Mimo nazwy nie ma już geometrii kopuły: niebo to jeden trójkąt na cały ekran, a kierunek patrzenia liczy się
+dla każdego piksela z macierzy kamery (dawna kopuła była siatką nad kwadratem i w narożnikach nie schodziła
+pod horyzont - prześwitywało czarne tło). Pod horyzontem widać przygaszony dalszy ciąg zamglonego horyzontu.
+`SkydomeConfig::domeScale` nie ma już znaczenia.
 
-Shader `skydome.hlsl` rysuje sferę/kopułę i chmury proceduralnie (szum), bez
-tekstur. Słońce jest liczbowo w shaderze, nie jako obiekt.
+Kolor nieba nie pochodzi z tabeli pór dnia, tylko z **fizyki rozpraszania światła w atmosferze** - tego
+samego rachunku, którym 13_space rysuje atmosferę planet (`shared/atmosphere_scatter.hlsl`). Kamera stoi
+na planecie otoczonej powietrzem, a kolor piksela to światło słońca rozproszone po drodze: Rayleigh daje
+błękit (niebieski rozprasza się ok. 6x silniej niż czerwony), Mie - jasną poświatę wokół słońca. Świt,
+czerwony zachód i ciemnienie po zmierzchu wynikają same z położenia słońca. Gdy niebo ciemnieje,
+prześwitują przez nie gwiazdy i droga mleczna z nieba kosmosu (`shared/night_sky.hlsl`).
+
+**Chmury** leżą na warstwach na stałej wysokości nad poziomem 0 (`cloudHeight`) - kamera może się do nich
+zbliżyć, wlecieć między nie albo wznieść ponad nie. Niebo jest tłem sceny, więc chmury między kamerą a
+terenem (widziane z góry, przed szczytem wysokiej góry) dorysowuje drugi przebieg `SkydomeClouds`
+(dodawany automatycznie przez `SkydomeRenderer`, po scenie): czyta głębokość sceny i rysuje tylko chmury
+bliższe niż obiekt. Warstwa jest wycinkiem kuli o mocnej krzywiźnie (promień
+ok. 12x wysokości chmur - prawdziwa planeta dałaby prawie płaską płaszczyznę): nad głową chmury są duże, ku
+horyzontowi maleją i schodzą w dół jak kopuła nieba. Promień patrzenia przecina warstwę, a szum mówi, ile
+w tym miejscu chmury:
+
+* cumulusy (`cloudHeight`, domyślnie 1500 jednostek) - mają grubość: trzy przekroje (spód, środek, mniejszy
+  i jaśniejszy wierzch) składane od kamery w górę, więc przy horyzoncie widać pionową budowę kłębu; kształt z `fbm2` ze zniekształconą dziedziną, kłęby
+  z gładkiego szumu komórkowego `smoothWorley2`; cień własny z gęstości sprawdzonej w stronę słońca,
+  srebrzysty brzeg pod słońce, ciemny spód grubych chmur,
+* cirrusy (2,2x wyżej, `cirrus` 0..1) - smugi rozciągnięte wzdłuż wiatru; o zmierzchu świecą najdłużej,
+* burza (`storminess` 0..1, domyślnie -1 = sama rośnie z zachmurzeniem od ok. 0,6) - gęstsze chmury, ciemne
+  płaty spodu i błyskawice; przyciemnia też słońce i otoczenie (`getStorminess()`).
+
+Kolor słońca na chmurach liczony jest na ich wysokości - o zachodzie chmury świecą pomarańczowo, gdy przy
+ziemi jest już szaro.
+
+Parametry powietrza: `SkyAtmosphere` (`object/sky_atmosphere.h`, domyślnie jak na Modrej z 13_space),
+`skydome->setAtmosphere(...)`, jasność gwiazd `setStarBrightness(gwiazdy, drogaMleczna)`.
+
+Oświetlenie sceny liczy ten sam model na CPU (`skySunTransmittance`, `skyRadiance`), więc pasuje do
+narysowanego nieba: `getSunDirection()`, `getSunColor()` (barwa po przejściu przez powietrze),
+`getSunIntensity()`, `getAmbientStrength()`, `getAmbientColor()` (kolor zenitu) i `getHorizonColor()` -
+kolor nieba przy horyzoncie, np. na kolor mgły (06_terrain: teren w oddali zlewa się z niebem, w nocy
+mgła ciemnieje). Wysokość słońca w tych funkcjach liczy się z jego kierunku.
+
+Do porównań zrzutów: `ENGINE_SKY_HOUR=<godzina>` (stała pora dnia w każdej grze) i
+`ENGINE_SKY_CLOUDS=<0..1>` (stałe zachmurzenie), `ENGINE_SKY_STORM=<0..1>` (stała burza).
 
 ---
 

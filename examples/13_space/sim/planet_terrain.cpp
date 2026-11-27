@@ -1,6 +1,8 @@
 // Wysokość i kolor powierzchni planet (szum 3D na kuli), kafle sześcianu nadmuchanego do kuli.
 #include "sim/planet_terrain.h"
 
+#include "core/noise.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -9,67 +11,9 @@ namespace space {
 using engine3d::Vec3;
 
 namespace {
-// --- Szum gradientowy 3D (Perlin) ---
-// Na kuli nie ma szwów, gdy szum jest trójwymiarowy: próbkujemy go w punkcie kierunku razy częstotliwość.
-inline uint32_t hash3(int x, int y, int z, int seed) {
-    uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u +
-                 static_cast<uint32_t>(z) * 2147483647u + static_cast<uint32_t>(seed) * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h = (h ^ (h >> 15)) * 2246822519u;
-    return h ^ (h >> 16);
-}
-inline double gradDot(uint32_t h, double x, double y, double z) {
-    switch (h % 12u) {   // 12 kierunków do środków krawędzi sześcianu
-    case 0: return x + y;
-    case 1: return -x + y;
-    case 2: return x - y;
-    case 3: return -x - y;
-    case 4: return x + z;
-    case 5: return -x + z;
-    case 6: return x - z;
-    case 7: return -x - z;
-    case 8: return y + z;
-    case 9: return -y + z;
-    case 10: return y - z;
-    default: return -y - z;
-    }
-}
-double noise3(const DVec3& p, int seed) {
-    const double fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
-    const int ix = static_cast<int>(fx), iy = static_cast<int>(fy), iz = static_cast<int>(fz);
-    const double x = p.x - fx, y = p.y - fy, z = p.z - fz;
-    auto fade = [](double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); };
-    const double u = fade(x), v = fade(y), w = fade(z);
-    auto g = [&](int dx, int dy, int dz) { return gradDot(hash3(ix + dx, iy + dy, iz + dz, seed), x - dx, y - dy, z - dz); };
-    auto mix = [](double a, double b, double t) { return a + (b - a) * t; };
-    return mix(mix(mix(g(0, 0, 0), g(1, 0, 0), u), mix(g(0, 1, 0), g(1, 1, 0), u), v),
-               mix(mix(g(0, 0, 1), g(1, 0, 1), u), mix(g(0, 1, 1), g(1, 1, 1), u), v), w);
-}
-double fbm(const DVec3& dir, double freq, int octaves, int seed, double gain = 0.5) {
-    double sum = 0.0, amp = 1.0, norm = 0.0;
-    for (int i = 0; i < octaves; ++i) {
-        sum += noise3(dir * freq, seed + i * 17) * amp;
-        norm += amp;
-        amp *= gain;
-        freq *= 2.03;
-    }
-    return sum / norm;
-}
-// Szum grzbietowy: 1 - |szum| daje ostre granie (pasma górskie).
-double ridged(const DVec3& dir, double freq, int octaves, int seed) {
-    double sum = 0.0, amp = 1.0, norm = 0.0, prev = 1.0;
-    for (int i = 0; i < octaves; ++i) {
-        double n = 1.0 - std::abs(noise3(dir * freq, seed + i * 31)) * 1.6;
-        n = std::max(0.0, n);
-        n *= n;
-        sum += n * amp * prev;
-        norm += amp;
-        prev = std::min(1.0, n * 1.4);
-        amp *= 0.5;
-        freq *= 2.1;
-    }
-    return sum / norm;
-}
+// Szumy 3D z silnika (core/noise.h): na kuli nie ma szwów, gdy szum jest trójwymiarowy - próbkujemy go w punkcie kierunku.
+double fbm(const DVec3& d, double freq, int octaves, int seed, double gain = 0.5) { return engine3d::noise::fbm3(d.x, d.y, d.z, freq, octaves, seed, gain); }
+double ridged(const DVec3& d, double freq, int octaves, int seed) { return engine3d::noise::ridged3(d.x, d.y, d.z, freq, octaves, seed); }
 double smooth(double e0, double e1, double x) {
     const double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
@@ -139,26 +83,8 @@ void PlanetTerrain::chooseBaseSite() {
 // Kratery: przestrzeń dzielimy na sześcienne komórki, w części komórek siedzi krater o losowym środku i wielkości.
 // Profil: misa z wałem na brzegu. Bierzemy komórki sąsiednie, żeby krater nie był ucięty na granicy.
 double PlanetTerrain::craters(const DVec3& dir, double cellSize, double depth, int seed) const {
-    const DVec3 p = dir * (radius_ / cellSize);
-    const int cx = static_cast<int>(std::floor(p.x)), cy = static_cast<int>(std::floor(p.y)), cz = static_cast<int>(std::floor(p.z));
-    double h = 0.0;
-    for (int dx = -1; dx <= 1; ++dx) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dz = -1; dz <= 1; ++dz) {
-                const uint32_t r = hash3(cx + dx, cy + dy, cz + dz, seed);
-                if ((r & 3u) != 0u) continue;
-                auto frac = [&](int shift) { return static_cast<double>((r >> shift) & 0xFFu) / 255.0; };
-                const DVec3 c{cx + dx + 0.2 + 0.6 * frac(8), cy + dy + 0.2 + 0.6 * frac(16), cz + dz + 0.2 + 0.6 * frac(24)};
-                const double size = 0.25 + 0.4 * frac(2);
-                const double d = length(p - c) / size;
-                if (d > 1.6) continue;
-                const double bowl = d < 1.0 ? (d * d - 1.0) : 0.0;                      // misa
-                const double rim = std::exp(-(d - 1.0) * (d - 1.0) * 18.0) * 0.32;       // wał
-                h += (bowl * 0.9 + rim) * depth * size;
-            }
-        }
-    }
-    return h;
+    const DVec3 p = dir * (radius_ / cellSize);   // w jednostkach komórek
+    return engine3d::noise::craters3(p.x, p.y, p.z, depth, seed);
 }
 
 // Szczeliny lawy: zerowa linia szumu tworzy sieć krętych linii. Wysokość i kolor biorą tę samą funkcję.
