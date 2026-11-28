@@ -20,7 +20,7 @@
  *     world_create / world_entities / world_queries / world_movement / world_update (krok symulacji, budynki)
  *     world_jobs (ludność, prace) / world_economy / world_logistics (zapotrzebowanie, flagi)
  *     world_settlers (automat osadnika) / world_combat / world_roads / world_fog / world_save
- *     unit_crowd.*           - tłum: adapter do silnikowego Crowd (rozpychanie, ustępowanie)
+ *     unit_crowd.*           - tłum: adapter do silnikowego Crowd (rozpychanie solverem fizyki, szukanie w pobliżu)
  *   logistics/   TRANSPORT - klasa Transport: trasy po drogach, finansowanie zleceń, przydział i automat tragarza
  *   territory/   TERYTORIUM - klasa Territory: właściciel terenu, słupki granic, pożar, przejęcie dróg, łup
  *   ai/          KOMPUTEROWY PRZECIWNIK - AiPlanner: koordynacja, ai_economy / ai_placement / ai_military

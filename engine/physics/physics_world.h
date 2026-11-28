@@ -179,6 +179,14 @@ public:
     float sleepDelay = 0.5f;
     bool continuousCollision = true;   // CCD: szybkie ciała nie przelatują przez cienkie przeszkody
     bool warmStarting = true;          // ciepły start solvera (stabilniejsze stosy przy mniejszej liczbie iteracji)
+    // Jak solver kontaktów dzieli pracę na wątki (gdy jest TaskSystem i dość kontaktów):
+    //   Islands  - niezależne wyspy (grupy stykających się ciał) na różnych wątkach; nic nie daje, gdy wszystko
+    //              tworzy jedną wielką wyspę (stos, tłum),
+    //   Coloring - kolorowanie grafu kontaktów: w jednym "kolorze" żadne dwa kontakty nie mają wspólnego ciała
+    //              dynamicznego, więc liczą się równolegle bez wyścigów; kolory idą po kolei,
+    //   Auto     - kolorowanie, gdy największa wyspa ma ponad połowę kontaktów, inaczej wyspy.
+    enum class ParallelSolver { Auto, Islands, Coloring };
+    ParallelSolver parallelSolver = ParallelSolver::Auto;
     float maxAngularSpeed = 60.0f;     // bezpiecznik: szybciej (rad/s) nic w grze się nie kręci
     float warmStartFactor = 1.0f;      // jaka część zeszłego impulsu jest punktem wyjścia (1 = cały)
     // Limit impulsu startowego (jako zmiana prędkości punktu, m/s): ciało zgniatane między dwiema nieruchomymi
@@ -208,6 +216,7 @@ public:
     [[nodiscard]] int islandCount() const { return islandCount_; }        // wyspy nieuśpionych ciał
     [[nodiscard]] int warmStartedPoints() const { return warmStarted_; }  // kontakty dopasowane w ostatnim kroku
     [[nodiscard]] int ccdHits() const { return ccdHits_; }                // ciała zatrzymane przez CCD (od początku)
+    [[nodiscard]] int contactColorCount() const { return static_cast<int>(contactColors_.size()); }   // kolory w ostatnim podkroku (0 - bez kolorowania)
 
 private:
     struct SolverPoint {
@@ -361,6 +370,13 @@ private:
     // Równoległy solver: grupy kontaktów/przegubów po wyspach (indeksy w contacts_/joints_).
     std::vector<std::vector<int>> islandContacts_;
     std::vector<int> islandList_;
+    // Kolorowanie kontaktów (ParallelSolver::Coloring): kolory po kolei, kontakty koloru równolegle.
+    std::vector<std::vector<int>> contactColors_;
+    std::vector<int> serialContacts_;      // kontakty, dla których zabrakło koloru (liczone na jednym wątku)
+    std::vector<uint64_t> bodyColorMask_;  // bit k - ciało ma już kontakt w kolorze k
+    [[nodiscard]] bool useColoring() const;
+    void buildContactColors();
+    void solveColored(const std::function<void(SolverContact&)>& fn);
     int islandCount_ = 0;
     int warmStarted_ = 0;
     int ccdHits_ = 0;

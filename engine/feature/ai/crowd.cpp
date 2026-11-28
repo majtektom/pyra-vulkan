@@ -1,3 +1,4 @@
+// Rozpychanie tłumu metodą Jacobiego na drzewie AABB silnika fizyki (opis w crowd.h).
 #include "feature/ai/crowd.h"
 
 #include <algorithm>
@@ -6,73 +7,40 @@
 namespace engine3d {
 
 namespace {
-// Odsuwa punkt od zablokowanej pozycji o krok; prawa strona zostaje bez zmian.
-void pushAlong(Vec3& pos, float dx, float dz, float distance) {
-    pos.x += dx * distance;
-    pos.z += dz * distance;
-}
+constexpr float kFar = 1.0e6f;   // tu odkładamy nieużywane kule (poza zasięgiem zapytań)
 } // namespace
 
-void Crowd::resolvePair(Agent& a, Agent& b) {
-    if (!a.pos || !b.pos || a.passThrough || b.passThrough) return;
-
-    const float dx = b.pos->x - a.pos->x, dz = b.pos->z - a.pos->z;
-    const float minD = (a.radius + b.radius) * 0.9f;
-    if (std::abs(dx) > minD || std::abs(dz) > minD) return;
-    float d = std::sqrt(dx * dx + dz * dz);
-    if (d >= minD) return;
-
-    float nx, nz;
-    if (d < 0.01f) {
-        nx = 1.0f;
-        nz = 0.0f;
-        d = 0.0f;
-    } else {
-        nx = dx / d;
-        nz = dz / d;
-    }
-
-    const float push = (minD - d) * 0.5f;
-    if (a.fixed && b.fixed) return;
-    float wa = 1.0f, wb = 1.0f;
-    float bx = nx, bz = nz;   // kierunek odsunięcia b; a idzie przeciwnie
-    if (a.fixed || b.fixed) {
-        wa = a.fixed ? 0.0f : 2.0f;
-        wb = b.fixed ? 0.0f : 2.0f;
-    } else if (a.walking != b.walking) {
-        // Stojący ustępuje drogi idącemu - odsuwa się na bok względem kierunku marszu.
-        const Agent& mover = a.walking ? a : b;
-        float sx = a.walking ? nx : -nx, sz = a.walking ? nz : -nz;
-        if (mover.pathTarget) {
-            Vec3 dir{mover.pathTarget->x - mover.pos->x, 0.0f, mover.pathTarget->z - mover.pos->z};
-            const float dl = std::sqrt(dir.x * dir.x + dir.z * dir.z);
-            if (dl > 0.01f) {
-                dir = {dir.x / dl, 0.0f, dir.z / dl};
-                const float along = sx * dir.x + sz * dir.z;
-                float px = sx - dir.x * along, pz = sz - dir.z * along;
-                float pl = std::sqrt(px * px + pz * pz);
-                if (pl < 0.2f) {
-                    px = -dir.z;   // dokładnie na drodze - w bok
-                    pz = dir.x;
-                    pl = 1.0f;
-                }
-                sx = px / pl;
-                sz = pz / pl;
-            }
-        }
-        if (a.walking) {
-            bx = sx; bz = sz;
-            wa = 0.15f; wb = 2.2f;
-        } else {
-            bx = -sx; bz = -sz;
-            wa = 2.2f; wb = 0.15f;
-        }
-    }
-    const Vec3 na{a.pos->x - bx * push * wa, a.pos->y, a.pos->z - bz * push * wa};
-    const Vec3 nb{b.pos->x + bx * push * wb, b.pos->y, b.pos->z + bz * push * wb};
-    if (nav_.isWalkableWorld(na.x, na.z)) *a.pos = na;
-    if (nav_.isWalkableWorld(nb.x, nb.z)) *b.pos = nb;
+Crowd::Crowd(NavGrid& nav, float cellSize) : nav_(nav) {
+    (void)cellSize;
+    space_.setGravity({0.0f, 0.0f, 0.0f});   // kroku fizyki nie ma - świat służy za drzewo AABB i kształty kul
 }
+
+// Kula agenta w drzewie AABB fizyki (ciało kinematyczne - fizyka go nie przesuwa), pozycja z gry.
+void Crowd::syncBody(int index, const Agent& a) {
+    using namespace physics;
+    const float radius = std::max(0.05f, a.radius * kOverlap);
+    if (index >= static_cast<int>(bodies_.size())) {
+        bodies_.push_back(kInvalidBody);
+        bodyRadius_.push_back(-1.0f);
+    }
+    BodyId& id = bodies_[static_cast<size_t>(index)];
+    if (id == kInvalidBody || bodyRadius_[static_cast<size_t>(index)] != radius) {
+        if (id != kInvalidBody) space_.destroyBody(id);
+        BodyDesc d;
+        d.type = BodyType::Kinematic;
+        d.shape = Shape::sphere(radius);
+        d.position = {a.pos->x, 0.0f, a.pos->z};
+        d.userId = index;
+        id = space_.createBody(d);
+        bodyRadius_[static_cast<size_t>(index)] = radius;
+    }
+    if (space_.body(id).layer != 1u) space_.setCollisionFilter(id, 1u, 1u);
+    const Vec3& p = space_.body(id).position;
+    if (p.x != a.pos->x || p.z != a.pos->z) space_.setTransform(id, {a.pos->x, 0.0f, a.pos->z}, {0.0f, 0.0f, 0.0f, 1.0f});
+}
+
+// Odwrotność masy agenta: im mniejsza, tym mniej ustępuje (pracujący 0 - wcale).
+float Crowd::inverseMass(const Agent& a) { return a.fixed ? 0.0f : (a.walking ? 1.0f / kWalkerMass : 1.0f); }
 
 void Crowd::releaseTrapped(float dt, const std::vector<Agent>& agents) {
     for (const Agent& a : agents) {
@@ -84,7 +52,10 @@ void Crowd::releaseTrapped(float dt, const std::vector<Agent>& agents) {
         const float dx = c.x - a.pos->x, dz = c.z - a.pos->z;
         const float d = std::sqrt(dx * dx + dz * dz);
         const float step = std::min(d, 25.0f * dt);
-        if (d > 0.001f) pushAlong(*a.pos, dx / d, dz / d, step);
+        if (d > 0.001f) {
+            a.pos->x += dx / d * step;
+            a.pos->z += dz / d * step;
+        }
     }
 }
 
@@ -97,41 +68,100 @@ void Crowd::update(float dt, const GatherAgents& gather) {
     std::vector<Agent>& agents = agents_;
     agents.clear();
     gather(agents);
+    agents.erase(std::remove_if(agents.begin(), agents.end(), [](const Agent& a) { return a.pos == nullptr; }), agents.end());
+
+    // 1. Kule agentów: nowe (jednostek przybyło) i inna kolejność listy - na miejsce. Pozostałe kule leżą tam, gdzie
+    //    jednostki były w poprzednim wywołaniu (0,05 s temu) - sąsiadów szukamy z zapasem kQueryMargin, a odległość
+    //    liczymy na bieżących pozycjach, więc nie trzeba przesuwać wszystkich kul dwa razy na wywołanie.
+    //    Nieużywane (jednostek ubyło) - daleko i bez kolizji.
+    for (int i = 0; i < static_cast<int>(agents.size()); ++i) {
+        const Agent& a = agents[static_cast<size_t>(i)];
+        if (i >= static_cast<int>(bodies_.size()) || bodyRadius_[static_cast<size_t>(i)] != std::max(0.05f, a.radius * kOverlap) ||
+            space_.body(bodies_[static_cast<size_t>(i)]).layer != 1u) {
+            syncBody(i, a);
+            continue;
+        }
+        const Vec3& p = space_.body(bodies_[static_cast<size_t>(i)]).position;
+        if (std::abs(p.x - a.pos->x) > kQueryMargin * 0.5f || std::abs(p.z - a.pos->z) > kQueryMargin * 0.5f) syncBody(i, a);
+    }
+    for (size_t i = agents.size(); i < bodies_.size(); ++i) {
+        if (space_.body(bodies_[i]).layer == 0u) continue;   // już odłożona
+        space_.setCollisionFilter(bodies_[i], 0u, 0u);
+        space_.setTransform(bodies_[i], {kFar + static_cast<float>(i) * 10.0f, 0.0f, kFar}, {0.0f, 0.0f, 0.0f, 1.0f});
+    }
+    activeCount_ = static_cast<int>(agents.size());
     if (agents.empty()) return;
 
-    // Para koliduje do odległości (ra + rb) * 0.9 <= 2 * maxR, więc komórka >= 2 * maxR gwarantuje,
-    // że sąsiad leży w tej samej albo przyległej komórce.
+    // 2. Jacobi: każdy agent osobno sumuje, o ile wypychają go sąsiedzi, i zapisuje TYLKO swoje przesunięcie.
+    //    Sąsiadów zna drzewo AABB fizyki. Zapisy się nie krzyżują, więc agenci liczą się równolegle na wszystkich
+    //    wątkach (w przeciwieństwie do solvera Sequential Impulses, który od razu zmienia prędkości obu ciał pary).
+    //    Wypchnięcie dzielone jak masą: lżejszy (stojący) bierze większą część, pracujący nie rusza się wcale.
     float maxRadius = 0.0f;
-    for (const Agent& a : agents) maxRadius = std::max(maxRadius, a.radius);
-    const float cellSize = std::max(cellSize_, 2.0f * maxRadius);
-    auto cellOf = [cellSize](float v) { return static_cast<int32_t>(std::floor(v / cellSize)); };
-    auto keyOf = [](int32_t cx, int32_t cz) {
-        return (static_cast<int64_t>(cx) << 32) ^ static_cast<int64_t>(static_cast<uint32_t>(cz));
-    };
-
-    keys_.clear();
-    for (size_t i = 0; i < agents.size(); ++i) {
-        const Agent& a = agents[i];
-        if (!a.pos) continue;
-        keys_.push_back({keyOf(cellOf(a.pos->x), cellOf(a.pos->z)), static_cast<int>(i)});
-    }
-    std::sort(keys_.begin(), keys_.end());
-    for (const auto& [key, i] : keys_) {
-        Agent& a = agents[static_cast<size_t>(i)];
-        const int32_t cx = cellOf(a.pos->x), cz = cellOf(a.pos->z);
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int64_t k = keyOf(cx + dx, cz + dz);
-                auto it = std::lower_bound(keys_.begin(), keys_.end(), std::pair<int64_t, int>{k, -1});
-                for (; it != keys_.end() && it->first == k; ++it) {
-                    if (it->second <= i) continue;
-                    resolvePair(a, agents[static_cast<size_t>(it->second)]);
+    for (const Agent& a : agents) maxRadius = std::max(maxRadius, a.radius * kOverlap);
+    pushes_.assign(agents.size(), Vec3{});
+    // Mały tłum na jednym wątku - rozdanie zadań kosztowałoby więcej niż samo liczenie.
+    const int chunk = agents.size() < kParallelFrom ? static_cast<int>(agents.size()) : 32;
+    space_.runParallel(static_cast<int>(agents.size()), chunk, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const Agent& a = agents[static_cast<size_t>(i)];
+            const float wa = inverseMass(a);
+            if (wa == 0.0f || a.passThrough) continue;
+            const float ra = a.radius * kOverlap, reach = ra + maxRadius + kQueryMargin;
+            const float ax = a.pos->x, az = a.pos->z;
+            Vec3 push{};
+            space_.broadphaseTree().query({ax - reach, -reach, az - reach}, {ax + reach, reach, az + reach}, [&](int bodyIndex) {
+                const int j = space_.body(bodyIndex).userId;
+                if (j == i || j < 0 || j >= static_cast<int>(agents.size())) return true;
+                const Agent& b = agents[static_cast<size_t>(j)];
+                if (b.passThrough) return true;
+                const float wb = inverseMass(b);
+                float dx = ax - b.pos->x, dz = az - b.pos->z;
+                const float minD = ra + b.radius * kOverlap;
+                if (std::abs(dx) >= minD || std::abs(dz) >= minD) return true;
+                float d = std::sqrt(dx * dx + dz * dz);
+                if (d >= minD) return true;
+                if (d < 0.01f) {   // w jednym punkcie: rozsuwamy wzdłuż X, kierunek z kolejności (obaj w przeciwne strony)
+                    dx = i < j ? -1.0f : 1.0f;
+                    dz = 0.0f;
+                    d = 1.0f;
                 }
+                const float share = wa / (wa + wb);
+                const float amount = (minD - std::min(d, minD)) * share * kRelax / d;
+                push.x += dx * amount;
+                push.z += dz * amount;
+                return true;
+            });
+            pushes_[static_cast<size_t>(i)] = push;
+        }
+    });
+
+    // 3. Przesunięcia do gry - tylko na przechodnią komórkę siatki nawigacji (każdy agent zmienia tylko siebie).
+    space_.runParallel(static_cast<int>(agents.size()), std::max(chunk, 64), [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            Agent& a = agents[static_cast<size_t>(i)];
+            const Vec3& p = pushes_[static_cast<size_t>(i)];
+            if (p.x == 0.0f && p.z == 0.0f) continue;
+            const float nx = a.pos->x + p.x, nz = a.pos->z + p.z;
+            if (nav_.isWalkableWorld(nx, nz)) {
+                a.pos->x = nx;
+                a.pos->z = nz;
             }
         }
-    }
-
+    });
     releaseTrapped(separateDt, agents);
+    // Kule tam, gdzie teraz stoją jednostki (zapytania forEachNear widzą prawdziwe położenie; drzewo przebudowuje
+    //    się tylko dla kul, które wyszły poza swój "gruby" AABB).
+    for (int i = 0; i < static_cast<int>(agents.size()); ++i) syncBody(i, agents[static_cast<size_t>(i)]);
+}
+
+void Crowd::forEachNear(const Vec3& center, float radius, float margin, const std::function<void(int)>& fn) const {
+    if (activeCount_ == 0) return;
+    const float r = radius + margin;
+    space_.broadphaseTree().query({center.x - r, -r, center.z - r}, {center.x + r, r, center.z + r}, [&](int bodyIndex) {
+        const auto& b = space_.body(bodyIndex);
+        if (b.alive && b.userId >= 0 && b.userId < activeCount_ && b.layer != 0u) fn(b.userId);
+        return true;
+    });
 }
 
 } // namespace engine3d

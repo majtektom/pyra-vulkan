@@ -205,13 +205,30 @@ wypełnia `Crowd::Agent`:
 * `pos` — wskaźnik na pozycję świata (Crowd może ją poprawić),
 * `radius` — promień kolizji,
 * `fixed` — pracujący, nie ustępuje,
-* `walking` i `pathTarget` — idący; stojący ustępuje mu na bok,
+* `walking` — idący; stojący mu ustępuje (`pathTarget` zostaje dla zgodności, fizyka go nie używa),
 * `passThrough` — przeciskanie (ignoruje kolizje),
 * `trappedExempt` — nie wypychaj z zablokowanej komórki (np. rolnik na polu).
 
-`update(dt, gather)` woła `gather` maksymalnie 20 razy/s, rozsuwa pary w siatce
-3×3 i wypycha jednostki z zablokowanych komórek. Osadnicy mają cienki adapter
-`UnitCrowd` w przykładzie.
+`update(dt, gather)` woła `gather` maksymalnie 20 razy/s. Każdy agent jest kulą (promień × 0,9, wszystkie na
+y = 0) w osobnym świecie **silnika fizyki**, który trzyma je w drzewie AABB i podaje sąsiadów. Rozsuwanie to
+**metoda Jacobiego**: każdy agent osobno sumuje, o ile wypychają go nakładające się kule sąsiadów (połowa nakładania
+na wywołanie), i przesuwa tylko siebie - tylko na przechodnią komórkę siatki nawigacji. Zapisy się nie krzyżują, więc
+agenci liczą się równolegle na wątkach (`setTaskSystem`), bez kolorowania kontaktów i bez pełnego kroku solvera.
+Kto komu ustępuje, wynika z odwrotności mas (wypchnięcie dzielone w proporcji `w_a / (w_a + w_b)`):
+
+| Agent | Masa | Skutek |
+|---|---|---|
+| `fixed` (pracujący) | nieskończona | stoi, inni go omijają |
+| idący | 8 (`kWalkerMass`) | przepycha się przez stojących |
+| stojący | 1 | ustępuje idącemu, rozsuwa się z innymi stojącymi |
+| `passThrough` | - | przechodzi przez innych |
+
+Potem jednostki z zablokowanych komórek są wypychane na najbliższą wolną (jak dotąd). To samo drzewo AABB odpowiada
+na pytanie, kto jest w pobliżu: `forEachNear(środek, promień, zapas, fn)` - Osadnicy szukają tak wroga w zasięgu.
+Pełny solver fizyki (Sequential Impulses z kolorowaniem, `doc/29`) jest lepszy dla stosów i skrzyń; dla tłumu kul
+na płaszczyźnie wystarcza Jacobi, który od razu dzieli się na wątki. Pomiar (Osadnicy, 418 jednostek w ciasnym
+starcie, x8): krok solvera fizyki 0,96 ms jednowątkowo, 0,62 ms na wątkach, Jacobi 0,29 ms. Osadnicy mają cienki
+adapter `UnitCrowd` w przykładzie.
 
 ## `RoadNetwork` — graf tras
 

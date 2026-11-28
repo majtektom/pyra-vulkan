@@ -306,10 +306,14 @@ void PhysicsWorld::substep(float h) {
     // Równoleglimy tylko solver kontaktów, gdy jest ich dość dużo. Przeguby i split impulse są tanie i przy
     // małych wyspach narzut zadań byłby większy niż zysk.
     const bool parallelContacts = taskSystem_ != nullptr && contacts_.size() >= 64 && bodies_.size() >= 64;
+    bool colored = false;
     if (parallelContacts) {
         PROFILE_SCOPE("fizyka.wyspy");
         buildSolverIslands();
+        colored = useColoring();
+        if (colored) buildContactColors();
     }
+    if (!colored) contactColors_.clear();
     for (int i = 0; i < solverIterations; ++i) {
         {
             PROFILE_SCOPE("fizyka.solver.przeguby");
@@ -317,7 +321,9 @@ void PhysicsWorld::substep(float h) {
         }
         {
             PROFILE_SCOPE("fizyka.solver.kontakty");
-            if (parallelContacts) {
+            if (colored) {
+                solveColored([&](SolverContact& c) { solveContact(c, i); });
+            } else if (parallelContacts) {
                 runParallel(static_cast<int>(islandList_.size()), 4, [&](int begin, int end) {
                     for (int k = begin; k < end; ++k) {
                         const int root = islandList_[k];
@@ -331,6 +337,8 @@ void PhysicsWorld::substep(float h) {
     }
     {
         PROFILE_SCOPE("fizyka.split");
+        // Split impulse zostaje na jednym wątku także przy kolorowaniu: jest tani (tylko normalne, bez tarcia) i narzut
+        // zadań na każdy kolor był większy niż zysk (ściana 600 skrzyń: 0,16 ms jednowątkowo, 0,47 ms po kolorach).
         solvePseudoVelocities();
     }
     {
@@ -878,6 +886,60 @@ void PhysicsWorld::buildSolverIslands() {
         if (islandContacts_[root].empty()) islandList_.push_back(root);
         islandContacts_[root].push_back(static_cast<int>(i));
     }
+}
+
+// Czy kolorowanie się opłaci: wyspy dzielą pracę dobrze, dopóki żadna nie zbiera większości kontaktów.
+bool PhysicsWorld::useColoring() const {
+    if (parallelSolver == ParallelSolver::Coloring) return true;
+    if (parallelSolver == ParallelSolver::Islands) return false;
+    size_t largest = 0;
+    for (int root : islandList_) largest = std::max(largest, islandContacts_[static_cast<size_t>(root)].size());
+    return largest * 2 > contacts_.size();
+}
+
+// Zachłanne kolorowanie grafu kontaktów: kontakt dostaje pierwszy kolor, w którym żadne z jego ciał dynamicznych
+// nie ma jeszcze kontaktu. W tłumie albo stosie wychodzi zwykle kilka-kilkanaście kolorów. Ciała statyczne,
+// kinematyczne i teren nie blokują koloru - solver ich nie zmienia, tylko czyta. Kolejność kontaktów (i wynik)
+// nie zależy od liczby wątków.
+void PhysicsWorld::buildContactColors() {
+    constexpr int kMaxColors = 64;
+    bodyColorMask_.assign(bodies_.size(), 0u);
+    for (auto& c : contactColors_) c.clear();
+    serialContacts_.clear();
+    int used = 0;
+    for (size_t i = 0; i < contacts_.size(); ++i) {
+        const SolverContact& c = contacts_[i];
+        const bool dynA = bodies_[c.a].isDynamic();
+        const bool dynB = c.b >= 0 && bodies_[c.b].isDynamic();
+        const uint64_t taken = (dynA ? bodyColorMask_[c.a] : 0u) | (dynB ? bodyColorMask_[c.b] : 0u);
+        if (taken == ~uint64_t{0}) {
+            serialContacts_.push_back(static_cast<int>(i));
+            continue;
+        }
+        int color = 0;
+        while ((taken >> color) & 1u) ++color;
+        if (color >= kMaxColors) {
+            serialContacts_.push_back(static_cast<int>(i));
+            continue;
+        }
+        if (color >= static_cast<int>(contactColors_.size())) contactColors_.resize(static_cast<size_t>(color) + 1);
+        contactColors_[static_cast<size_t>(color)].push_back(static_cast<int>(i));
+        used = std::max(used, color + 1);
+        if (dynA) bodyColorMask_[c.a] |= uint64_t{1} << color;
+        if (dynB) bodyColorMask_[c.b] |= uint64_t{1} << color;
+    }
+    contactColors_.resize(static_cast<size_t>(used));
+}
+
+// Jedna iteracja po kolorach: wewnątrz koloru równolegle (kontakty nie dzielą ciał dynamicznych), kolory po kolei
+// (następny kolor widzi już poprawione prędkości - jak w zwykłym Sequential Impulses), na końcu reszta bez koloru.
+void PhysicsWorld::solveColored(const std::function<void(SolverContact&)>& fn) {
+    for (const std::vector<int>& color : contactColors_) {
+        runParallel(static_cast<int>(color.size()), 32, [&](int begin, int end) {
+            for (int k = begin; k < end; ++k) fn(contacts_[static_cast<size_t>(color[static_cast<size_t>(k)])]);
+        });
+    }
+    for (int idx : serialContacts_) fn(contacts_[static_cast<size_t>(idx)]);
 }
 
 // Usypianie wysp: ciało jest "gotowe do snu" po sleepDelay sekundach prawie bez ruchu, a wyspa zasypia

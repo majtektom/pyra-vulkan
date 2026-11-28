@@ -189,10 +189,16 @@ void PhysicsDemo::buildScene() {
     createDominoRun();
     createWaterZone();
     createVehicle();
+    if (const char* n = std::getenv("PHYS_STRESS")) createStressWall(std::max(1, std::atoi(n)));
     initialBodies_ = physics_.bodyCount();
     // Równoległość: jedna pula wątków silnika jest wstrzykiwana do fizyki.
     // PHYS_SINGLE_THREAD=1 wyłącza ją do porównań wydajności.
     if (!std::getenv("PHYS_SINGLE_THREAD")) engine_.attachPhysics(physics_);
+    // Solver kontaktów na wątkach przez kolorowanie grafu kontaktów: stosy i ściany skrzyń to jedna wielka wyspa,
+    // więc podział na wyspy nic by nie dał. PHYS_SOLVER=islands - stary podział na wyspy (porównania).
+    const char* solver = std::getenv("PHYS_SOLVER");
+    physics_.parallelSolver = solver && std::string(solver) == "islands" ? PhysicsWorld::ParallelSolver::Islands
+                                                                          : PhysicsWorld::ParallelSolver::Coloring;
     syncEntities();
 }
 
@@ -329,6 +335,21 @@ void PhysicsDemo::createStacks() {
         d.mass = 2.0f;
         addBody(d, i % 2 ? kCrateColor : kWoodColor);
         towerTop_ = d.position;
+    }
+}
+
+// PHYS_STRESS=<n>: ściana z n skrzyń w cegiełkę (jedna wyspa) - pomiar solvera kontaktów na wątkach
+// (ENGINE_PROFILE=1 pokazuje fizyka.solver.kontakty; porównanie: PHYS_SOLVER=islands, PHYS_SINGLE_THREAD=1).
+void PhysicsDemo::createStressWall(int count) {
+    const int perRow = 20;
+    const Vec3 origin{-8.0f, 0.0f, 24.0f};
+    for (int i = 0; i < count; ++i) {
+        const int row = i / perRow, col = i % perRow;
+        BodyDesc d;
+        d.shape = Shape::box({0.4f, 0.4f, 0.4f});
+        d.position = {origin.x + col * 0.81f + (row % 2) * 0.4f, origin.y + 0.4f + row * 0.8f, origin.z};
+        d.mass = 2.0f;
+        addBody(d, (row + col) % 2 ? kCrateColor : kWoodColor);
     }
 }
 

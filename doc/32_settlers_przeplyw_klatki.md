@@ -23,10 +23,10 @@ najwyżej 12 na klatkę). Przy prędkości x24 `simulate` biegnie wiele razy, a 
 
 | # | Krok | Funkcja | Plik |
 |---|---|---|---|
-| 1 | siatka kubełków jednostek (szukanie wrogów w pobliżu) | `rebuildUnitBuckets` | world_queries.cpp |
+| 1 | (szukanie wrogów w pobliżu korzysta z drzewa AABB fizyki z kroku 4 - bez osobnej przebudowy) | - | unit_crowd.h |
 | 2 | zapasy frakcji, ludność, nowi osadnicy, przydział prac | `refreshFactionResources`, `updateFactions` → `dispatchJobs` | world_economy.cpp, world_jobs.cpp |
 | 3 | każda jednostka: automat stanów | `updateUnit` → `updateSettler` / `updateSoldier` / `Transport::updateCarrier` | world_settlers.cpp, world_combat.cpp, transport_carrier.cpp |
-| 4 | tłum: rozpychanie, ustępowanie | `UnitCrowd::update` | unit_crowd.cpp |
+| 4 | tłum: rozpychanie solverem fizyki (kule jednostek), ustępowanie | `UnitCrowd::update` → `Crowd::update` | unit_crowd.cpp, engine/feature/ai/crowd.cpp |
 | 5 | budynki (kroki poniżej) | `updateBuildings` | world_update.cpp |
 | 6 | flagi i transport: rozładunek przy magazynie, zlecenia dla tragarzy | `updateFlags` → `Transport::assignTransportJobs` | world_logistics.cpp, transport_dispatch.cpp |
 | 7 | pociski, efekty, drzewa i skały | `updateProjectiles`, `updateEffects`, `updateNodes` | world_combat.cpp, world_update.cpp |

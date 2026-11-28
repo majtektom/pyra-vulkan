@@ -422,6 +422,18 @@ rodzica, połączenie = podpięcie korzenia pod korzeń). Teren i ciała statycz
 wszystkie jej ciała od `sleepDelay` prawie się nie ruszają, a ruchome ciało dotykające śpiącego budzi je
 (skrzynia kopnięta spod stosu nie zostawia pozostałych w powietrzu).
 
+**Solver na wątkach: wyspy albo kolorowanie.** Sequential Impulses zmienia prędkości obu ciał pary od razu, a
+następny kontakt czyta już nowe - dwa kontakty ze wspólnym ciałem dynamicznym nie mogą liczyć się naraz (wyścig).
+Bezpieczne podziały pracy (`PhysicsWorld::parallelSolver`):
+- `Islands` - niezależne wyspy na różnych wątkach. Nic nie daje, gdy wszystko tworzy jedną wyspę (stos, ściana, tłum).
+- `Coloring` - zachłanne kolorowanie grafu kontaktów: kontakt dostaje pierwszy kolor, w którym żadne z jego ciał
+  dynamicznych nie ma jeszcze kontaktu (statyczne, kinematyczne i teren nie blokują - solver ich nie zmienia).
+  Kolory idą po kolei, kontakty jednego koloru równolegle. Zbieżność jak w zwykłym Sequential Impulses, wynik
+  nie zależy od liczby wątków (test `coloredSolver`). Split impulse zostaje jednowątkowy (jest tani).
+- `Auto` (domyślnie) - kolorowanie, gdy największa wyspa ma ponad połowę kontaktów.
+Pomiar (12_physics, `PHYS_STRESS=600` - ściana 600 skrzyń): solver kontaktów 13,7 ms na jednym wątku, 6,0 ms z
+wyspami, 2,3 ms z kolorowaniem; cały krok fizyki 29,9 / 10,1 / 6,7 ms.
+
 **CCD (ciągłe wykrywanie kolizji).** W kroku 1/60 s skrzynia lecąca 60 j./s przesuwa się o 1 j. - przez cieńszą
 ścianę przeleci, bo w żadnym kroku się z nią nie przenika. Ciało, które w kroku przesunęło się o więcej niż połowę
 swojej grubości (`shapeThickness`), rzucamy po przebytej drodze między ciałami statycznymi i kinematycznymi; przy

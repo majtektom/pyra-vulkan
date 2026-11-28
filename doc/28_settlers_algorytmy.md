@@ -278,12 +278,12 @@ nie przedłużają jej do timeoutu.
 i dopuszczeniem ścieżki częściowej. `followPath` przesuwa po punktach.
 Trasa omijająca budynki nie rozwiązuje sama konfliktu dwóch ludzi idących
 naprzeciw siebie, więc tłum obsługuje silnikowy
-[`Crowd`](../engine/feature/ai/crowd.h) (rozpychanie, siatka 3×3, wypychanie
-uwięzionych). Gra ma cienki adapter
+[`Crowd`](../engine/feature/ai/crowd.h) (rozpychanie solverem silnika fizyki - jednostki są kulami,
+idący cięższy od stojącego, pracujący kinematyczny; wypychanie uwięzionych). Gra ma cienki adapter
 [`UnitCrowd`](../examples/10_settlers/world/unit_crowd.h), który:
 - skraca czasy przeciskania (`ghostTimer`) i ustawia `passThrough`/`stopPassingThrough`,
-- zamienia `Unit` na `Crowd::Agent` (promień, pracujący, idący + `pathTarget`,
-  wyjątek dla rolnika na polu).
+- zamienia `Unit` na `Crowd::Agent` (promień, pracujący, idący, wyjątek dla rolnika na polu),
+- pamięta, który agent fizyki to która jednostka (`forEachUnitNear` - szukanie wroga, rozdz. 11).
 Dzięki temu wojsko, osadnicy i tragarze stosują te same zasady wobec siebie.
 
 Bezczynny osadnik (`Idle`) **nie wraca pod zamek** — zostaje w rejonie
@@ -357,22 +357,19 @@ Surowy `int` w lokalnej liście nie zyskuje ochrony generacją automatycznie.
 Przy przypisywaniu indeksów rejestr slotów musi wskazywać właściwy świat
 (`World::activate`).
 
-## 11. Kubełki przestrzenne jednostek
+## 11. Szukanie jednostek w pobliżu: drzewo AABB silnika fizyki
 
 **Problem:** jeśli każda z N jednostek szuka przeciwnika przez skan N ludzi,
 koszt zbliża się do O(N²).
-[`rebuildUnitBuckets`](../examples/10_settlers/world/world_queries.cpp) raz na krok
-wpisuje żywe jednostki do komórek siatki przestrzennej według pozycji XZ.
+Jednostki i tak są kulami w świecie fizyki rozpychania (rozdz. 8), a silnik fizyki trzyma je w drzewie AABB
+(BVH, `physics/aabb_tree.h`). `findEnemyUnitNear` i `findEnemySoldierNear` pytają to drzewo o kule w kwadracie
+wokół punktu (`UnitCrowd::forEachUnitNear`, zapas 8 jednostek na ruch od ostatniego rozpychania - najwyżej
+0,05 s gry), a następnie sprawdzają dokładny dystans na bieżących pozycjach i reguły wyboru. Żołnierz ma
+pierwszeństwo przed osadnikiem przez karę 40 w ocenie osadnika; remis rozstrzyga mniejszy indeks.
+Przed pierwszym rozpychaniem (świeży świat, wczytany zapis) - pełny przegląd.
 
-`findEnemyUnitNear` skanuje tylko kubełki przecinające obszar poszukiwania
-(z zapasem 8 jednostek na ruch od przebudowy), a następnie sprawdza dokładny
-dystans i reguły wyboru. Żołnierz ma pierwszeństwo przed osadnikiem przez
-karę 40 w ocenie osadnika; remis rozstrzyga mniejszy indeks.
-
-Koszt przebudowy to O(N + liczba kubełków), a zapytania zależy od liczby
-lokalnych kandydatów. Przy skupieniu wszystkich ludzi w jednym miejscu korzyść
-maleje. To indeks do wyboru celów, nie pełny system fizyki; nie należy z niego
-wnioskować, że każda pętla po parach w grze została usunięta.
+Dawniej robiły to własne kubełki przestrzenne Osadników (siatka 32×32 jednostek, przebudowa co krok) - zastąpiło
+je drzewo z silnika, bez osobnej przebudowy.
 
 ## 12. Terytorium: pole wpływu i cache właścicieli
 
@@ -479,7 +476,7 @@ Scenariusze w [`app_tests.cpp`](../examples/10_settlers/test/app_tests.cpp):
 |---|---|
 | `economyRoadTest`, `storageJamTest`, `productionChainTest` | drogi, dostawy, pełne magazyny, wejścia produkcji |
 | `crowdAndAccessTest` | tłok i dojście do budynków |
-| `spatialGridTest` | wybór celu przez kubełki względem pełnego skanu |
+| `spatialGridTest` | wybór celu przez drzewo AABB fizyki względem pełnego skanu |
 | `slotReuseTest`, `staleRefTest` | ponowne użycie slotów i stare odwołania |
 | `territoryCaptureTest`, `towerAssaultTest` | granice, utrata terenu, zdobywanie wieży |
 | `fogOfWarTest`, `aiFogTest` | widoczność i wiedza AI |

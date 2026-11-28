@@ -136,7 +136,6 @@ void World::simulate(float dt) {
     dt = std::min(dt, 0.1f);
     gameTime += dt;
 
-    rebuildUnitBuckets();   // do szukania wrogów w pobliżu (findEnemyUnitNear)
 
     // Pomiar sekcji (ENGINE_PROFILE=1) - przy przyspieszeniu xN sumują się wszystkie kroki z klatki.
     {

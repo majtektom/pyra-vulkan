@@ -629,10 +629,6 @@ private:
     // Terytorium zmieniło się (wieża / zamek powstał, padł, zdobyty): skutki dla gry, słupki i mapa właścicieli.
     void markTerritoryChanged() { territory_.markChanged(); }
     // Kubełki jednostek (siatka 32 x 32 j.) - przebudowywane raz na krok symulacji, do szukania wrogów w pobliżu.
-    static constexpr float kUnitBucketSize = 32.0f;
-    static constexpr int kUnitBuckets = static_cast<int>(2.0f * kWorldHalf / kUnitBucketSize);
-    std::vector<std::vector<int>> unitBuckets_;
-    void rebuildUnitBuckets();
     bool regionsDirty_ = true;                   // przeszkody się zmieniły - przelicz obszary dostępności
     mutable std::vector<int> placeRoadScratch_;  // canPlace: drogi w pobliżu (pamięć między wywołaniami)
     mutable std::vector<int> roadCells_;         // komórka nawigacji -> indeks drogi + 1 (0 = brak drogi)

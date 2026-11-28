@@ -26,6 +26,7 @@ void UnitCrowd::beginStep(float dt) {
 void UnitCrowd::update(float dt) {
     movement_.update(dt, [this](std::vector<engine3d::Crowd::Agent>& agents) {
         agents.reserve(w_.units.size());
+        agentUnit_.clear();
         for (size_t i = 0; i < w_.units.size(); ++i) {
             Unit& u = w_.units[i];
             if (!u.alive || u.state == UnitState::Garrison) continue;   // załoga wieży jest w środku
@@ -33,6 +34,7 @@ void UnitCrowd::update(float dt) {
             agents.push_back({&u.pos, unitDef(u.type).radius, isFixed(u), walking,
                               walking ? &u.path[u.pathIndex] : nullptr, passesThrough(u),
                               w_.isWorkerOnFarm(u, static_cast<int>(i))});
+            agentUnit_.push_back(static_cast<int>(i));
         }
     });
 }

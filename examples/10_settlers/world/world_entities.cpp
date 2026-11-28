@@ -5,6 +5,7 @@
  * (Entity + MeshComponent). Tutaj są funkcje, które tworzą i usuwają te encje razem z danymi gry,
  * oraz zmiany stanu "na całe życie" obiektu: ukończenie budowy, śmierć, zburzenie.
  */
+#include <cstdlib>
 #include "world/world_internal.h"
 
 namespace settlers {
@@ -19,6 +20,8 @@ World::World(Engine& engine, const GameMaterials& materials) : engine_(engine), 
     orders.reserve(512);   // zlecenia dostaw też mają stabilne indeksy i wracają do puli slotów
     static int worldCounter = 0;   // każdy świat ma własny prefiks siatek (stary i nowy istnieją chwilę naraz)
     meshPrefix_ = "w" + std::to_string(++worldCounter) + "_";
+    // Rozpychanie tłumu liczy silnik fizyki - na wspólnej puli wątków silnika (PHYS_SINGLE_THREAD=1 - jeden wątek).
+    if (!std::getenv("PHYS_SINGLE_THREAD")) crowd_.setTaskSystem(&engine_.getJobSystem());
     activate();
 }
 

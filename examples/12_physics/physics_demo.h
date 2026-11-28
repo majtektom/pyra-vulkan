@@ -80,6 +80,7 @@ private:
     void clearScene();
     void createObstacles();
     void createStacks();
+    void createStressWall(int count);   // PHYS_STRESS=<n> - ściana n skrzyń (pomiar solvera na wątkach)
     void createBridge();
     void createSeesaw();
     void createNewtonsCradle();

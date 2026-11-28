@@ -381,36 +381,14 @@ int World::findEnemyUnitNear(int faction, const Vec3& p, float radius, bool skip
             best = i;
         }
     };
-    // Tylko kubełki w zasięgu (+zapas na ruch od przebudowy kubełków), przeglądane wprost - bez listy kandydatów
-    // (w bitwie to setki wywołań na krok, każde z alokacją). Bez kubełków (przed pierwszym krokiem) - wszystkie.
-    if (unitBuckets_.empty()) {
+    // Kandydaci z drzewa AABB silnika fizyki (kule jednostek z rozpychania tłumu), sprawdzani na bieżących pozycjach.
+    // Przed pierwszym rozpychaniem (świeży świat, wczytany zapis) - pełny przegląd.
+    if (!crowd_.hasSpatialIndex()) {
         for (size_t i = 0; i < units.size(); ++i) consider(static_cast<int>(i));
         return best;
     }
-    const float r = radius + 8.0f;
-    const int x0 = std::max(0, static_cast<int>((p.x - r + kWorldHalf) / kUnitBucketSize));
-    const int x1 = std::min(kUnitBuckets - 1, static_cast<int>((p.x + r + kWorldHalf) / kUnitBucketSize));
-    const int z0 = std::max(0, static_cast<int>((p.z - r + kWorldHalf) / kUnitBucketSize));
-    const int z1 = std::min(kUnitBuckets - 1, static_cast<int>((p.z + r + kWorldHalf) / kUnitBucketSize));
-    for (int z = z0; z <= z1; ++z) {
-        for (int x = x0; x <= x1; ++x) {
-            for (int i : unitBuckets_[static_cast<size_t>(z) * kUnitBuckets + x]) consider(i);
-        }
-    }
+    crowd_.forEachUnitNear(p, radius, consider);
     return best;
-}
-
-// Kubełki jednostek - raz na krok symulacji (World::simulate).
-void World::rebuildUnitBuckets() {
-    unitBuckets_.resize(static_cast<size_t>(kUnitBuckets) * kUnitBuckets);
-    for (auto& b : unitBuckets_) b.clear();
-    for (size_t i = 0; i < units.size(); ++i) {
-        const Unit& u = units[i];
-        if (!u.alive) continue;
-        const int x = std::clamp(static_cast<int>((u.pos.x + kWorldHalf) / kUnitBucketSize), 0, kUnitBuckets - 1);
-        const int z = std::clamp(static_cast<int>((u.pos.z + kWorldHalf) / kUnitBucketSize), 0, kUnitBuckets - 1);
-        unitBuckets_[static_cast<size_t>(z) * kUnitBuckets + x].push_back(static_cast<int>(i));
-    }
 }
 
 // Najbliższy wrogi budynek w promieniu.
@@ -427,20 +405,11 @@ int World::findEnemySoldierNear(int faction, const Vec3& p, float radius) const 
             best = i;
         }
     };
-    if (unitBuckets_.empty()) {
+    if (!crowd_.hasSpatialIndex()) {
         for (size_t i = 0; i < units.size(); ++i) consider(static_cast<int>(i));
         return best;
     }
-    const float r = radius + 8.0f;
-    const int x0 = std::max(0, static_cast<int>((p.x - r + kWorldHalf) / kUnitBucketSize));
-    const int x1 = std::min(kUnitBuckets - 1, static_cast<int>((p.x + r + kWorldHalf) / kUnitBucketSize));
-    const int z0 = std::max(0, static_cast<int>((p.z - r + kWorldHalf) / kUnitBucketSize));
-    const int z1 = std::min(kUnitBuckets - 1, static_cast<int>((p.z + r + kWorldHalf) / kUnitBucketSize));
-    for (int z = z0; z <= z1; ++z) {
-        for (int x = x0; x <= x1; ++x) {
-            for (int i : unitBuckets_[static_cast<size_t>(z) * kUnitBuckets + x]) consider(i);
-        }
-    }
+    crowd_.forEachUnitNear(p, radius, consider);
     return best;
 }
 

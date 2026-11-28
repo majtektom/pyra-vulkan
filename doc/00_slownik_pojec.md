@@ -263,7 +263,7 @@ klasy, które je realizują.
 | Nazwa | Co to jest | Rola w silniku | Plik |
 |---|---|---|---|
 | `NavGrid` | Siatka nawigacji 2D (XZ) | A*, przeszkody statyczne/dynamiczne, regiony dostępności | `feature/ai/nav_grid.h` |
-| `Crowd` | Rozpychanie tłumu | Agenci (pozycja, promień, stan) rozsuwani w siatce 3×3; gra robi adapter | `feature/ai/crowd.h` |
+| `Crowd` | Rozpychanie tłumu | Agenci (pozycja, promień, stan) jako kule w silniku fizyki; solver rozsuwa, masa decyduje, kto ustępuje; drzewo AABB do szukania w pobliżu; gra robi adapter | `feature/ai/crowd.h` |
 | `RoadNetwork` | Ważony graf dróg | Leniwa Dijkstra z cache; identyfikatory krawędzi do odtworzenia trasy | `feature/ai/road_network.h` |
 | `StockViewT` / `StockLedgerT` | Księgowanie zapasów na polityce gry | Odczyt magazynów, płatności, wpłaty, naprawa; gra dostarcza `Policy` | `feature/economy/stock_ledger.h` |
 | `VolumetricFogRenderer` | Mgła wolumetryczna (froxele) | Compute gęstości + composite na kolor sceny | `feature/fog/volumetric_fog_renderer.h` |
@@ -354,7 +354,7 @@ Nie ma już `ShaderManager` ani `TextureManager`. Tekstury ładuje `Renderer::lo
 | `Ref<T>` | odwołanie do slotu z kontrolą generacji; nadal wymaga sprawdzania `alive` |
 | `SlotFreeList` | kolejka martwych slotów, które po kwarantannie można wykorzystać ponownie |
 | `FactionFog` | odkrycie, bieżąca widoczność, liczniki obserwatorów i obszar zmian jednej frakcji |
-| kubełki przestrzenne | grupowanie jednostek po komórkach XZ, by ograniczyć liczbę kandydatów przy szukaniu wroga |
+| kubełki przestrzenne | grupowanie obiektów po komórkach XZ, by ograniczyć liczbę kandydatów (Osadnicy zastąpili je drzewem AABB silnika fizyki - `Crowd::forEachNear`) |
 | planista potrzeb (`AiPlanner`) | reguły wyboru rozbudowy na podstawie stanu gospodarki, wojska i odkrytej mapy |
 
 Wyprowadzenie, przykłady i ograniczenia: [28_settlers_algorytmy.md](28_settlers_algorytmy.md).

@@ -1,6 +1,10 @@
 // Testy własnego silnika fizyki (engine/physics) - bez okna, bez GPU.
 // Każdy test buduje mały świat, symuluje kilka sekund i sprawdza wynik, który da się przewidzieć.
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <thread>
+#include <vector>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -1811,6 +1815,69 @@ void aabbTree() {
 }
 } // namespace
 
+// --- Solver równoległy: kolorowanie grafu kontaktów ---
+
+// Prosta pula wątków do testów: każdy run dzieli zakres na kawałki i liczy je na `threads` wątkach.
+class TestTasks : public engine3d::TaskSystem {
+public:
+    explicit TestTasks(int threads) : threads_(threads) {}
+    void run(int count, int chunkSize, const std::function<void(int, int)>& fn) override {
+        std::atomic<int> next{0};
+        auto worker = [&]() {
+            for (int begin = next.fetch_add(chunkSize); begin < count; begin = next.fetch_add(chunkSize)) fn(begin, std::min(count, begin + chunkSize));
+        };
+        std::vector<std::thread> pool;
+        for (int t = 1; t < threads_; ++t) pool.emplace_back(worker);
+        worker();
+        for (auto& th : pool) th.join();
+    }
+    [[nodiscard]] std::size_t threadCount() const override { return static_cast<std::size_t>(threads_); }
+
+private:
+    int threads_;
+};
+
+// Ściana 12 x 10 skrzyń to JEDNA wyspa (wszystkie się stykają) - podział na wyspy nic tu nie daje, więc solver
+// koloruje kontakty. Ściana ma stać, a wynik nie może zależeć od liczby wątków (kolejność kontaktów jest stała).
+void coloredSolver() {
+    auto build = [](PhysicsWorld& w) {
+        addGroundBox(w);
+        for (int y = 0; y < 10; ++y) {
+            for (int x = 0; x < 12; ++x) {
+                BodyDesc d;
+                d.mass = 2.0f;
+                d.shape = Shape::box({0.4f, 0.4f, 0.4f});
+                d.position = {(x - 5.5f) * 0.8f + (y % 2) * 0.4f, 0.4f + y * 0.8f, 0.0f};
+                w.createBody(d);
+            }
+        }
+    };
+    TestTasks one(1), four(4);
+    PhysicsWorld a, b;
+    build(a);
+    build(b);
+    a.setTaskSystem(&one);
+    b.setTaskSystem(&four);
+    int colors = 0;
+    for (int i = 0; i < 180; ++i) {   // 3 s
+        a.step(1.0f / 60.0f);
+        b.step(1.0f / 60.0f);
+        colors = std::max(colors, b.contactColorCount());
+    }
+    float maxDiff = 0.0f, topY = 0.0f, drift = 0.0f;
+    for (size_t i = 0; i < a.bodies().size(); ++i) {
+        if (!a.bodies()[i].alive || !a.bodies()[i].isDynamic()) continue;
+        maxDiff = std::max(maxDiff, length(a.bodies()[i].position - b.bodies()[i].position));
+        topY = std::max(topY, b.bodies()[i].position.y);
+        drift = std::max(drift, std::abs(b.bodies()[i].position.z));
+    }
+    std::printf("  ściana 120 skrzyń, kolorowanie: kolorów %d, różnica 1 vs 4 wątki %.6f, góra y=%.3f, wychylenie %.3f\n", colors,
+                maxDiff, topY, drift);
+    check(colors > 1, "jedna duża wyspa - solver koloruje kontakty");
+    check(maxDiff == 0.0f, "kolorowanie: ten sam wynik na 1 i 4 wątkach");
+    check(topY > 7.5f && drift < 0.1f, "ściana 120 skrzyń stoi przy solverze z kolorowaniem");
+}
+
 int main() {
     sphereRestsOnTerrain();
     boxRestsStable();
@@ -1850,6 +1917,7 @@ int main() {
     compoundShapes();
     vehicles();
     splitImpulse();
+    coloredSolver();
     std::printf("physics_tests: błędów %d\n", failures);
     return failures == 0 ? 0 : 1;
 }

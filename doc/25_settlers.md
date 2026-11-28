@@ -7,7 +7,7 @@ ekonomię, transport, walkę, AI, mgłę wojny, zapis gry i debugowanie.
 Opis techniczny algorytmów znajduje się w
 [28_settlers_algorytmy.md](28_settlers_algorytmy.md): Dijkstra i cache z wersją
 grafu, rezerwacje transportu, automaty jednostek, kroki symulacji, uchwyty
-z generacją, kubełki przestrzenne, terytorium, przyrostowa mgła i planista AI.
+z generacją, rozpychanie i szukanie w pobliżu na silniku fizyki, terytorium, przyrostowa mgła i planista AI.
 
 Podział kodu po refaktoringu, zastosowanie SOLID i instrukcja rozszerzania:
 [31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md).
