@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "app/map_common.h"
+#include "sim/gravity.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/shape_overlay.h"
 
@@ -14,42 +15,214 @@ using namespace mapdetail;
 
 std::string formatDistance(double m);
 std::string formatTime(double s);
+std::string formatBurnTime(double s);
 
-// Chwila na OBECNEJ orbicie statku najbliższa punktowi ekranu (w promieniu tol pikseli), albo -1. Orbita zamknięta - cały obieg
-// od teraz (także za istniejącym węzłem), otwarta - do wyjścia ze strefy wpływu.
-double SpaceApp::orbitTimeAt(float mx, float my, float tol) const {
-    if (path_.empty() || sim_.landed()) return -1.0;
-    const TrajectorySegment& seg = path_.front();
-    if (!insideFrame(seg.body, mapFrame())) return -1.0;
-    const OrbitState now = sim_.state();
-    const OrbitElements el = computeElements(now, sim_.ref().mu);
-    const double t = sim_.time();
-    const double span = el.closed() ? el.period : std::max(0.0, seg.tEnd - t);
-    float best = tol;
-    double bestTime = -1.0;
-    constexpr int kSamples = 720;
-    for (int i = 1; i <= kSamples; ++i) {
-        const double time = t + span * i / kSamples;
-        const MapPoint p = mapProject(segmentPoint(seg, true, propagate(now, el.mu, time - t).r, time));
-        const float d = std::hypot(p.x - mx, p.y - my);
-        if (p.visible && d < best) {
+// --- Wiele manewrów ---
+// sim_.nodes to lista zapłonów posortowana po czasie: autopilot (N) wykonuje je po kolei, prognoza toru stosuje wszystkie.
+// Na mapie edytujemy jeden - wybrany (uchwyty, panel); pozostałe mają mniejsze znaczniki, kliknięcie wybiera. Kliknięcie w
+// dowolne miejsce obecnej orbity albo zaplanowanego toru dodaje nowy manewr - także za tym, który właśnie się wykonuje.
+
+namespace {
+// Przegląd odcinka toru: chwila z [from, to], której punkt na ekranie leży najbliżej myszy (best - odległość w pikselach).
+template <typename Project>
+void scanSegment(const TrajectorySegment& seg, double from, double to, float mx, float my, float& best, double& bestTime, Project&& project) {
+    if (to <= from) return;
+    constexpr int kSamples = 600;
+    for (int i = 0; i <= kSamples; ++i) {
+        const double time = from + (to - from) * i / kSamples;
+        float px = 0.0f, py = 0.0f;
+        if (!project(seg.at(time).r, time, px, py)) continue;
+        const float d = std::hypot(px - mx, py - my);
+        if (d < best) {
             best = d;
             bestTime = time;
         }
     }
-    return bestTime < t + 5.0 ? -1.0 : bestTime;
+}
+} // namespace
+
+// Chwila na torze najbliższa punktowi ekranu (w promieniu tol pikseli), albo -1: obecna orbita do pierwszego zapłonu (zamknięta -
+// jeden obieg) i zaplanowany tor za nim - odcinki w układzie mapy (jak je rysuje drawPath).
+double SpaceApp::pathTimeAt(float mx, float my, float tol) const {
+    if (path_.empty() || sim_.landed()) return -1.0;
+    const double t = sim_.time();
+    const int frame = mapFrame();
+    float best = tol;
+    double bestTime = -1.0;
+    auto projector = [this](const TrajectorySegment& seg, bool first) {
+        const TrajectorySegment* sp = &seg;
+        return [this, sp, first](const DVec3& rel, double time, float& px, float& py) {
+            const MapPoint p = mapProject(segmentPoint(*sp, first, rel, time));
+            px = p.x;
+            py = p.y;
+            return p.visible;
+        };
+    };
+    const TrajectorySegment& cur = path_.front();
+    if (insideFrame(cur.body, frame)) {
+        double end = cur.elements.closed() ? t + cur.elements.period : cur.tEnd;
+        if (!sim_.nodes.empty()) end = std::min(end, sim_.nodes.front().time - 5.0);
+        scanSegment(cur, t + 5.0, end, mx, my, best, bestTime, projector(cur, true));
+    }
+    if (!sim_.nodes.empty()) {
+        for (size_t k = 0; k < plannedPath_.size(); ++k) {
+            const TrajectorySegment& seg = plannedPath_[k];
+            if (!insideFrame(seg.body, frame)) break;   // dalej tor wychodzi poza mapę (drawPath też go tu kończy)
+            if (seg.tEnd <= sim_.nodes.front().time) continue;   // przed pierwszym zapłonem - to obecna orbita (wyżej)
+            double end = seg.tEnd;
+            if (seg.end == SegmentEnd::None && seg.elements.closed()) end = std::min(end, seg.tStart + seg.elements.period);
+            scanSegment(seg, std::max(seg.tStart, t + 5.0), end, mx, my, best, bestTime, projector(seg, k == 0));
+        }
+    }
+    return bestTime;
 }
 
-// Kliknięcie na tor: nowy węzeł manewru w tym miejscu (albo przeniesienie istniejącego razem z jego zmianą prędkości).
-void SpaceApp::pickOrbit() {
-    const double time = orbitTimeAt(static_cast<float>(engine_.input().mouseX), static_cast<float>(engine_.input().mouseY), 18.0f * ui_);
-    if (time < 0.0) return;
+// Przeciąganie manewru po torze: chwila na torze, po którym statek leci do tego zapłonu (pierwszy - obecna orbita, kolejne - tor
+// po poprzednim zapłonie), między sąsiednimi manewrami - kolejność zapłonów zostaje.
+double SpaceApp::dragTimeAt(int node, float mx, float my, float tol) const {
+    if (node < 0 || node >= static_cast<int>(sim_.nodes.size()) || path_.empty()) return -1.0;
+    const double t = sim_.time();
+    const double lo = (node > 0 ? sim_.nodes[static_cast<size_t>(node) - 1].time : t) + 5.0;
+    const double hi = node + 1 < static_cast<int>(sim_.nodes.size()) ? sim_.nodes[static_cast<size_t>(node) + 1].time - 5.0 : 1e300;
+    float best = tol;
+    double bestTime = -1.0;
+    const TrajectorySegment* seg = &path_.front();
+    bool first = true;
+    double end = seg->elements.closed() ? t + seg->elements.period : seg->tEnd;
+    if (node > 0) {
+        const NodeSpot spot = nodeSpot(node);
+        if (!spot.valid) return -1.0;
+        seg = spot.seg;
+        first = spot.first;
+        // Za chwilę zapłonu odcinek nie sięga - dalej stożkowa (TrajectorySegment::at), jeden obieg albo drugie tyle co odcinek.
+        end = seg->elements.closed() ? seg->tStart + seg->elements.period : seg->tEnd + (seg->tEnd - seg->tStart);
+    }
+    if (!insideFrame(seg->body, mapFrame())) return -1.0;
+    scanSegment(*seg, std::max(lo, seg->tStart), std::min(hi, end), mx, my, best, bestTime, [&](const DVec3& rel, double time, float& px, float& py) {
+        const MapPoint p = mapProject(segmentPoint(*seg, first, rel, time));
+        px = p.x;
+        py = p.y;
+        return p.visible;
+    });
+    return bestTime;
+}
+
+// Gdzie jest manewr: odcinek zaplanowanego toru, który kończy się jego zapłonem (n-ty odcinek "Maneuver" = n-ty manewr -
+// prognoza stosuje je po kolei; po zmianie chwili prognoza bywa o klatkę starsza, więc nie szukamy po czasie).
+SpaceApp::NodeSpot SpaceApp::nodeSpot(int node) const {
+    NodeSpot spot;
+    int k = 0;
+    for (size_t i = 0; i < plannedPath_.size(); ++i) {
+        const TrajectorySegment& seg = plannedPath_[i];
+        if (seg.end != SegmentEnd::Maneuver) continue;
+        if (k++ != node) continue;
+        spot.valid = true;
+        spot.seg = &seg;
+        spot.first = i == 0;
+        spot.at = seg.at(seg.tEnd);
+        break;
+    }
+    return spot;
+}
+
+int SpaceApp::selectedNode() const {
+    if (sim_.nodes.empty()) return -1;
+    for (size_t i = 0; i < sim_.nodes.size(); ++i) {
+        if (std::abs(sim_.nodes[i].time - selectedNodeTime_) < 1e-6) return static_cast<int>(i);
+    }
+    return 0;   // wybrany już wykonany (albo plan od planisty) - następny w kolejce
+}
+
+void SpaceApp::selectNode(int node) {
+    if (node < 0 || node >= static_cast<int>(sim_.nodes.size())) return;
+    selectedNodeTime_ = sim_.nodes[static_cast<size_t>(node)].time;
+}
+
+int SpaceApp::addNode(double time) {
+    // Tuż obok istniejącego (< 2 s) - tylko go wybieramy.
+    for (size_t i = 0; i < sim_.nodes.size(); ++i) {
+        if (std::abs(sim_.nodes[i].time - time) < 2.0) {
+            selectNode(static_cast<int>(i));
+            return static_cast<int>(i);
+        }
+    }
     ManeuverNode n;
     n.time = time;
-    if (!sim_.nodes.empty()) n.dv = sim_.nodes.front().dv;
-    sim_.removeNode();
-    sim_.nodes.assign(1, n);
+    const auto at = std::upper_bound(sim_.nodes.begin(), sim_.nodes.end(), time, [](double v, const ManeuverNode& m) { return v < m.time; });
+    const int index = static_cast<int>(at - sim_.nodes.begin());
+    sim_.nodes.insert(at, n);
+    selectedNodeTime_ = time;
     pathTimer_ = 0.0f;
+    return index;
+}
+
+void SpaceApp::removeSelectedNode() {
+    const int i = selectedNode();
+    if (i < 0) return;
+    if (i == 0) sim_.removeNode();   // pierwszy: zwalnia też blokadę kierunku zapłonu w trakcie
+    else sim_.nodes.erase(sim_.nodes.begin() + i);
+    selectNode(std::min(i, static_cast<int>(sim_.nodes.size()) - 1));
+    pathTimer_ = 0.0f;
+}
+
+void SpaceApp::sortNodes() {
+    std::stable_sort(sim_.nodes.begin(), sim_.nodes.end(), [](const ManeuverNode& a, const ManeuverNode& b) { return a.time < b.time; });
+}
+
+// Kliknięcie na tor (obecna orbita albo zaplanowany tor za manewrami): nowy manewr w tym miejscu.
+void SpaceApp::pickOrbit() {
+    const double time = pathTimeAt(static_cast<float>(engine_.input().mouseX), static_cast<float>(engine_.input().mouseY), 18.0f * ui_);
+    if (time < 0.0) return;
+    addNode(time);
+}
+
+// Znaczniki wszystkich manewrów: wybrany z uchwytami, pozostałe mniejsze - kliknięcie wybiera.
+void SpaceApp::drawNodes() {
+    if (sim_.nodes.empty() || sim_.landed()) return;
+    const float u = ui_, mx = static_cast<float>(engine_.input().mouseX), my = static_cast<float>(engine_.input().mouseY);
+    const int frame = mapFrame(), selected = selectedNode(), count = static_cast<int>(sim_.nodes.size());
+    selectNode(selected);
+    const double t = sim_.time();
+    // Najpierw niewybrane (uchwyty wybranego rysują się na wierzchu i mają pierwszeństwo przy kliknięciu).
+    int pick = -1;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < count; ++i) {
+            if ((i == selected) != (pass == 1)) continue;
+            const ManeuverNode& n = sim_.nodes[static_cast<size_t>(i)];
+            OrbitState at;
+            DVec3 pos;
+            if (i == 0) {
+                at = sim_.nodeState();   // ruch ze wszystkimi ciałami, zawsze świeży - znacznik leży na rysowanym torze
+                pos = framePoint(sim_.refBody(), at.r, insideFrame(sim_.refBody(), frame) ? n.time : t);
+            } else {
+                const NodeSpot spot = nodeSpot(i);
+                if (!spot.valid || !insideFrame(spot.seg->body, frame)) continue;
+                at = spot.at;
+                pos = segmentPoint(*spot.seg, spot.first, at.r, spot.seg->tEnd);
+            }
+            const MapPoint p = mapProject(pos);
+            if (!p.visible) continue;
+            char label[64];
+            std::snprintf(label, sizeof(label), "%d", i + 1);
+            if (i == selected) {
+                shapes_->circle(p.x, p.y, 9 * u, 2.4f, kPlanColor, 28);
+                shapes_->disk(p.x, p.y, 3 * u, kPlanColor, 12);
+                if (count > 1) text(label, p.x - 16 * u, p.y - 12 * u, 14.0f, kPlanColor);
+                nodeHandles(p, at, pos);
+            } else {
+                const bool hover = std::hypot(mx - p.x, my - p.y) < 11.0f * u;
+                const Color c{kPlanColor[0], kPlanColor[1], kPlanColor[2], hover ? 1.0f : 0.6f};
+                shapes_->circle(p.x, p.y, 7 * u, 1.8f, c, 24);
+                std::snprintf(label, sizeof(label), "%d  za %s  %.0f m/s", i + 1, formatTime(n.time - t).c_str(), length(n.dv));
+                text(label, p.x + 11 * u, p.y - 10 * u, 14.0f, c);
+                if (hover) {
+                    mouseOverUi_ = true;   // nie dodawaj nowego manewru pod istniejącym
+                    if (engine_.mousePressed(0) && nodeHandle_ < 0) pick = i;
+                }
+            }
+        }
+    }
+    if (pick >= 0 && nodeHandle_ < 0) selectNode(pick);
 }
 
 // Uchwyty węzła (jak w Kerbalu): sześć symboli kierunków wokół węzła. Przeciągnięcie uchwytu od węzła dodaje prędkość w tym
@@ -57,7 +230,8 @@ void SpaceApp::pickOrbit() {
 // środka przesuwa węzeł po orbicie. p - węzeł na ekranie, at - stan statku w chwili węzła, pos - węzeł w układzie mapy.
 void SpaceApp::nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3& pos) {
     const float u = ui_, mx = static_cast<float>(engine_.input().mouseX), my = static_cast<float>(engine_.input().mouseY);
-    ManeuverNode& node = sim_.nodes.front();
+    const int index = selectedNode();
+    ManeuverNode& node = sim_.nodes[static_cast<size_t>(index)];
     // Składowa zmiany prędkości węzła: 0 - prograd (x), 1 - normalna (y), 2 - radialna (z).
     const auto component = [](DVec3& v, int axis) -> double& { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
     struct Handle {
@@ -130,9 +304,10 @@ void SpaceApp::nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3&
     }
     if (!engine_.mouseDown(0)) nodeHandle_ = -1;
     if (nodeHandle_ == 6) {
-        const double time = orbitTimeAt(mx, my, 80.0f * u);
+        const double time = dragTimeAt(index, mx, my, 80.0f * u);
         if (time > 0.0 && std::abs(time - node.time) > 0.5) {
             node.time = time;
+            selectedNodeTime_ = time;
             pathTimer_ = 0.0f;
         }
     } else if (nodeHandle_ >= 0) {
@@ -170,32 +345,94 @@ void SpaceApp::drawNodeEditor() {
     const InputSnapshot& in = engine_.input();
     if (static_cast<float>(in.mouseX) < x + w && static_cast<float>(in.mouseY) > y) mouseOverUi_ = true;
     text("PLANOWANIE MANEWRU", x + 12 * u, y + 24 * u, 17.0f, kPlanColor);
+    // Wybór manewru z listy: < 2/3 > (kolejne dodaje kliknięcie na torze).
+    const int count = static_cast<int>(sim_.nodes.size()), sel = selectedNode();
+    if (count > 1) {
+        if (button(x + 222 * u, y + 8 * u, 24 * u, 22 * u, "<")) selectNode((sel + count - 1) % count);
+        char nb[32];
+        std::snprintf(nb, sizeof(nb), "%d / %d", sel + 1, count);
+        textCentered(nb, x + 271 * u, y + 24 * u, 16.0f, kTextColor);
+        if (button(x + 296 * u, y + 8 * u, 24 * u, 22 * u, ">")) selectNode((sel + 1) % count);
+    }
     const OrbitState s = sim_.state();
     float by = y + 36 * u;
+    // Skąd liczą guziki "wokół jednego ciała" (okręgi, Hohmann, Ap/Pe, nachylenie). Zwykle od obecnej orbity, a wynik zastępuje cały
+    // plan. Gdy wybrany jest manewr 0 m/s (świeżo kliknięty na torze - "tu chcę manewr"), liczą od jego miejsca na zaplanowanym
+    // torze (stan tuż przed nim, w strefie ciała, w której wtedy jest statek); wynik zastępuje ten manewr, wcześniejsze zostają.
+    // Np. przelot na Rdzę + klik na torze przy Rdzy + "Okrąg w Pe" = wejście na orbitę Rdzy w perycentrum przelotu.
+    struct PlanFrom {
+        OrbitState s;
+        int body;
+        double t;
+        int keep;   // ile manewrów przed wybranym zostaje
+    };
+    PlanFrom from{s, sim_.refBody(), sim_.time(), 0};
+    if (sel >= 0 && length(sim_.nodes[static_cast<size_t>(sel)].dv) < 0.05) {
+        const NodeSpot spot = nodeSpot(sel);
+        if (spot.valid) from = {spot.at, spot.seg->body, spot.seg->tEnd, sel};
+        else if (sel == 0) from = {sim_.nodeState(), sim_.refBody(), sim_.nodes.front().time, 0};
+        // Kliknięty jeszcze przed strefą celu podróży (np. na torze wokół Zorzy tuż przed Rdzą), a tor za nim w nią wchodzi:
+        // liczymy od wejścia w strefę celu - "Okrąg w Pe" ma wprowadzić na orbitę Rdzy, nie robić okręgu wokół gwiazdy.
+        const int target = sim_.targetBody;
+        if (from.body != target) {
+            for (const TrajectorySegment& seg : plannedPath_) {
+                if (seg.body != target || seg.tStart < sim_.nodes[static_cast<size_t>(sel)].time) continue;
+                from = {seg.start, target, seg.tStart, sel};
+                break;
+            }
+        }
+    }
+    const CelestialBody& fromBody = sim_.system().body(from.body);
+    // Wynik planisty liczonego od `from`: zastępuje wybrany manewr i dalsze (były liczone dla starego toru).
     auto setNode = [&](const ManeuverNode& n) {
+        if (from.keep == 0) {
+            sim_.removeNode();   // zwalnia też blokadę kierunku trwającego zapłonu
+            sim_.nodes.clear();
+        } else {
+            sim_.nodes.resize(static_cast<size_t>(from.keep));
+        }
+        sim_.nodes.push_back(n);
+        selectNode(from.keep);
+        pathTimer_ = 0.0f;
+        if (from.keep > 0 || from.body != sim_.refBody()) {
+            message("Manewr " + std::to_string(from.keep + 1) + ": w strefie " + fromBody.genitive, {0.75f, 0.88f, 1.0f, 1.0f});
+        }
+    };
+    // Spotkanie, wyrównanie: od obecnej orbity, cały plan od nowa.
+    auto setAll = [&](const ManeuverNode& n) {
         sim_.removeNode();
         sim_.nodes.assign(1, n);
+        selectNode(0);
         pathTimer_ = 0.0f;
     };
     const bool flying = !sim_.landed() && !sim_.destroyed();
-    const OrbitElements el = computeElements(s, sim_.ref().mu);
-    if (button(x + 12 * u, by, 98 * u, 28 * u, "Okrąg w Ap") && flying && el.closed()) setNode(planner_.circularize(s, sim_.refBody(), sim_.time(), true));
-    if (button(x + 116 * u, by, 98 * u, 28 * u, "Okrąg w Pe") && flying) setNode(planner_.circularize(s, sim_.refBody(), sim_.time(), false));
+    const OrbitElements el = computeElements(from.s, fromBody.mu);
+    if (button(x + 12 * u, by, 98 * u, 28 * u, "Okrąg w Ap") && flying) {
+        if (el.closed()) setNode(planner_.circularize(from.s, from.body, from.t, true));
+        else message("Tor jest tu otwarty (przelot) - nie ma apocentrum; wejście na orbitę: \"Okrąg w Pe\"", {1.0f, 0.78f, 0.30f, 1.0f});
+    }
+    if (button(x + 116 * u, by, 98 * u, 28 * u, "Okrąg w Pe") && flying) {
+        // Perycentrum pod powierzchnią (przelot celuje prawie w środek ciała): najpierw zapłon podnoszący je na bezpieczną wysokość
+        // (zaraz za miejscem manewru), potem okrąg w nowym perycentrum - jak robi to autopilot przy wejściu na orbitę celu.
+        const double safe = planner_.safePeriapsis(from.body);
+        if (from.body != sim_.refBody() && fromBody.parent >= 0 && el.periapsis < safe * 0.95) {
+            const double burn = from.t + 60.0;
+            const ManeuverNode tune = planner_.refinePeriapsis(from.s, from.body, from.t, planner_.tunePeriapsis(from.s, from.body, burn, from.t, safe), safe);
+            OrbitState after = propagatePerturbed(sim_.system(), from.body, from.s, from.t, tune.time - from.t);
+            after.v += nodeDeltaV(tune, after);
+            setNode(tune);
+            sim_.nodes.push_back(planner_.circularize(after, from.body, tune.time, false));
+            message("Perycentrum było pod powierzchnią: zapłon 1 podnosi je, zapłon 2 - okrąg", {0.75f, 0.88f, 1.0f, 1.0f});
+        } else {
+            setNode(planner_.circularize(from.s, from.body, from.t, false));
+        }
+    }
     if (button(x + 220 * u, by, 98 * u, 28 * u, "Przelot O")) planTransfer();
     by += 34 * u;
-    if (button(x + 12 * u, by, 98 * u, 28 * u, "Korekta") && flying) {
-        const double peri = planner_.safePeriapsis(sim_.targetBody);
-        if (sim_.refBody() == sim_.targetBody) setNode(planner_.tunePeriapsis(s, sim_.refBody(), sim_.time() + 180.0, sim_.time(), peri));
-        // Przelot obok innego ciała po drodze (asysta) albo jeszcze w strefie planety: korekta "przez cały tor" (zachowuje przelot).
-        else if (auto v = planner_.correctionVia(s, sim_.refBody(), sim_.time(), sim_.targetBody, sim_.time() + 240.0)) setNode(*v);
-        else if (auto n = planner_.correction(s, sim_.refBody(), sim_.time(), sim_.targetBody, sim_.time() + 240.0, peri)) setNode(*n);
-        else message("Korekta możliwa dopiero na torze do celu", {1.0f, 0.78f, 0.30f, 1.0f});
-    }
+    // Korekta liczy się w tle (planCorrection) - pełny model grawitacji, ok. 0,1 s.
+    if (button(x + 12 * u, by, 98 * u, 28 * u, planJob_.valid() ? std::string("Liczę...") : std::string("Korekta"), planJob_.valid()) && flying) planCorrection();
     if (button(x + 116 * u, by, 98 * u, 28 * u, "Wykonaj N", autopilot_.task() == AutoTask::ExecuteNode)) toggleAutopilot(AutoTask::ExecuteNode);
-    if (button(x + 220 * u, by, 98 * u, 28 * u, "Usuń")) {
-        sim_.removeNode();
-        pathTimer_ = 0.0f;
-    }
+    if (button(x + 220 * u, by, 98 * u, 28 * u, "Usuń")) removeSelectedNode();   // wybrany manewr (pozostałe zostają)
     // Asysta grawitacyjna: przelot do celu obok księżyca albo planety po drodze (planista sam wybiera, kogo minąć).
     by += 34 * u;
     const bool assist = assistPossible();
@@ -204,8 +441,8 @@ void SpaceApp::drawNodeEditor() {
     text(assist ? "lub planety = taniej" : "(Tab), start z orbity", x + 170 * u, by + 26 * u, 13.0f, kDimColor);
     // Docelowa wysokość orbity i manewry, które z niej korzystają (Hohmann = dwa węzły naraz).
     by += 36 * u;
-    const CelestialBody& ref = sim_.ref();
-    targetAltitude_ = std::clamp(targetAltitude_, sim_.chuteLands(sim_.refBody()) ? 5000.0 : std::max(ref.atmosphere.height, ref.maxTerrain) + 1000.0,   // nisko: wejście w atmosferę
+    const CelestialBody& ref = fromBody;   // wysokość nad ciałem, przy którym liczą guziki (np. Rdza przy drugim manewrze)
+    targetAltitude_ = std::clamp(targetAltitude_, sim_.chuteLands(from.body) ? 5000.0 : std::max(ref.atmosphere.height, ref.maxTerrain) + 1000.0,   // nisko: wejście w atmosferę
                                 
                                  ref.parent < 0 ? 2.0e8 : ref.soi * 0.6 - ref.radius);
     text("Wysokość", x + 12 * u, by + 15 * u, 16.0f, kDimColor);
@@ -220,7 +457,7 @@ void SpaceApp::drawNodeEditor() {
     std::string why;
     auto refuse = [&]() { message(why, {1.0f, 0.78f, 0.30f, 1.0f}); };
     if (button(x + 12 * u, by, 98 * u, 28 * u, "Hohmann") && flying) {
-        if (const auto p = planner_.hohmann(s, sim_.refBody(), sim_.time(), targetRadius, why)) {
+        if (const auto p = planner_.hohmann(from.s, from.body, from.t, targetRadius, why)) {
             setNode(p->first);
             sim_.nodes.push_back(p->second);
         } else {
@@ -228,11 +465,11 @@ void SpaceApp::drawNodeEditor() {
         }
     }
     if (button(x + 116 * u, by, 98 * u, 28 * u, "Ustaw Ap") && flying) {
-        if (const auto n = planner_.setOppositeApsis(s, sim_.refBody(), sim_.time(), false, targetRadius, why)) setNode(*n);
+        if (const auto n = planner_.setOppositeApsis(from.s, from.body, from.t, false, targetRadius, why)) setNode(*n);
         else refuse();
     }
     if (button(x + 220 * u, by, 98 * u, 28 * u, "Ustaw Pe") && flying) {
-        if (const auto n = planner_.setOppositeApsis(s, sim_.refBody(), sim_.time(), true, targetRadius, why)) setNode(*n);
+        if (const auto n = planner_.setOppositeApsis(from.s, from.body, from.t, true, targetRadius, why)) setNode(*n);
         else refuse();
     }
     // Spotkanie ze stopniem czekającym na orbicie.
@@ -242,7 +479,7 @@ void SpaceApp::drawNodeEditor() {
         if (!canMeet) {
             message("Spotkanie: potrzebny stopień 2 na orbicie tego samego ciała", {1.0f, 0.78f, 0.30f, 1.0f});
         } else if (const auto p = planner_.rendezvous(s, sim_.parkedState(), sim_.refBody(), sim_.time(), why)) {
-            setNode(p->first);
+            setAll(p->first);
             if (p->second.time > 0.0) sim_.nodes.push_back(p->second);
             else refuse();
         } else {
@@ -250,7 +487,7 @@ void SpaceApp::drawNodeEditor() {
         }
     }
     if (button(x + 116 * u, by, 98 * u, 28 * u, "Wyrównaj")) {
-        if (canMeet && stageApproach_.valid && sim_.nodes.empty()) setNode(planner_.matchVelocity(s, sim_.parkedState(), sim_.refBody(), sim_.time(), std::max(stageApproach_.time, sim_.time() + 30.0)));
+        if (canMeet && stageApproach_.valid && sim_.nodes.empty()) setAll(planner_.matchVelocity(s, sim_.parkedState(), sim_.refBody(), sim_.time(), std::max(stageApproach_.time, sim_.time() + 30.0)));
         else message("Wyrównaj: usuń inne manewry i leć w pobliże stopnia 2", {1.0f, 0.78f, 0.30f, 1.0f});
     }
     if (button(x + 220 * u, by, 98 * u, 28 * u, "Zacumuj Y", autopilot_.task() == AutoTask::Dock)) toggleAutopilot(AutoTask::Dock);
@@ -265,15 +502,17 @@ void SpaceApp::drawNodeEditor() {
         if (button(x + (136 + 24 * static_cast<float>(i)) * u, by, 22 * u, 22 * u, incSteps[i].label, false, true)) targetInclination_ += incSteps[i].step;
     }
     if (button(x + 236 * u, by - 3 * u, 82 * u, 28 * u, "Zmień i") && flying) {
-        if (const auto n = planner_.changeInclination(s, sim_.refBody(), sim_.time(), targetInclination_ * kPi / 180.0, why)) setNode(*n);
+        if (const auto n = planner_.changeInclination(from.s, from.body, from.t, targetInclination_ * kPi / 180.0, why)) setNode(*n);
         else refuse();
     }
     by += 44 * u;
     if (sim_.nodes.empty()) {
         text("Kliknij na torze lotu, aby dodać manewr.", x + 12 * u, by, 16.0f, kDimColor);
+        text("Kolejne: klik na planowanym torze.", x + 12 * u, by + 20 * u, 16.0f, kDimColor);
         return;
     }
-    ManeuverNode& n = sim_.nodes.front();
+    const int index = selectedNode();
+    ManeuverNode& n = sim_.nodes[static_cast<size_t>(index)];
     char b[64];
     bool changed = false;
     auto edit = [&](const char* name, double& value, double small, double large, bool time) {
@@ -299,12 +538,18 @@ void SpaceApp::drawNodeEditor() {
     edit("Czas", n.time, 5.0, 120.0, true);
     if (changed) {
         n.time = std::max(n.time, sim_.time() + 5.0);   // tylko przy edycji - inaczej otwarta mapa odsuwałaby krótkie zapłony
-        sim_.nodes.resize(1);   // drugi zapłon Hohmanna był policzony dla niezmienionego pierwszego
+        selectedNodeTime_ = n.time;
+        sortNodes();   // zmiana chwili mogła przestawić kolejność zapłonów (wybór idzie za manewrem - po czasie)
         pathTimer_ = 0.0f;
     }
     double total = 0.0;
     for (const ManeuverNode& m : sim_.nodes) total += length(m.dv);
-    std::snprintf(b, sizeof(b), "Razem %.1f m/s, silnik %s%s", total, formatTime(sim_.vessel().burnTime(total)).c_str(), sim_.nodes.size() > 1 ? " (2 zapłony)" : "");
+    char zap[48] = "";
+    if (const size_t k = sim_.nodes.size(); k > 1) {
+        const bool few = k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14);   // 2-4 zapłony, 5+ zapłonów
+        std::snprintf(zap, sizeof(zap), " (%zu %s)", k, few ? "zapłony" : "zapłonów");
+    }
+    std::snprintf(b, sizeof(b), "Razem %.1f m/s, silnik %s%s", total, formatBurnTime(sim_.vessel().burnTime(total)).c_str(), zap);
     text(b, x + 12 * u, by + 14 * u, 16.0f, kPlanColor);
     // Zapłon trwający dużą część obiegu nie jest "chwilowy": kierunek lotu zmienia się w jego trakcie i wynik rozjedzie się z planem.
     const OrbitElements now = computeElements(s, sim_.ref().mu);

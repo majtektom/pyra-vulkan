@@ -9,10 +9,13 @@
  *   Surface  - blisko powierzchni. Bańka stoi względem planety, PhysicsWorld ma zwykłą grawitację (w dół planety), a pod
  *              statkiem są kolidery: siatki trójkątów z kafli terenu, wyrzutnia, wieża. Tu działają kontakty, tarcie,
  *              przeguby zaczepów, rozbicie.
- *   FreeFall - w locie. Bańka SPADA SWOBODNIE po orbicie razem ze statkiem (wzór Keplera w double). W spadającym układzie
+ *   FreeFall - w locie. Bańka SPADA SWOBODNIE po orbicie razem ze statkiem (stożkowa + zaburzenia w double). W spadającym układzie
  *              nie ma grawitacji - jak w stacji kosmicznej - więc fizyka liczy tylko ciąg, opór powietrza, obroty i
- *              zderzenia z odrzuconymi stopniami. Orbita bez ciągu nie traci dokładności ani trochę.
- *   Rails    - przyspieszenie czasu: sam wzór Keplera, fizyka stoi ("na szynach").
+ *              zderzenia z odrzuconymi stopniami. Ruch po orbicie liczy się poza fizyką, więc nie traci dokładności.
+ *   Rails    - przyspieszenie czasu: sam ruch po orbicie, fizyka stoi ("na szynach").
+ *
+ * ORBITA. "Ruch po orbicie" to stożkowa ze wzoru Keplera plus mała odchyłka od przyciągania pozostałych ciał (metoda
+ * Encke'a, gravity.h), całkowana krokami.
  *
  * W każdym stałym kroku (1/60 s): siły (ciąg, opór, moment sterujący) -> PhysicsWorld::step -> przesunięcie bańki.
  *
@@ -186,6 +189,9 @@ public:
 
     // Pozostała zmiana prędkości pierwszego węzła (układ świata); zero, gdy brak węzłów.
     [[nodiscard]] DVec3 nodeRemaining() const;
+    // Stan statku w chwili pierwszego węzła (względem refBody) - lot bez napędu ze wszystkimi ciałami. Liczony raz i trzymany,
+    // dopóki nie zmieni się węzeł, strefa wpływu albo nie zadziała ciąg (bez napędu przyszły stan się nie zmienia).
+    [[nodiscard]] OrbitState nodeState() const;
     void removeNode() { if (!nodes.empty()) nodes.erase(nodes.begin()); nodeLocked_ = false; }
     [[nodiscard]] double nodeBurnStart() const;           // chwila, w której trzeba zacząć zapłon
 
@@ -228,6 +234,8 @@ public:
     [[nodiscard]] double padTopHeight() const;
     // Gdzie zatrzyma się statek, jeśli od teraz hamuje pełnym ciągiem (stopnie odpadają po wypaleniu; landerOnly - od razu sam lądownik).
     // thrustFactor < 1 to zapas, drag - liczyć opór powietrza, dropHeight - poniżej tej wysokości nad terenem stopnie odpadają (lądownik hamuje sam).
+    // Lot bez napędu od stanu s (względem refBody, w chwili t) przez dt: stożkowa + zaburzenia, jak leci statek.
+    [[nodiscard]] OrbitState coast(const OrbitState& s, double t, double dt) const;
     [[nodiscard]] BrakePrediction predictBrake(bool landerOnly, double thrustFactor = 0.94, bool drag = false, double dropHeight = -1.0) const;
     // To samo dla dowolnego stanu (np. przyszłego, po zejściu z orbity) i zestawu stopni.
     [[nodiscard]] BrakePrediction predictBrakeFrom(OrbitState s, Vessel v, double thrustFactor, bool drag, double dropHeight) const;
@@ -248,7 +256,11 @@ public:
 private:
     void fixedStep();
     void advanceRails(double dt);
+    void advanceRailsPerturbed(double dt);
     void computeRailsLimits();
+    [[nodiscard]] double railsFloor() const;
+    void stopRails();
+    void advanceParked();
     void checkSoi();
     void setRefBody(int body, const OrbitState& s);
     void enterFreeFall();
@@ -324,10 +336,7 @@ private:
     int warpIndex_ = 0;
     double warpStop_ = 0.0;
     bool rails_ = false;
-    double railsEventTime_ = 0.0;
-    SegmentEnd railsEvent_ = SegmentEnd::None;
-    int railsNextBody_ = -1;
-    double railsStopTime_ = 0.0;     // atmosfera / ziemia / węzeł - tu kończą się szyny
+    double railsStopTime_ = 0.0;     // węzeł - tu kończą się szyny (wysokość i strefę sprawdza każdy krok)
 
     bool landed_ = false, destroyed_ = false, launched_ = false;
     double restTimer_ = 0.0, landTime_ = 0.0;
@@ -336,6 +345,11 @@ private:
     double thrust_ = 0.0, dynamicPressure_ = 0.0, gForce_ = 0.0;
     bool nodeLocked_ = false;
     DVec3 nodeRemaining_{};
+    // Pamięć nodeState(): dla jakiego węzła i ciała, i czy od tamtej pory nie działał napęd.
+    mutable OrbitState nodeCacheState_{};
+    mutable double nodeCacheTime_ = -1.0;
+    mutable int nodeCacheBody_ = -1;
+    mutable bool nodeCacheValid_ = false;
 
     std::vector<FlightEvent> events_;
 };

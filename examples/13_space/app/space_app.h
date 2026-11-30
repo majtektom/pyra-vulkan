@@ -14,13 +14,14 @@
  *   app_hud.cpp     - przyrządy lotu, paliwo, cele misji, komunikaty, pomoc
  *   app_navball.cpp - sztuczny horyzont (kula) ze znacznikami kierunków
  *   app_map.cpp     - mapa orbit, układ odniesienia, znaczniki (wspólne: map_common.h)
- *   app_node_editor.cpp - edytor manewrów i guziki planisty na mapie
+ *   app_node_editor.cpp - edytor manewrów (lista, wybór, dodawanie kliknięciem na torze) i guziki planisty na mapie
  *   app_menus.cpp   - menu główne, pauza, ustawienia
  *   app_tests.cpp   - SPACE_TEST=1, SPACE_TEST=tutorial (bot przechodzi samouczek klawiszami)
  *   planet_renderer - planety (LOD), skala, atmosfery
  */
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -62,9 +63,11 @@ struct HudMessage {
 // Misje z menu: każda ma własną listę celów.
 enum class MissionKind {
     Tutorial, Full, FullInner, FromOrbit, ReturnFromTarget, LandTarget, LandInner, LandMoon, LandInnerMoon, LandHome, LandBase, Docking, PolarOrbit, PlaneChange,
-    AssistSpark, AssistIce   // z orbity Modrej z asystą: na Iskrę przez Żar, na Szron przez Grom
+    AssistSpark, AssistIce,  // z orbity Modrej z asystą: na Iskrę przez Żar, na Szron przez Grom
+    Lagrange                 // z orbity Modrej do punktu L1 między Modrą a Perłą i 10 minut w nim (lagrange.h)
 };
-enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding, Flyby };
+enum class Goal { Liftoff, HomeOrbit, CourseTarget, TargetOrbit, TargetLanding, TargetLiftoff, CourseHome, HomeLanding, MoonLanding, Undock, Dock, Inclination, BaseLanding, Flyby,
+                  ReachL1, HoldL1 };
 
 // Cele misji (lista na ekranie), odhaczane po kolei; dodatkowe - kiedykolwiek.
 struct Objective {
@@ -112,7 +115,18 @@ private:
     // app_input.cpp
     void setupInput();
     void handleFlightInput(float dt);
-    void planTransfer();
+    // Wynik planu liczonego w tle: węzeł albo powód, dlaczego go nie ma, i komunikat.
+    struct PlanResult {
+        std::optional<ManeuverNode> node;
+        std::string text;
+        bool good = true;   // komunikat zielony (udało się) czy ostrzeżenie
+        std::optional<ManeuverNode> second{};   // drugi zapłon planu (przelot do L1)
+    };
+    void planTransfer();   // przelot O - w tle (stożkowe + dopracowanie w pełnym modelu, ok. 0,1 s)
+    void planCorrection(); // "Korekta" - w tle
+    void startPlanJob(std::function<PlanResult()> job);   // w trybie testu od razu (test sprawdza wynik po kilku klatkach)
+    void pollPlan();
+    void applyPlan(const PlanResult& r);
     void planAssist();     // liczy w tle (kilka sekund) - wynik odbiera pollAssist()
     void pollAssist();
     [[nodiscard]] bool assistPossible() const;   // cel to inna planeta tej samej gwiazdy
@@ -161,6 +175,7 @@ private:
     struct MapPoint {
         float x = 0.0f, y = 0.0f;
         bool visible = false;
+        double depth = 0.0;   // odległość od kamery wzdłuż kierunku patrzenia (rozmiar tarcz: promień / głębokość)
     };
     void updateMap(float dt);
     void openMap();
@@ -179,8 +194,23 @@ private:
     [[nodiscard]] MapPoint mapProject(const DVec3& absolute) const;
     [[nodiscard]] float mapButtonSlot() const;
     void mapMarker(const DVec3& absolute, const std::string& label, const Color& color, float size);
+    // Wiele manewrów (app_node_editor.cpp): lista sim_.nodes posortowana po czasie, edytujemy jeden - wybrany.
+    struct NodeSpot {
+        bool valid = false;
+        OrbitState at{};                          // stan statku tuż przed zapłonem (w układzie ciała odcinka)
+        const TrajectorySegment* seg = nullptr;   // odcinek prognozy kończący się tym zapłonem
+        bool first = false;                       // pierwszy odcinek prognozy (inaczej rysowany - segmentPoint)
+    };
     void pickOrbit();
-    [[nodiscard]] double orbitTimeAt(float mx, float my, float tol) const;
+    [[nodiscard]] double pathTimeAt(float mx, float my, float tol) const;
+    [[nodiscard]] double dragTimeAt(int node, float mx, float my, float tol) const;
+    [[nodiscard]] NodeSpot nodeSpot(int node) const;
+    [[nodiscard]] int selectedNode() const;   // indeks wybranego manewru (-1 - brak manewrów)
+    void selectNode(int node);
+    int addNode(double time);                 // nowy manewr (0 m/s) w chwili time, wybrany; zwraca indeks
+    void removeSelectedNode();
+    void sortNodes();                         // po zmianie chwili - kolejność zapłonów = kolejność na liście
+    void drawNodes();
     void nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3& pos);
 
     // app_menus.cpp
@@ -221,7 +251,13 @@ private:
     MissionKind mission_ = MissionKind::Full;
     std::future<std::optional<TransferPlan>> assistJob_;   // plan z asystą liczony w osobnym wątku
     std::string assistText_;
+    std::future<PlanResult> planJob_;   // przelot albo korekta liczone w osobnym wątku
     uint32_t flybyDone_ = 0;   // bit i - statek wleciał w strefę ciała i i z niej wyleciał
+    // Misja L1: jak długo statek bez przerwy jest w punkcie (kL1Radius, kL1Speed) [s gry] i od kiedy liczymy.
+    double l1Hold_ = 0.0, l1HoldFrom_ = 0.0;
+    static constexpr double kL1Radius = 25000.0, kL1Speed = 10.0, kL1HoldTime = 600.0;
+    void updateL1Hold();
+    [[nodiscard]] bool inL1() const;
     int prevRef_ = kHome;
     Planner planner_{sim_.system()};
 
@@ -232,10 +268,12 @@ private:
     float screenW_ = 1440.0f, screenH_ = 900.0f;
     float clock_ = 0.0f;
     int nodeHandle_ = -1;            // chwycony uchwyt węzła na mapie (0-5 kierunki, 6 - sam węzeł), -1 - żaden
+    double selectedNodeTime_ = -1.0;  // wybrany manewr pamiętamy po chwili zapłonu: po wykonaniu pierwszego indeksy się przesuwają
     float handleGrabX_ = 0.0f, handleGrabY_ = 0.0f;
     float handleX_[6] = {}, handleY_[6] = {}, handleDirX_ = 0.0f, handleDirY_ = 0.0f;   // uchwyty na ekranie (test UI)
     float frameDt_ = 0.0f;           // czas tej klatki [s] (przeciąganie uchwytów)
     bool mouseClicked_ = false;      // lewy przycisk w tej klatce (dla przycisków mapy)
+    bool mapClick_ = false;          // lewy przycisk puszczony bez przeciągania (klik na torze - nowy manewr)
     bool mouseOverUi_ = false;
     float repeatTimer_ = 0.0f;
     // Ruch myszy liczymy z położenia kursora (silnik podaje przesunięcie tylko przy złapanym kursorze).

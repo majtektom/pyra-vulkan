@@ -14,7 +14,8 @@
 
 namespace space {
 
-enum class AutoTask { None, Launch, ExecuteNode, Land, Dock, Mission };
+// Lagrange - lot do punktu L1 księżyca sim.targetBody (z orbity jego planety) i utrzymanie się w nim (planner_lagrange.cpp).
+enum class AutoTask { None, Launch, ExecuteNode, Land, Dock, Mission, Lagrange };
 
 class Autopilot {
 public:
@@ -41,13 +42,15 @@ public:
     bool aimAtBase = true;
     // Lot na inną planetę z asystą grawitacyjną (Planner::bestAssist), gdy jest tańsza; plan liczy się w tle (kilka sekund).
     bool useAssist = false;
-    // Plan z asystą w osobnym wątku (gra płynie dalej). Testy bez okna liczą od razu - wynik nie zależy wtedy od szybkości komputera.
-    bool asyncPlanning = true;
+    // Plan przelotu (asysta albo wprost + dopracowanie w pełnym modelu) w osobnym wątku - gra płynie dalej. Domyślnie wyłączone:
+    // testy bez okna liczą od razu, wtedy wynik nie zależy od szybkości komputera; gra włącza to w SpaceApp::initialize.
+    bool asyncPlanning = false;
 
 private:
     enum class Step {
         Idle, Ascent, Coast, Node, PlanTransfer, TransferNode, WaitExit, PlanCorrection, CorrectionNode, WaitEncounter,
-        TuneNode, WaitCapture, CaptureNode, Deorbit, DeorbitNode, Entry, Chute, Braking, Descent, Touchdown, Rendezvous, Docking, MoonFlyby, FlybyNode, Done
+        TuneNode, WaitCapture, CaptureNode, Deorbit, DeorbitNode, Entry, Chute, Braking, Descent, Touchdown, Rendezvous, Docking, MoonFlyby, FlybyNode,
+        KeepOrbit, L1Plan, L1Node, L1Hold, L1HoldNode, Done
     };
     void setStep(Step s, const std::string& status);
     void fail(const std::string& why);
@@ -83,13 +86,17 @@ private:
     // Przesuwanie silniczkami: dąży do prędkości względem stopnia.
     void translateTo(const DVec3& wantVelocity, const DVec3& velocity);
     // Gdzie lądownik zejdzie na spadochronie (kierunek od środka planety), licząc opór; false - odbije się od atmosfery.
-    [[nodiscard]] bool predictEntry(const OrbitState& start, DVec3& dir) const;
+    [[nodiscard]] bool predictEntry(const OrbitState& start, DVec3& dir, double startTime = -1.0) const;
     [[nodiscard]] double entryPeriapsis(int body) const;       // perycentrum do zejścia w atmosferę
     // Symulacja hamowania pełnym ciągiem wstecz: wysokość nad gruntem, na której statek się zatrzyma (< 0 - rozbije się).
     [[nodiscard]] double brakeStopHeight(double& stopTime) const;
     [[nodiscard]] DVec3 flatSpot(double radius) const;
     // Gdzie wyląduje statek po zejściu z orbity węzłem `node` (hamowanie jak w updateBraking); false - nie da się policzyć.
-    [[nodiscard]] bool landingPoint(const ManeuverNode& node, DVec3& where) const;
+    // exact - lot po zapłonie w dokładnym modelu grawitacji (wolniej; do dostrojenia chwili zapłonu), inaczej stożkowa.
+    [[nodiscard]] double timeToSoiExit() const;
+    [[nodiscard]] bool orbitDecaysBefore(double time) const;
+    [[nodiscard]] int correctionAim(int target) const;
+    [[nodiscard]] bool landingPoint(const ManeuverNode& node, DVec3& where, bool exact = false) const;
     [[nodiscard]] bool baseUnderTrack() const;   // baza leży pod torem obecnej orbity         // najrówniejsze miejsce w pobliżu (kierunek od środka planety)
 
     FlightSim& sim_;
@@ -103,8 +110,11 @@ private:
     DVec3 nodeDir_{};
     bool burning_ = false;
     double lastCheck_ = -1e9, stopHeight_ = 0.0;
+    double lastHoldBurn_ = -1e9;   // utrzymanie L1: chwila ostatniego zapłonu
+    void updateLagrange(double dt);
     DVec3 spot_{};
-    int corrections_ = 0, rendezvousTries_ = 0;
+    int corrections_ = 0, rendezvousTries_ = 0, captures_ = 0, retunes_ = 0, keeps_ = 0, avoids_ = 0;   // zapłony wejścia na orbitę, korekty perycentrum, utrzymanie orbity, omijanie przy przelocie
+    bool keepChecked_ = false;   // w tym kroku sprawdziliśmy już, czy orbita dotrwa do zapłonu
     int originBody_ = kHome;     // skąd odlatujemy (wejście w strefę innego ciała = przelot)
     std::future<std::optional<TransferPlan>> planning_;   // plan z asystą liczony w tle
     std::string planningText_;
@@ -113,6 +123,7 @@ private:
     double assistArrival_ = 0.0; // planowana chwila przylotu do celu
     int assistTurn_ = 1;         // strona przelotu (FlybyInfo::turn)
     int flybyMid_ = 0;           // korekta w połowie drogi do przelotu: 0 - jeszcze nie, 1 - lecę do połowy, 2 - zrobiona
+    int targetMid_ = 0;          // to samo w drodze do celu
     bool flybyFixed_ = false;
     int flybyBody_ = -1;         // ciało, obok którego właśnie przelatujemy    // korekta po wejściu w strefę mijanego ciała już policzona
     bool fixedOrbit_ = false;

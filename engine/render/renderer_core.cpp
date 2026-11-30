@@ -242,6 +242,10 @@ void Renderer::RendererImpl::setWireframeEnabled(bool enabled) {
             vkDestroyPipeline(device, gbufferPipeline_, nullptr);
             gbufferPipeline_ = VK_NULL_HANDLE;
         }
+        if (gbufferDoubleSidedPipeline_) {
+            vkDestroyPipeline(device, gbufferDoubleSidedPipeline_, nullptr);
+            gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE;
+        }
         if (gbufferSkinnedPipeline_) {
             vkDestroyPipeline(device, gbufferSkinnedPipeline_, nullptr);
             gbufferSkinnedPipeline_ = VK_NULL_HANDLE;

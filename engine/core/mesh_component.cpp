@@ -44,6 +44,7 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
         packet.renderPriority = materialInstance->getRenderPriority();
         packet.metallicFactor = materialInstance->getMetallicFactor();
         packet.roughnessFactor = materialInstance->getRoughnessFactor();
+        packet.doubleSided = materialInstance->isDoubleSided();
     }
     packet.skinVertexBuffer = skinVertexBuffer;
     packet.boneBuffer = boneBuffer;

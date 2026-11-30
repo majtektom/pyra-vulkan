@@ -201,7 +201,7 @@ enum class BlendMode {
 
 // Cull Mode: Odrzucanie niewidocznych ścian trójkątów (Back-face Culling) dla oszczędności GPU.
 enum class CullMode {
-    Disabled,
+    Disabled,      // materiał dwustronny: obie strony trójkąta, tylna oświetlona jak przednia (normalna odwrócona w shaderze G-Buffera)
     Front,
     Back, // Standardowo odrzucamy tylne ściany (te, które są skierowane tyłem do kamery).
     FrontAndBack,

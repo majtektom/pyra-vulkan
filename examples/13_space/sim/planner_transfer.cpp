@@ -304,9 +304,27 @@ std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, d
     // Chwila największego zbliżenia obecnego toru.
     const OrbitElements el = computeElements(s, mu);
     // Szukamy w ciągu jednego obiegu (lot do dalekiego Szronu trwa ponad 10 dni - krótszy horyzont znalazłby złe "zbliżenie").
-    const double horizon = el.closed() ? std::min(el.period, 4.0e6) : 3.0e5;
+    // Tor otwarty wokół gwiazdy (np. po przelocie obok Gromu, który dał więcej, niż trzeba) też leci daleko - do Szronu ponad 10 dni.
+    const double horizon = el.closed() ? std::min(el.period, 4.0e6) : (system_.body(body).parent < 0 ? 4.0e6 : 3.0e5);
     const Approach now = approach(at, body, burnTime, target, burnTime + horizon * 0.5, horizon * 0.5);
-    const double arrival = now.time;
+    double arrival = now.time;
+    // Tor mija cel bardzo daleko (np. po nieudanym przelocie obok Gromu oddala się od Szronu) - "największe zbliżenie" obecnego
+    // toru to wtedy zła chwila przylotu. Szukamy jej od nowa: najtańszy Lambert do celu po siatce czasów lotu.
+    if (now.distance > 10.0 * tb.soi) {
+        double bestDv = 1e30;
+        const DVec3 n0 = normalize(cross(at.r, at.v));
+        // Okres obecnej orbity nie ma tu znaczenia (zmieni ją korekta) - wokół gwiazdy szukamy do 4e6 s.
+        const double span = system_.body(body).parent < 0 ? 4.0e6 : horizon;
+        for (int k = 1; k <= 80; ++k) {
+            const double tof = span * k / 80.0;
+            DVec3 v1, v2;
+            if (!solveLambert(at.r, system_.relativeState(target, burnTime + tof).r, tof, mu, n0, v1, v2)) continue;
+            if (length(v1 - at.v) < bestDv) {
+                bestDv = length(v1 - at.v);
+                arrival = burnTime + tof;
+            }
+        }
+    }
     TrajectoryPredictor predictor(system_);
     std::optional<ManeuverNode> best;
     double bestErr = 1e30;
@@ -322,7 +340,8 @@ std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, d
             if (!solveLambert(at.r, g.r + across * (offset * side), arrival - burnTime, mu, north, v1, v2)) break;
             const DVec3 dv = v1 - at.v;
             const OrbitState after{at.r, v1};
-            const auto path = predictor.predict(after, body, burnTime, {}, 2);
+            // 4 zdarzenia: tuż po przelocie obok planety tor może jeszcze raz zahaczyć o jej strefę, zanim doleci do celu.
+            const auto path = predictor.predict(after, body, burnTime, {}, 4);
             double peri = -1.0, spin = 0.0;
             for (const auto& seg : path) {
                 if (seg.body != target) continue;

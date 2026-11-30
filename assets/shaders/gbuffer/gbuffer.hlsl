@@ -32,7 +32,7 @@ VertexOutput vertexMain(VertexInput input)
  * Przekazuje interpolowane atrybuty wierzchołków do metody `shadeGBuffer`
  * w celu zapisu do tekstur G-Buffera.
  */
-GBufferOutput fragmentMain(VertexOutput input)
+GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    return shadeGBuffer(input);
+    return shadeGBuffer(input, frontFace);
 }

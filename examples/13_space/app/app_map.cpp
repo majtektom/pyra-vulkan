@@ -1,5 +1,6 @@
 // Mapa: orbity planet i statku, prognoza toru przez strefy wpływu, układ odniesienia, znaczniki. Edytor manewrów: app_node_editor.cpp.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -7,6 +8,7 @@
 #include "core/noise.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/shape_overlay.h"
+#include "sim/lagrange.h"
 
 namespace space {
 
@@ -54,7 +56,7 @@ void SpaceApp::drawGhost(int body, double time) {
     const MapPoint p = mapProject(framePoint(body, {}, time));
     if (!p.visible) return;
     const double pixel = 2.0 * std::tan(kMapFov * 0.5) / screenH_;
-    const float soi = static_cast<float>(b.soi / (mapDist_ * pixel)), rad = std::max(4.0f * ui_, static_cast<float>(b.radius / (mapDist_ * pixel)));
+    const float soi = static_cast<float>(b.soi / (p.depth * pixel)), rad = std::max(4.0f * ui_, static_cast<float>(b.radius / (p.depth * pixel)));
     shapes_->circle(p.x, p.y, rad, 1.4f, {b.color.x, b.color.y, b.color.z, 0.55f}, 32);
     if (soi > 14.0f * ui_ && soi < 4000.0f) shapes_->circle(p.x, p.y, soi, 1.0f, {b.color.x, b.color.y, b.color.z, 0.18f}, 72);
 }
@@ -66,7 +68,8 @@ SpaceApp::MapPoint SpaceApp::mapProject(const DVec3& absolute) const {
     const DVec3 rel = absolute - eye;
     const double z = dot(rel, f);
     MapPoint p;
-    if (z < mapDist_ * 1e-3) return p;
+    p.depth = z;
+    if (z < mapDist_ * 1e-3) return p;   // za kamerą (albo tuż przy niej) - nie rysujemy
     const double k = screenH_ * 0.5 / std::tan(kMapFov * 0.5) / z;
     p.x = static_cast<float>(screenW_ * 0.5 + dot(rel, r) * k);
     p.y = static_cast<float>(screenH_ * 0.5 - dot(rel, u) * k);
@@ -104,6 +107,7 @@ void SpaceApp::updateMap(float dt) {
     pathTimer_ -= dt;
     if (pathTimer_ <= 0.0f && !sim_.destroyed()) {
         pathTimer_ = map_ ? 0.12f : 0.6f;
+        const auto started = std::chrono::steady_clock::now();
         if (sim_.landed()) {
             path_.clear();
             plannedPath_.clear();
@@ -118,6 +122,9 @@ void SpaceApp::updateMap(float dt) {
             }
             approach_ = TrajectoryPredictor(sim_.system()).closestApproach(plannedPath_.empty() ? path_ : plannedPath_, sim_.targetBody);
         }
+        // Daleki cel (lot do Szronu: dwie prognozy po ok. 20 ms) - rzadziej, żeby prognoza brała najwyżej ok. 10% czasu gry.
+        const float spent = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
+        pathTimer_ = std::max(pathTimer_, spent * 10.0f);
     }
     if (!map_) return;
     const InputSnapshot& in = engine_.input();
@@ -137,7 +144,10 @@ void SpaceApp::updateMap(float dt) {
     mapPitch_ = std::clamp(mapPitch_ + (key(kCamUp) - key(kCamDown)) * dt * 1.0, -1.5, 1.5);
     mapDistTarget_ *= std::pow(3.0, (key(kCamOut) - key(kCamIn)) * dt);
     if (in.mouseWheelF != 0.0f) mapDistTarget_ *= std::pow(0.85, in.mouseWheelF);
-    mapDistTarget_ = std::clamp(mapDistTarget_, 5.0e4, 4.0e8);
+    // Najdalej: cała orbita najdalszego ciała mieści się w kadrze (Szron krąży 450 mln m od Zorzy).
+    double farthest = 0.0;
+    for (const CelestialBody& b : sim_.system().bodies()) farthest = std::max(farthest, b.orbitRadius);
+    mapDistTarget_ = std::clamp(mapDistTarget_, 5.0e4, std::max(4.0e8, farthest * 3.5));
     mapFocusOffset_ = mapFocusOffset_ * std::exp(-dt * 7.0);
     mapDist_ *= std::pow(mapDistTarget_ / mapDist_, 1.0 - std::exp(-dt * 8.0));
 }
@@ -187,18 +197,24 @@ void SpaceApp::drawMapPlanet(int body, float cx, float cy, float rad, const DVec
 }
 
 void SpaceApp::drawOrbitPath(const TrajectorySegment& seg, bool first, const Color& color, bool dashed) {
-    double nu0, nu1;
-    anomalyRange(seg, nu0, nu1);
-    // Punkty co równy kąt (gładko przy planecie) i co równy czas (gładko tam, gdzie planeta pod torem jedzie po swojej orbicie).
     std::vector<std::pair<double, DVec3>> points;
-    constexpr int n = 160, m = 80;
+    if (seg.samples.size() >= 2) {
+        // Tor zaburzony: punkty prosto z próbek prognozy (najwyżej ok. 600 na odcinek - co któraś).
+        const size_t stride = std::max<size_t>(1, seg.samples.size() / 600);
+        for (size_t i = 0; i < seg.samples.size(); i += stride) points.emplace_back(seg.samples[i].t, seg.samples[i].r);
+        points.emplace_back(seg.samples.back().t, seg.samples.back().r);
+    }
+    double nu0 = 0.0, nu1 = 0.0;
+    anomalyRange(seg, nu0, nu1);
+    // Stożkowa: punkty co równy kąt (gładko przy planecie) i co równy czas (gładko tam, gdzie planeta pod torem jedzie po orbicie).
+    const int n = points.empty() ? 160 : -1, m = points.empty() ? 80 : -1;
     for (int i = 0; i <= n; ++i) {
         const double nu = nu0 + (nu1 - nu0) * i / n;
         if (1.0 + seg.elements.e * std::cos(nu) < 1e-4) continue;
         points.emplace_back(std::min(timeAtAnomaly(seg, nu), std::max(seg.tEnd, seg.tStart + (seg.elements.closed() ? seg.elements.period : 0.0))),
                             stateAtTrueAnomaly(seg.elements, nu).r);
     }
-    const bool moving = seg.body != mapFrame() && seg.end != SegmentEnd::None && seg.end != SegmentEnd::Maneuver;
+    const bool moving = m > 0 && seg.body != mapFrame() && seg.end != SegmentEnd::None && seg.end != SegmentEnd::Maneuver;
     if (moving) {
         for (int i = 0; i <= m; ++i) {
             const double t = seg.tStart + (seg.tEnd - seg.tStart) * i / m;
@@ -237,12 +253,13 @@ void SpaceApp::drawOrbitPath(const TrajectorySegment& seg, bool first, const Col
 void SpaceApp::drawBodyOrbit(int body, const Color& color) {
     const CelestialBody& b = sim_.system().body(body);
     const DVec3 center = sim_.system().absoluteState(b.parent, sim_.time()).r;
-    const double phase = b.phase0 + b.angularSpeed * sim_.time();
+    // Prawdziwe położenia z ostatniego obiegu (efemeryda - orbity to lekko zmienne elipsy), względem obecnego położenia rodzica.
+    const double period = 2.0 * kPi / b.angularSpeed;
     MapPoint prev;
     constexpr int n = 220;
     for (int i = 0; i <= n; ++i) {
-        const double a = phase - 2.0 * kPi * i / n;   // ślad ciągnie się za planetą i blednie
-        const MapPoint p = mapProject(center + DVec3{std::cos(a), 0.0, -std::sin(a)} * b.orbitRadius);
+        const double when = sim_.time() - period * i / n;   // ślad ciągnie się za planetą i blednie
+        const MapPoint p = mapProject(center + sim_.system().relativeState(body, when).r);
         Color c = color;
         c[3] = 0.65f - 0.5f * static_cast<float>(i) / n;
         if (p.visible && prev.visible) shapes_->line(prev.x, prev.y, p.x, p.y, 1.3f, c);
@@ -269,14 +286,19 @@ void SpaceApp::drawMap() {
         const Vec3 c = sys.body(i).color;
         drawBodyOrbit(i, {c.x, c.y, c.z, 1.0f});
     }
-    // Ciała: tarcza oświetlona od gwiazdy, krąg strefy wpływu.
+    // Ciała: tarcza oświetlona od gwiazdy, krąg strefy wpływu. Rozmiar z odległości OD KAMERY (perspektywa: dalsze mniejsze),
+    // rysowane od najdalszego - bliższe przykrywa dalsze. Ciała za kamerą pomija mapProject.
     const double pixel = 2.0 * std::tan(kMapFov * 0.5) / screenH_;   // rozmiar piksela na jednostkę odległości
-    for (int i = 0; i < sys.count(); ++i) {
+    std::vector<std::pair<double, int>> order;
+    for (int i = 0; i < sys.count(); ++i) order.push_back({mapProject(sys.absoluteState(i, t).r).depth, i});
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [depth, i] : order) {
         const CelestialBody& b = sys.body(i);
         const DVec3 pos = sys.absoluteState(i, t).r;
         const MapPoint p = mapProject(pos);
-        if (!p.visible) continue;
-        const float rad = std::max(4.0f * u, static_cast<float>(b.radius / (mapDist_ * pixel)));
+        if (!p.visible || p.depth < b.radius * 1.02) continue;   // kamera w środku ciała - nie zasłaniamy nim całego ekranu
+        const float rad = std::max(4.0f * u, static_cast<float>(b.radius / (p.depth * pixel)));
+        if (rad > 4.0f * screenH_) continue;
         const Vec3 c = b.color;
         if (b.atmosphere.height > 0.0) {
             const float ra = rad * static_cast<float>(1.0 + b.atmosphere.height / b.radius);
@@ -288,7 +310,7 @@ void SpaceApp::drawMap() {
         } else {
             drawMapPlanet(i, p.x, p.y, rad, normalize(-pos));
         }
-        const float soiPx = static_cast<float>(b.soi / (mapDist_ * pixel));
+        const float soiPx = static_cast<float>(b.soi / (p.depth * pixel));
         if (i != kStar && soiPx > 24.0f * u && soiPx < 4000.0f) shapes_->circle(p.x, p.y, soiPx, 1.0f, {c.x, c.y, c.z, 0.22f}, 96);
         const bool target = i == sim_.targetBody;
         // Z daleka księżyc zlewa się z planetą - wtedy podpis ma tylko planeta (chyba że księżyc jest celem).
@@ -302,6 +324,16 @@ void SpaceApp::drawMap() {
 
     const DVec3 shipPos = sys.absoluteState(sim_.refBody(), t).r + sim_.state().r;
     const int frame = mapFrame();
+    // Punkt L1 między Modrą a Perłą (misja L1 albo cel Perła): tam przyciąganie obu ciał i obieg z Perłą się równoważą.
+    if ((mission_ == MissionKind::Lagrange || sim_.targetBody == kMoon) && insideFrame(kHome, frame)) {
+        const Color l1Color{1.0f, 0.85f, 0.35f, 0.95f};
+        mapMarker(framePoint(kHome, lagrangeL1(sys, kMoon, t).r, t), "L1", l1Color, 4.0f);
+        // Przelot do L1 zaplanowany (dwa zapłony): gdzie punkt będzie w chwili drugiego zapłonu - tam ma dojść tor.
+        if (mission_ == MissionKind::Lagrange && sim_.nodes.size() >= 2) {
+            const double ta = sim_.nodes[1].time;
+            mapMarker(framePoint(kHome, lagrangeL1(sys, kMoon, ta).r, ta), "L1", l1Color, 4.0f);
+        }
+    }
     // Stopień czekający na orbicie: jego orbita i położenie.
     if (sim_.parked().exists && insideFrame(sim_.parked().body, frame)) {
         const ParkedStage& ps = sim_.parked();
@@ -350,8 +382,6 @@ void SpaceApp::drawMap() {
                     }
                     drawGhost(seg.body, seg.tEnd);
                 }
-                // Drugi i dalsze węzły (pierwszy ma większy znacznik niżej).
-                if (afterNode) mapMarker(place(seg.at(seg.tEnd).r, seg.tEnd), "manewr 2 za " + formatTime(seg.tEnd - t), kPlanColor, 5.0f);
                 afterNode = true;
                 continue;
             }
@@ -361,9 +391,35 @@ void SpaceApp::drawMap() {
                 const double R = sys.body(seg.body).radius;
                 const double tp = seg.elements.timeToPeriapsis, ta = seg.elements.timeToApoapsis;
                 const bool large = seg.body == frame || sys.body(seg.body).soi / (mapDist_ * pixel) > 60.0 * u;
-                if (large && tp >= 0.0 && seg.tStart + tp <= seg.tEnd + 1.0 && seg.elements.periapsis > R) {
-                    mapMarker(place(stateAtTrueAnomaly(seg.elements, 0.0).r, seg.tStart + tp), "Pe " + formatDistance(seg.elements.periapsis - R), col, 3.5f);
-                }
+                // Tor zaburzony (próbki): najbliższe perycentrum i apocentrum PRAWDZIWEGO toru - pierwsze minimum / maksimum
+                // odległości między próbkami, doprecyzowane złotym podziałem. Orbita chwilowa z początku długiego odcinka przy
+                // silnych pływach pokazywałaby je w innym miejscu niż rysowana linia.
+                const auto extremum = [&seg](bool highest, double& when, double& dist) {
+                    const auto& p = seg.samples;
+                    for (size_t i = 1; i + 1 < p.size(); ++i) {
+                        const double d = length(p[i].r), a = length(p[i - 1].r), b = length(p[i + 1].r);
+                        if (highest ? (d < a || d < b) : (d > a || d > b)) continue;
+                        double lo = p[i - 1].t, hi = p[i + 1].t;
+                        for (int k = 0; k < 40; ++k) {
+                            const double m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618;
+                            const double d1 = length(seg.at(m1).r), d2 = length(seg.at(m2).r);
+                            const bool firstBetter = highest ? d1 > d2 : d1 < d2;
+                            if (firstBetter) hi = m2;
+                            else lo = m1;
+                        }
+                        when = 0.5 * (lo + hi);
+                        dist = length(seg.at(when).r);
+                        return true;
+                    }
+                    return false;
+                };
+                const bool sampled = seg.samples.size() >= 3;
+                double peT = 0.0, peD = 0.0, apT = 0.0, apD = 0.0;
+                const bool hasPe = sampled ? extremum(false, peT, peD)
+                                           : tp >= 0.0 && seg.tStart + tp <= seg.tEnd + 1.0 && (peT = seg.tStart + tp, peD = seg.elements.periapsis, true);
+                const bool hasAp = sampled ? extremum(true, apT, apD)
+                                           : seg.elements.closed() && seg.tStart + ta <= seg.tEnd + 1.0 && (apT = seg.tStart + ta, apD = seg.elements.apoapsis, true);
+                if (large && hasPe && peD > R) mapMarker(place(seg.at(peT).r, peT), "Pe " + formatDistance(peD - R), col, 3.5f);
                 // Węzły orbity: tu statek przecina równik (płaszczyznę, w której krążą planety) - tu zmienia się nachylenie.
                 if (large && seg.elements.closed() && seg.elements.inclination > 0.5 * kPi / 180.0 && seg.elements.inclination < 179.5 * kPi / 180.0) {
                     for (const double side : {1.0, -1.0}) {
@@ -374,15 +430,14 @@ void SpaceApp::drawMap() {
                         mapMarker(place(stateAtTrueAnomaly(seg.elements, nu).r, t), label, {0.85f, 0.55f, 1.0f, 0.9f}, 3.0f);
                     }
                 }
-                if (large && seg.elements.closed() && seg.tStart + ta <= seg.tEnd + 1.0) {
-                    mapMarker(place(stateAtTrueAnomaly(seg.elements, kPi).r, seg.tStart + ta), "Ap " + formatDistance(seg.elements.apoapsis - R), col, 3.5f);
-                }
+                if (large && hasAp) mapMarker(place(seg.at(apT).r, apT), "Ap " + formatDistance(apD - R), col, 3.5f);
                 const Color red{1.0f, 0.4f, 0.3f, 1.0f};
                 const DVec3 last = place(seg.at(seg.tEnd).r, seg.tEnd);
                 if (seg.end == SegmentEnd::Impact) mapMarker(last, "uderzenie za " + formatTime(seg.tEnd - t), red, 4.5f);
                 // Przelot obok księżyca: ile prędkości (względem planety) statek zyska albo straci - podpowiedź do asysty grawitacyjnej.
                 for (const FlybyInfo& f : flybys) {
                     if (f.body != seg.body || f.time < seg.tStart || f.time > seg.tEnd) continue;
+                    if (mission_ == MissionKind::Lagrange && f.body == kMoon) continue;   // L1 leży w strefie Perły - to nie asysta
                     char label[64];
                     std::snprintf(label, sizeof(label), "asysta %+.0f m/s", f.gain);
                     const Color c = f.gain >= 0.0 ? Color{0.45f, 1.0f, 0.55f, 1.0f} : Color{1.0f, 0.62f, 0.35f, 1.0f};
@@ -422,17 +477,8 @@ void SpaceApp::drawMap() {
             }
         }
     }
-    // Węzeł manewru na torze.
-    if (!sim_.nodes.empty() && !sim_.landed()) {
-        const OrbitState at = propagate(sim_.state(), sim_.ref().mu, sim_.nodes.front().time - t);
-        const DVec3 pos = framePoint(sim_.refBody(), at.r, insideFrame(sim_.refBody(), frame) ? sim_.nodes.front().time : t);
-        const MapPoint p = mapProject(pos);
-        if (p.visible) {
-            shapes_->circle(p.x, p.y, 9 * u, 2.4f, kPlanColor, 28);
-            shapes_->disk(p.x, p.y, 3 * u, kPlanColor, 12);
-            nodeHandles(p, at, pos);
-        }
-    }
+    // Manewry na torze: wybrany z uchwytami, pozostałe - znaczniki (app_node_editor.cpp).
+    drawNodes();
     // Statek: trójkąt w kierunku lotu.
     const MapPoint sp = mapProject(shipPos);
     if (sp.visible) {
@@ -465,8 +511,8 @@ void SpaceApp::drawMap() {
     if (button(x, y, bw, 30 * u, "Zamknij M")) map_ = false;
     drawNodeEditor();
     textCentered("przeciąganie myszą / strzałki - obrót     środkowy przycisk - przesuwanie     kółko / PageUp, PageDown - odległość", screenW_ * 0.5f, 62 * u, 15.0f, kDimColor);
-    // Kliknięcie (bez przeciągania) na torze dodaje węzeł.
-    if (engine_.mouseReleased(0) && dragging_ && dragDistance_ <= 6.0f && !mouseOverUi_) pickOrbit();
+    // Kliknięcie (bez przeciągania) na torze dodaje manewr - także na torze zaplanowanym za innymi manewrami.
+    if (mapClick_ && !mouseOverUi_) pickOrbit();
 }
 
 } // namespace space

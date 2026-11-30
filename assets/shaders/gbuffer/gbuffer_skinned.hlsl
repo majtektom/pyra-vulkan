@@ -60,7 +60,7 @@ VertexOutput vertexMain(VertexInput input)
 /**
  * @brief Fragment Shader dla animowanej szkieletowo geometrii.
  */
-GBufferOutput fragmentMain(VertexOutput input)
+GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    return shadeGBuffer(input);
+    return shadeGBuffer(input, frontFace);
 }

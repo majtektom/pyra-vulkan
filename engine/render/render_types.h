@@ -37,6 +37,8 @@ public:
     virtual TextureHandle getNormalHandle() const = 0;
     // Potok "tylko głębokość" dla przezroczystych materiałów z depthPrepass (nullptr = brak prepassu).
     virtual const VulkanPipeline* getDepthPrepassPipeline() const { return nullptr; }
+    // Materiał dwustronny (Material::cullMode = Disabled): rysowane obie strony trójkąta, tylna z odwróconą normalną (shader).
+    virtual bool isDoubleSided() const { return false; }
 };
 
 // G-Buffer (rendering odroczony): 4 tekstury - albedo+metal, normalna+chropowatość, AO+emisja, pozycja świata.
@@ -104,6 +106,7 @@ struct RenderPacket {
     // swoim potokiem; oświetlenie, cienie i mgłę liczy dla niego przebieg deferred.
     bool gbufferMaterialPass = false;
     bool castShadows = true;
+    bool doubleSided = false;   // materiał dwustronny - wspólny potok G-Buffera w wersji bez odrzucania tylnych ścian
     // Tylko do mapy cieni (nie jest rysowana na ekranie) - np. teren poza kadrem, który rzuca cień w kadr.
     bool shadowOnly = false;
     // Prostopadłościan otaczający w układzie świata (false = nieznany, np. instancje) - do dopasowania cieni.

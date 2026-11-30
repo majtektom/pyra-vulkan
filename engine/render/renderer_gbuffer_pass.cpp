@@ -99,7 +99,8 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         GBufferDraw d;
         d.packet = &packet;
         d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
-        d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline : VK_NULL_HANDLE;
+        d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline
+                     : packet.doubleSided && packet.boneBuffer == VK_NULL_HANDLE ? gbufferDoubleSidedPipeline_ : VK_NULL_HANDLE;
         // distanceToCamera to kwadrat odległości.
         d.ring = static_cast<int>(std::sqrt(std::max(packet.distanceToCamera, 0.0f)) / kGBufferRing);
         gbufferOrder_.push_back(d);
@@ -125,7 +126,8 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     const bool skinned = packet.boneBuffer != VK_NULL_HANDLE;
     const VkPipelineLayout layout = skinned ? gbufferSkinnedPipelineLayout_ : gbufferPipelineLayout_;
     bound.bindGlobalSet(cmd, layout, globalSet);
-    bound.bindPipeline(cmd, skinned ? gbufferSkinnedPipeline_ : gbufferPipeline_);
+    // Materiał dwustronny: ten sam shader, potok bez odrzucania tylnych ścian (animowane i tak ich nie odrzucają).
+    bound.bindPipeline(cmd, skinned ? gbufferSkinnedPipeline_ : packet.doubleSided ? gbufferDoubleSidedPipeline_ : gbufferPipeline_);
     if (skinned) pushBoneMatrices(cmd, layout, packet);
 
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
@@ -150,6 +152,7 @@ void Renderer::RendererImpl::cleanupGBuffer() {
     if (gbufferPipeline_) { vkDestroyPipeline(device, gbufferPipeline_, nullptr); gbufferPipeline_ = VK_NULL_HANDLE; }
     if (gbufferPipelineLayout_) { vkDestroyPipelineLayout(device, gbufferPipelineLayout_, nullptr); gbufferPipelineLayout_ = VK_NULL_HANDLE; }
     if (gbufferSkinnedPipeline_) { vkDestroyPipeline(device, gbufferSkinnedPipeline_, nullptr); gbufferSkinnedPipeline_ = VK_NULL_HANDLE; }
+    if (gbufferDoubleSidedPipeline_) { vkDestroyPipeline(device, gbufferDoubleSidedPipeline_, nullptr); gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE; }
     if (gbufferSkinnedPipelineLayout_) { vkDestroyPipelineLayout(device, gbufferSkinnedPipelineLayout_, nullptr); gbufferSkinnedPipelineLayout_ = VK_NULL_HANDLE; }
     if (deferredPipeline_) { vkDestroyPipeline(device, deferredPipeline_, nullptr); deferredPipeline_ = VK_NULL_HANDLE; }
     if (deferredPipelineLayout_) { vkDestroyPipelineLayout(device, deferredPipelineLayout_, nullptr); deferredPipelineLayout_ = VK_NULL_HANDLE; }
@@ -206,6 +209,12 @@ void Renderer::RendererImpl::createGBufferPipeline() {
         // Tylko atrybuty czytane przez vertex shader.
         .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
         .build(device, gbufferPipelineLayout_, "gbuffer");
+    // Wersja dla materiałów dwustronnych: obie strony trójkąta, shader odwraca normalną tylnej (SV_IsFrontFace).
+    gbufferDoubleSidedPipeline_ = gbufferPipelineBase()
+        .shaders(vert, frag)
+        .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
+        .cull(VK_CULL_MODE_NONE)
+        .build(device, gbufferPipelineLayout_, "gbuffer_double_sided");
 }
 
 void Renderer::RendererImpl::createGBufferSkinnedPipeline() {

@@ -8,6 +8,8 @@
  *   2. ucieczka z orbity: jeden zapłon wzdłuż lotu w takim miejscu orbity parkingowej, żeby hiperbola wyszła w dobrą stronę,
  *   3. poprawka w połowie drogi (zawsze potrzebna - zapłon nie jest chwilowy, a strefy wpływu to przybliżenie),
  *   4. poprawka perycentrum przy celu i hamowanie w perycentrum (najtaniej - efekt Obertha).
+ * Wszystko to liczy się na stożkowych (strefy wpływu), a statek leci w polu wszystkich ciał (gravity.h) - dlatego plan
+ * przelotu i korektę dopracowuje jeszcze refine() w dokładnym modelu (metoda strzałów).
  */
 #include <optional>
 #include <string>
@@ -26,6 +28,9 @@ struct TransferPlan {
     // z przelotem bezpośrednim.
     int flyby = -1;
     double cost = 0.0, directCost = 0.0;
+    // Zapłon już dopracowany w pełnym modelu (bestAssist) - nie wołać refine drugi raz: refine bierze cel z toru stożkowego
+    // podanego zapłonu, a dopracowany zapłon na stożkowych mija planowany przelot.
+    bool refined = false;
 };
 
 // Przelot przez strefę księżyca (albo planety) znaleziony na torze: ciało "obraca" prędkość statku i zmienia jej wartość względem
@@ -53,6 +58,8 @@ public:
 
     // Okrąg w perycentrum / apocentrum (następnym).
     [[nodiscard]] ManeuverNode circularize(const OrbitState& s, int body, double t, bool atApoapsis) const;
+    // Okrąg na wysokości, na której statek będzie w chwili `time` (zapłon w dowolnym miejscu orbity - z prędkością pionową).
+    [[nodiscard]] ManeuverNode circularizeAt(const OrbitState& s, int body, double t, double time) const;
     // Zmiana drugiej apsydy: zapłon w apocentrum ustawia perycentrum na radius (i odwrotnie). text - powód niepowodzenia.
     [[nodiscard]] std::optional<ManeuverNode> setOppositeApsis(const OrbitState& s, int body, double t, bool atApoapsis, double radius,
                                                                std::string& text) const;
@@ -83,7 +90,9 @@ public:
     // od przelotu bezpośredniego; text - porównanie albo powód odmowy.
     [[nodiscard]] std::optional<TransferPlan> assisted(const OrbitState& s, int body, double t, int target, int flyby, std::string& text) const;
     // Najlepsza asysta do celu: próbuje księżyców naszej planety i planet leżących po drodze. text - wynik albo powód odmowy.
-    [[nodiscard]] std::optional<TransferPlan> bestAssist(const OrbitState& s, int body, double t, int target, std::string& text) const;
+    // retry - gdy asysta na stożkowych obiecuje dużo, a w pełnym modelu odpada: jeszcze jedna próba z punktu orbity pół obiegu
+    // dalej (inny projekt przelotu; wynik bywa bardzo czuły na drobne różnice startu).
+    [[nodiscard]] std::optional<TransferPlan> bestAssist(const OrbitState& s, int body, double t, int target, std::string& text, bool retry = true) const;
     // Korekta z dowolnego miejsca toru (także przed przelotem obok księżyca): najtańszy zapłon w trzech kierunkach, który doprowadzi
     // do celu. Wolniejsza od correction(), ale nie wymaga, żeby statek był już w układzie celu, i zachowuje zaplanowany przelot obok
     // księżyca / planety. W układzie celu bez przelotu po drodze zwraca nullopt (wtedy correction()).
@@ -93,6 +102,36 @@ public:
                                                             const DVec3& guess = {}, double arrival = 0.0) const;
     // W strefie celu: perycentrum na radius małym zapłonem w poprzek albo wzdłuż lotu.
     [[nodiscard]] ManeuverNode tunePeriapsis(const OrbitState& s, int body, double burnTime, double t, double radius) const;
+    // Dopracowanie zapłonu w dokładnym modelu grawitacji (Encke - wszystkie ciała naraz, planner_refine.cpp). Wszystkie metody
+    // powyżej liczą na stożkowych (szybko); refine poprawia zapłon metodą strzałów tak, żeby PRAWDZIWY tor minął w ten
+    // sam punkt przy ciele `aim` (strona i odległość przelotu - "płaszczyzna B") co tor stożkowy. Przy asyście aim to ciało
+    // przelotu (od niego zależy reszta toru). Przy modelu Conic albo gdy nie ma czego poprawiać - zwraca node bez zmian.
+    // missOut - pozostałe chybienie [m].
+    // flyby - aim to ciało asysty (przelot obok niego): tor nie może przy nim zejść pod bezpieczną wysokość.
+    [[nodiscard]] ManeuverNode refine(const OrbitState& s, int body, double t, const ManeuverNode& node, int aim, double* missOut = nullptr,
+                                      bool flyby = false) const;
+    // Korekta w locie liczona od razu w pełnym modelu (bez planu ze stożkowych): zapłon w chwili burnTime, po którym statek minie cel
+    // na wysokości periapsis (od środka), po stronie turn (0 - tej, po której mija go teraz). Cały tor - także przelot obok innego
+    // ciała po drodze (asysta) - liczy się krokami Encke'a. nullopt - model Conic albo korekta nie zbiega (missOut - chybienie).
+    [[nodiscard]] std::optional<ManeuverNode> correctionExact(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis,
+                                                              int turn = 0, double* missOut = nullptr) const;
+    // Koszt przelotu w pełnym modelu [m/s]: zapłon node + korekta ze stożkowych za ostatnim przelotem po drodze (gdy tor mija cel)
+    // + hamowanie na okrąg przy celu. Tym porównujemy asystę z lotem wprost - na stożkowych asysta Gromu obiecywała 150 m/s
+    // oszczędności, a w pełnym modelu (zysk z przelotu jest inny) wychodziła droższa. 1e9 - cel nieosiągalny.
+    // flyby - planowane ciało asysty (korekta liczona za nim), -1 - lot wprost (korekta zaraz za strefą startu).
+    [[nodiscard]] double exactCost(const OrbitState& s, int body, double t, const ManeuverNode& node, int target, int flyby = -1) const;
+    // Przelot do punktu Lagrange'a L1 księżyca `moon` (planner_lagrange.cpp, lagrange.h): Hohmann z niskiej orbity planety body z
+    // apocentrum w L1 w chwili, gdy L1 tam jest; first - dopracowany w pełnym modelu, second - wyrównanie prędkości z L1 na miejscu.
+    [[nodiscard]] std::optional<HohmannPlan> toLagrange(const OrbitState& s, int body, double t, int moon, std::string& text) const;
+    // Utrzymanie się w L1: zapłon w chwili burnTime, po którym statek wróci do L1 za kwadrans (pełny model).
+    [[nodiscard]] ManeuverNode holdL1(const OrbitState& s, int body, double t, int moon, double burnTime) const;
+    // Zapłon w burnTime, po którym statek jest w L1 w chwili arriveTime (metoda Newtona w pełnym modelu, start od guess).
+    // inPlane - tylko prograde i radialna (dla przelotu o pół obiegu). missOut - pozostała odległość od L1 [m].
+    [[nodiscard]] ManeuverNode aimAtL1(const OrbitState& s, int body, double t, double burnTime, double arriveTime, int moon, const DVec3& guess,
+                                       bool inPlane, double* missOut) const;
+    // To samo w strefie celu: zapłon tunePeriapsis (kierunek zostaje, zmienia się siła) tak, żeby PRAWDZIWE perycentrum (z pływami
+    // gwiazdy i planety) wypadło na radius - na stożkowej przy Żarze 18 km nad powierzchnią naprawdę kończyło się uderzeniem.
+    [[nodiscard]] ManeuverNode refinePeriapsis(const OrbitState& s, int body, double t, const ManeuverNode& node, double radius) const;
 
 private:
     // Czy po zapłonie statek wyjdzie ze strefy, nie wpadając w strefę księżyca ani w powierzchnię?

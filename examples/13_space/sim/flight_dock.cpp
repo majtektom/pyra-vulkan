@@ -7,6 +7,7 @@
 
 #include "physics/compound_shape.h"
 #include "sim/flight_sim.h"
+#include "sim/gravity.h"
 
 namespace space {
 
@@ -94,7 +95,8 @@ OrbitState FlightSim::parkedState() const {
         const RigidBody& b = physics_.body(parked_.id);
         return {origin_ + toDouble(b.position), frameVel_ + toDouble(b.linearVelocity)};
     }
-    return propagate(parked_.orbit, system_.body(parked_.body).mu, time_ - parked_.time);
+    // Reszta (< 1 s od ostatniego advanceParked) - tym samym ruchem ze wszystkimi ciałami.
+    return propagatePerturbed(system_, parked_.body, parked_.orbit, parked_.time, time_ - parked_.time);
 }
 
 DVec3 FlightSim::parkedRenderPosition() const {
@@ -153,7 +155,7 @@ void FlightSim::updateParked() {
     }
     RigidBody& b = physics_.body(parked_.id);
     // Pływy (jak u odłamków): bańka spada z przyspieszeniem statku, stopień jest obok.
-    const auto gravityAt = [&](const DVec3& r) { return r * (-ref().mu / (lengthSq(r) * length(r))); };
+    const auto gravityAt = [&](const DVec3& r) { return gravityAcceleration(system_, refBody_, r, time_); };   // jak ruch bańki
     physics_.applyForce(parked_.id, toFloat((gravityAt(origin_ + toDouble(b.position)) - gravityAt(origin_)) * (1.0 / b.invMass)));
     // Stopień sam trzyma swoje położenie (jak SAS): potrącony łagodnie wraca.
     Quaternion err = engine3d::multiply(engine3d::conjugate(b.orientation), parked_.orientation);

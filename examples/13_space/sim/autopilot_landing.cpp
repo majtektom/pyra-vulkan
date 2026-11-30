@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "sim/gravity.h"
+
 namespace space {
 
 namespace {
@@ -21,13 +23,31 @@ bool Autopilot::baseUnderTrack() const {
 }
 
 // Lot po zejściu z orbity: kiedy zacząć hamować (bisekcja po czasie - im później, tym niżej się zatrzymamy) i gdzie się zatrzymamy.
-bool Autopilot::landingPoint(const ManeuverNode& node, DVec3& where) const {
+bool Autopilot::landingPoint(const ManeuverNode& node, DVec3& where, bool exact) const {
     const double mu = sim_.ref().mu;
-    OrbitState at = propagate(sim_.state(), mu, node.time - sim_.time());
+    // Stożkowa (szybko, do przeglądu 48 chwil zapłonu) albo tor ze wszystkimi ciałami - przy Perle przyciąganie Modrej
+    // przesuwa lądowisko po pół obiegu o kilka kilometrów.
+    const auto fly = [&](const OrbitState& from, double t0, double dt) { return exact ? sim_.coast(from, t0, dt) : propagate(from, mu, dt); };
+    OrbitState at = fly(sim_.state(), sim_.time(), node.time - sim_.time());
     at.v += nodeDeltaV(node, at);
-    const double impact = timeToRadius(at, mu, sim_.ref().radius, false);
+    double impact = timeToRadius(at, mu, sim_.ref().radius, false);
+    if (exact) {
+        // Chwila zejścia do poziomu 0 w prawdziwym ruchu: przy płytkim zejściu (Popiół, pływy Żaru) wypada wyraźnie inaczej
+        // niż na stożkowej, a to górna granica szukania chwili hamowania.
+        const double limit = impact > 0.0 ? impact * 1.5 + 120.0 : computeElements(at, mu).period;
+        OrbitState x = at;
+        impact = -1.0;
+        for (double t = 0.0; t < limit; t += 10.0) {
+            const OrbitState next = sim_.coast(x, node.time + t, 10.0);
+            if (length(next.r) < sim_.ref().radius) {
+                impact = t + 10.0;
+                break;
+            }
+            x = next;
+        }
+    }
     if (impact < 0.0) return false;
-    const auto stopAt = [&](double t) { return sim_.predictBrakeFrom(propagate(at, mu, t), sim_.vessel(), 0.94, false, kStageDropHeight); };
+    const auto stopAt = [&](double t) { return sim_.predictBrakeFrom(fly(at, node.time, t), sim_.vessel(), 0.94, false, kStageDropHeight); };
     double lo = 0.0, hi = impact;
     for (int i = 0; i < 16; ++i) {
         const double mid = 0.5 * (lo + hi);
@@ -72,20 +92,25 @@ void Autopilot::startDescent() {
     const bool aimBase = baseUnderTrack();
     double bestScore = -1e30;
     ManeuverNode best;
+    // Perycentrum toru zejścia: zwykle 0,9 promienia (płytkie zejście, mało paliwa). Gdy inne ciało silnie zaburza ruch (Popiół
+    // tuż przy Żarze - pływy to kilka % jego grawitacji), płytki tor potrafi ominąć grunt - schodzimy głębiej.
+    const double tide = length(perturbingAcceleration(sim_.system(), sim_.refBody(), s.r, sim_.time())) / (b.mu / lengthSq(s.r));
+    const double deorbitDepth = tide > 0.01 ? 0.8 : 0.9;
     const DVec3 sun = normalize(-sim_.system().absoluteState(sim_.refBody(), sim_.time()).r);
     const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
     for (int i = 0; i < 48; ++i) {
         ManeuverNode n;
         n.time = sim_.time() + 150.0 + el.period * i / 48.0;
-        const OrbitState at = propagate(s, mu, n.time - sim_.time());
+        // Stan w chwili zapłonu z prawdziwego ruchu (przy Popiele pływy Żaru wydłużają niską orbitę w kilka minut).
+        const OrbitState at = sim_.coast(s, sim_.time(), n.time - sim_.time());
         const double r = length(at.r);
-        const double lowPeri = chute ? entryPeriapsis(sim_.refBody()) : b.radius * 0.90;
+        const double lowPeri = chute ? entryPeriapsis(sim_.refBody()) : b.radius * deorbitDepth;
         n.dv.x = std::sqrt(mu * (2.0 / r - 2.0 / (r + lowPeri))) - length(at.v);
         OrbitState after = at;
         after.v += nodeDeltaV(n, at);
         DVec3 d;
         if (chute) {
-            if (!predictEntry(after, d)) continue;
+            if (!predictEntry(after, d, n.time)) continue;   // lot do atmosfery ze wszystkimi ciałami - jak przy dostrajaniu
         } else {
             const double dt = timeToRadius(after, mu, b.radius + 1500.0, false);
             if (dt < 0.0) continue;
@@ -115,23 +140,37 @@ void Autopilot::startDescent() {
     }
     // Przy bazie: chwilę zapłonu dostrajamy złotym podziałem - lądowisko przesuwa się wzdłuż toru płynnie z czasem zapłonu.
     if (aimBase && bestScore > -1e29) {
-        const double lowPeri = chute ? entryPeriapsis(sim_.refBody()) : b.radius * 0.90;
+        const double lowPeri = chute ? entryPeriapsis(sim_.refBody()) : b.radius * deorbitDepth;
         const auto withTime = [&](double time) {
             ManeuverNode n = best;
             n.time = time;
-            const OrbitState at = propagate(s, mu, time - sim_.time());
+            const OrbitState at = sim_.coast(s, sim_.time(), time - sim_.time());
             n.dv.x = std::sqrt(mu * (2.0 / length(at.r) - 2.0 / (length(at.r) + lowPeri))) - length(at.v);
             return n;
         };
+        // Dostrajanie już w dokładnym modelu grawitacji (stożkowa wybrała tylko okolicę chwili zapłonu).
         const auto miss = [&](double time) {
             const ManeuverNode n = withTime(time);
             DVec3 stop;
-            if (!chute) return landingPoint(n, stop) ? sim_.baseDistance(stop) : 1e30;
-            OrbitState after = propagate(s, mu, time - sim_.time());
+            if (!chute) return landingPoint(n, stop, true) ? sim_.baseDistance(stop) : 1e30;
+            OrbitState after = sim_.coast(s, sim_.time(), time - sim_.time());
             after.v += nodeDeltaV(n, after);
-            return predictEntry(after, stop) ? sim_.baseDistance(stop) : 1e30;
+            return predictEntry(after, stop, time) ? sim_.baseDistance(stop) : 1e30;
         };
-        double lo = std::max(sim_.time() + 120.0, best.time - el.period / 48.0), hi = best.time + el.period / 48.0;
+        // Najpierw przegląd w dokładnym modelu (pływy przesuwają lądowisko nawet o kilkanaście km), potem złoty podział wokół
+        // najlepszej próbki.
+        // Cały obieg (32 próbki) - niska orbita przy Popiele obraca się pod wpływem Żaru tak szybko, że najlepsza chwila bywa
+        // zupełnie gdzie indziej niż na stożkowej.
+        const double step = el.period / 32.0;
+        double bestTime = best.time, bestMiss = miss(best.time);
+        for (double tt = sim_.time() + 120.0; tt < sim_.time() + 120.0 + el.period; tt += step) {
+            const double m = miss(tt);
+            if (m < bestMiss) {
+                bestMiss = m;
+                bestTime = tt;
+            }
+        }
+        double lo = std::max(sim_.time() + 120.0, bestTime - step), hi = bestTime + step;
         for (int k = 0; k < 24; ++k) {
             const double m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618;
             if (miss(m1) < miss(m2)) hi = m2;
@@ -151,12 +190,13 @@ double Autopilot::entryPeriapsis(int body) const {
     return b.radius + b.atmosphere.height * 0.4;   // Modra: ok. 13 km - jeden przelot przez powietrze wystarcza
 }
 
-bool Autopilot::predictEntry(const OrbitState& start, DVec3& dir) const {
+bool Autopilot::predictEntry(const OrbitState& start, DVec3& dir, double startTime) const {
     const CelestialBody& b = sim_.ref();
     const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
     const double top = timeToRadius(start, b.mu, b.radius + b.atmosphere.height, false);
     if (top < 0.0) return false;
-    OrbitState s = propagate(start, b.mu, top);
+    // startTime >= 0: lot do atmosfery w dokładnym modelu grawitacji (chwila startu potrzebna do położenia innych ciał).
+    OrbitState s = startTime >= 0.0 ? sim_.coast(start, startTime, top) : propagate(start, b.mu, top);
     const StageDef& d = stageDefs()[kLanderStage];
     const double mass = d.dryMass + sim_.vessel().fuel(kLanderStage), area = FlightSim::landerDragArea();
     const double dt = 0.5;

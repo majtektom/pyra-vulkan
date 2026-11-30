@@ -47,7 +47,7 @@ void SpaceApp::setupMenus() {
         setMode(Mode::Flight);
     };
     // Menu główne: misje (z wyborem drugiego stopnia), a krótkie ćwiczenia w osobnym podmenu.
-    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 640, 336);
+    menuWindow_ = gui_->addWindow("Szlak Orbitalny", 0, 0, 640, 376);
     const struct { const char* name; const char* label; MissionKind mission; } missions[] = {
         {"tutorial", "Samouczek: pierwsza orbita", MissionKind::Tutorial},
         {"new", "Misja: na Rdzę i z powrotem", MissionKind::Full},
@@ -56,6 +56,7 @@ void SpaceApp::setupMenus() {
         {"return", "Misja: powrót z Rdzy na Modrą", MissionKind::ReturnFromTarget},
         {"spark", "Misja: Iskra (asysta Żaru)", MissionKind::AssistSpark},
         {"ice", "Misja: Szron (asysta Gromu)", MissionKind::AssistIce},
+        {"lagrange", "Misja: punkt L1 (Modra - Perła)", MissionKind::Lagrange},
     }, exercises[] = {
         {"landing", "Lądowanie na Rdzy", MissionKind::LandTarget},
         {"landinner", "Lądowanie na Żarze", MissionKind::LandInner},

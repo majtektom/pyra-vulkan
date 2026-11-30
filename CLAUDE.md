@@ -103,6 +103,8 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
 - Mgła wojny czytana przez `fogOfWarVisibility()` - wspólny sampler bindless powtarza teksturę, bez sprawdzenia
   zakresu UV odkryte miejsca pojawiały się drugi raz poza mapą (ocean sięga daleko za wyspę).
 - Zmiana materiału encji: po podmianie `materialHandle` wyzerować `materialInstance`.
+- Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
+  idą wtedy potokiem `gbufferDoubleSidedPipeline_`, a `shadeGBuffer` odwraca normalną tylnej strony (`SV_IsFrontFace`).
 - Pozycja myszy SDL to (0,0) przed pierwszym ruchem — przewijanie krawędzią ekranu dopiero po ruchu myszy.
 - Kółko myszy: używać `InputSnapshot::mouseWheelF` (float), nie wersji int.
 - Obiekty półprzezroczyste nie zapisują głębokości (w TransparentPass depth jest tylko do odczytu), więc złożony model
@@ -238,7 +240,17 @@ Stałe porównywane po adresie (`AttackDef`, `EnemyDef`) muszą być `inline con
 Warstwy: `sim/` = symulacja bez okna (biblioteka `space_sim`, testy `tests/space_tests.cpp`), `app/` = grafika, wejście, HUD,
 mapa (`SpaceApp`, mapa plików w `space_app.h` i `main.cpp`). Wszystko, co dotyczy orbit, w `double` (`DVec3`); float tylko przy statku.
 `FlightSim` (`sim/flight_sim.h`) trzyma `PhysicsWorld` jako "bańkę" wokół statku (`origin_`): Surface (przy ziemi, grawitacja, kolidery
-z kafli terenu), FreeFall (bańka spada po orbicie Keplera, zero grawitacji), Rails (przyspieszenie czasu - sam wzór Keplera).
+z kafli terenu), FreeFall (bańka spada po orbicie, zero grawitacji), Rails (przyspieszenie czasu - sam ruch po orbicie).
+Grawitacja: wszystkie ciała naraz metodą Encke'a (`sim/gravity.*`: stożkowa + odchyłka RK4).
+Ciała też w pełnej grawitacji: efemeryda `sim/ephemeris.*` (wszystkie ciała RK4, Hermite 5. stopnia, kawałki na żądanie, wspólne dla kopii
+i bezpieczne dla wątków, gra robi `prefetch` 60 dni naprzód; ok. 40 MB na rok gry) - `relativeState` z niej, wszystkie ciała naraz `absoluteStates`; `orbitRadius`/`angularSpeed`/`phase0` to tylko orbita POCZĄTKOWA (przybliżenia planisty).
+Wyraz pośredni = przyciąganie wszystkich ciał w środku ciała odniesienia (także gwiazdy) - zgodne z efemerydą, bez skoku na granicy strefy.
+Nowe ciało / zmiana orbity: sprawdzić stabilność (księżyc najwyżej ok. 0,3 sfery Hilla planety; test `systemTests`).
+Ruch po orbicie zawsze przez `propagatePerturbed`/`FlightSim::coast`, nie `propagate`. Przy granicy strefy orbita chwilowa kłamie - perycentrum z prognozy (`lowestPoint`).
+Prognoza dla mapy/autopilota: `FlightSim::predict` (tor zaburzony: odcinek trzyma próbki z każdego kroku Encke'a, `at(t)` - Hermite);
+asysta czy wprost - `bestAssist` decyduje w pełnym modelu (`exactCost` + zapas na korekty; zwraca plan z `refined = true` - nie wołać `refine` drugi raz);
+planista liczy na stożkowych (`TrajectoryPredictor(system)`), a jego zapłony dopracowuje `Planner::refine` / `correctionExact` /
+`refinePeriapsis` (`planner_refine.cpp`) - nowy plan w autopilocie albo guziku też przez nie. Porównanie metod: `SPACE_GRAVITY_REPORT=1 ./bin/space_tests`. Czy plan `O` dociera do celu (orbita zwykła i wsteczna, kilka celów i chwil): `./bin/space_plan_check` (`tools/plan_check.cpp`, `-v` - wszystkie, `cel nachylenie start` - jeden przypadek).
 `Autopilot` steruje tylko tak jak gracz (przepustnica, kierunek, stopnie). Planety się nie obracają, orbity w płaszczyźnie XZ.
 Pliki: autopilot (`autopilot.cpp` misja, `autopilot_landing.cpp`, `autopilot_dock.cpp`), planista (`planner.cpp` wokół ciała, `planner_transfer.cpp` przeloty), mapa (`app_map.cpp`, `app_node_editor.cpp`, `map_common.h`), misje `app_missions.cpp`.
 Asysta grawitacyjna: `planner_assist.cpp` (`bestAssist` wybiera ciało, `assisted` - księżyc, `planetAssist` - planeta: Lambert dla dwóch odcinków, `correctionVia` - korekta na pełnej prognozie, `findFlybys` - podpis "asysta" na mapie; liczy się w tle - `std::async`). Autopilot z `useAssist` pamięta planowany przelot (`assistBody_`, strona `turn`, chwila przylotu) - korekty celują najpierw w mijaną planetę. Prognoza wokół gwiazdy sięga 2e6 s (Szron).
@@ -248,10 +260,10 @@ Zapis na dysk: `FlightRecord` (`sim/flight_record.*`, `record`/`restore`, test `
 Dokumentacja (wzory, gdzie co liczone, podręcznik pilota z liczbami z pomiarów): `examples/13_space/doc/` - zmiana mas, silników, planet,
 klawiszy albo planisty wymaga jej aktualizacji.
 Wysokość terenu: jedna funkcja `PlanetTerrain::height`, te same kafle rysuje grafika i dostaje fizyka.
-Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_TEST=tutorial` (bot przechodzi samouczek `app_tutorial.cpp` klawiszami), `SPACE_START=tutorial|pad|orbit|high|polar|target|moon|landing|base|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky|spark|giant|ice|sparksurface|icesurface|assistspark|assistice`, `SPACE_MENU=exercises` (podmenu ćwiczeń),
+Tryby: `SPACE_TEST=1` (lot ręczny klawiszami + cała misja, `koniec, błędów: N`), `SPACE_TEST=tutorial` (bot przechodzi samouczek `app_tutorial.cpp` klawiszami), `SPACE_START=tutorial|pad|orbit|high|polar|target|moon|landing|base|surface|moonsurface|return|home|dock|inner|ash|innersurface|ashsurface|sky|spark|giant|ice|sparksurface|icesurface|assistspark|assistice|lagrange|chute` (chute - lądownik na spadochronie nad Modrą, do zrzutów), `SPACE_MENU=exercises` (podmenu ćwiczeń),
 `SPACE_AUTO=1`, `SPACE_MAP=1` (+ `SPACE_ASSIST=1` - plan z asystą Perły), `SPACE_HELP=1`, `SPACE_NOHUD=1`, `SPACE_DEBUG=1`, `SPACE_CAM=yaw,pitch,odl`, `SPACE_SPEED=<x>`.
 Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gwiazdy), Popiół (`kInnerMoon`), Iskra (`kSpark`, przy Zorzy - przez Żar), olbrzym Grom (`kGiant`), Szron (`kIce`, daleko - przez Grom); nowe ciało = `bodies.*` (z `genitive`), `planet_terrain.cpp`, `bodyNames`. Fazy Gromu i Szronu (`kOuterRewind`) dobrane tak, żeby okno z asystą nie zahaczało o Rdzę.
-Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
+Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Misja L1 (`MissionKind::Lagrange`): punkt `sim/lagrange.h`, planista `planner_lagrange.cpp` (`toLagrange`, `holdL1`, `aimAtL1`), autopilot `AutoTask::Lagrange`, cele `ReachL1`/`HoldL1` (`updateL1Hold`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
 `PlanetTerrain::baseDir`, `FlightSim::baseDistance`, ocena lądowania `sim/landing_score.h`; autopilot celuje w bazę (`Autopilot::aimAtBase`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
 Pułapki: ciała połączone przegubem nie zderzają się (zaczepy wyrzutni trzyma osobne ciało `anchor_`, nie platforma); blok push
 constants w HLSL to `[[vk::push_constant]] cbuffer`, nie zmienna struct (glslang); swapchain jest sRGB - kolory HUD liniowe

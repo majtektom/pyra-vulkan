@@ -4,8 +4,11 @@
 add_library(space_sim STATIC
     sim/kepler.cpp
     sim/bodies.cpp
+    sim/ephemeris.cpp
     sim/planet_terrain.cpp
     sim/trajectory.cpp
+    sim/trajectory_perturbed.cpp
+    sim/gravity.cpp
     sim/vessel.cpp
     sim/flight_sim.cpp
     sim/flight_control.cpp
@@ -15,6 +18,9 @@ add_library(space_sim STATIC
     sim/planner.cpp
     sim/planner_transfer.cpp
     sim/planner_assist.cpp
+    sim/planner_refine.cpp
+    sim/planner_lagrange.cpp
+    sim/lagrange.cpp
     sim/autopilot.cpp
     sim/autopilot_landing.cpp
     sim/autopilot_dock.cpp
@@ -42,3 +48,7 @@ add_executable(13_space_example
 )
 target_include_directories(13_space_example PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(13_space_example PRIVATE engine3d space_sim)
+
+# Narzędzie diagnostyczne bez okna: czy plan przelotu (klawisz O) dociera do celu w pełnym modelu - tools/plan_check.cpp.
+add_executable(space_plan_check tools/plan_check.cpp)
+target_link_libraries(space_plan_check PRIVATE space_sim)

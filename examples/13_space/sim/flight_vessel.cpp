@@ -7,6 +7,7 @@
 #include "physics/convex_hull.h"
 #include "physics/triangle_mesh.h"
 #include "sim/flight_sim.h"
+#include "sim/gravity.h"
 
 #include "core/noise.h"
 
@@ -410,7 +411,8 @@ void FlightSim::updateDebris(double dt) {
             // Pływy: bańka spada z przyspieszeniem swojego środka, a odłamek jest obok - dokładamy różnicę grawitacji, żeby leciał
             // po własnej orbicie. (Przy ziemi bańka nie spada i wystarcza jeden wektor grawitacji.)
             if (mode_ == MotionMode::FreeFall) {
-                const auto gravityAt = [&](const DVec3& r) { return r * (-ref().mu / (lengthSq(r) * length(r))); };
+                // Ta sama grawitacja co ruch bańki (z pływami innych ciał - gravity.h).
+                const auto gravityAt = [&](const DVec3& r) { return gravityAcceleration(system_, refBody_, r, time_); };
                 const DVec3 tide = gravityAt(origin_ + toDouble(b.position)) - gravityAt(origin_);
                 physics_.applyForce(d.id, toFloat(tide * (1.0 / b.invMass)));
             }

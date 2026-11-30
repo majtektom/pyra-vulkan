@@ -150,6 +150,7 @@ MeshData chuteMesh() {
         for (int k = 0; k < 5; ++k) {
             const float p0 = 0.5f * PI * static_cast<float>(k) / 5.0f, p1 = 0.5f * PI * static_cast<float>(k + 1) / 5.0f;
             auto pt = [](float a, float p) { return Vec3{std::cos(a) * std::cos(p) * 8.0f, 21.0f + std::sin(p) * 4.6f, std::sin(a) * std::cos(p) * 8.0f}; };
+            // Jedna warstwa - widać ją z obu stron, bo materiał spadochronu jest dwustronny (cullMode = Disabled w buildMeshes).
             b.polygon({pt(a0, p0), pt(a1, p0), pt(a1, p1), pt(a0, p1)}, {0, 18, 0}, color);
         }
         strut(b, {0, 0, 0}, {std::cos(a0) * 8.0f, 21.0f, std::sin(a0) * 8.0f}, 0.025f, kDark);
@@ -245,7 +246,7 @@ void SpaceApp::createModels() {
     padMaterial_ = mm->add(pad);
     Material chute = pad;
     chute.name = "space_chute";
-    chute.cullMode = CullMode::Disabled;
+    chute.cullMode = CullMode::Disabled;   // materiał dwustronny: czaszę widać też od spodu (shader odwraca normalną tylnej strony)
     chuteMaterial_ = mm->add(chute);
     // Płomień: przezroczysty, świecący (tekstura emisji), alfa z gradientu wzdłuż osi.
     auto gradient = [&](const std::string& name, const Vec3& hot, const Vec3& cold, bool emissive) {

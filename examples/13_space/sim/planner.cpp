@@ -17,6 +17,17 @@ ManeuverNode Planner::circularize(const OrbitState& s, int body, double t, bool 
     return n;
 }
 
+ManeuverNode Planner::circularizeAt(const OrbitState& s, int body, double t, double time) const {
+    const double mu = system_.body(body).mu;
+    const OrbitState at = propagate(s, mu, time - t);
+    // Docelowa prędkość: okrąg na obecnej wysokości, w tej samej płaszczyźnie i w tę samą stronę (składowa pionowa znika).
+    const DVec3 up = normalize(at.r);
+    const DVec3 along = normalize(rejectFrom(at.v, up));
+    const DVec3 change = along * std::sqrt(mu / length(at.r)) - at.v;
+    const OrbitFrame f = orbitFrame(at);
+    return {time, {dot(change, f.prograde), dot(change, f.normal), dot(change, f.radial)}};
+}
+
 std::optional<ManeuverNode> Planner::setOppositeApsis(const OrbitState& s, int body, double t, bool atApoapsis, double radius,
                                                       std::string& text) const {
     const double mu = system_.body(body).mu;

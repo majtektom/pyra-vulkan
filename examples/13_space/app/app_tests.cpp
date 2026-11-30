@@ -127,8 +127,17 @@ void SpaceApp::runTestStep() {
         check("guzik Hohmann tworzy dwa węzły", sim_.nodes.size() == 2);
         const auto path = sim_.predict();
         const double rad = sim_.ref().radius;
-        check("po Hohmannie orbita 320 km", path.size() == 3 && std::abs(path.back().elements.periapsis - rad - 320000.0) < 500.0 &&
-                                                std::abs(path.back().elements.apoapsis - rad - 320000.0) < 500.0);
+        // Orbita zaraz po drugim zapłonie (odcinek za drugim węzłem). Tor z zaburzeniami (Encke) może mieć po drodze odcinki Continue,
+        // a dalej orbita powoli pływa - liczy się ta, na którą zapłon wprowadza statek.
+        int maneuvers = 0;
+        const TrajectorySegment* after = nullptr;
+        for (size_t i = 0; i + 1 < path.size(); ++i) {
+            if (path[i].end == SegmentEnd::Maneuver && ++maneuvers == 2) after = &path[i + 1];
+        }
+        // Hohmann liczony na stożkowych: w pełnym modelu pływy Perły i gwiazdy przez 20 min przelotu przesuwają okrąg o ok. 1,5 km.
+        const double tolerance = 2500.0;
+        check("po Hohmannie orbita 320 km", after && std::abs(after->elements.periapsis - rad - 320000.0) < tolerance &&
+                                                std::abs(after->elements.apoapsis - rad - 320000.0) < tolerance);
     }
     // Mapa: przeciąganie obraca widok, guzik "Statek" ustawia środek na statku.
     static float before = 0.0f;
@@ -209,34 +218,123 @@ void SpaceApp::runTestStep() {
     if (f == 1576) pushMouseMove(handleX_[0] + handleDirX_ * 60.0f * ui_, handleY_[0] + handleDirY_ * 60.0f * ui_);
     if (f == 1600) pushMouseButton(false);
     if (f == 1604) check("uchwyt prograd na mapie dodaje prędkość", !sim_.nodes.empty() && sim_.nodes[0].dv.x > 1.0 && std::abs(sim_.nodes[0].dv.y) < 1e-6);
-    // Guzik "Asysta" (cel Rdza): planista wybiera Perłę - węzeł, po którym tor mija Perłę i zyskuje prędkość.
-    if (f == 1605) sim_.targetBody = kTarget;
+    // Wiele manewrów: klik na torze ZAPLANOWANYM za pierwszym manewrem dodaje drugi (wybrany), "<" wybiera pierwszy,
+    // klik w znacznik drugiego - znowu drugi, "Usuń" usuwa tylko wybrany.
+    static float clickX = 0.0f, clickY = 0.0f;
+    const float panelY = screenH_ - 446.0f * ui_;
+    if (f == 1605) {
+        for (size_t k = 0; k < plannedPath_.size(); ++k) {
+            const TrajectorySegment& seg = plannedPath_[k];
+            if (sim_.nodes.empty() || seg.tStart < sim_.nodes[0].time - 1.0 || !seg.elements.closed()) continue;
+            const double tc = seg.tStart + seg.elements.period * 0.3;
+            const MapPoint p = mapProject(segmentPoint(seg, k == 0, seg.at(tc).r, tc));
+            clickX = p.x;
+            clickY = p.y;
+            break;
+        }
+        pushMouseMove(clickX, clickY);
+    }
+    if (f == 1608) pushMouseButton(true);
+    if (f == 1611) pushMouseButton(false);
+    if (f == 1614) {
+        check("klik na planowanym torze dodaje drugi manewr (wybrany, za pierwszym)",
+              sim_.nodes.size() == 2 && selectedNode() == 1 && sim_.nodes[1].time > sim_.nodes[0].time && length(sim_.nodes[1].dv) == 0.0);
+    }
+    if (f == 1616) pushMouseMove((12.0f + 234.0f) * ui_, panelY + 19.0f * ui_);   // "<" w nagłówku panelu
+    if (f == 1619) pushMouseButton(true);
+    if (f == 1622) pushMouseButton(false);
+    if (f == 1625) check("\"<\" wybiera poprzedni manewr", selectedNode() == 0 && sim_.nodes.size() == 2);
+    if (f == 1627) {
+        if (const NodeSpot spot = nodeSpot(1); spot.valid) {
+            const MapPoint p = mapProject(segmentPoint(*spot.seg, spot.first, spot.at.r, spot.seg->tEnd));
+            pushMouseMove(p.x, p.y);
+        }
+    }
+    if (f == 1630) pushMouseButton(true);
+    if (f == 1633) pushMouseButton(false);
+    if (f == 1636) check("klik w znacznik manewru go wybiera", selectedNode() == 1);
+    if (f == 1638) pushMouseMove((12.0f + 269.0f) * ui_, panelY + 84.0f * ui_);   // "Usuń"
+    if (f == 1641) pushMouseButton(true);
+    if (f == 1644) pushMouseButton(false);
+    if (f == 1647) check("Usuń kasuje tylko wybrany manewr", sim_.nodes.size() == 1 && sim_.nodes[0].dv.x > 1.0 && selectedNode() == 0);
+    // Guziki planisty od wybranego manewru: przelot na Rdzę, drugi manewr kliknięty na torze wokół Zorzy przed strefą Rdzy,
+    // "Okrąg w Pe" - przelot zostaje, a manewry przy Rdzy (przelot celuje prawie w jej środek, więc najpierw podniesienie perycentrum,
+    // potem okrąg) wprowadzają na orbitę RDZY - nie okrąg wokół Modrej czy gwiazdy.
+    static double transferDv = 0.0;
+    if (f == 1650) {
+        sim_.targetBody = kTarget;
+        std::string why;
+        sim_.nodes.clear();
+        if (const auto plan = planner_.transfer(sim_.state(), sim_.refBody(), sim_.time(), kTarget, why)) {
+            sim_.nodes = {planner_.refine(sim_.state(), sim_.refBody(), sim_.time(), plan->node, kTarget)};
+            transferDv = sim_.nodes[0].dv.x;
+        }
+        pathTimer_ = 0.0f;
+    }
+    if (f == 1653) {
+        for (const TrajectorySegment& seg : plannedPath_) {
+            if (seg.body == kStar && seg.end == SegmentEnd::SoiEnter && seg.nextBody == kTarget) addNode(seg.tEnd - 3000.0);
+        }
+        pathTimer_ = 0.0f;
+    }
+    if (f == 1656) pushMouseMove((12.0f + 165.0f) * ui_, panelY + 50.0f * ui_);   // "Okrąg w Pe"
+    if (f == 1659) pushMouseButton(true);
+    if (f == 1662) pushMouseButton(false);
+    if (f == 1666) {
+        bool rustOrbit = false;
+        const auto path = sim_.predict(true, 8);
+        for (size_t k = 0; k + 1 < path.size(); ++k) {
+            const TrajectorySegment& next = path[k + 1];
+            if (path[k].end == SegmentEnd::Maneuver && path[k].body == kTarget && next.body == kTarget) {
+                rustOrbit = next.elements.closed() && next.elements.apoapsis < sim_.system().body(kTarget).soi * 0.5;
+            }
+        }
+        check("od wybranego manewru: przelot zostaje, \"Okrąg w Pe\" - orbita Rdzy", sim_.nodes.size() >= 2 && sim_.nodes[0].dv.x == transferDv && rustOrbit);
+        sim_.nodes.clear();
+    }
+    // Guzik "Asysta" (cel Iskra): planista wybiera Żar - węzeł, po którym tor mija Żar. (Na Rdzę asysta Perły w pełnej
+    // grawitacji się nie opłaca - planista odmawia, więc test używa celu, przy którym asysta naprawdę oszczędza.)
+    if (f == 1685) sim_.targetBody = kSpark;
     const float ax = (12.0f + 75.0f) * ui_, ay = screenH_ - 446.0f * ui_ + (36.0f + 34.0f + 34.0f + 14.0f) * ui_;
-    if (f == 1606) pushMouseMove(ax, ay);
-    if (f == 1609) pushMouseButton(true);
-    if (f == 1612) pushMouseButton(false);
+    if (f == 1686) pushMouseMove(ax, ay);
+    if (f == 1689) pushMouseButton(true);
+    if (f == 1692) pushMouseButton(false);
     // Plan liczy się w tle kilka sekund - test stoi w miejscu (ta sama klatka), dopóki wynik nie przyjdzie.
-    if (f == 1616 && assistJob_.valid()) {
+    if (f == 1696 && assistJob_.valid()) {
         --testFrame_;
         return;
     }
-    if (f == 1616) {
-        const auto flybys = findFlybys(sim_.system(), sim_.predict(), sim_.targetBody);
-        check("guzik Asysta: przelot obok Perły z zyskiem prędkości", sim_.nodes.size() == 1 && !flybys.empty() && flybys[0].body == kMoon && flybys[0].gain > 10.0);
+    if (f == 1696) {
+        bool viaInner = false;
+        for (const FlybyInfo& fl : findFlybys(sim_.system(), sim_.predict(true, 8), sim_.targetBody)) viaInner |= fl.body == kInner;
+        LOG_INFO("[test] planista asysty: {}", assistText_);
+        check("guzik Asysta: plan na Iskrę z przelotem obok Żaru", sim_.nodes.size() == 1 && viaInner);
     }
-    tap(1618, SDL_SCANCODE_M);
+    tap(1698, SDL_SCANCODE_M);
     // Misja z asystą: cel Iskra, pierwszy cel misji to przelot obok Żaru, autopilot (J) leci z asystą.
-    if (f == 1625) newGame(MissionKind::AssistSpark);
-    if (f == 1626) {
+    if (f == 1705) newGame(MissionKind::AssistSpark);
+    if (f == 1706) {
         check("misja Iskra: cel, przelot obok Żaru, autopilot z asystą", sim_.targetBody == kSpark && !objectives_.empty() && objectives_[0].goal == Goal::Flyby &&
                                                                        objectives_[0].body == kInner && autopilot_.useAssist && sim_.refBody() == kHome);
     }
-    if (f == 1630) {
+    // Misja L1: cele, O planuje przelot do punktu (dwa zapłony), J włącza autopilota L1.
+    if (f == 1707) {
+        newGame(MissionKind::Lagrange);
+        planTransfer();
+        check("misja L1: dwa cele, cel Perła, O planuje przelot do L1 (dwa zapłony)",
+              objectives_.size() == 2 && objectives_[0].goal == Goal::ReachL1 && sim_.targetBody == kMoon && sim_.nodes.size() == 2);
+    }
+    tap(1708, SDL_SCANCODE_J);
+    if (f == 1709) {
+        check("misja L1: J włącza autopilota L1", autopilot_.task() == AutoTask::Lagrange);
+        autopilot_.stop();
+    }
+    if (f == 1710) {
         newGame();
         if (!std::getenv("SPACE_SPEED")) autoSpeed_ = 8.0f;
         autopilot_.start(AutoTask::Mission);
     }
-    if (f < 1650) return;
+    if (f < 1730) return;
     camPitch_ = 0.12f;   // stała kamera, żeby prawdziwa mysz użytkownika nie zmieniała wyniku
     camDistTarget_ = 62.0f;
     camLocked_ = false;

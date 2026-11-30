@@ -1,6 +1,8 @@
 // Krok symulacji: układy odniesienia (powierzchnia / swobodny spadek / szyny), strefy wpływu, przyspieszenie czasu.
 #include "sim/flight_sim.h"
 
+#include "sim/gravity.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +54,7 @@ FlightSim::FlightSim() {
 }
 
 void FlightSim::createWorld() {
+    nodeCacheValid_ = false;
     physics_ = PhysicsWorld{};
     physics_.setContactEventThreshold(1.5f);
     ship_ = kInvalidBody;
@@ -157,8 +160,17 @@ double FlightSim::pressure() const { return ref().pressure(altitude()); }
 
 std::vector<TrajectorySegment> FlightSim::predict(bool withNodes, int maxSegments) const {
     static const std::vector<ManeuverNode> none;
-    return TrajectoryPredictor(system_).predict(state(), refBody_, time_, withNodes ? nodes : none, maxSegments);
+    if (!withNodes || nodes.empty() || !nodeLocked_) return TrajectoryPredictor(system_, true).predict(state(), refBody_, time_, withNodes ? nodes : none, maxSegments);
+    // W trakcie zapłonu: to, co już spalone, jest w obecnym stanie, więc pierwszy węzeł zastępuje RESZTA zapłonu - w chwili węzła,
+    // a gdy ta minęła (druga połowa zapłonu), od razu. Inaczej prognoza (i miejsce kolejnych manewrów zaplanowanych w trakcie)
+    // liczyłaby cały zapłon jeszcze raz albo, po chwili węzła, pomijała go wcale.
+    std::vector<ManeuverNode> plan = nodes;
+    const OrbitFrame f = orbitFrame(state());
+    plan.front() = {std::max(time_, nodes.front().time), {dot(nodeRemaining_, f.prograde), dot(nodeRemaining_, f.normal), dot(nodeRemaining_, f.radial)}};
+    return TrajectoryPredictor(system_, true).predict(state(), refBody_, time_, plan, maxSegments);
 }
+
+OrbitState FlightSim::coast(const OrbitState& s, double t, double dt) const { return propagatePerturbed(system_, refBody_, s, t, dt); }
 
 // --- Węzły manewru ---
 
@@ -170,8 +182,21 @@ double FlightSim::nodeBurnStart() const {
 DVec3 FlightSim::nodeRemaining() const {
     if (nodes.empty()) return {};
     if (nodeLocked_) return nodeRemaining_;
-    const OrbitState s = propagate(state(), ref().mu, nodes.front().time - time_);
-    return nodeDeltaV(nodes.front(), s);
+    return nodeDeltaV(nodes.front(), nodeState());
+}
+
+OrbitState FlightSim::nodeState() const {
+    if (nodes.empty()) return state();
+    const double t = nodes.front().time;
+    // Przy ziemi i w trakcie zapłonu liczymy od nowa (węzeł jest wtedy blisko - to tanie).
+    const bool steady = mode_ == MotionMode::FreeFall && thrust_ <= 0.0 && controls.throttle <= 0.0 && length(controls.translation) <= 0.0f;
+    if (steady && nodeCacheValid_ && nodeCacheTime_ == t && nodeCacheBody_ == refBody_) return nodeCacheState_;
+    const OrbitState s = t > time_ ? coast(state(), time_, t - time_) : state();
+    nodeCacheState_ = s;
+    nodeCacheTime_ = t;
+    nodeCacheBody_ = refBody_;
+    nodeCacheValid_ = steady;
+    return s;
 }
 
 // --- Czas ---
@@ -193,6 +218,9 @@ bool FlightSim::canUseRails(std::string* why) const {
     if (mode_ == MotionMode::Surface) return no("za blisko powierzchni");
     if (altitude() < ref().atmosphere.height) return no("statek w atmosferze");
     if (altitude() < ref().maxTerrain + 1500.0) return no("za nisko nad górami");
+    // Tuż nad progiem i w dół: szyny i tak zatrzymałyby się od razu (FlightSim::advanceRailsPerturbed) - bez tego włączały się
+    // i wyłączały w każdej klatce, a czas stał.
+    if (altitude() < railsFloor() + 50.0 && verticalSpeed() < 0.0) return no("tor schodzi w atmosferę");
     return true;
 }
 
@@ -257,22 +285,24 @@ void FlightSim::fixedStep() {
         applyAttitude();
     }
     const OrbitState before = state();
+    // Grawitacja w miejscu statku (z przyciąganiem pozostałych ciał, gdy model to Encke).
+    const DVec3 grav = gravityAcceleration(system_, refBody_, before.r, time_);
     if (mode_ == MotionMode::Surface) {
-        // Grawitacja w miejscu statku: kierunek i wartość zmieniają się wolno, w bańce wystarcza jeden wektor.
-        physics_.setGravity(toFloat(normalize(before.r) * (-ref().mu / lengthSq(before.r))));
+        // Kierunek i wartość zmieniają się wolno, w bańce wystarcza jeden wektor.
+        physics_.setGravity(toFloat(grav));
         physics_.step(PhysicsWorld::kFixedStep);
     } else {
         physics_.step(PhysicsWorld::kFixedStep);
-        // Bańka spada po swojej orbicie; zmianę prędkości statku (ciąg) przejmuje zaraz potem.
-        const OrbitState o = propagate({origin_, frameVel_}, ref().mu, kFixed);
+        // Bańka spada po swojej orbicie (stożkowa + zaburzenia, gravity.h); zmianę prędkości statku (ciąg) przejmuje zaraz potem.
+        const OrbitState o = propagatePerturbed(system_, refBody_, {origin_, frameVel_}, time_, kFixed);
         origin_ = o.r;
         frameVel_ = o.v;
     }
     time_ += kFixed;
+    advanceParked();
     // Przeciążenie: przyspieszenie poza grawitacją (to, co czuje załoga).
     if (physics_.valid(ship_)) {
         const OrbitState after = state();
-        const DVec3 grav = normalize(before.r) * (-ref().mu / lengthSq(before.r));
         const double g = length((after.v - before.v) / kFixed - grav) / kG0;
         gForce_ += (g - gForce_) * 0.15;
     }
@@ -315,6 +345,8 @@ void FlightSim::shiftOrigin(const Vec3& d) {
 // Swobodny spadek: po każdym kroku początek bańki wraca na statek i przejmuje jego prędkość - liczby w fizyce są małe.
 void FlightSim::recenterFreeFall() {
     const Vec3 dp = physics_.body(ship_).position, dv = physics_.body(ship_).linearVelocity;
+    // Każda zmiana prędkości poza grawitacją (ciąg, odrzucenie stopnia, zderzenie, opór) zmienia przyszły tor - nodeState od nowa.
+    if (engine3d::physics::lengthSq(dv) > 1e-12f) nodeCacheValid_ = false;
     origin_ += toDouble(dp);
     frameVel_ += toDouble(dv);
     const auto& bodies = physics_.bodies();
@@ -377,19 +409,11 @@ void FlightSim::checkSoi() {
 
 // --- Przyspieszenie czasu na szynach ---
 
-// Liczone raz po wejściu na szyny i po każdym zdarzeniu: kiedy zmieni się strefa, a kiedy trzeba zwolnić.
+// Liczone raz po wejściu na szyny: do kiedy wolno przyspieszać (przed zapłonem). Strefę wpływu i wysokość sprawdza każdy
+// krok (advanceRailsPerturbed), więc tutaj zostaje tylko węzeł manewru.
 void FlightSim::computeRailsLimits() {
-    const OrbitState s = state();
-    const TrajectorySegment seg = TrajectoryPredictor(system_).nextEvent(s, refBody_, time_, time_ + 4.0e5);
-    railsEvent_ = seg.end;
-    railsEventTime_ = seg.end == SegmentEnd::None ? 1e300 : seg.tEnd;
-    railsNextBody_ = seg.nextBody;
     railsStopTime_ = 1e300;
-    const double floorAlt = std::max(ref().atmosphere.height, ref().maxTerrain + 1500.0) + 200.0;
-    const double dt = timeToRadius(s, ref().mu, ref().radius + floorAlt, false);
-    if (dt >= 0.0) railsStopTime_ = time_ + dt;
     if (!nodes.empty() && nodes.front().time > time_) railsStopTime_ = std::min(railsStopTime_, nodeBurnStart() - 20.0);
-    if (seg.end == SegmentEnd::None) railsEventTime_ = seg.tEnd;   // po pełnym obiegu sprawdzamy od nowa (ciała się przesunęły)
 }
 
 void FlightSim::advanceRails(double dt) {
@@ -397,31 +421,67 @@ void FlightSim::advanceRails(double dt) {
         time_ += dt;
         return;
     }
+    // Węzeł dodany już na szynach: zwolnij 20 s przed zapłonem.
     if (!nodes.empty()) railsStopTime_ = std::min(railsStopTime_, std::max(time_, nodeBurnStart() - 20.0));
-    for (int i = 0; i < 16 && dt > 0.0; ++i) {
-        const double tNext = std::min({time_ + dt, railsEventTime_, railsStopTime_});
-        const double step = std::max(0.0, tNext - time_);
-        const OrbitState o = propagate({origin_, frameVel_}, ref().mu, step);
-        origin_ = o.r;
-        frameVel_ = o.v;
-        time_ += step;
-        dt -= step;
-        if (time_ >= railsStopTime_) {
-            warpIndex_ = 0;
-            warpStop_ = 0.0;
-            rails_ = false;
+    advanceRailsPerturbed(dt);
+    advanceParked();
+}
+
+// Najniższa wysokość lotu na szynach: nad atmosferą i z zapasem nad najwyższymi górami.
+double FlightSim::railsFloor() const { return std::max(ref().atmosphere.height, ref().maxTerrain + 1500.0) + 200.0; }
+
+void FlightSim::stopRails() {
+    warpIndex_ = 0;
+    warpStop_ = 0.0;
+    rails_ = false;
+}
+
+// Szyny z zaburzeniami: kroki Encke'a (długie - stożkową liczy wzór, całkujemy tylko odchyłkę). Strefę wpływu i wysokość
+// sprawdzamy po każdym kroku; zmiana strefy zmienia tylko układ odniesienia, nie ruch, więc nie trzeba trafiać w nią co do
+// sekundy. Zejście pod próg szyn - chwila doprecyzowana bisekcją, potem zwykły lot.
+void FlightSim::advanceRailsPerturbed(double dt) {
+    for (int i = 0; i < 40000 && dt > 0.0; ++i) {
+        const OrbitState s{origin_, frameVel_};
+        const double floorR = ref().radius + railsFloor();
+        double h = std::min({enckeStepSize(system_, refBody_, s, time_), dt, std::max(0.0, railsStopTime_ - time_)});
+        OrbitState n = enckeStep(system_, refBody_, s, time_, h);
+        // Zatrzymujemy tylko przy opadaniu pod próg (wznoszący się tuż nad atmosferą statek może lecieć dalej - jak w wersji stożkowej).
+        const auto falling = [&](const OrbitState& x) { return length(x.r) < floorR && dot(x.r, x.v) < 0.0; };
+        const bool low = falling(n);
+        if (low) {
+            double lo = 0.0, hi = h;
+            for (int k = 0; k < 40; ++k) {
+                const double mid = 0.5 * (lo + hi);
+                (falling(enckeStep(system_, refBody_, s, time_, mid)) ? hi : lo) = mid;
+            }
+            h = lo;
+            n = enckeStep(system_, refBody_, s, time_, h);
+        }
+        origin_ = n.r;
+        frameVel_ = n.v;
+        time_ += h;
+        dt -= h;
+        if (low || time_ >= railsStopTime_) {
+            stopRails();
             return;
         }
-        if (time_ >= railsEventTime_) {
-            if (railsEvent_ == SegmentEnd::SoiEnter || railsEvent_ == SegmentEnd::SoiExit) {
-                setRefBody(railsNextBody_, system_.convert(state(), refBody_, railsNextBody_, time_));
-                // Wejście w nową strefę to dobry moment na poprawkę kursu - zwalniamy (chyba że trwa lot "do chwili").
-                if (warpStop_ <= 0.0) warpIndex_ = std::min(warpIndex_, 4);
-            }
+        const int before = refBody_;
+        checkSoi();
+        if (refBody_ != before) {
+            // Wejście w nową strefę to dobry moment na poprawkę kursu - zwalniamy (chyba że trwa lot "do chwili").
+            if (warpStop_ <= 0.0) warpIndex_ = std::min(warpIndex_, 4);
             computeRailsLimits();
-            if (railsEventTime_ <= time_) railsEventTime_ = time_ + 1.0;
         }
     }
+}
+
+// Zaparkowany stopień (z daleka) leci tym samym modelem grawitacji co statek - inaczej po godzinach w strefie Perły oba
+// rozjechałyby się o kilometry i spotkanie zaplanowane z jego orbity by chybiało. Doganiamy go co sekundę gry,
+// resztę dolicza wzór Keplera w parkedState().
+void FlightSim::advanceParked() {
+    if (!parked_.exists || physics_.valid(parked_.id) || time_ - parked_.time < 1.0) return;
+    parked_.orbit = propagatePerturbed(system_, parked_.body, parked_.orbit, parked_.time, time_ - parked_.time);
+    parked_.time = time_;
 }
 
 // --- Zdarzenia ---

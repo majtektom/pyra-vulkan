@@ -15,10 +15,10 @@ iloczynu $\mu$ ("parametr grawitacyjny"). W grze wyznaczamy go z przyspieszenia 
 |---|---|---|---|---|---|---|
 | Zorza (gwiazda) | 600 | - | 1,6·10¹⁴ | - | cały układ | - |
 | Modra (dom) | 200 | 9,81 | 3,924·10¹¹ | 1981 m/s | 3613 km | do 32 km |
-| Perła (księżyc) | 50 | 1,40 | 3,5·10⁹ | 374 m/s | 242 km | brak |
+| Perła (księżyc, 1100 km od Modrej) | 50 | 1,40 | 3,5·10⁹ | 374 m/s | 167 km | brak |
 | Rdza (dalej od gwiazdy) | 100 | 3,50 | 3,5·10¹⁰ | 837 m/s | 2130 km | do 22 km, rzadka |
 | Żar (bliżej gwiazdy) | 110 | 4,50 | 5,445·10¹⁰ | 995 m/s | 984 km | brak |
-| Popiół (księżyc Żaru) | 25 | 0,80 | 5,0·10⁸ | 200 m/s | 77 km | brak |
+| Popiół (księżyc Żaru, 350 km od niego) | 25 | 1,60 | 1,0·10⁹ | 283 m/s | 71 km | brak |
 
 Układ jest pomniejszony (promień Ziemi to 6371 km), żeby wejście na orbitę trwało 3 minuty, a nie kilkanaście. Prawa są te same.
 
@@ -158,10 +158,10 @@ znajduje ok. 465-470). Podręcznikowy wzór z nieskończonością dałby 536 m/s
 Ciekawostka: ucieczka z samej granicy strefy wymagałaby 466 m/s, a statek ma 205. Względem samej Modrej leci więc po bardzo wydłużonej elipsie (e ≈ 0,88), którą granica
 ucina, zanim statek zdąży zawrócić. Dlatego te 205 m/s to w grze prędkość **na granicy strefy**, a nie prawdziwe $v_\infty$.
 
-**Ile kosztuje to uproszczenie?** Na granicy strefy położenie i prędkość są ciągłe (test: skok poniżej 1 cm) - zmienia się tylko siła. Porównanie tego samego zapłonu 468 m/s z
-pełną grawitacją wszystkich ciał naraz (całkowanie RK4, planety na tych samych orbitach): różnica 20 km po 1 h, 267 km na granicy strefy, ale 76 tys. km przy Rdzy. Powód jest wyżej:
-z prędkością 205 m/s na granicy statek w pełnym modelu **nie uciekłby** Modrej (potrzeba 466 m/s), bo ona dalej go przyciąga. W świecie gry to bez znaczenia - statek leci według tego samego
-modelu, którym liczy mapa. Planując prawdziwą misję, trzeba by użyć wzoru z nieskończonością (536 m/s), a potem poprawek liczonych numerycznie.
+**Ile kosztuje to uproszczenie?** Na granicy strefy położenie i prędkość są ciągłe (test: skok poniżej 1 cm) - zmienia się tylko siła. Ten sam zapłon 468 m/s w pełnej
+grawitacji wszystkich ciał: 20 km różnicy po 1 h, 267 km na granicy strefy, 8300 km przy Rdzy. Powód jest wyżej - z prędkością 205 m/s na granicy statek **nie uciekłby**
+Modrej, bo ona dalej go przyciąga. Dlatego od tej wersji statek leci w pełnej grawitacji (metoda Encke'a, [1.15](#115-pełna-grawitacja-metoda-enckea)), a strefy wpływu
+zostały w dwóch rolach: mówią, **względem którego ciała** liczymy (dokładność liczb), i są szybkim modelem dla planisty, którego plany dopracowuje metoda strzałów.
 
 *Kod:* [`SolarSystem::convert`](../sim/bodies.cpp), [`FlightSim::checkSoi`, `setRefBody`](../sim/flight_sim.cpp), prognoza na mapie:
 [`TrajectoryPredictor::predict`, `findSoiEntry`](../sim/trajectory.cpp).
@@ -356,75 +356,122 @@ $v = \sqrt{2 \cdot 0{,}3\,(a - g)\,h}$, czyli 30% możliwości - reszta to zapas
 
 ## 1.14. Czego gra nie symuluje
 
-- planety się nie obracają (start na wschód nie daje darmowej prędkości) i krążą po idealnych okręgach w jednej płaszczyźnie,
-- działa naraz jedno ciało (strefy wpływu) - nie ma np. punktów Lagrange'a. Pływy od tego jednego ciała działają na odrzucone stopnie
-  i odłamki ([2.2](02_jak_dziala_gra.md#22-trzy-tryby-ruchu)), ale nie obracają statku,
+- planety się nie obracają (start na wschód nie daje darmowej prędkości) i krążą w jednej płaszczyźnie,
+- statek nie przyciąga planet (ciała przyciągają się wszystkie nawzajem - [1.20](#120-ruch-planet-w-pełnej-grawitacji-efemeryda); statek czuje je wszystkie - [1.15](#115-pełna-grawitacja-metoda-enckea)). Pływy działają też na odrzucone
+  stopnie i odłamki ([2.2](02_jak_dziala_gra.md#22-trzy-tryby-ruchu)), ale nie obracają statku,
 - powietrze stoi, nie ma wiatru i nagrzewania przy wejściu w atmosferę,
 - środek masy rakiety nie przesuwa się w miarę spalania paliwa (zmienia się dopiero po odrzuceniu stopnia),
 - odrzucone stopnie znikają po 240 s, 2,5 km od statku albo po przyspieszeniu czasu.
 
-## 1.15. Pełna grawitacja: jak jest, jak można i co by dało
+## 1.15. Pełna grawitacja: metoda Encke'a
 
-### Jak jest
+Statek czuje **wszystkie ciała naraz**. Planety, księżyce i gwiazda też przyciągają się nawzajem ([1.20](#120-ruch-planet-w-pełnej-grawitacji-efemeryda)).
+Przegląd innych metod i pomiary: [1.18](#118-metody-liczenia-ruchu-przegląd-i-pomiary).
 
-Na statek działa naraz **jedno** ciało - to, w którego strefie wpływu jest (1.5). Dzięki temu ruch bez silnika to zawsze krzywa stożkowa liczona wzorem (1.4):
+### Pomysł: stożkowa plus mała odchyłka
 
-- przyspieszenie czasu x100 000 to jeden skok wzorem, bez błędu, który by narastał,
-- tor na mapie to elipsy i hiperbole - dokładnie te, którymi statek poleci,
-- planista może ze sobą porównywać tysiące wariantów (Lambert, Hohmann, vis-viva), bo każdy liczy się w mikrosekundach.
+Ruch statku rozkładamy na dwie części (Johann Encke, 1857 - tak liczono tory komet):
 
-Cena to rozjazd z rzeczywistością (1.5): ten sam zapłon w pełnym modelu daje po 1 h 20 km różnicy, na granicy strefy 267 km, przy Rdzy 76 tys. km. W grze to bez
-znaczenia, bo statek leci według tego samego modelu, którym liczy mapa i planista.
+1. **orbitę odniesienia** - stożkową wokół ciała ze strefy wpływu, liczoną **wzorem** Keplera (1.4), dokładnie dla dowolnie długiego kroku,
+2. **odchyłkę** $\delta\vec r = \vec r - \vec\rho$ od niej, którą powodują pozostałe ciała. Tylko ją całkujemy krok po kroku (RK4).
 
-Kilku rzeczy nie ma wcale: nie ma pływów od gwiazdy ani od Perły, nie ma punktów Lagrange'a, a asysta grawitacyjna to dwie sklejone stożkowe.
+Odchyłka jest tysiące razy mniejsza od samego ruchu (przy niskiej orbicie Modrej pływ gwiazdy to 0,0012 m/s² wobec 7,4 m/s² grawitacji Modrej), więc i błąd całkowania jest
+tysiące razy mniejszy, a kroki mogą być długie: kilka sekund przy planecie, kwadranse w drodze między planetami.
 
-### Jak można: całkowanie krok po kroku
+**Równanie odchyłki.** Prawdziwy tor przyspiesza o $-\mu\vec r/r^3 + \vec a_z$ (zaburzenie), odniesienia o $-\mu\vec\rho/\rho^3$. Różnica:
 
-**1. Siły.** Przyspieszenie od wszystkich ciał naraz:
+$$ \delta\ddot{\vec r} = -\frac{\mu}{\rho^3}\left(\delta\vec r + f(q)\,\vec r\right) + \vec a_z(\vec r), \qquad q = \frac{\delta\vec r\cdot(\delta\vec r - 2\vec r)}{r^2}, \qquad f(q) = q\,\frac{3 + 3q + q^2}{1 + (1+q)^{3/2}} $$
 
-$$ \ddot{\vec r} = -\sum_i \mu_i \frac{\vec r - \vec r_i}{|\vec r - \vec r_i|^3} $$
+$f(q) = 1 - (\rho/r)^3$ zapisane po swojemu (wzór Battina): wprost odejmowalibyśmy dwa wektory ~7 m/s² różniące się o $10^{-9}$ i z liczby zostałoby kilka cyfr.
 
-Liczymy nadal względem planety (dokładność `double`, krótkie liczby), ale ta planeta sama spada na gwiazdę. W jej układzie dochodzi więc **człon pośredni**: od
-przyspieszenia statku odejmujemy przyspieszenie samej planety. Zostaje różnica - siła pływowa. Tak już liczymy ruch odłamków w bańce (2.2).
+**Rektyfikacja w każdym kroku.** Po każdym kroku orbitę odniesienia zakładamy od nowa z bieżącego stanu, więc odchyłka zawsze startuje od zera. Dzięki temu stan statku
+pozostaje zwykłym położeniem i prędkością - zapis gry, mapa, autopilot i bańka fizyki (2.2) się nie zmieniły.
 
-**2. Całkowanie.** Krok po kroku, np. RK4 (w testach gry porównujemy nim wzór Keplera, 1.4). Lepsze do długich lotów są metody **symplektyczne** (np. Verlet, "skok żaby"):
-nie liczą idealnie dokładnie, ale nie "pompują" energii - orbita nie rozkręca się przez tysiące obiegów. Krok musi być **zmienny**: blisko planety krótki (sekunda),
-w przestrzeni międzyplanetarnej długi (minuty) - metoda RK45 sama dobiera krok do zadanego błędu.
+**Długość kroku** (`enckeStepSize`): 1/20 czasu $\sqrt{r^3/\mu}$ wokół ciała odniesienia (ok. 1/125 obiegu) i tyle samo dla bliskiego ciała zaburzającego, a przy
+przelocie obok ciała, którego przyciąganie się liczy - 1/50 czasu $d/v$ jego mijania. Przy Modrej to ok. 9 s, w drodze między planetami - kilka minut.
 
-**3. Metoda Enckego - najbardziej pasująca do tej gry.** Bańka już spada po stożkowej wzorem Keplera. Wystarczy całkować tylko **odchyłkę** od niej, wywołaną resztą ciał.
-Odchyłka jest mała (pływ od Zorzy przy orbicie 48 km: 0,0012 m/s², od Perły do 0,0007 m/s², wobec 6,4 m/s² grawitacji Modrej), więc mieści się w dokładnych liczbach i
-pozwala na długie kroki. Gdy urośnie, "przepinamy" stożkową na nową (rektyfikacja). Tak liczono tory sond, zanim komputery były szybkie.
+### Wyraz pośredni
 
-**4. Przyspieszenie czasu.** Zamiast jednego skoku - setki lub tysiące kroków na klatkę (orbita 48 km: ok. 100 kroków na obieg, czyli przy x100 000 ok. 8000 kroków na klatkę,
-po kilka mikrosekund). To się mieści, ale trzeba pilnować, żeby klatka nie trwała dłużej niż czas, który ma symulować.
+Liczymy względem środka ciała odniesienia, a ono samo przyspiesza. Od przyciągania statku przez każde ciało odejmujemy więc jego przyciąganie **w środku ciała odniesienia**:
 
-**5. Mapa.** Tor to już nie elipsa, tylko lista punktów z całkowania (kilka tysięcy na dobę lotu), liczona od nowa po każdej zmianie węzła - najlepiej na osobnym wątku.
-Strefy wpływu zostają tylko jako podpowiedź ("tu dominuje Rdza").
+$$ \vec a_z = \sum_{k \neq ref} \mu_k\left(\frac{\vec r_k - \vec r}{|\vec r_k - \vec r|^3} - \frac{\vec r_k}{|\vec r_k|^3}\right) $$
 
-**6. Planowanie.** Wzory nadal dają **pierwsze przybliżenie** (Lambert, Hohmann). Potem metoda strzałów: zapłon -> całkowanie lotu -> o ile minęliśmy cel -> poprawka zapłonu
-(Newton albo Nelder-Mead, który już mamy). Każda próba to całe całkowanie lotu (milisekundy zamiast mikrosekund), więc planista musiałby liczyć w tle.
+Zostają siły pływowe - gwiazda przyciąga statek i Modrą prawie tak samo, liczy się tylko różnica. Drugi wyraz to dokładnie przyspieszenie ciała odniesienia - bo ciała
+naprawdę poruszają się pod wpływem tych sił (1.20). Dotyczy to też gwiazdy: ją także ciągną planety (najmocniej Grom), więc i w jej układzie wyraz pośredni jest.
 
-Dla porządku: planety dalej krążyłyby po swoich okręgach (efemerydy). Wpływ statku na planety pomijamy, a wpływ planet na siebie nawzajem w grze można pominąć.
+Dzięki temu ruch statku nie zależy od wyboru układu: zmiana strefy wpływu to tylko zmiana ciała odniesienia, a przyspieszenie na granicy zostaje to samo (zmierzone:
+różnica 6·10⁻⁷ grawitacji Perły; ten sam lot liczony w strefie ciała i w układzie nadrzędnym po 20 000 s różni się o 0,02-0,4 m).
 
-### Co by to dało
+**Historia - planety na szynach.** Dawniej planety jechały po stałych okręgach i nie czuły się nawzajem. Wtedy żaden wyraz pośredni nie był spójny:
+- przyspieszenie ciała z jego okręgu (samo przyciąganie gwiazdy): statek przy Rdzy czuł **pełne** przyciąganie Modrej i Gromu (ok. 0,001 m/s²), a Rdza nie. Taka stała siła z
+  boku pompuje mimośród (efekt Starka): orbita 45 km schodziła w półtorej doby do 18 km,
+- przyciąganie wszystkich ciał (jak teraz), choć ciało jechało po okręgu: na granicy strefy przyspieszenie **skakało** o 2-11% grawitacji ciała (Rdza 2%, Modra 5%,
+  Perła 9%, Popiół 11%), a lot w strefie różnił się od lotu liczonego w układzie gwiazdy - po 11 h przy Modrej o 22 km, po 6 h przy Perle o 87 km.
+Usunąć to dało się tylko, puszczając planety też w pełnej grawitacji (1.20).
 
-| Zysk | Przykład w tym układzie |
+### Gdzie to działa w grze
+
+| Miejsce | Co robi |
 |---|---|
-| Prawdziwy koszt ucieczki | 536 zamiast 470 m/s - po wyjściu ze strefy Modra dalej przyciąga statek |
-| Punkty Lagrange'a | L1 między Modrą a Zorzą ok. 3740 km od Modrej, między Perłą a Modrą ok. 230 km od Perły - miejsca, gdzie statek "wisi" przy mniejszym ciele |
-| Zaburzenia orbit | Perła i Zorza powoli zmieniają orbitę parkingową (rząd setek metrów na obieg, w dużej części się uśrednia, ale np. obraca elipsę) |
-| Płynne asysty grawitacyjne | przelot obok Perły jako jeden tor, a nie dwie sklejone krzywe |
-| Ciekawsze trasy | przechwycenie bez hamowania (statek "wpada" na orbitę przez L1), tory z bardzo małym kosztem i długim czasem |
-| Nauka | przełącznik "strefy wpływu / pełna grawitacja" i porównanie torów na mapie |
+| FreeFall (lot) | bańka spada krokami Encke'a zamiast samym wzorem (`propagatePerturbed`, 2.2) |
+| Surface (przy ziemi) | grawitacja świata fizyki z zaburzeniami (`gravityAcceleration`) |
+| Rails (przyspieszenie czasu) | kroki Encke'a; strefę i wysokość sprawdza się po każdym kroku (`advanceRailsPerturbed`) |
+| Stopień czekający na orbicie | ten sam ruch co statek - inaczej po godzinach przy Perle rozjechałyby się o kilometry |
+| Mapa, HUD, autopilot | prognoza toru krokami Encke'a (`predictPerturbed`, 2.6) |
+| Planista | nadal stożkowe, a wynik dopracowuje metoda strzałów (niżej) |
 
-| Koszt | |
-|---|---|
-| Planista i autopilot | każde przeliczenie wolniejsze o rzędy wielkości; więcej korekt w drodze |
-| Mapa | tor liczony w tle, bez elips i podpisów Ap/Pe wprost ze wzoru |
-| Przewidywalność | po zmianie węzła tor "ustala się" dopiero po przeliczeniu |
+### Planowanie: stożkowe + metoda strzałów
 
-Najtańszy pierwszy krok: tryb Enckego tylko dla **ruchu statku** (bańki) i rysowania toru, z planistą nadal na strefach wpływu. Korekty kursu nadrobiłyby różnicę, a gracz
-zobaczyłby, ile one naprawdę kosztują.
+Optymalizacja w planiście woła prognozę tysiące razy, więc dalej liczy na stożkowych (mikrosekundy). Plan dopracowuje potem `Planner::refine` w pełnym modelu - tak planuje się
+prawdziwe misje ("differential correction"):
+
+1. z toru stożkowego bierzemy **punkt płaszczyzny B**: z której strony i jak daleko od celu ma przelecieć statek - kierunek momentu pędu względem celu razy odległość
+   największego zbliżenia (przy bliskim przelocie to perycentrum),
+2. lot w pełnym modelu daje ten sam punkt dla prawdziwego toru; różnica to chybienie,
+3. **Levenberg-Marquardt** (między metodą Newtona a schodzeniem wzdłuż gradientu) zmienia zapłon, aż chybienie zniknie. Jakobian - z różnic skończonych (0,02 m/s).
+
+Zapłon z orbity parkingowej zmienia siłę i składową normalną (chwila zapłonu zostaje); korekta w locie - trzy składowe. Czego próbowaliśmy i dlaczego nie działało (szczegóły w
+komentarzu `planner_refine.cpp`): punkt w **ustalonej chwili** (chwila i siła zapłonu przesuwają go prawie w tę samą stronę - Newton skakał daleko), pełny wektor
+perycentrum, klasyczny parametr zderzenia $|h|/v_\infty$ (przy wolnym, dalekim minięciu daje fałszywe dopasowanie), dodatkowy warunek na chwilę przylotu albo $v_\infty$
+(poprawka uciekała w drogą składową normalną). Grawitacja liczy się jak dla punktu, więc tor "przez środek Żaru" wyglądał dla strzałów na poprawny - stąd **kara** za każdy
+metr pod bezpieczną wysokością przy innym ciele niż cel.
+
+Pozostałe narzędzia pełnego modelu:
+
+- `correctionExact` - korekta w locie liczona od razu w pełnym modelu, z celem "perycentrum na bezpiecznej wysokości": za przelotem obok Perły zysk prędkości wychodzi
+  inny niż na stożkowych (ok. 130 zamiast 49 m/s), więc planu ze stożkowych w ogóle nie ma czego poprawiać. Start z siatki małych zapłonów (do 20 m/s) - przelot je wzmacnia,
+- `refinePeriapsis` - korekta perycentrum w strefie celu: przy Żarze pływ gwiazdy w ciągu 2000 s dolotu zepchnął "bezpieczne" 18 km pod powierzchnię,
+- lądowanie przy bazie: chwila zejścia z orbity szukana w pełnym modelu, przy silnych pływach głębsze zejście (perycentrum 0,8 promienia zamiast 0,9),
+- **asysta czy wprost** (`bestAssist`, `exactCost`): decyzja w modelu, w którym statek leci - każdy plan w dwóch wersjach (dopracowany
+  `refine` i surowy ze stożkowych), policzony razem z korektą (przed przelotem w pełnym modelu, za przelotem w pełnym modelu albo ze stożkowych -
+  liczy się najtańsza) i hamowaniem; asysta wygrywa tylko z zapasem na korekty (150 m/s albo 10%). Gdy na stożkowych obiecuje dużo, a w pełnym
+  modelu odpada - jeszcze jedna próba z punktu orbity pół obiegu dalej (wynik bywa bardzo czuły na start). Wynik: Iskra przez Żar - tak (ok. 850
+  zamiast 1200-1300 m/s), Szron przez Grom - nie (1205 zamiast 941 m/s), Rdza przez Perłę - brak dobrego przelotu, Żar przez Perłę - tak
+  (ok. 720 zamiast 790 m/s). Na stożkowych wszystkie wyglądały na opłacalne. Projekt asysty planety ma też karę za czas lotu (25 m/s na czas
+  dwóch połówek elips Hohmanna): wariant 21 h na Iskrę był na stożkowych o 5 m/s tańszy od 13 h, a w pełnym modelu w ogóle nie dolatywał,
+- **utrzymanie orbity**: niska orbita Popiołu (sfera Hilla tylko ok. 64 km, bo Żar jest blisko) w kilkanaście minut zmienia się z kołowej w taką, która uderza w
+  powierzchnię. Autopilot sprawdza prognozę przed czekaniem na okno startowe i w razie potrzeby najpierw wyrównuje orbitę.
+
+### Co to dało (zmierzone)
+
+| | Strefy wpływu | Encke |
+|---|---|---|
+| Tor na mapie | elipsy i hiperbole | prawdziwy tor (próbki z każdego kroku Encke'a, interpolacja Hermite'a, 2.6) |
+| Zapłon na Rdzę z 45 km | 468 m/s | 472 m/s (Modra hamuje statek za granicą strefy) |
+| Ten sam zapłon bez poprawki | trafia | mija Rdzę o 8300 km |
+| Przelot + hamowanie przy celu | Modra→Rdza 729, Modra→Żar 706, Rdza→Modra 685, Żar→Modra 694 m/s | 741, 760, 730, 726 m/s (pływy gwiazdy przy celu; plan nie jest optymalizowany od nowa w pełnym modelu) |
+| Asysta: ile więcej paliwa na orbicie celu niż przy locie wprost | Iskra 277, Szron 150 m/s | Iskra ok. 550 m/s; Szron - planista odmawia (w locie asysta wychodziła o 300 m/s droższa) |
+| Autopilot trafia w bazę (6 ciał) | 2-7 m | 2-7 m (Popiół dopiero po szukaniu zejścia w pełnym modelu - wcześniej 21 km) |
+| Niska orbita Modrej po 4000 s | - | 1,1 km od stożkowej |
+| Niska orbita Popiołu 9,5 km | stała | po 22 min perycentrum pod powierzchnią |
+| Czas testów `space_tests` | 1 min 17 s | 2 min 4 s |
+
+Czego nadal nie ma: planety nie czują statku i się nie obracają. (Liczby w tabeli są sprzed przejścia planet na pełną grawitację - 1.20; obecne koszty przelotów:
+Modra→Rdza 776, Modra→Żar 786, Rdza→Modra 760, Żar→Modra 725 m/s.)
+
+*Kod:* [`gravity.h/.cpp`](../sim/gravity.cpp) (zaburzenia, krok Encke'a), [`trajectory_perturbed.cpp`](../sim/trajectory_perturbed.cpp) (prognoza),
+[`planner_refine.cpp`](../sim/planner_refine.cpp) (strzały), [`flight_sim.cpp`](../sim/flight_sim.cpp) (`fixedStep`, `advanceRailsPerturbed`, `advanceParked`),
+testy `gravityTests` w [`space_tests.cpp`](../../../tests/space_tests.cpp).
 
 
 ## 1.16. Asysta grawitacyjna: przelot obok księżyca
@@ -444,9 +491,10 @@ zmienia tę sumę:
 Energię daje ruch księżyca (który zwalnia o niezauważalnie mało), więc paliwa to nie kosztuje - wymaga tylko trafienia we właściwe miejsce
 o właściwej porze.
 
-**Ile daje Perła.** Perła leci z prędkością 495 m/s, a $\mu$ ma ok. 110 razy mniejsze niż Modra. Przy przelocie ok. 25 km nad nią tor
-obraca się o 15-20°, a prędkość względem Modrej rośnie o **ok. 50 m/s**. Zapłon z orbity 60 km na Rdzę spada z 452 m/s do ok. 406 m/s,
-cały lot (zapłon + hamowanie przy Rdzy) z 654 do 609 m/s. Mniej niż w prawdziwych misjach przy Jowiszu, ale "za darmo".
+**Ile daje Perła.** Perła leci z prędkością 600 m/s, a $\mu$ ma ok. 110 razy mniejsze niż Modra. Od kiedy krąży bliżej Modrej (1100 km
+zamiast 1600 - inaczej w pełnej grawitacji Zorza wyrywała ją z orbity, 1.20), statek mija ją szybciej i asysta daje mało: sam przelot zmienia
+prędkość względem Zorzy o kilka m/s. Opłaca się w drodze na Żar: cały lot z orbity 45 km (zapłon, korekta, hamowanie) w pełnym modelu ok.
+720 zamiast 790 m/s. Na Rdzę planista nie znajduje dobrego przelotu, na Szron na stożkowych obiecuje 30 m/s, a w pełnym modelu traci prawie 40.
 
 Asysta ma swoje warunki: księżyc musi stać we właściwym miejscu w oknie startowym, a tor jest bardzo czuły - błąd zapłonu o 1 m/s
 przesuwa przelot o kilometry, a to zmienia kierunek wylotu. Dlatego po zapłonie zawsze robi się **korektę przed przelotem**
@@ -476,3 +524,191 @@ w planetę przelotu z właściwej strony i dostrojenie na pełnej prognozie stre
 
 Uwaga: przelot przez strefę Żaru przecina orbitę jego księżyca Popiołu - czasem tor zahacza o strefę Popiołu (przelot w przelocie).
 Prognoza to uwzględnia, korekty też.
+
+## 1.18. Metody liczenia ruchu: przegląd i pomiary
+
+Ten sam problem - jak statek porusza się w polu wielu ciał - da się liczyć na wiele sposobów. Wszystkie poniżej porównaliśmy na jednym przypadku: niska orbita Modrej (60 km),
+10 obiegów (13 300 s), wszystkie ciała. Wzorzec: RK4 z krokiem 0,05 s. Liczby daje `SPACE_GRAVITY_REPORT=1 ./bin/space_tests` (funkcja `gravityMethodsReport`).
+
+| Metoda | Krok 1 s | Krok 10 s | Krok 60 s | Sił na krok |
+|---|---|---|---|---|
+| Euler jawny | 626 km | 917 km | 3170 km | 1 |
+| Euler półjawny (symplektyczny) | 294 m | 26 km | 565 km | 1 |
+| Verlet (leapfrog) | 122 m | 12 km | 380 km | 1 |
+| RK4 całego przyspieszenia (Cowell) | < 1 mm | 6,9 m | 42 km | 4 |
+| **Encke (stożkowa wzorem + RK4 odchyłki)** | < 1 mm | **< 1 mm** | **0,28 m** | 4 + 2 wzory Keplera |
+| same stożkowe (bez zaburzeń) | - | - | 3,6 km (błąd modelu) | 0 |
+
+Encke przy kroku 60 s jest dokładniejszy niż RK4 przy kroku 10 s, choć liczy 6 razy mniej kroków. Powód: RK4 musi "wygiąć" cały tor wokół planety (7 m/s² co krok), a Encke
+tylko maleńką odchyłkę (0,001 m/s²) - błąd metody rośnie z wielkością tego, co całkujemy.
+
+### Analityczne
+
+**Wzór Keplera (dwa ciała, 1.4).** Dokładny dla dowolnie długiego skoku, mikrosekundy. Wada: tylko jedno ciało. W grze: orbita odniesienia w metodzie Encke'a, planista,
+wszystkie podpisy na mapie (Ap, Pe, okres).
+
+**Strefy wpływu (patched conics, 1.5).** Kilka wzorów Keplera sklejonych na granicach stref. Tak planowano pierwsze misje i tak liczy planista (Lambert, Hohmann).
+Dlaczego już nie do lotu: patrz tabela w 1.15 - ten sam zapłon w pełnym modelu mija Rdzę o 8300 km, a przy Popiele orbity są w ogóle niestabilne, czego stożkowe nie pokażą.
+Został jako model planisty (szybkie liczenie i optymalizacja), a gotowy zapłon dopracowuje `Planner::refine` w pełnym modelu.
+
+### Całkowanie całego przyspieszenia (metoda Cowella)
+
+Najprostszy pomysł: $\ddot{\vec r} = \sum$ przyciągań, krok po kroku. Różnią się tylko sposobem robienia kroku:
+
+- **Euler jawny** - położenie starą prędkością, prędkość starym przyspieszeniem. Błąd rośnie z każdym obiegiem i orbita się rozkręca (energia rośnie). W tabeli: nawet krok 1 s
+  daje setki km. Nadaje się tylko do pokazania, że tak nie wolno.
+- **Euler półjawny (symplektyczny)** - najpierw prędkość, potem położenie **nową** prędkością. Ta sama liczba działań, a energia nie ucieka: orbita zostaje orbitą, myli się
+  tylko faza (gdzie na niej statek jest). Tak liczy silnik fizyki gry (`PhysicsWorld`, krok 1/60 s) - przy ziemi i w bańce to wystarcza.
+- **Verlet / leapfrog ("skok żaby")** - prędkość pół kroku, położenie cały krok, prędkość drugie pół. Drugi rząd dokładności, nadal symplektyczny: standard w symulacjach
+  wielu ciał i dynamice molekularnej. U nas: krok 10 s - 12 km po 10 obiegach.
+- **RK4 (Runge-Kutta 4. rzędu)** - cztery próbki przyspieszenia na krok. Bardzo dokładny przy małym kroku (testy porównują nim wzór Keplera), ale nie symplektyczny: na
+  bardzo długich lotach energia powoli dryfuje.
+- **RK45 / Dormand-Prince** - RK4 i RK5 naraz; różnica między nimi mówi, jak duży jest błąd, więc metoda sama dobiera krok (krótki przy planecie, długi w przestrzeni).
+  Standard w narzędziach inżynierskich. Nie użyliśmy, bo Encke ze swoim prostym doborem kroku jest dokładniejszy przy tej samej pracy.
+- **Bulirsch-Stoer, Gauss-Jackson (metody wielokrokowe)** - bardzo dokładne przy długich, gładkich lotach (efemerydy planet, sondy NASA). Skomplikowane i źle znoszą to, co w grze
+  jest codziennością: zapłony, zmiany strefy, przyspieszanie czasu w dowolnej chwili.
+
+Wspólna wada Cowella w tej grze: całkujemy wielki ruch wokół planety, więc krok musi być mały (ułamek obiegu) nawet wtedy, gdy zaburzeń prawie nie ma, a przy x100 000
+przyspieszenia czasu to setki tysięcy kroków na klatkę.
+
+### Rozkład na ruch główny i zaburzenie
+
+- **Encke (wybrany).** Ruch główny wzorem, całkujemy tylko odchyłkę. Długie kroki, pełna dokładność `double`, stan zostaje zwykłym położeniem i prędkością.
+- **Wisdom-Holman (mieszane zmienne symplektyczne).** Krok "pół kopnięcia zaburzeniem - przelot wzorem Keplera - pół kopnięcia" (tzw. podział Stranga). Symplektyczny jak
+  Verlet, a długie kroki jak Encke - standard w badaniu stabilności Układu Słonecznego na miliony lat. Nie wybraliśmy go, bo jest tylko drugiego rzędu: przy bliskim przelocie
+  obok księżyca (zaburzenie porównywalne z ruchem głównym) wymaga bardzo krótkich kroków, a Encke z RK4 jest tam dokładniejszy. Gra nie liczy milionów lat, więc symplektyczność
+  nie jest potrzebna.
+- **Wariacja stałych (równania Lagrange'a / Gaussa).** Zamiast położenia całkujemy powolne zmiany elementów orbity (półosi, mimośrodu...). Piękne do zrozumienia, **dlaczego**
+  orbita się zmienia (np. obrót elipsy), ale równania mają osobliwości przy orbicie kołowej i równikowej - a takie są w grze najczęstsze.
+
+### Bliskie przeloty i zderzenia
+
+- **Regularyzacja (Kustaanheimo-Stiefel, przekształcenie Sundmana).** Zmiana zmiennych i "czasu" tak, żeby przelot tuż obok punktu masy nie dawał dzielenia przez zero. W grze
+  planety mają powierzchnię, a tor "przez środek planety" kończy się zderzeniem dużo wcześniej - wystarczy zatrzymać liczenie pod powierzchnią (tak robi `planner_refine.cpp`).
+
+### Ruch samych planet
+
+- **Stałe okręgi ("szyny", dawniej).** Przewidywalne okna startowe, zero kosztu, ale niespójne z pełną grawitacją statku (1.15, "Historia").
+- **Pełne n ciał - wybrane (1.20).** Planety, księżyce i gwiazda przyciągają się nawzajem; ruch liczony raz na zapas i zapisany jako efemeryda.
+- **Pełne n ciał liczone razem ze statkiem** (jeden wspólny układ równań). Najprostsze, ale krok musiałby pasować do najszybszego ruchu
+  (Popiół, statek przy ziemi), a każda prognoza i każdy strzał planisty liczyłyby od nowa ruch dziewięciu ciał. Z efemerydą ruch ciał
+  liczy się raz, a odczyt to wielomian (ok. 30 ns).
+- **Gotowe efemerydy z teorii zaburzeń (VSOP87 itp.)** - szeregi trygonometryczne dopasowane do prawdziwego Układu Słonecznego. Dla
+  wymyślonego układu trzeba by je wyprowadzić; całkowanie jest prostsze i dokładne.
+
+### A co z silnikiem?
+
+Zapłon w locie liczy silnik fizyki w bańce (Euler półjawny, 1/60 s), a bańka po kroku przesuwa się po orbicie (Encke). To podział "najpierw siły, potem ruch po orbicie"
+(podział Liego, pierwszego rzędu). Symetryczna wersja (pół ruchu - siły - pół ruchu, podział Stranga) byłaby drugiego rzędu, ale przy kroku 1/60 s błąd i tak jest
+poniżej milimetra na zapłon - nie było po co komplikować.
+
+## 1.19. Punkt Lagrange'a L1
+
+Między planetą a jej księżycem jest miejsce, w którym statek może "wisieć": obiegać planetę **razem z księżycem**, z tym samym
+okresem, więc względem obu ciał stoi w miejscu. To punkt L1 (Joseph-Louis Lagrange, 1772). Misja w menu: **"Misja: punkt L1 (Modra - Perła)"**.
+
+### Gdzie jest
+
+Statek w odległości $x$ od planety, na linii planeta - księżyc ($R$ - odległość księżyca, $\omega$ - prędkość kątowa jego obiegu), żeby
+krążyć z prędkością kątową księżyca, potrzebuje przyspieszenia dośrodkowego $\omega^2 x$. Daje mu je różnica przyciągań:
+planeta ciągnie ku sobie, księżyc - w drugą stronę:
+
+$$ \frac{\mu_{planety}}{x^2} - \frac{\mu_{księżyca}}{(R - x)^2} + \frac{\mu_{księżyca}}{R^2} = \omega^2 x, \qquad \omega^2 = \frac{\mu_{planety} + \mu_{księżyca}}{R^3} $$
+
+(trzeci wyraz: liczymy względem planety, a księżyc ją też przyciąga - układ planety przyspiesza w jego stronę). $x/R$ zależy tylko od
+stosunku mas, więc L1 leży zawsze w tym samym ułamku drogi do księżyca - także gdy orbita księżyca jest lekko eliptyczna (pływ Zorzy):
+punkt "oddycha" razem z nią i dalej jest punktem równowagi (zagadnienie eliptyczne trzech ciał).
+
+Bez księżyca statek na tej wysokości krążyłby szybciej niż księżyc (bliżej planety - krótszy okres). Przyciąganie księżyca "osłabia"
+planetę dokładnie tyle, żeby okres wyszedł taki sam. Równanie rozwiązuje bisekcja ([`lagrange.cpp`](../sim/lagrange.cpp)):
+
+| | Modra - Perła |
+|---|---|
+| L1 od Modrej | 950 km (Perła ok. 1100 km, zmienia się o kilka % - pływ Zorzy) |
+| L1 od Perły | 150 km (strefa wpływu Perły: 167 km - L1 leży tuż w niej) |
+| prędkość L1 (obieg z Perłą) | ok. 520 m/s |
+| przybliżenie "sfery Hilla" $R\,(\mu_k / 3\mu_p)^{1/3}$ | 158 km od Perły |
+
+### Dlaczego trzeba się w nim utrzymywać
+
+L1 jest **siodłem**: w poprzek linii ciał siły wracają statek na miejsce, ale **wzdłuż** niej odchylenie rośnie - bliżej Perły przeważa
+Perła, bliżej Modrej - Modra. Zmierzone w grze: statek odsunięty o 1 km po 4000 s jest ok. 100 km od punktu (odchylenie rośnie ok.
+$e$ razy na 870 s). Postawiony dokładnie w L1 też powoli odpływa (ok. 50 m w 2000 s): pełna grawitacja gry
+([1.15](#115-pełna-grawitacja-metoda-enckea)) dokłada pływ gwiazdy, który przesuwa punkt równowagi.
+
+Dlatego prawdziwe sondy w punktach L (np. obserwatoria słońca w L1 Ziemia - Słońce) co kilka tygodni robią małe korekty. W grze:
+co 10 minut zapłon, po którym statek wraca do punktu za kwadrans - po pierwszych korektach ok. 1 m/s na raz.
+
+### Jak tam dolecieć
+
+1. **Hohmann do wysokości L1** z niskiej orbity Modrej - ale w takiej chwili, żeby w apocentrum (pół obiegu później, po ok. 40 min)
+   L1 był dokładnie tam ([`Planner::toLagrange`](../sim/planner_lagrange.cpp) szuka tej chwili jak okna startowego). Zapłon ok. 330 m/s.
+2. Pod koniec przelotu przyciąga już Perła (ok. 0,07 m/s² przy L1), więc zapłon jest dopracowany w pełnym modelu: metoda Newtona
+   dobiera prograde i radialną tak, żeby w chwili przylotu statek był w L1 (`aimAtL1`; składowa normalna przy przelocie o pół obiegu
+   zmienia tylko płaszczyznę, nie punkt - stąd dwie niewiadome).
+3. **Wyrównanie prędkości** na miejscu: w apocentrum statek ma ok. 410 m/s, a L1 - ok. 520 m/s; drugi zapłon ok. 110-130 m/s.
+4. **Utrzymanie** (`holdL1`): zapłon, po którym statek wróci do L1 za 15 minut - na krótkim łuku metoda Newtona zbiega w 2-3 krokach.
+
+Cała misja autopilotem: ok. 465 m/s (test `lagrangeTests`; plan: 456 m/s).
+
+## 1.20. Ruch planet w pełnej grawitacji: efemeryda
+
+Planety, księżyce i gwiazda przyciągają się nawzajem - każde ciało każde. Tak, jak naprawdę: to te same siły, które czuje statek (1.15),
+więc lot w strefie dowolnego ciała jest ruchem w jednym, wspólnym świecie.
+
+### Jak liczymy
+
+1. **Warunki początkowe** (chwila 0): każde ciało na orbicie kołowej wokół swojego ciała nadrzędnego (`orbitRadius`, `phase0`). Planeta z
+   księżycem: na okręgu jest ich **wspólny środek masy** (Modra stoi 9 km od niego, po drugiej stronie niż Perła). Prędkość obiegu z masą
+   obu ciał: $v = \sqrt{(\mu_p + \mu_k)/R}$. Całość przesunięta tak, żeby środek masy całego układu stał w miejscu - gwiazda też się
+   porusza (Grom ciągnie ją po okręgu o promieniu ok. 2000 km, Modra - o 100 km).
+2. **Całkowanie**: wszystkie ciała naraz, RK4 ze stałym krokiem 20 s (tyle potrzebuje najszybszy - Popiół obiega Żar w 1,6 h).
+3. **Zapis** co kilka kroków: położenie, prędkość i przyspieszenie ciała względem ciała nadrzędnego. Między próbkami **wielomian Hermite'a
+   5. stopnia** - zgadza się z położeniem, prędkością i przyspieszeniem na obu końcach odcinka, błąd rośnie jak szósta potęga długości odcinka.
+   Odcinek dobrany tak, żeby najszybsze ciało krążące wokół tego samego rodzica przebyło na nim najwyżej 0,25 rad orbity. Dlaczego najszybsze
+   z rodzeństwa: gwiazdę ciągną wszystkie planety, więc względem niej nawet powolny Szron "drga" z okresem Iskry (5,7 h) i Modrej (35 h).
+   Rzadkie próbki (co 23 h, jak wynikałoby z samego Szronu) dawały 40% błędu przyspieszenia.
+4. **Na żądanie**, kawałkami po 22,8 h gry: pierwsze zapytanie o daleką chwilę liczy wszystkie kawałki po drodze (ok. 1 ms na kawałek,
+   46 dni - 200 ms). Gra liczy je więc z wyprzedzeniem w tle (**prefetch**: 60 dni przed bieżącą chwilą), a blokada obejmuje jeden kawałek
+   naraz - wątek, który potrzebuje dalszego kawałka, i wątek tła liczą na zmianę. Kawałki są wspólne dla wszystkich kopii `SolarSystem`
+   (szybki zapis gry, planowanie w tle) i bezpieczne dla wątków: gotowe czyta się bez blokady.
+5. **Pamięć**: ok. 110 kB na kawałek, czyli ok. 40 MB na rok gry. Policzonych kawałków nie zwalniamy (odczyt bez blokady wymaga, żeby
+   kawałek nigdy nie znikał); twardy limit to ok. 21 lat gry (ok. 900 MB) - dalej ciała stają w miejscu.
+6. **Odczyt w kroku Encke'a**: wyraz pośredni potrzebuje położeń wszystkich ciał. `SolarSystem::absoluteStates` odczytuje każde ciało
+   raz (rodzic ma mniejszy numer niż dziecko, więc wystarczy jedna pętla), a pamięć podręczna wątku (`bodyStates` w `gravity.cpp`, 4
+   ostatnie chwile) usuwa powtórki - `enckeStepSize` i początek kroku to ta sama chwila, a koniec kroku to początek następnego.
+   `refine` przyspieszył z ok. 300 do ok. 190 ms. W `bestAssist` (ok. 4 s Iskra, 8 s Szron, w tle) większość czasu to projekt przelotu na
+   stożkowych (siatka 76 800 projektów - teraz na kilku wątkach - i przeszukiwanie przez strefy wpływu) oraz kilka wariantów korekty
+   w ocenie kosztu w pełnym modelu.
+
+Zmierzone (test `systemTests`): przyspieszenie z tablicy zgadza się z sumą przyciągań wszystkich ciał co do 1·10⁻⁵, prędkość z pochodną
+położenia co do 10⁻⁷ m/s, odczyt stanu ciała - ok. 30 ns.
+
+### Co się zmieniło w układzie
+
+Pierwsza próba z dawnym układem pokazała, że **nie był stabilny**:
+- **księżyce** krążyły za daleko od planet: Perła 1600 km od Modrej i Popiół 500 km od Żaru to ok. 0,43 sfery Hilla planety (obszaru, w
+  którym planeta, a nie gwiazda, utrzymuje księżyc). Księżyce krążące w tę samą stronę co planeta są stabilne mniej więcej do 1/3-1/2
+  sfery Hilla - Popiół wyleciał z orbity po 10 h, Perła po 22 h. Teraz: Perła 1100 km, Popiół 350 km (0,3 sfery Hilla; Popiół
+  dwa razy cięższy, żeby jego strefa wpływu została prawie ta sama - 71 zamiast 77 km),
+- **Grom** (1,25% masy Zorzy - ciężki jak 13 Jowiszy) 110 mln m od gwiazdy rozbujał orbitę Rdzy: po 46 dniach jej odległość od Zorzy
+  zmieniała się o 35%. Teraz Grom krąży 160 mln m od Zorzy.
+
+Po zmianach całkowanie przez 460 dni nie pokazało ucieczek ani narastania. Orbity nie są już okręgami: przyciąganie ciężkiej Modrej (0,25%
+masy Zorzy) rozciąga orbity Żaru i Rdzy w elipsy - odległość od gwiazdy zmienia się o ok. ±4% (Żar) i ±5-6% (Rdza); obie planety leżą blisko
+rezonansu 2:1 z Modrą. Pływ Zorzy wydłuża orbity księżyców o ±4%.
+
+### Skutki dla gry
+
+- **Planista** liczy dalej na stożkowych z prawdziwymi położeniami ciał, a orbity początkowe (`orbitRadius`, `angularSpeed`) służą tylko
+  przybliżeniom (Hohmann, okna). Plan dopracowuje pełny model. Przelot styczny do orbity Iskry jest bardzo czuły: plan ze stożkowych
+  dolatuje w pełnym modelu ok. 40 min wcześniej i mija Iskrę o 6600 km - koryguje to dopiero korekta w locie (ok. 150 m/s).
+- **Stożkowa ocena kosztu** bywała zła w obie strony, więc ocena asysty bierze najtańszą z kilku dróg (1.15).
+- **Mapa** rysuje ślad ciała z jego prawdziwych położeń z ostatniego obiegu, nie okrąg.
+- **Wejście na orbitę**: przy granicy strefy orbita chwilowa kłamie (przy Modrej perycentrum 47 km wyglądało jak -40 km - pływ Zorzy i
+  przyciąganie bliższej teraz Perły), więc autopilot pyta o perycentrum prognozę w pełnym modelu i decyduje dopiero bliżej planety.
+- Koszty przelotów zależą też od tego, gdzie na swojej elipsie jest cel.
+
+*Kod:* [`ephemeris.h/.cpp`](../sim/ephemeris.cpp), [`SolarSystem`](../sim/bodies.cpp), testy `systemTests` i `gravityTests` w
+[`space_tests.cpp`](../../../tests/space_tests.cpp).
+

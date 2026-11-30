@@ -721,6 +721,7 @@ private:
     // GBuffer skinned pipeline
     VkPipelineLayout gbufferSkinnedPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline gbufferSkinnedPipeline_ = VK_NULL_HANDLE;
+    VkPipeline gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE;   // jak gbufferPipeline_, bez odrzucania tylnych ścian (Material::cullMode = Disabled)
 
     // Deferred lighting pipeline
     VkPipelineLayout deferredPipelineLayout_ = VK_NULL_HANDLE;

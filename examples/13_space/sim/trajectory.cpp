@@ -17,12 +17,14 @@ double TrajectoryPredictor::findSoiEntry(const OrbitState& s, int body, int chil
     const CelestialBody& c = system_.body(child);
     const double mu = system_.body(body).mu;
     const OrbitElements el = computeElements(s, mu);
-    if (el.periapsis > c.orbitRadius + c.soi) return -1.0;
-    if (el.closed() && el.apoapsis < c.orbitRadius - c.soi) return -1.0;
+    // Orbita ciała to lekko zmienna elipsa wokół orbity początkowej (ephemeris.h) - zapas kOrbitSpread.
+    constexpr double kOrbitSpread = 0.12;
+    if (el.periapsis > c.orbitRadius * (1.0 + kOrbitSpread) + c.soi) return -1.0;
+    if (el.closed() && el.apoapsis < c.orbitRadius * (1.0 - kOrbitSpread) - c.soi) return -1.0;
     auto gap = [&](double t) { return length(propagate(s, mu, t - t0).r - system_.relativeState(child, t).r) - c.soi; };
     // Krok próbkowania z granic prędkości: przez strefę (2 x soi) przelatujemy nie szybciej niż z prędkością względną.
-    const double vMax = std::sqrt(std::max(1.0, 2.0 * mu / std::max(c.orbitRadius - c.soi, el.periapsis) + 2.0 * el.energy)) +
-                        c.angularSpeed * c.orbitRadius;
+    const double vMax = std::sqrt(std::max(1.0, 2.0 * mu / std::max(c.orbitRadius * (1.0 - kOrbitSpread) - c.soi, el.periapsis) + 2.0 * el.energy)) +
+                        c.angularSpeed * c.orbitRadius * (1.0 + kOrbitSpread);
     const double span = t1 - t0;
     const int samples = std::clamp(static_cast<int>(span / (0.35 * c.soi / vMax)), 64, 1600);
     double tPrev = t0, gPrev = gap(t0), tPrev2 = t0, gPrev2 = gPrev;
@@ -104,6 +106,7 @@ TrajectorySegment TrajectoryPredictor::nextEvent(const OrbitState& s, int body, 
 
 std::vector<TrajectorySegment> TrajectoryPredictor::predict(const OrbitState& s0, int body0, double t0,
                                                             const std::vector<ManeuverNode>& nodes, int maxSegments) const {
+    if (perturbed_) return predictPerturbed(s0, body0, t0, nodes, maxSegments);
     std::vector<TrajectorySegment> out;
     OrbitState s = s0;
     int body = body0;
@@ -112,7 +115,7 @@ std::vector<TrajectorySegment> TrajectoryPredictor::predict(const OrbitState& s0
     while (node < nodes.size() && nodes[node].time < t) ++node;
     while (static_cast<int>(out.size()) < maxSegments) {
         // Wokół gwiazdy loty trwają dłużej (do Szronu ponad 10 dni) - tam odcinek może sięgać dalej.
-        const double horizon = system_.body(body).parent < 0 ? 2.0e6 : 4.0e5;
+        const double horizon = system_.body(body).parent < 0 ? 4.0e6 : 4.0e5;
         TrajectorySegment seg = nextEvent(s, body, t, t + horizon);
         if (node < nodes.size() && (seg.end == SegmentEnd::None || nodes[node].time < seg.tEnd)) {
             // Zapłon przed najbliższym zdarzeniem: odcinek kończy się w węźle.
@@ -163,31 +166,81 @@ ClosestApproach TrajectoryPredictor::closestToOrbit(const std::vector<Trajectory
     return best;
 }
 
+OrbitState TrajectorySegment::at(double t) const {
+    if (samples.size() < 2) return propagate(start, elements.mu, t - tStart);
+    // Poza próbkami - stożkowa od najbliższej (np. orbita rysowana w kółko dalej niż prognoza).
+    if (t <= samples.front().t) return propagate({samples.front().r, samples.front().v}, elements.mu, t - samples.front().t);
+    if (t >= samples.back().t) return propagate({samples.back().r, samples.back().v}, elements.mu, t - samples.back().t);
+    // Sąsiednie próbki i wielomian Hermite'a: trzecia potęga, która na obu końcach ma właściwe położenie i prędkość.
+    const auto it = std::upper_bound(samples.begin(), samples.end(), t, [](double x, const PathSample& p) { return x < p.t; });
+    const PathSample& b = *it;
+    const PathSample& a = *(it - 1);
+    const double h = b.t - a.t;
+    if (h <= 0.0) return {a.r, a.v};
+    const double u = (t - a.t) / h, u2 = u * u, u3 = u2 * u;
+    const double h00 = 2.0 * u3 - 3.0 * u2 + 1.0, h10 = u3 - 2.0 * u2 + u, h01 = -2.0 * u3 + 3.0 * u2, h11 = u3 - u2;
+    const double d00 = 6.0 * u2 - 6.0 * u, d10 = 3.0 * u2 - 4.0 * u + 1.0, d01 = -6.0 * u2 + 6.0 * u, d11 = 3.0 * u2 - 2.0 * u;
+    return {a.r * h00 + a.v * (h10 * h) + b.r * h01 + b.v * (h11 * h), (a.r * d00 + b.r * d01) / h + a.v * d10 + b.v * d11};
+}
+
+bool lowestPoint(const TrajectorySegment& seg, double& time, double& distance) {
+    if (seg.samples.size() < 2 || seg.end == SegmentEnd::Impact) {
+        // Stożkowa: perycentrum wzorem; uderzenie - perycentrum orbity chwilowej w chwili uderzenia (tor "w środek" ciała).
+        const OrbitState from = seg.samples.size() >= 2 ? OrbitState{seg.samples.back().r, seg.samples.back().v} : seg.start;
+        const double t0 = seg.samples.size() >= 2 ? seg.samples.back().t : seg.tStart;
+        const OrbitElements el = seg.samples.size() >= 2 ? computeElements(from, seg.elements.mu) : seg.elements;
+        const double dt = el.timeToPeriapsis;
+        if (dt < 0.0 || (t0 + dt > seg.tEnd + 1.0 && seg.end != SegmentEnd::Impact)) return false;
+        time = t0 + dt;
+        distance = el.periapsis;
+        return true;
+    }
+    // Tor zaburzony: najniższa próbka, potem złoty podział między jej sąsiadami.
+    size_t bi = 0;
+    double bd = 1e300;
+    for (size_t i = 0; i < seg.samples.size(); ++i) {
+        const double d = length(seg.samples[i].r);
+        if (d < bd) {
+            bd = d;
+            bi = i;
+        }
+    }
+    double a = seg.samples[bi > 0 ? bi - 1 : 0].t, b = seg.samples[std::min(bi + 1, seg.samples.size() - 1)].t;
+    for (int k = 0; k < 40; ++k) {
+        const double m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618;
+        if (length(seg.at(m1).r) < length(seg.at(m2).r)) b = m2;
+        else a = m1;
+    }
+    time = 0.5 * (a + b);
+    distance = length(seg.at(time).r);
+    return true;
+}
+
 ClosestApproach TrajectoryPredictor::closestApproach(const std::vector<TrajectorySegment>& path, int target) const {
     ClosestApproach best;
     for (const TrajectorySegment& seg : path) {
-        // Wewnątrz strefy celu najmniejsza odległość to perycentrum odcinka.
+        // Wewnątrz strefy celu najmniejsza odległość to perycentrum odcinka (prawdziwego toru, gdy zaburzony).
         if (seg.body == target) {
-            const double dt = seg.elements.timeToPeriapsis;
-            if (dt >= 0.0 && (seg.tStart + dt <= seg.tEnd + 1.0 || seg.end == SegmentEnd::Impact) && seg.elements.periapsis < best.distance) {
-                best = {true, seg.tStart + dt, seg.elements.periapsis};
-            }
+            double t = 0.0, d = 0.0;
+            if (lowestPoint(seg, t, d) && d < best.distance) best = {true, t, d};
             continue;
         }
         if (system_.body(target).parent != seg.body) continue;
-        const int samples = 400;
+        // Chwile próbek toru zaburzonego (gęściej tam, gdzie tor szybko się zmienia), dla stożkowej - 400 równych kroków.
         auto dist = [&](double t) { return length(seg.at(t).r - system_.relativeState(target, t).r); };
-        double bt = seg.tStart, bd = 1e30;
-        for (int i = 0; i <= samples; ++i) {
-            const double t = seg.tStart + (seg.tEnd - seg.tStart) * i / samples;
-            const double d = dist(t);
+        const bool sampled = seg.samples.size() >= 2;
+        const int count = sampled ? static_cast<int>(seg.samples.size()) - 1 : 400;
+        auto timeAt = [&](int i) { return sampled ? seg.samples[static_cast<size_t>(i)].t : seg.tStart + (seg.tEnd - seg.tStart) * i / count; };
+        int bi = 0;
+        double bd = 1e30;
+        for (int i = 0; i <= count; ++i) {
+            const double d = dist(timeAt(i));
             if (d < bd) {
                 bd = d;
-                bt = t;
+                bi = i;
             }
         }
-        const double step = (seg.tEnd - seg.tStart) / samples;
-        double a = std::max(seg.tStart, bt - step), b = std::min(seg.tEnd, bt + step);
+        double a = timeAt(std::max(0, bi - 1)), b = timeAt(std::min(count, bi + 1));
         for (int k = 0; k < 40; ++k) {
             const double m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618;
             if (dist(m1) < dist(m2)) b = m2;

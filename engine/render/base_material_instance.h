@@ -57,6 +57,8 @@ public:
 
     float getAlphaCutoff() const override { return data_.alphaCutoff; }
 
+    bool isDoubleSided() const override { return data_.cullMode == CullMode::Disabled; }
+
     TextureHandle getMetallicRoughnessHandle() const override {
         return data_.metallicRoughnessTextureHandle;
     }

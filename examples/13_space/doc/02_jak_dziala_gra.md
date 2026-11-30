@@ -29,7 +29,8 @@ Ten rachunek to `FlightSim::state()` - korzysta z niego wszystko: HUD, mapa, aut
 ### Surface - przy ziemi
 
 Bańka stoi względem planety. Planety się nie obracają ([1.14](01_fizyka_orbitalna.md#114-czego-gra-nie-symuluje)), więc w modelu gry to układ inercjalny - bez sił pozornych.
-Gdyby dodać obrót planety, trzeba by tu doliczyć siłę odśrodkową i Coriolisa. `PhysicsWorld` dostaje zwykłą grawitację o kierunku i wartości z miejsca statku. Pod statkiem są kolidery terenu
+Gdyby dodać obrót planety, trzeba by tu doliczyć siłę odśrodkową i Coriolisa. `PhysicsWorld` dostaje zwykłą grawitację o kierunku i wartości z miejsca statku
+(`gravityAcceleration` - z pływami innych ciał). Pod statkiem są kolidery terenu
 (siatki trójkątów), wyrzutnia i wieża. Gdy statek odleci 800 m od środka bańki, `shiftOrigin` przesuwa środek. Ciała nieruchome dostają wtedy
 położenia liczone od nowa z `double`, więc błędy nie narastają.
 
@@ -41,11 +42,12 @@ Najciekawszy pomysł w grze. **Bańka spada swobodnie po orbicie razem ze statki
 kosmicznej. Dlatego grawitacja świata fizyki jest zerem, a planetę uwzględnia wzór. W każdym kroku:
 
 1. `PhysicsWorld::step` - ciąg i opór zmieniają prędkość statku **w bańce**,
-2. `propagate(origin_, frameVel_)` - bańka przesuwa się po swojej orbicie,
+2. `propagatePerturbed(origin_, frameVel_)` - bańka przesuwa się po swojej orbicie: stożkowa wzorem plus odchyłka od pozostałych ciał (metoda Encke'a,
+   [1.15](01_fizyka_orbitalna.md#115-pełna-grawitacja-metoda-enckea)),
 3. `recenterFreeFall` - bańka przeskakuje na statek i przejmuje jego prędkość; w środku znów jest prawie zero.
 
-Gdy silnik nie pracuje, prędkość w bańce jest zerowa i zostaje sam wzór - orbita nie traci dokładności. Test: po 300 s lotu odchyłka
-poniżej 0,5 m (w praktyce ułamek milimetra).
+Gdy silnik nie pracuje, prędkość w bańce jest zerowa i zostaje sam ruch po orbicie - liczony poza fizyką, więc nie traci dokładności. Test: po 300 s lotu
+odchyłka od tego samego ruchu policzonego dużymi krokami poniżej 0,5 m (w praktyce ułamek milimetra).
 
 **Pływy.** Wszystko w bańce spada z przyspieszeniem jej środka, czyli statku. Obiekt odległy o $\Delta\vec r$ powinien jednak czuć trochę inną grawitację:
 
@@ -64,14 +66,19 @@ Przy ziemi (Surface) bańka nie spada i wszystkie ciała mają jeden wektor graw
 
 ### Rails - "na szynach" (przyspieszenie czasu x10 i więcej)
 
-Fizyka stoi, statek przesuwa sam `propagate`. Warunki (`canUseRails`): silnik wyłączony, statek ponad atmosferą i ponad górami (Modra 32 km,
-Rdza 22 km, Perła 5 km), nie w trybie Surface - albo stoi na ziemi. Nikt nie obraca statku, więc dziób zostaje tam, gdzie był.
+Fizyka stoi, statek przesuwa sam ruch po orbicie krokami `enckeStep` (`advanceRailsPerturbed`, kilka sekund przy planecie, minuty między planetami).
+Warunki (`canUseRails`): silnik wyłączony, statek ponad atmosferą i ponad górami (Modra 32 km,
+Rdza 22 km, Perła 5 km), nie w trybie Surface - albo stoi na ziemi - i nie opada tuż nad progiem szyn (inaczej szyny włączałyby się i od razu wyłączały w każdej
+klatce, a czas by stał). Nikt nie obraca statku, więc dziób zostaje tam, gdzie był.
 
 Progi Surface liczą się **nad terenem**, a progi szyn **od poziomu 0**, więc na Perle (brak atmosfery) decyduje surowszy z nich. Przy wznoszeniu szyny działają dopiero 6 km nad
 terenem, przy opadaniu - do 5 km nad poziomem 0 albo 4,5 km nad terenem. Nad wzgórzem 1460 m: w górę od 7460 m, w dół do ok. 5960 m. Na Modrej i Rdzy zawsze decyduje atmosfera.
 
-Przed skokiem `computeRailsLimits` sprawdza, co się po drodze wydarzy: granica strefy wpływu, atmosfera, węzeł manewru. `advanceRails` nigdy
-nie przeskakuje takiego zdarzenia. Przed zapłonem czas zwalnia sam **20 s wcześniej**.
+Przed skokiem `computeRailsLimits` sprawdza, co się po drodze wydarzy: granica strefy wpływu, atmosfera, węzeł manewru. Wersja stożkowa (`advanceRails`) skacze dokładnie do
+zdarzenia; wersja z zaburzeniami sprawdza strefę i wysokość po każdym kroku, a zejście pod próg szyn doprecyzowuje bisekcją. Zmiana strefy to tylko zmiana układu odniesienia
+(ruch ten sam), więc nie trzeba w nią trafiać co do sekundy. Przed zapłonem czas zwalnia sam **20 s wcześniej**.
+
+Zaparkowany stopień ([2.8](#28-stopień-czekający-na-orbicie)) leci tym samym ruchem co statek (`advanceParked`, doganiany co sekundę gry).
 
 Mnożniki x2 i x4 to nadal pełna fizyka, tylko więcej kroków na klatkę.
 
@@ -79,7 +86,12 @@ Siła i moment zadane przed krokiem działają przez **wszystkie 4 podkroki** (`
 obraca się najwyżej ok. 34°/s, czyli 0,6° na krok - różnica kierunku ciągu jest do pominięcia.
 
 *Kod:* [`flight_sim.cpp`](../sim/flight_sim.cpp) - `fixedStep`, `enterFreeFall`, `enterSurface`, `recenterFreeFall`, `shiftOrigin`,
-`advanceRails`, `computeRailsLimits`.
+`advanceRails`, `advanceRailsPerturbed`, `computeRailsLimits`, `advanceParked`; grawitacja - [`gravity.cpp`](../sim/gravity.cpp).
+
+**Ruch planet.** Położenia ciał (`SolarSystem::relativeState`) to odczyt z efemerydy ([`ephemeris.cpp`](../sim/ephemeris.cpp), fizyka:
+[1.20](01_fizyka_orbitalna.md#120-ruch-planet-w-pełnej-grawitacji-efemeryda)): planety, księżyce i gwiazda całkowane razem (RK4, krok 20 s), co kilka
+kroków próbka (położenie, prędkość, przyspieszenie), między próbkami wielomian Hermite'a 5. stopnia. Liczy się kawałkami na żądanie (ok. 1 ms na 23 h gry);
+kawałki są wspólne dla kopii `SolarSystem` (zapis gry, wątek planowania) i chronione muteksem przy dopisywaniu - odczyt bez blokady.
 
 ## 2.3. Jedna klatka gry
 
@@ -151,6 +163,7 @@ tym, co widać. Kolidery powstają dopiero nisko (ok. 120 m + zapas zależny od 
 | MANEWR (pozostało) | `nodeRemaining`: przy zapłonie odejmuje `ciąg/masa·dt` w kierunku dzioba |
 | Zbliżenie | `TrajectoryPredictor::closestApproach` |
 | Linie toru na mapie | `TrajectoryPredictor::predict`, rysuje `drawOrbitPath` w [`app_map.cpp`](../app/app_map.cpp) (edytor manewrów: [`app_node_editor.cpp`](../app/app_node_editor.cpp)) |
+| Lista manewrów | `FlightSim::nodes` (posortowana po czasie; autopilot `N` wykonuje po kolei, prognoza stosuje wszystkie; w trakcie zapłonu `FlightSim::predict` zamienia pierwszy na resztę zapłonu). Edytor ([`app_node_editor.cpp`](../app/app_node_editor.cpp)): wybrany manewr pamiętany po chwili zapłonu (`selectedNodeTime_` - po wykonaniu pierwszego indeksy się przesuwają), `pathTimeAt` - klik na obecnej orbicie albo torze za manewrami, `nodeSpot` - n-ty odcinek "Maneuver" prognozy to n-ty manewr, `dragTimeAt` - przesuwanie między sąsiadami |
 | Znaczniki na kuli | `orbitFrame` + obrót do układu statku - [`app_navball.cpp`](../app/app_navball.cpp) |
 
 ## 2.6. Prognoza toru
@@ -171,9 +184,20 @@ kilkadziesiąt tysięcy km. Mapa rysuje więc całą trasę w **jednym** układz
 zawsze się łączą, a blade kółka pokazują, gdzie planeta będzie w chwili zapłonu, wyjścia i spotkania. Orbita powtarzana w kółko jest rysowana wokół ciała w jednym miejscu, bo w
 układzie gwiazdy byłaby spiralą (`segmentPoint`).
 
-Prognoza, planista i autopilot opierają się na strefach wpływu. Jak wyglądałaby wersja z pełną grawitacją - [rozdział 1.15](01_fizyka_orbitalna.md#115-pełna-grawitacja-jak-jest-jak-można-i-co-by-dało).
+**Tor zaburzony** (`predictPerturbed` w [`trajectory_perturbed.cpp`](../sim/trajectory_perturbed.cpp), domyślnie dla mapy, HUD i autopilota - `FlightSim::predict`): tor
+liczony krokami Encke'a ze wszystkimi ciałami, a zdarzenia (strefa, uderzenie, węzeł) wyszukiwane po każdym kroku i doprecyzowane bisekcją. Wynik ma tę samą postać - listę
+odcinków - więc mapa i autopilot czytają go tak samo. Odcinek toru zaburzonego trzyma stan (t, r, v) po każdym kroku Encke'a
+(`TrajectorySegment::samples`), a `at(t)` interpoluje między sąsiednimi próbkami wielomianem Hermite'a (zna położenie i prędkość na obu
+końcach; przy kroku ok. 1/125 obiegu błąd poniżej 0,1 m). Szukanie największego zbliżenia i perycentrum (`closestApproach`, `lowestPoint`,
+`findFlybys`) przegląda próbki, a minimum doprecyzowuje złotym podziałem - lot do Szronu: 5 odcinków, ok. 5000 próbek, zbliżenie 0,13 ms.
+(Wcześniej tor dzielony był na setki krótkich stożkowych "stycznych" z poprawką końca - ponad 300 odcinków i ok. 12 ms na zbliżenie.)
+Elementy orbity odcinka (`elements`) to orbita chwilowa na jego początku - do rysowania orbity powtarzanej w kółko. Podpisy Pe i Ap na mapie
+toru zaburzonego biorą się z próbek (pierwsze minimum i maksimum odległości), bo orbita chwilowa przy silnych pływach pokazywałaby je obok
+rysowanej linii. Mapa liczy prognozę co 0,12 s, ale przy dalekim celu (dwie prognozy po ok. 20 ms) rzadziej - najwyżej ok. 10% czasu gry.
 
-Z tego samego kodu korzystają mapa, planista i przyspieszenie czasu, więc statek leci tam, gdzie pokazuje mapa.
+Planista dalej liczy na stożkowych (szybko, `TrajectoryPredictor(system)` bez drugiego argumentu), a jego plany dopracowuje `Planner::refine` - [1.15](01_fizyka_orbitalna.md#115-pełna-grawitacja-metoda-enckea).
+
+Mapa i autopilot korzystają z tej samej prognozy co ruch statku, więc statek leci tam, gdzie pokazuje mapa.
 
 ## 2.7. Komputer pokładowy (planista) i autopilot
 
@@ -187,23 +211,44 @@ Z tego samego kodu korzystają mapa, planista i przyspieszenie czasu, więc stat
 | `transfer` → `interplanetary` | `O`, cel: planeta | Lambert po siatce dat + Nelder-Mead (koszt zapłonu, hamowania i korekty) |
 | `transfer` → `toChild` | `O`, cel: księżyc | Hohmann + Nelder-Mead, celuje obok księżyca |
 | `correction` | "Korekta" w drodze | Lambert do punktu obok celu |
-| `bestAssist` | "Asysta" | próbuje księżyców naszej planety i planet leżących między startem a celem, wybiera najtańszy plan (w osobnym wątku) |
+| `bestAssist` | "Asysta" | próbuje księżyców naszej planety i planet leżących między startem a celem, wybiera najtańszy plan (w osobnym wątku); decyzja asysta/wprost w pełnym modelu (`exactCost`, każdy plan dopracowany i surowy, najtańsza z korekt), przy dużej obietnicy na stożkowych i porażce w pełnym modelu - druga próba pół obiegu później |
 | `planetAssist` | asysta planety (Żar, Grom) | Lambert dla dwóch odcinków (start - planeta przelotu - cel) po siatce dat i czasów; przelot bez silnika: \|vin\| = \|vout\|, obrót najwyżej 2 asin(1/e); odcinki nie mogą zahaczać o inne planety; potem zapłon ucieczki, celowanie z właściwej strony i Nelder-Mead na pełnej prognozie |
 | `assisted` | asysta księżyca (Perła) | przelot bezpośredni jako okno startowe; zapłony, po których tor przecina orbitę księżyca przy nim (siatka chwil i sił zapłonu); 4 najlepsze dostraja Nelder-Mead na pełnej prognozie przez strefy; plan tylko, gdy tańszy |
 | `correctionVia` | "Korekta" przed przelotem obok księżyca | Nelder-Mead po trzech składowych Δv na pełnej prognozie (zapłon + hamowanie + minięcie) |
 | `transfer` → `toParent` | `O`, cel: planeta, gdy statek krąży wokół jej księżyca | ucieczka przeciwnie do ruchu księżyca + Nelder-Mead |
 | `changeInclination` | "Nachylenie" + "Zmień i" | obrót prędkości wokół promienia w węźle orbity (tańszy z dwóch) |
 | `tunePeriapsis` | "Korekta" w strefie celu | najmniejsze Δv radialne albo wzdłuż lotu dające żądane Pe |
+| `circularizeAt` | autopilot po niedokładnym hamowaniu, utrzymanie orbity | okrąg na wysokości, na której statek będzie w danej chwili |
+| `refine` | każdy plan przelotu i korekty (autopilot, `O`, "Asysta", "Korekta") | metoda strzałów w pełnym modelu: Levenberg-Marquardt dopasowuje płaszczyznę B prawdziwego toru do stożkowego ([1.15](01_fizyka_orbitalna.md#115-pełna-grawitacja-metoda-enckea)) |
+| `correctionExact` | "Korekta" w drodze (najpierw ona) | korekta od razu w pełnym modelu: cel - bezpieczne perycentrum; start z siatki małych zapłonów, gdy tor mija cel daleko |
+| `toLagrange`, `holdL1`, `aimAtL1` | misja L1: `O`, autopilot `AutoTask::Lagrange` | Hohmann do wysokości L1 w chwili, gdy punkt tam jest; Newton w pełnym modelu: zapłon, po którym statek jest w L1 w zadanej chwili ([1.19](01_fizyka_orbitalna.md#119-punkt-lagrangea-l1)) |
+| `refinePeriapsis` | korekta perycentrum w strefie celu | sieczne po sile zapłonu `tunePeriapsis`, cel - prawdziwe perycentrum (z pływami) |
 
 [`Autopilot`](../sim/autopilot.h) to automat stanów, który steruje **wyłącznie tak jak gracz**: przepustnica, kierunek dzioba, stopnie, czas. Nie
 przesuwa statku - jeśli coś źle policzy, rozbije się.
 
 ```text
 Ascent → Coast → Node → PlanTransfer → TransferNode → WaitExit → PlanCorrection → CorrectionNode
-  → WaitEncounter → TuneNode → WaitCapture → CaptureNode → Deorbit → DeorbitNode
+         (TransferNode ⇄ KeepOrbit: orbita nie dotrwa do zapłonu - najpierw okrąg, potem plan od nowa)
+  → WaitEncounter → TuneNode → WaitCapture ⇄ CaptureNode → Deorbit → DeorbitNode
       → Braking → Descent → Touchdown     (Rdza, Perła: na silniku)
       → Entry → Chute → Touchdown         (Modra: atmosfera i spadochron)
 ```
+
+Co autopilot robi inaczej przy pełnej grawitacji (model Encke):
+
+- **wyjście ze strefy** odczytuje z prognozy toru, a nie ze stożkowej (`timeToSoiExit`): w drodze do Żaru pływ gwiazdy sam wyciąga statek ze strefy Modrej, choć według
+  stożkowej orbita byłaby zamknięta; po drodze pomija przeloty przez strefy księżyców,
+- **korekty** liczy najpierw `correctionExact`, a gdy nie zbiega - plan ze stożkowych dopracowany `refine`; celuje w ciało asysty, jeśli przelot jeszcze przed nami
+  (`correctionAim`),
+- **wejście na orbitę**: po hamowaniu sprawdza orbitę jeszcze raz (`WaitCapture`). Długie hamowanie po stałym kierunku zostawia ją mimośrodową - przy małej strefie Iskry
+  apocentrum wypadało poza strefą. Gdy statek nie ucieknie, wystarczy (zejście i tak zaczyna się z każdej orbity), chyba że stopień 2 ma czekać - wtedy orbita musi być
+  stała, nad atmosferą (jak w `canUndock`),
+  Przy granicy strefy orbita chwilowa kłamie (pływ Zorzy, Perła: perycentrum 47 km wyglądało jak -40 km), więc dalej niż 0,3 strefy autopilot pyta
+  o perycentrum prognozę w pełnym modelu; gdy jest dobre - podlatuje bliżej i dopiero tam decyduje (dawniej poprawiał je w kółko albo robił okrąg
+  na granicy strefy),
+- **utrzymanie orbity** (`orbitDecaysBefore`, krok `KeepOrbit`): przed czekaniem na okno startowe sprawdza, czy orbita dotrwa do zapłonu (Popiół: nie dotrwa),
+- **zejście z orbity przy bazie**: przegląd całego obiegu w pełnym modelu (32 próbki) i złoty podział; przy silnych pływach perycentrum zejścia 0,8 promienia.
 
 Hamowanie przewiduje `FlightSim::predictBrake` (krok 0,25 s: ciąg przeciwnie do lotu, grawitacja, opór, odrzucanie wypalonych stopni). Z tej samej funkcji korzysta
 autopilot (z odrzuceniem stopnia 2 na 1,2 km) i wskaźnik na HUD; test porównuje ją z hamowaniem w silniku fizyki (różnica poniżej 10 m).
@@ -272,6 +317,7 @@ odtworzonym lotem po 120 s - różnica 0 m. Nowe pole stanu, które ma przetrwa�
 | opór, spadochron, regulator SAS | [`flight_control.cpp`](../sim/flight_control.cpp) |
 | wytrzymałość (4,5 / 9 m/s), zaczepy | [`flight_vessel.cpp`](../sim/flight_vessel.cpp) |
 | wysokość orbity autopilota (45 km) | `orbitAltitude` w [`autopilot.h`](../sim/autopilot.h) |
+| sprawdzenie planisty przelotów | `./bin/space_plan_check` ([`tools/plan_check.cpp`](../tools/plan_check.cpp)): plan spod `O` (transfer + refine) dla orbity zwykłej i wstecznej, 4 celów i 4 chwil startu - czy tor w pełnym modelu wchodzi w strefę celu; `-v` wypisuje wszystkie, `./bin/space_plan_check 4 180 5000` - jeden przypadek (cel, nachylenie, start) |
 | nowy rodzaj manewru | funkcja w [`planner.cpp`](../sim/planner.cpp) (wokół jednego ciała) albo [`planner_transfer.cpp`](../sim/planner_transfer.cpp) (przeloty) + przycisk w `drawNodeEditor` ([`app_node_editor.cpp`](../app/app_node_editor.cpp)) |
 
 Po zmianie:

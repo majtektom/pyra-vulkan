@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "app/space_app.h"
+#include "sim/lagrange.h"
 
 namespace space {
 
@@ -66,16 +67,92 @@ void SpaceApp::planTransfer() {
         message("Przelot planuje się z orbity", kWarn);
         return;
     }
-    std::string why;
-    const auto plan = planner_.transfer(sim_.state(), sim_.refBody(), sim_.time(), sim_.targetBody, why);
-    if (!plan) {
-        message(why, kWarn);
+    // Wątek dostaje kopię stanu - planista czyta tylko układ planet, sim_ nie jest ruszany poza wątkiem gry.
+    const OrbitState s = sim_.state();
+    const int body = sim_.refBody(), target = sim_.targetBody;
+    const double t = sim_.time();
+    const std::string name = sim_.system().body(target).name;
+    // Misja L1: z orbity Modrej - przelot do punktu (dwa zapłony), przy punkcie - zapłon, po którym statek wraca do L1 za kwadrans.
+    if (mission_ == MissionKind::Lagrange && target == kMoon) {
+        const bool near = length(relativeToL1(sim_.system(), s, body, kMoon, t).r) < 300000.0;
+        startPlanJob([this, s, body, t, near] {
+            if (near) return PlanResult{planner_.holdL1(s, body, t, kMoon, t + 40.0), "Korekta: powrót do L1 za kwadrans", true};
+            std::string text;
+            const auto plan = planner_.toLagrange(s, body, t, kMoon, text);
+            if (!plan) return PlanResult{std::nullopt, text, false};
+            PlanResult r{plan->first, text, true};
+            r.second = plan->second;
+            return r;
+        });
+        return;
+    }
+    startPlanJob([this, s, body, t, target, name] {
+        PlanResult r;
+        std::string why;
+        const auto plan = planner_.transfer(s, body, t, target, why);
+        if (!plan) return PlanResult{std::nullopt, why, false};
+        // Plan jest ze stożkowych - dopracowanie w pełnym modelu grawitacji (Planner::refine), jak u autopilota.
+        r.node = planner_.refine(s, body, t, plan->node, target);
+        r.text = "Zaplanowano przelot: " + name;
+        return r;
+    });
+}
+
+void SpaceApp::planCorrection() {
+    const OrbitState s = sim_.state();
+    const int body = sim_.refBody(), target = sim_.targetBody;
+    const double t = sim_.time();
+    startPlanJob([this, s, body, t, target] {
+        const double peri = planner_.safePeriapsis(target);
+        PlanResult r;
+        r.text = "";
+        if (body == target) {
+            r.node = planner_.refinePeriapsis(s, body, t, planner_.tunePeriapsis(s, body, t + 180.0, t, peri), peri);
+        } else if (auto e = planner_.correctionExact(s, body, t, target, t + 240.0, peri)) {
+            // Najpierw korekta wprost w pełnym modelu grawitacji, potem plan ze stożkowych dopracowany przez refine.
+            r.node = *e;
+        } else if (auto v = planner_.correctionVia(s, body, t, target, t + 240.0)) {
+            // Przelot obok innego ciała po drodze (asysta) albo jeszcze w strefie planety: korekta "przez cały tor".
+            r.node = planner_.refine(s, body, t, *v, target);
+        } else if (auto n = planner_.correction(s, body, t, target, t + 240.0, peri)) {
+            r.node = planner_.refine(s, body, t, *n, target);
+        } else {
+            return PlanResult{std::nullopt, "Korekta możliwa dopiero na torze do celu", false};
+        }
+        return r;
+    });
+}
+
+// Plan (przelot, korekta) liczony w osobnym wątku: stożkowe + dopracowanie w pełnym modelu trwa ok. 0,1 s - na wątku gry
+// kliknięcie zamrażało obraz. W teście UI od razu (sprawdza wynik kilka klatek po klawiszu).
+void SpaceApp::startPlanJob(std::function<PlanResult()> job) {
+    if (planJob_.valid()) return;   // już liczy
+    if (test_) {
+        applyPlan(job());
+        return;
+    }
+    planJob_ = std::async(std::launch::async, std::move(job));
+}
+
+void SpaceApp::pollPlan() {
+    if (!planJob_.valid() || planJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    applyPlan(planJob_.get());
+}
+
+void SpaceApp::applyPlan(const PlanResult& r) {
+    if (!r.node) {
+        message(r.text, kWarn);
+        return;
+    }
+    if (r.node->time < sim_.time() + 5.0) {
+        message("Zapłon minął w trakcie liczenia - spróbuj jeszcze raz", kWarn);
         return;
     }
     sim_.removeNode();
-    sim_.nodes.assign(1, plan->node);
+    sim_.nodes.assign(1, *r.node);
+    if (r.second) sim_.nodes.push_back(*r.second);   // np. przelot do L1: drugi zapłon na miejscu
     pathTimer_ = 0.0f;
-    message("Zaplanowano przelot: " + sim_.system().body(sim_.targetBody).name, kGood);
+    if (!r.text.empty()) message(r.text, r.good ? kGood : kWarn);
 }
 
 // Przelot do celu z asystą grawitacyjną (księżyc naszej planety albo planeta po drodze - Planner::bestAssist). Liczenie trwa kilka
@@ -90,7 +167,11 @@ void SpaceApp::planAssist() {
     const int body = sim_.refBody(), target = sim_.targetBody;
     const double t = sim_.time();
     sim_.setWarpIndex(0);
-    assistJob_ = std::async(std::launch::async, [this, s, body, t, target] { return planner_.bestAssist(s, body, t, target, assistText_); });
+    assistJob_ = std::async(std::launch::async, [this, s, body, t, target] {
+        auto plan = planner_.bestAssist(s, body, t, target, assistText_);
+        if (plan && !plan->refined) plan->node = planner_.refine(s, body, t, plan->node, plan->flyby >= 0 ? plan->flyby : target);   // pełny model
+        return plan;
+    });
     message("Liczę przelot z asystą...", kInfo);
 }
 
@@ -187,7 +268,8 @@ void SpaceApp::handleFlightInput(float dt) {
     if (engine_.keyPressed(SDL_SCANCODE_N)) toggleAutopilot(AutoTask::ExecuteNode);
     if (engine_.keyPressed(SDL_SCANCODE_L)) toggleAutopilot(AutoTask::Launch);
     if (engine_.keyPressed(SDL_SCANCODE_K)) toggleAutopilot(AutoTask::Land);
-    if (engine_.keyPressed(SDL_SCANCODE_J)) toggleAutopilot(AutoTask::Mission);
+    // W misji L1 autopilot leci do punktu i się w nim utrzymuje.
+    if (engine_.keyPressed(SDL_SCANCODE_J)) toggleAutopilot(mission_ == MissionKind::Lagrange ? AutoTask::Lagrange : AutoTask::Mission);
     if (engine_.keyPressed(SDL_SCANCODE_C)) camLocked_ = !camLocked_;
     if (engine_.keyPressed(SDL_SCANCODE_F2)) showHud_ = !showHud_;
     if (engine_.keyPressed(SDL_SCANCODE_F3)) showDebug_ = !showDebug_;
@@ -198,6 +280,9 @@ void SpaceApp::handleFlightInput(float dt) {
     if (engine_.keyPressed(SDL_SCANCODE_F9)) {
         if (quickSave_) {
             autopilot_.stop();
+            // Planista w tle czyta układ planet z sim_ - poczekać, zanim go nadpiszemy; wynik dotyczy starego lotu, więc przepada.
+            if (planJob_.valid()) planJob_.get();
+            if (assistJob_.valid()) assistJob_.get();
             sim_ = *quickSave_;
             prevRef_ = sim_.refBody();   // zmiana strefy przez wczytanie to nie przelot
             pathTimer_ = 0.0f;

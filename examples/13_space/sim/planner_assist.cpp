@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 #include "sim/nelder_mead.h"
+#include "sim/gravity.h"
 #include "sim/planner.h"
 
 namespace space {
@@ -30,9 +32,11 @@ std::vector<FlybyInfo> findFlybys(const SolarSystem& system, const std::vector<T
         size_t k = i;
         for (; k < path.size(); ++k) {
             const TrajectorySegment& seg = path[k];
-            if (seg.body == body && seg.elements.periapsis < f.periapsis) {
-                f.periapsis = seg.elements.periapsis;
-                f.time = seg.tStart + std::max(0.0, seg.elements.timeToPeriapsis);
+            // Perycentrum przelotu z prawdziwego toru odcinka (lowestPoint), strona - z momentu pędu.
+            double tp = 0.0, dp = 0.0;
+            if (seg.body == body && lowestPoint(seg, tp, dp) && dp < f.periapsis) {
+                f.periapsis = dp;
+                f.time = tp;
                 f.turn = seg.elements.h.y >= 0.0 ? 1 : -1;
             }
             if (seg.body == body && seg.end == SegmentEnd::SoiExit) {
@@ -265,7 +269,10 @@ std::optional<TransferPlan> Planner::planetAssist(const OrbitState& s, int body,
         // Bardzo mały obrót u ciężkiej planety wymagałby przelotu na skraju jej strefy - tam przybliżenie stref wpływu kłamie.
         const double rpNeed = (1.0 / std::max(1e-6, std::sin(std::min(turn, dmax) * 0.5)) - 1.0) * F.mu / (vm * vm);
         const double edge = std::max(0.0, rpNeed / F.soi - 0.25) * 400.0;
-        double cost = departure + capture + std::abs(vi - vo) + std::max(0.0, turn - dmax) * vm * 2.0 + edge + (t0 - tFirst) / synodic * 25.0;
+        // Kara za czas lotu (25 m/s na czas dwóch połówek elips Hohmanna): dłuższy wariant bywa na stożkowych o kilka m/s tańszy, ale
+        // w pełnym modelu przelot jest wtedy dużo czulszy na błąd (Iskra przez Żar: wariant 21 h zamiast 13 h w ogóle nie dolatywał).
+        const double flight = (tof1 + tof2) / (H1 + H2) * 25.0;
+        double cost = departure + capture + std::abs(vi - vo) + std::max(0.0, turn - dmax) * vm * 2.0 + edge + (t0 - tFirst) / synodic * 25.0 + flight;
         if (checkOthers) cost += crossesOthers(h.r, v1, t0, tof1) + crossesOthers(f.r, vb, t0 + tof1, tof2);
         if (out && cost < out->cost) {
             out->cost = cost;
@@ -289,15 +296,27 @@ std::optional<TransferPlan> Planner::planetAssist(const OrbitState& s, int body,
     };
     std::vector<Option> options;
     const double span = synodic * 2.0;
-    for (int i = 0; i < 300; ++i) {
-        for (int j = 0; j < 16; ++j) {
-            for (int k = 0; k < 16; ++k) {
-                const double t0 = tFirst + span * i / 300.0, tof1 = H1 * (0.5 + 0.07 * j), tof2 = H2 * (0.4 + 0.08 * k);
-                const double c = design(t0, tof1, tof2, nullptr);
-                if (c < 1e11) options.push_back({c, t0, tof1, tof2});
+    // 300 x 16 x 16 projektów (każdy - dwa zagadnienia Lamberta) to ok. 2 s jednego wątku. Projekty są od siebie niezależne
+    // (design tylko czyta), więc dzielimy daty startu na kilka wątków; wyniki łączymy w tej samej kolejności co w jednym wątku.
+    constexpr int kDates = 300;
+    const int workers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 8);
+    std::vector<std::vector<Option>> part(static_cast<size_t>(workers));
+    auto scan = [&](int w) {
+        for (int i = kDates * w / workers; i < kDates * (w + 1) / workers; ++i) {
+            for (int j = 0; j < 16; ++j) {
+                for (int k = 0; k < 16; ++k) {
+                    const double t0 = tFirst + span * i / kDates, tof1 = H1 * (0.5 + 0.07 * j), tof2 = H2 * (0.4 + 0.08 * k);
+                    const double c = design(t0, tof1, tof2, nullptr);
+                    if (c < 1e11) part[static_cast<size_t>(w)].push_back({c, t0, tof1, tof2});
+                }
             }
         }
-    }
+    };
+    std::vector<std::thread> threads;
+    for (int w = 1; w < workers; ++w) threads.emplace_back(scan, w);
+    scan(0);
+    for (std::thread& th : threads) th.join();
+    for (const auto& p : part) options.insert(options.end(), p.begin(), p.end());
     if (options.empty()) {
         text = "Asysta " + F.genitive + ": brak przelotu w najbliższych oknach";
         return std::nullopt;
@@ -401,7 +420,7 @@ std::optional<TransferPlan> Planner::planetAssist(const OrbitState& s, int body,
     return plan;
 }
 
-std::optional<TransferPlan> Planner::bestAssist(const OrbitState& s, int body, double t, int target, std::string& text) const {
+std::optional<TransferPlan> Planner::bestAssist(const OrbitState& s, int body, double t, int target, std::string& text, bool retry) const {
     const CelestialBody& b = system_.body(body);
     const CelestialBody& T = system_.body(target);
     if (b.parent < 0 || T.parent != b.parent || target == body) {
@@ -432,7 +451,60 @@ std::optional<TransferPlan> Planner::bestAssist(const OrbitState& s, int body, d
             why = reason;
         }
     }
-    text = best ? bestText : why;
+    if (!best) {
+        text = why;
+        return best;
+    }
+    // Decyzja w modelu, w którym statek naprawdę leci: oba plany dopracowane w pełnym modelu (refine) i policzone razem z korektą
+    // za przelotem i hamowaniem (exactCost). Na stożkowych zysk z przelotu jest inny niż naprawdę - asysta mogła obiecywać
+    // oszczędność, której nie ma.
+    std::string directWhy;
+    const auto direct = transfer(s, body, t, target, directWhy);
+    if (direct) {
+        // Każdy plan w dwóch wersjach - dopracowany refine i surowy ze stożkowych (w locie i tak poprawi go korekta) - liczy się
+        // tańszy: refine przy czułym przelocie obok planety trafia czasem w złe rozwiązanie (asysta Żaru: 2600 zamiast 850 m/s).
+        auto cheaper = [&](const ManeuverNode& conic, int aim, int flyby, bool flybyAim, double& cost) {
+            const ManeuverNode refined = refine(s, body, t, conic, aim, nullptr, flybyAim);
+            const double a = exactCost(s, body, t, refined, target, flyby), b = exactCost(s, body, t, conic, target, flyby);
+            cost = std::min(a, b);
+            return a <= b ? refined : conic;
+        };
+        double assistCost = 0.0, directCost = 0.0;
+        best->node = cheaper(best->node, best->flyby, best->flyby, true, assistCost);
+        (void)cheaper(direct->node, target, -1, false, directCost);
+        // Zapas: przelot obok planety jest bardzo czuły - korekty przed nim kosztują więcej, niż liczy exactCost (jedna korekta za
+        // przelotem). Przy Gromie przewidziane 79 m/s oszczędności zamieniało się w locie w 300 m/s straty.
+        const double margin = std::max(150.0, 0.1 * directCost);
+        char line[200];
+        if (assistCost > directCost - margin && retry && best->directCost - best->cost > 2.0 * margin) {
+            // Na stożkowych dużo taniej, a w pełnym modelu tor za przelotem nie trafia (np. przelot pół godziny później niż w planie
+            // - cel jest wtedy gdzie indziej). Plan liczony pół obiegu orbity parkingowej później wychodzi zwykle inny i dobry.
+            const OrbitElements park = computeElements(s, system_.body(body).mu);
+            if (park.closed()) {
+                const double later = t + 0.5 * park.period;
+                std::string again;
+                auto plan = bestAssist(propagatePerturbed(system_, body, s, t, later - t), body, later, target, again, false);
+                if (plan) {
+                    text = again;
+                    return plan;
+                }
+            }
+        }
+        if (assistCost > directCost - margin) {
+            std::snprintf(line, sizeof(line), "Asysta %s się nie opłaca: %.0f m/s zamiast %.0f m/s (pełna grawitacja, z korektą i hamowaniem; zapas na korekty %.0f m/s)",
+                          system_.body(best->flyby).genitive.c_str(), assistCost, directCost, margin);
+            text = line;
+            return std::nullopt;
+        }
+        best->cost = assistCost;
+        best->directCost = directCost;
+        best->refined = true;
+        std::snprintf(line, sizeof(line), "Asysta %s: %.0f m/s zamiast %.0f m/s (zapłon, korekta, hamowanie), lot %.0f h",
+                      system_.body(best->flyby).genitive.c_str(), assistCost, directCost, (best->arrival - best->departure) / 3600.0);
+        text = line;
+        return best;
+    }
+    text = bestText;
     return best;
 }
 

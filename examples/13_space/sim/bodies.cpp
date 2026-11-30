@@ -1,9 +1,11 @@
-// Dane układu planetarnego i ruch ciał po orbitach kołowych.
+// Dane układu planetarnego; ruch ciał liczy efemeryda (ephemeris.h).
 #include "sim/bodies.h"
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
+#include "sim/ephemeris.h"
 #include "sim/planet_terrain.h"
 
 namespace space {
@@ -50,7 +52,9 @@ SolarSystem::SolarSystem() {
     moon.parent = kHome;
     moon.radius = 50000.0;
     moon.mu = 1.4 * moon.radius * moon.radius;
-    moon.orbitRadius = 1.6e6;
+    // 1100 km: ok. 0,3 sfery Hilla Modrej. Dalej (dawniej 1600 km, 0,43 sfery Hilla) pływ Zorzy w pełnej grawitacji wyrzucał
+    // Perłę z orbity w ciągu doby - księżyce krążące w tę samą stronę co planeta są stabilne tylko blisko niej.
+    moon.orbitRadius = 1.1e6;
     moon.phase0 = 2.0;
     moon.maxTerrain = 3500.0;
     moon.terrain = TerrainKind::Moon;
@@ -81,14 +85,15 @@ SolarSystem::SolarSystem() {
     inner.terrain = TerrainKind::Lava;
     inner.color = {1.0f, 0.62f, 0.22f};
 
-    // Maleńki księżyc: grawitacja 12 razy słabsza niż na Modrej, strefa wpływu tylko 3 promienie.
+    // Maleńki księżyc: grawitacja 6 razy słabsza niż na Modrej, strefa wpływu tylko 3 promienie. Blisko Żaru (0,3 sfery Hilla) -
+    // z 500 km (dawniej) pływ Zorzy wyrzucał go z orbity.
     CelestialBody ash;
     ash.name = "Popiół";
     ash.genitive = "Popiołu";
     ash.parent = kInner;
     ash.radius = 25000.0;
-    ash.mu = 0.8 * ash.radius * ash.radius;
-    ash.orbitRadius = 5.0e5;
+    ash.mu = 1.6 * ash.radius * ash.radius;
+    ash.orbitRadius = 3.5e5;
     ash.phase0 = 0.7;
     ash.maxTerrain = 1000.0;
     ash.terrain = TerrainKind::Ash;
@@ -115,7 +120,9 @@ SolarSystem::SolarSystem() {
     giant.parent = kStar;
     giant.radius = 400000.0;
     giant.mu = 12.5 * giant.radius * giant.radius;
-    giant.orbitRadius = 1.1e8;
+    // 160 mln m: bliżej (dawniej 110 mln) ciężki Grom (1,25% masy Zorzy) w pełnej grawitacji rozbujał orbitę Rdzy - po 50 dniach
+    // jej odległość od gwiazdy zmieniała się o jedną trzecią.
+    giant.orbitRadius = 1.6e8;
     giant.maxTerrain = 4000.0;
     giant.atmosphere = {70000.0, 9000.0, 2.5, 2.5};
     giant.terrain = TerrainKind::Storm;
@@ -137,7 +144,11 @@ SolarSystem::SolarSystem() {
     for (auto& b : bodies_) {
         if (b.parent < 0) continue;
         const CelestialBody& p = bodies_[static_cast<size_t>(b.parent)];
-        b.angularSpeed = std::sqrt(p.mu / (b.orbitRadius * b.orbitRadius * b.orbitRadius));
+        // Obieg z masą całego podukładu (ciało i jego księżyce przyciągają też ciało nadrzędne) - jak w efemerydzie.
+        double group = b.mu;
+        for (const auto& c : bodies_)
+            if (c.parent >= 0 && &bodies_[static_cast<size_t>(c.parent)] == &b) group += c.mu;
+        b.angularSpeed = std::sqrt((p.mu + group) / (b.orbitRadius * b.orbitRadius * b.orbitRadius));
         b.soi = b.orbitRadius * std::pow(b.mu / p.mu, 0.4);   // promień strefy wpływu (Laplace)
     }
     // Pora dnia: planety się nie obracają wokół osi (dla prostoty), więc dzień zależy od miejsca na orbicie. Ustawiamy
@@ -163,16 +174,38 @@ SolarSystem::SolarSystem() {
     rewind(kSpark, kSparkPhase, 0.0);
     rewind(kGiant, kGiantPhase, kOuterRewind);
     rewind(kIce, kIcePhase, kOuterRewind);
+    // absoluteStates liczy po kolei - rodzic musi mieć mniejszy numer niż dziecko.
+    for (size_t i = 0; i < bodies_.size(); ++i) {
+        if (bodies_[i].parent >= static_cast<int>(i)) throw std::logic_error("SolarSystem: rodzic ciała musi mieć mniejszy numer");
+    }
+    // Od orbit początkowych dalej - ruch w pełnej grawitacji.
+    ephemeris_ = std::make_shared<const Ephemeris>(bodies_);
 }
 
 OrbitState SolarSystem::relativeState(int i, double t) const {
-    const CelestialBody& b = body(i);
-    if (b.parent < 0) return {};
-    // Kąt rośnie tak, żeby moment pędu patrzył w +Y (północ): r x v = +Y.
-    const double ang = std::fmod(b.phase0 + b.angularSpeed * t, 2.0 * kPi);
-    const double c = std::cos(ang), s = std::sin(ang), v = b.angularSpeed * b.orbitRadius;
-    return {{c * b.orbitRadius, 0.0, -s * b.orbitRadius}, {-s * v, 0.0, -c * v}};
+    return ephemeris_->relative(i, t);
 }
+
+DVec3 SolarSystem::relativeAcceleration(int i, double t) const {
+    return ephemeris_->relativeAcceleration(i, t);
+}
+
+void SolarSystem::absoluteStates(double t, OrbitState* out) const {
+    for (int i = 0; i < count(); ++i) {
+        const int p = body(i).parent;
+        if (p < 0) {
+            out[i] = {};
+            continue;
+        }
+        const OrbitState rel = ephemeris_->relative(i, t);
+        out[i] = {out[p].r + rel.r, out[p].v + rel.v};
+    }
+}
+
+void SolarSystem::prefetch(double until) const { ephemeris_->prefetch(until); }
+double SolarSystem::ephemerisReadyUntil() const { return ephemeris_->computedUntil(); }
+size_t SolarSystem::ephemerisBytes() const { return ephemeris_->memoryBytes(); }
+unsigned long long SolarSystem::ephemerisId() const { return ephemeris_->id(); }
 
 OrbitState SolarSystem::absoluteState(int i, double t) const {
     OrbitState s;

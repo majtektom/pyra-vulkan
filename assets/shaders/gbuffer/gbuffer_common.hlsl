@@ -47,8 +47,11 @@ uint getLayerMaskTextureSet(uint index)
 
 /**
  * @brief Funkcja pomocnicza cieniująca i zapisująca dane w strukturze G-Buffera.
+ * @param frontFace SV_IsFrontFace - czy widzimy przednią stronę trójkąta. Materiał dwustronny (Material::cullMode = Disabled)
+ *        rysuje też tylną stronę - wtedy normalną odwracamy, żeby tylna strona była oświetlona jak przednia (spadochron od spodu,
+ *        liście, kartka). Przy zwykłym materiale tylne ściany są odrzucane, więc tu zawsze przychodzi przednia.
  */
-GBufferOutput shadeGBuffer(VertexOutput input)
+GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
 {
     // 1. Odczyt koloru podstawowego i splattingu warstw terenu (jeśli włączony)
     float4 baseColor = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * baseColorFactor;
@@ -81,7 +84,8 @@ GBufferOutput shadeGBuffer(VertexOutput input)
     surf.roughness = metallicRoughness.y * roughnessFactor;
     surf.ao = textures[occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
     surf.emissive = textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb;
-    surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
+    const float3 faceNormal = frontFace ? normalize(input.worldNormal) : -normalize(input.worldNormal);
+    surf.normal = perturbNormal(faceNormal, input.worldPos, input.texCoord,
                                 textures[normalTextureSet].Sample(globalSampler, input.texCoord).xyz, bumpIntensity);
     surf.worldPos = input.worldPos;
     return packGBuffer(surf);

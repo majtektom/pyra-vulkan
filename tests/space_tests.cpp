@@ -1,11 +1,17 @@
 // Testy gry 13_space ("Szlak Orbitalny") bez okna i GPU: mechanika orbitalna, rakieta, lot w silniku fizyki, autopilot.
 #include <cmath>
+#include <chrono>
+#include <thread>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "sim/autopilot.h"
 #include "sim/flight_sim.h"
+#include "sim/ephemeris.h"
+#include "sim/gravity.h"
 #include "sim/kepler.h"
+#include "sim/lagrange.h"
 #include "sim/landing_score.h"
 #include "sim/planner.h"
 
@@ -80,10 +86,58 @@ void systemTests() {
     c = sys.convert(c, kStar, kMoon, t);
     c = sys.convert(c, kMoon, kHome, t);
     check("przeliczanie układów planet w obie strony [m]", length(c.r - s.r) < 1e-4 && length(c.v - s.v) < 1e-8, length(c.r - s.r));
-    // Ruch planety po okręgu zgadza się ze wzorem Keplera.
-    const OrbitState p0 = sys.relativeState(kTarget, 0.0);
-    const OrbitState p1 = propagate(p0, sys.body(kStar).mu, 5000.0);
-    check("planeta porusza się po orbicie Keplera [m]", length(p1.r - sys.relativeState(kTarget, 5000.0).r) < 1.0, 0.0);
+    // Ruch ciał w pełnej grawitacji (efemeryda): przyspieszenie z tablicy (druga pochodna wielomianu i pochodna prędkości) równe
+    // sumie przyciągań wszystkich ciał policzonej tu wprost - ciało naprawdę porusza się pod wpływem tych sił, które czuje statek.
+    {
+        double worst = 0.0;
+        for (int i = 1; i < sys.count(); ++i) {
+            for (double t = 1234.5; t < 6e5; t += 98765.4) {
+                auto pull = [&](int on) {
+                    DVec3 a{};
+                    const DVec3 x = sys.absoluteState(on, t).r;
+                    for (int k = 0; k < sys.count(); ++k) {
+                        if (k == on) continue;
+                        const DVec3 d = sys.absoluteState(k, t).r - x;
+                        a += d * (sys.body(k).mu / std::pow(length(d), 3.0));
+                    }
+                    return a;
+                };
+                const DVec3 expected = pull(i) - pull(sys.body(i).parent);
+                worst = std::max(worst, length(sys.relativeAcceleration(i, t) - expected) / length(expected));
+            }
+        }
+        check("efemeryda: ciała przyspieszają tak, jak je ciągną wszystkie pozostałe [względnie]", worst < 1e-4, worst);
+        // Prędkość z tablicy = pochodna położenia (wielomian Hermite'a jest gładki między próbkami).
+        const double e = 0.01, t = 54321.0;
+        const DVec3 numeric = (sys.relativeState(kInnerMoon, t + e).r - sys.relativeState(kInnerMoon, t - e).r) / (2.0 * e);
+        check("efemeryda: prędkość = pochodna położenia [m/s]", length(numeric - sys.relativeState(kInnerMoon, t).v) < 1e-3, length(numeric - sys.relativeState(kInnerMoon, t).v));
+        // Orbity są stabilne: przez 120 dni gry odległość Perły od Modrej i Rdzy od Zorzy zmienia się o kilka % (pływy, rezonanse).
+        double moonMin = 1e30, moonMax = 0.0, rustMin = 1e30, rustMax = 0.0;
+        for (double tt = 0.0; tt < 1.0e7; tt += 3011.0) {
+            const double dm = length(sys.relativeState(kMoon, tt).r), dr = length(sys.relativeState(kTarget, tt).r);
+            moonMin = std::min(moonMin, dm);
+            moonMax = std::max(moonMax, dm);
+            rustMin = std::min(rustMin, dr);
+            rustMax = std::max(rustMax, dr);
+        }
+        check("efemeryda: Perła krąży stabilnie przez 120 dni (odchylenie od orbity początkowej) [%]",
+              moonMin > 0.9 * sys.body(kMoon).orbitRadius && moonMax < 1.1 * sys.body(kMoon).orbitRadius, 100.0 * (moonMax - moonMin) / sys.body(kMoon).orbitRadius);
+        check("efemeryda: Rdza krąży stabilnie przez 120 dni [%]", rustMin > 0.9 * sys.body(kTarget).orbitRadius && rustMax < 1.1 * sys.body(kTarget).orbitRadius,
+              100.0 * (rustMax - rustMin) / sys.body(kTarget).orbitRadius);
+        // Pamięć: ok. 110 kB na kawałek (23 h gry) - rok gry to ok. 40 MB (opis w ephemeris.h).
+        const double chunks = std::ceil(1.0e7 / Ephemeris::kChunk);
+        check("efemeryda: pamięć na kawałek 23 h gry [kB]", sys.ephemerisBytes() / chunks < 150e3, sys.ephemerisBytes() / chunks / 1000.0);
+    }
+    // Prefetch: kawałki liczone w tle dają dokładnie to samo co liczone na żądanie (ten sam ciąg kroków RK4).
+    {
+        const SolarSystem a, b;
+        a.prefetch(3.0e6);
+        for (int i = 0; i < 2000 && a.ephemerisReadyUntil() < 3.0e6; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const double t = 2.9e6;
+        const bool same = a.ephemerisReadyUntil() >= 3.0e6 && length(a.relativeState(kIce, t).r - b.relativeState(kIce, t).r) == 0.0 &&
+                          length(a.relativeState(kInnerMoon, t).v - b.relativeState(kInnerMoon, t).v) == 0.0;
+        check("efemeryda: prefetch w tle = liczenie na żądanie", same, a.ephemerisReadyUntil());
+    }
     const CelestialBody& h = sys.body(kHome);
     check("strefa wpływu księżyca nie sięga planety", sys.body(kMoon).soi < sys.body(kMoon).orbitRadius - h.radius, sys.body(kMoon).soi);
     check("powietrze rzednie i kończy się na granicy", h.density(0) > 1.0 && h.density(8000) < h.density(0) * 0.2 && h.density(h.atmosphere.height + 1) == 0.0, h.density(8000));
@@ -173,8 +227,9 @@ void freeFallTests() {
     const OrbitState s0 = sim.state();
     const double t0 = sim.time();
     run(sim, 300.0);
-    const OrbitState expected = propagate(s0, sim.ref().mu, sim.time() - t0);
-    check("swobodny lot w fizyce = orbita Keplera [m]", length(sim.state().r - expected.r) < 0.5, length(sim.state().r - expected.r));
+    // Ruch po orbicie (stożkowa + zaburzenia innych ciał) liczony w dużych krokach - fizyka co 1/60 s musi dać to samo.
+    const OrbitState expected = propagatePerturbed(sim.system(), sim.refBody(), s0, t0, sim.time() - t0);
+    check("swobodny lot w fizyce = ruch po orbicie [m]", length(sim.state().r - expected.r) < 0.5, length(sim.state().r - expected.r));
     check("w swobodnym spadku nie ma przeciążenia [g]", sim.gForce() < 0.01, sim.gForce());
 
     // Odrzucenie stopnia: środek masy układu leci dalej tą samą orbitą (zachowanie pędu).
@@ -208,7 +263,7 @@ void freeFallTests() {
         const OrbitState d0 = debrisState();
         const double start = tidal.time();
         run(tidal, 230.0);
-        const double off = length(debrisState().r - propagate(d0, tidal.ref().mu, tidal.time() - start).r);
+        const double off = length(debrisState().r - propagatePerturbed(tidal.system(), tidal.refBody(), d0, start, tidal.time() - start).r);
         check("odrzucony stopień po 230 s na własnej orbicie [m]", !tidal.debris().empty() && off < 2.0, off);
     }
 
@@ -232,17 +287,18 @@ void railsTests() {
     FlightSim sim;
     sim.placeInOrbit(kHome, 60000.0, 1);
     const OrbitState s0 = sim.state();
-    const OrbitElements e0 = computeElements(s0, sim.ref().mu);
     sim.setWarpIndex(5);
     const double t0 = sim.time();
     run(sim, 20.0);
     check("przyspieszenie czasu działa (szyny)", sim.time() - t0 > 200.0, sim.time() - t0);
-    const OrbitState expected = propagate(s0, sim.ref().mu, sim.time() - t0);
-    check("szyny = orbita Keplera [m]", length(sim.state().r - expected.r) < 1.0, length(sim.state().r - expected.r));
+    const OrbitState expected = propagatePerturbed(sim.system(), sim.refBody(), s0, t0, sim.time() - t0);
+    check("szyny = ruch po orbicie [m]", length(sim.state().r - expected.r) < 1.0, length(sim.state().r - expected.r));
     sim.setWarpIndex(0);
     run(sim, 1.0);
+    // Po zejściu z szyn statek leci dalej tym samym torem (z zaburzeniami apocentrum zmienia się tak jak w dokładnym ruchu).
     const OrbitElements e1 = computeElements(sim.state(), sim.ref().mu);
-    check("orbita po przyspieszeniu ta sama [m]", std::abs(e1.apoapsis - e0.apoapsis) < 5.0, e1.apoapsis - e0.apoapsis);
+    const OrbitElements eExpected = computeElements(propagatePerturbed(sim.system(), sim.refBody(), s0, t0, sim.time() - t0), sim.ref().mu);
+    check("orbita po przyspieszeniu ta sama [m]", std::abs(e1.apoapsis - eExpected.apoapsis) < 5.0, e1.apoapsis - eExpected.apoapsis);
 
     // W atmosferze nie wolno przyspieszać "na szynach".
     sim.placeAbove(kHome, {1.0, 0.0, 0.0}, 9000.0, {}, 2);
@@ -250,6 +306,48 @@ void railsTests() {
 }
 
 // Manewr Hohmanna: plan (wzory) i wykonanie obu zapłonów przez autopilota w silniku fizyki.
+// Wiele manewrów: autopilot (N) wykonuje pierwszy, a w trakcie jego zapłonu gracz dopisuje drugi - prognoza ma liczyć resztę
+// trwającego zapłonu (nie cały jeszcze raz ani wcale), a autopilot po pierwszym przechodzi do drugiego.
+void multiNodeTests() {
+    FlightSim sim;
+    sim.placeInOrbit(kHome, 60000.0, 1);
+    const double mu = sim.ref().mu, period = computeElements(sim.state(), mu).period;
+    sim.nodes = {{sim.time() + 300.0, {60.0, 0.0, 0.0}}};   // apocentrum na ok. 151 km
+    Autopilot ap(sim);
+    ap.start(AutoTask::ExecuteNode);
+    bool added = false, predictedTwo = false;
+    double apoBefore = 0.0, apoPredicted = 0.0;
+    for (int i = 0; i < 60 * 20000 && ap.active(); ++i) {
+        ap.update(1.0 / 60.0);
+        sim.update(1.0 / 60.0);
+        // Połowa pierwszego zapłonu: dopisujemy drugi pół obiegu dalej (okrąg w nowym apocentrum, ok. +60 m/s).
+        if (!added && ap.status() == "Manewr: zapłon" && length(sim.nodeRemaining()) < 30.0) {
+            added = true;
+            double apoTime = sim.nodes.front().time + period * 0.5;
+            const auto first = sim.predict(true, 4);
+            for (size_t k = 0; k + 1 < first.size(); ++k) {
+                if (first[k].end == SegmentEnd::Maneuver) apoTime = first[k + 1].tStart + first[k + 1].elements.timeToApoapsis;
+            }
+            sim.nodes.push_back({apoTime, {82.0, 0.0, 0.0}});
+            int maneuvers = 0;
+            const auto path = sim.predict(true, 6);
+            for (const auto& seg : path) maneuvers += seg.end == SegmentEnd::Maneuver ? 1 : 0;
+            // Tor między zapłonami: jego apocentrum to orbita po CAŁYM pierwszym zapłonie (reszta doliczona raz).
+            for (size_t k = 0; k + 1 < path.size(); ++k) {
+                if (path[k].end == SegmentEnd::Maneuver && path[k + 1].end == SegmentEnd::Maneuver) apoPredicted = path[k + 1].elements.apoapsis;
+            }
+            predictedTwo = maneuvers == 2;
+        }
+        if (added && apoBefore == 0.0 && sim.nodes.size() == 1) apoBefore = computeElements(sim.state(), mu).apoapsis;   // pierwszy wykonany
+    }
+    check("manewr dopisany w trakcie zapłonu: prognoza ma oba zapłony", added && predictedTwo);
+    check("prognoza w trakcie zapłonu: orbita między manewrami = po całym pierwszym [km]", std::abs(apoPredicted - apoBefore) < 20000.0, (apoPredicted - apoBefore) / 1000.0);
+    const OrbitElements el = computeElements(sim.state(), mu);
+    // Po samym pierwszym perycentrum zostałoby na 60 km - wyżej tylko po drugim zapłonie w apocentrum.
+    check("autopilot wykonuje oba manewry po kolei (perycentrum podniesione drugim) [km]", !ap.failed() && sim.nodes.empty() && el.e < 0.05 && el.periapsis > sim.ref().radius + 100000.0,
+          (el.periapsis - sim.ref().radius) / 1000.0);
+}
+
 void hohmannTests() {
     const SolarSystem sys;
     const Planner planner(sys);
@@ -318,7 +416,8 @@ void soiTests() {
     bool exits = false;
     for (const auto& seg : path) exits |= seg.end == SegmentEnd::SoiExit;
     check("prognoza: silny zapłon wyprowadza ze strefy planety", exits && s.r.x != 0.0);
-    // Na granicy stref zmienia się tylko punkt odniesienia: położenie i prędkość względem gwiazdy są ciągłe.
+    // Na granicy stref zmienia się tylko punkt odniesienia: położenie i prędkość względem gwiazdy są ciągłe (w torze zaburzonym
+    // także między odcinkami Continue - koniec odcinka ma poprawkę do prawdziwego stanu).
     double jumpR = 0.0, jumpV = 0.0;
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         if (path[i].end == SegmentEnd::Maneuver) continue;
@@ -346,6 +445,216 @@ void soiTests() {
     check("statek wyszedł ze strefy planety na orbitę gwiazdy", sim.refBody() == kStar && sim.time() > t0, sim.time() - t0);
     const double speed = length(sim.state().v);
     check("prędkość wokół gwiazdy wynika z prędkości planety [m/s]", std::abs(speed - length(before.v)) < 1200.0 && speed > 1000.0, speed);
+}
+
+// --- Grawitacja wszystkich ciał (Encke, sim/gravity.h) ---
+
+// Wzorzec: całkowanie całego przyspieszenia (główne + zaburzenia) w układzie ciała odniesienia metodą RK4 z bardzo małym krokiem.
+// To ten sam model sił co w grze, ale inna metoda (Cowell) - sprawdza samo całkowanie Encke'a.
+OrbitState cowellReference(const SolarSystem& sys, int ref, OrbitState s, double t0, double duration, double h) {
+    const int n = static_cast<int>(std::ceil(duration / h));
+    h = duration / n;
+    auto acc = [&](const DVec3& r, double t) { return r * (-sys.body(ref).mu / std::pow(length(r), 3.0)) + perturbingAcceleration(sys, ref, r, t); };
+    for (int i = 0; i < n; ++i) {
+        const double t = t0 + i * h;
+        const DVec3 k1v = acc(s.r, t), k1r = s.v;
+        const DVec3 k2v = acc(s.r + k1r * (h / 2), t + h / 2), k2r = s.v + k1v * (h / 2);
+        const DVec3 k3v = acc(s.r + k2r * (h / 2), t + h / 2), k3r = s.v + k2v * (h / 2);
+        const DVec3 k4v = acc(s.r + k3r * h, t + h), k4r = s.v + k3v * h;
+        s.r += (k1r + k2r * 2 + k3r * 2 + k4r) * (h / 6);
+        s.v += (k1v + k2v * 2 + k3v * 2 + k4v) * (h / 6);
+    }
+    return s;
+}
+
+OrbitState circular(const SolarSystem& sys, int body, double altitude) {
+    const double r = sys.body(body).radius + altitude;
+    return {{r, 0.0, 0.0}, {0.0, 0.0, -std::sqrt(sys.body(body).mu / r)}};
+}
+
+void gravityTests() {
+    SolarSystem sys;
+    // Encke kontra wzorzec: niska orbita Modrej (pływy gwiazdy i Perły) i niska orbita Perły (przyciąganie Modrej - kilka % jej grawitacji).
+    const struct { int body; double altitude, duration, tolerance; const char* name; } cases[] = {
+        {kHome, 60000.0, 4000.0, 0.05, "Encke = wzorzec RK4, niska orbita Modrej, 4000 s [m]"},
+        {kMoon, 20000.0, 21600.0, 1.0, "Encke = wzorzec RK4, niska orbita Perły, 6 h [m]"},
+    };
+    for (const auto& c : cases) {
+        const OrbitState s = circular(sys, c.body, c.altitude);
+        const double err = length(propagatePerturbed(sys, c.body, s, 0.0, c.duration).r - cowellReference(sys, c.body, s, 0.0, c.duration, 0.25).r);
+        check(c.name, err < c.tolerance, err);
+    }
+    // Model sił niezależnie od kodu gry (cowellReference wyżej używa tego samego perturbingAcceleration, więc sprawdza tylko
+    // całkowanie). 1) Ten sam wzór policzony tu wprost z położeń ciał względem gwiazdy.
+    {
+        double worst = 0.0;
+        for (const int ref : {kHome, kMoon, kTarget, kInnerMoon, kStar}) {
+            const double t = 12345.0;
+            const DVec3 r = ref == kStar ? DVec3{3.0e7, 1.0e5, 2.0e7} : DVec3{sys.body(ref).radius * 1.3, 2000.0, -sys.body(ref).radius * 0.4};
+            const DVec3 origin = sys.absoluteState(ref, t).r;
+            DVec3 expected{};
+            for (int k = 0; k < sys.count(); ++k) {
+                if (k == ref) continue;
+                const DVec3 rk = sys.absoluteState(k, t).r - origin;
+                expected += (rk - r) * (sys.body(k).mu / std::pow(length(rk - r), 3.0));
+                expected -= rk * (sys.body(k).mu / std::pow(length(rk), 3.0));   // wyraz pośredni (także dla gwiazdy - ona też się chwieje)
+            }
+            const DVec3 got = perturbingAcceleration(sys, ref, r, t);
+            worst = std::max(worst, length(got - expected) / std::max(1e-12, length(expected)));
+        }
+        check("model sił: zaburzenie = suma przyciągań minus wyraz pośredni (wprost) [względnie]", worst < 1e-9, worst);
+    }
+    // 2) Granica strefy Perły: przyspieszenie statku w układzie Perły plus przyspieszenie samej Perły (z efemerydy) równe
+    //    przyspieszeniu w układzie Modrej - zmiana strefy to tylko zmiana układu (dawniej, z planetami na okręgach, skok 2-11%).
+    {
+        const double t = 1000.0;
+        const OrbitState moon = sys.relativeState(kMoon, t);
+        const DVec3 rc = normalize(DVec3{0.3, 0.0, 1.0}) * sys.body(kMoon).soi;
+        const DVec3 inMoon = gravityAcceleration(sys, kMoon, rc, t) + sys.relativeAcceleration(kMoon, t);
+        const DVec3 inHome = gravityAcceleration(sys, kHome, moon.r + rc, t);
+        const double jump = length(inMoon - inHome) / (sys.body(kMoon).mu / lengthSq(rc));
+        check("granica strefy Perły: przyspieszenie bez skoku (część jej grawitacji)", jump < 1e-4, jump);
+    }
+    // 3) Ten sam lot w strefie ciała i w układzie ciała nadrzędnego (20 000 s, statek w połowie strefy) - ruch jest jeden.
+    {
+        double worst = 0.0;
+        for (const int ref : {kHome, kMoon, kTarget}) {
+            const CelestialBody& b = sys.body(ref);
+            const OrbitState s{{b.soi * 0.5, 0.0, b.soi * 0.3}, {100.0, 0.0, -std::sqrt(b.mu / (b.soi * 0.58))}};
+            const OrbitState inBody = propagatePerturbed(sys, ref, s, 5000.0, 20000.0);
+            const OrbitState inParent = propagatePerturbed(sys, b.parent, sys.convert(s, ref, b.parent, 5000.0), 5000.0, 20000.0);
+            worst = std::max(worst, length(inBody.r - sys.convert(inParent, b.parent, ref, 25000.0).r));
+        }
+        check("lot w strefie ciała = lot w układzie nadrzędnym (Modra, Perła, Rdza; 20 000 s) [m]", worst < 20.0, worst);
+    }
+    // Zaburzenia są naprawdę: stożkowa po 4000 s przy Modrej odjeżdża o kilometry.
+    {
+        const OrbitState s = circular(sys, kHome, 60000.0);
+        const double off = length(propagatePerturbed(sys, kHome, s, 0.0, 4000.0).r - propagate(s, sys.body(kHome).mu, 4000.0).r);
+        check("pływy zmieniają tor: Encke - stożkowa po 4000 s [m]", off > 1000.0, off);
+    }
+    // Wyraz pośredni z przyciągania wszystkich ciał (gravity.cpp), zgodny z ruchem ciał (efemeryda) - niska orbita Rdzy nie rozjeżdża się od
+    // przyciągania Modrej i Gromu (dawniej, z planetami na okręgach i samym ruchem Rdzy po okręgu, perycentrum schodziło z 45 do 18 km w półtorej doby).
+    {
+        const double R = sys.body(kTarget).radius;
+        const OrbitState s = propagatePerturbed(sys, kTarget, circular(sys, kTarget, 45000.0), 0.0, 120000.0);
+        const double peri = computeElements(s, sys.body(kTarget).mu).periapsis - R;
+        check("niska orbita Rdzy stabilna przez 33 h [km]", std::abs(peri - 45000.0) < 1000.0, peri / 1000.0);
+    }
+    // Popiół krąży tuż przy Żarze: niska orbita naprawdę jest niestabilna (sfera Hilla ok. 64 km) - stąd utrzymanie orbity
+    // przez autopilota (Autopilot::orbitDecaysBefore).
+    {
+        const double R = sys.body(kInnerMoon).radius;
+        const OrbitState s = propagatePerturbed(sys, kInnerMoon, circular(sys, kInnerMoon, 9500.0), 0.0, 1300.0);
+        const double peri = computeElements(s, sys.body(kInnerMoon).mu).periapsis - R;
+        check("niska orbita Popiołu rozjeżdża się od pływów Żaru [km]", peri < 6000.0, peri / 1000.0);
+    }
+    // Krok Encke'a dłuższy przy słabych zaburzeniach: przy Modrej kilka sekund, w drodze między planetami - kwadranse.
+    {
+        const double nearHome = enckeStepSize(sys, kHome, circular(sys, kHome, 60000.0), 0.0);
+        const OrbitState home = sys.absoluteState(kHome, 0.0);
+        const double between = enckeStepSize(sys, kStar, {home.r * 1.3, home.v * 0.9}, 0.0);
+        check("krok Encke'a: przy planecie sekundy, między planetami minuty [s]", nearHome > 2.0 && nearHome < 30.0 && between > 300.0, between);
+    }
+}
+
+// SPACE_GRAVITY_REPORT=1: porównanie metod całkowania (liczby w doc/01_fizyka_orbitalna.md, rozdział 1.18). Niska orbita
+// Modrej, 10 obiegów, wszystkie ciała; błąd położenia względem wzorca (RK4, krok 0,05 s) i liczba wyliczeń sił.
+void gravityMethodsReport() {
+    if (!std::getenv("SPACE_GRAVITY_REPORT")) return;
+    SolarSystem sys;
+    const int ref = kHome;
+    const double mu = sys.body(ref).mu;
+    const OrbitState s0 = circular(sys, ref, 60000.0);
+    const double T = 10.0 * 2.0 * kPi * std::sqrt(std::pow(length(s0.r), 3.0) / mu);
+    const OrbitState truth = cowellReference(sys, ref, s0, 0.0, T, 0.05);
+    auto acc = [&](const DVec3& r, double t) { return r * (-mu / std::pow(length(r), 3.0)) + perturbingAcceleration(sys, ref, r, t); };
+    std::printf("\nPorównanie metod: niska orbita Modrej (60 km), 10 obiegów = %.0f s, wszystkie ciała\n", T);
+    std::printf("%-34s %8s %16s %10s\n", "metoda", "krok [s]", "błąd położenia", "siły");
+    for (const double h : {1.0, 10.0, 60.0}) {
+        const int n = static_cast<int>(std::ceil(T / h));
+        const double dt = T / n;
+        auto report = [&](const char* name, const OrbitState& x, int evals) {
+            std::printf("%-34s %8.0f %14.3f m %10d\n", name, h, length(x.r - truth.r), evals);
+        };
+        OrbitState e = s0;   // Euler jawny: x += v dt, v += a(x) dt
+        for (int i = 0; i < n; ++i) {
+            const DVec3 a = acc(e.r, i * dt);
+            e.r += e.v * dt;
+            e.v += a * dt;
+        }
+        report("Euler jawny", e, n);
+        OrbitState se = s0;   // Euler półjawny (symplektyczny): najpierw prędkość, potem położenie nową prędkością
+        for (int i = 0; i < n; ++i) {
+            se.v += acc(se.r, i * dt) * dt;
+            se.r += se.v * dt;
+        }
+        report("Euler półjawny (symplektyczny)", se, n);
+        OrbitState lf = s0;   // Verlet prędkościowy (leapfrog)
+        DVec3 a0 = acc(lf.r, 0.0);
+        for (int i = 0; i < n; ++i) {
+            lf.v += a0 * (0.5 * dt);
+            lf.r += lf.v * dt;
+            a0 = acc(lf.r, (i + 1) * dt);
+            lf.v += a0 * (0.5 * dt);
+        }
+        report("Verlet (leapfrog)", lf, n + 1);
+        report("RK4 - całe przyspieszenie (Cowell)", cowellReference(sys, ref, s0, 0.0, T, h), 4 * n);
+        OrbitState en = s0;   // Encke ze stałym krokiem h
+        for (int i = 0; i < n; ++i) en = enckeStep(sys, ref, en, i * dt, dt);
+        report("Encke (stożkowa + RK4 odchyłki)", en, 4 * n);
+    }
+    std::printf("%-34s %8s %14.3f m %10s\n", "same stożkowe (bez zaburzeń)", "-", length(propagate(s0, mu, T).r - truth.r), "0");
+    std::printf("%-34s %8s %14.3f m %10s\n", "Encke, krok jak w grze", "auto", length(propagatePerturbed(sys, ref, s0, 0.0, T).r - truth.r), "-");
+}
+
+// --- Punkt Lagrange'a L1 (sim/lagrange.h) ---
+
+void lagrangeTests() {
+    SolarSystem sys;
+    const double t0 = 1000.0;
+    // Położenie: między Modrą a Perłą, ok. 150 km od Perły; siły w układzie obracającym się z Perłą się równoważą.
+    const OrbitState p = lagrangeL1(sys, kMoon, t0);
+    const OrbitState moon = sys.relativeState(kMoon, t0);
+    const double x = length(p.r), R = length(moon.r), w = std::sqrt((sys.body(kHome).mu + sys.body(kMoon).mu) / (R * R * R));
+    const double balance = sys.body(kHome).mu / (x * x) - sys.body(kMoon).mu / ((R - x) * (R - x)) + sys.body(kMoon).mu / (R * R) - w * w * x;
+    check("L1: między Modrą a Perłą, ok. 150 km od Perły [km]", std::abs((R - x) / 1000.0 - 150.0) < 10.0 && std::abs(balance) < 1e-9, (R - x) / 1000.0);
+    check("L1 obiega Modrą razem z Perłą (ta sama prędkość kątowa)", std::abs(length(cross(p.r, p.v)) / (x * x) - length(cross(moon.r, moon.v)) / (R * R)) < 1e-12);
+    // Statek postawiony w L1 zostaje w nim (powoli odpływa tylko przez pływ gwiazdy), a odsunięty o 1 km wzdłuż linii ciał
+    // odlatuje coraz szybciej - L1 jest niestabilny (siodło), stąd korekty w misji.
+    auto drift = [&](double offset, double seconds) {
+        OrbitState s = p;
+        s.r += normalize(p.r) * offset;
+        int b = kHome;
+        s = flyPerturbed(sys, s, b, t0, t0 + seconds);
+        return length(relativeToL1(sys, s, b, kMoon, t0 + seconds).r);
+    };
+    check("statek w L1 zostaje w punkcie przez 2000 s [m]", drift(0.0, 2000.0) < 1000.0, drift(0.0, 2000.0));
+    check("odsunięty o 1 km od L1 odpływa (niestabilny punkt) [km]", drift(1000.0, 4000.0) > 10000.0, drift(1000.0, 4000.0) / 1000.0);
+
+    // Planista i autopilot: z orbity Modrej 48 km przelot do L1, potem utrzymanie 10 minut (warunek celu misji).
+    FlightSim sim;
+    sim.placeInOrbit(kHome, 48000.0, 1);
+    sim.targetBody = kMoon;
+    std::string text;
+    const auto plan = Planner(sim.system()).toLagrange(sim.state(), kHome, sim.time(), kMoon, text);
+    check("planista: przelot do L1 (dwa zapłony) [m/s]", plan && plan->first.time > sim.time() && plan->second.time > plan->first.time, plan ? plan->totalDv() : -1.0);
+    Autopilot ap(sim);
+    ap.start(AutoTask::Lagrange);
+    const double dv0 = sim.vessel().totalDeltaV();
+    double hold = 0.0, prev = sim.time();
+    bool reached = false;
+    for (long i = 0; i < 60L * 7200 && ap.active() && hold < 600.0; ++i) {
+        ap.update(1.0 / 60.0);
+        sim.update(1.0 / 60.0);
+        const OrbitState rel = relativeToL1(sim.system(), sim.state(), sim.refBody(), kMoon, sim.time());
+        const bool in = length(rel.r) < 25000.0 && length(rel.v) < 10.0;
+        reached |= in;
+        hold = in ? hold + sim.time() - prev : 0.0;
+        prev = sim.time();
+    }
+    check("autopilot dolatuje do L1 i trzyma się 10 minut", reached && hold >= 600.0 && !ap.failed() && !sim.destroyed(), hold);
+    check("misja L1: zużycie paliwa [m/s]", dv0 - sim.vessel().totalDeltaV() < 700.0, dv0 - sim.vessel().totalDeltaV());
 }
 
 // Zapis lotu na dysk: stan -> JSON -> nowy lot. Odtworzony lot ma lecieć tak samo jak oryginał.
@@ -431,17 +740,19 @@ void dockTests() {
     const OrbitState a = sim.state(), b = sim.parkedState();
     const OrbitElements ec = computeElements({(a.r * ms + b.r * mp) / (ms + mp), (a.v * ms + b.v * mp) / (ms + mp)}, sim.ref().mu);
     check("rozłączenie zachowuje pęd (orbita środka masy) [m]", std::abs(ec.apoapsis - e0.apoapsis) < 5.0, ec.apoapsis - e0.apoapsis);
-    // Bez ciągu stopień leci po swojej orbicie Keplera: jako bryła i jako punkt, także po przyspieszeniu czasu.
+    // Bez ciągu stopień leci po swojej orbicie (ten sam ruch co statek - stożkowa + zaburzenia): jako bryła i jako punkt,
+    // także po przyspieszeniu czasu.
     const OrbitState p0 = sim.parkedState();
     const double t0 = sim.time();
+    const auto expectedParked = [&] { return propagatePerturbed(sim.system(), sim.refBody(), p0, t0, sim.time() - t0); };
     run(sim, 200.0);
-    double off = length(sim.parkedState().r - propagate(p0, sim.ref().mu, sim.time() - t0).r);
-    check("czekający stopień leci orbitą Keplera (bryła) [m]", off < 2.0, off);
+    double off = length(sim.parkedState().r - expectedParked().r);
+    check("czekający stopień leci po swojej orbicie (bryła) [m]", off < 2.0, off);
     sim.setWarpIndex(5);
     run(sim, 30.0);
     sim.setWarpIndex(0);
     run(sim, 1.0);
-    off = length(sim.parkedState().r - propagate(p0, sim.ref().mu, sim.time() - t0).r);
+    off = length(sim.parkedState().r - expectedParked().r);
     check("czekający stopień po przyspieszeniu czasu [m]", off < 60.0, off);
 
     // Obraz: przy klatkach innych niż 1/60 s odległość stopnia od statku zmienia się płynnie (napis i model nie skaczą po osi lotu).
@@ -581,17 +892,34 @@ void inclinationTests() {
 // przed przelotem doprowadza do strefy Rdzy.
 void assistTests() {
     FlightSim sim;
-    sim.placeInOrbit(kHome, 60000.0, 1);
-    sim.targetBody = kTarget;
+    sim.placeInOrbit(kHome, 45000.0, 1);
+    // Cel: Żar (w pełnym modelu ok. 70 m/s taniej niż wprost). Na Rdzę Perła nic już nie daje - od kiedy krąży bliżej Modrej
+    // (pełna grawitacja, ephemeris.h), statek mija ją szybciej; planista mówi wtedy uczciwie "brak dobrego przelotu". Na Szron
+    // asysta obiecuje 30 m/s na stożkowych, a w pełnym modelu traci prawie 40 (bestAssist ją odrzuca).
+    {
+        std::string why;
+        check("asysta Perły w drodze na Rdzę: planista odmawia i mówi dlaczego",
+              !Planner(sim.system()).assisted(sim.state(), kHome, sim.time(), kTarget, kMoon, why) && !why.empty());
+    }
+    sim.targetBody = kInner;
     Planner planner(sim.system());
     std::string text;
-    const auto plan = planner.assisted(sim.state(), kHome, sim.time(), kTarget, kMoon, text);
+    const auto plan = planner.assisted(sim.state(), kHome, sim.time(), kInner, kMoon, text);
     check("asysta Perły tańsza od przelotu bezpośredniego [m/s]", plan && plan->cost < plan->directCost - 15.0, plan ? plan->directCost - plan->cost : 0.0);
     if (!plan) return;
-    sim.nodes = {plan->node};
+    // Jak autopilot: plan ze stożkowych dopracowany w pełnym modelu, celując w ciało przelotu.
+    sim.nodes = {planner.refine(sim.state(), kHome, sim.time(), plan->node, kMoon)};
     std::vector<FlybyInfo> flybys = findFlybys(sim.system(), sim.predict());
-    check("plan asysty przelatuje obok Perły i zyskuje prędkość [m/s]", flybys.size() == 1 && flybys[0].body == kMoon && flybys[0].gain > 20.0,
-          flybys.empty() ? 0.0 : flybys[0].gain);
+    // Pierwszy przelot - obok Perły. Sam przelot zmienia prędkość względem Zorzy tylko o kilka m/s (Perła jest mała i szybka), ale
+    // cały lot - zapłon, korekta, hamowanie przy Żarze - w pełnym modelu wychodzi wyraźnie taniej niż wprost.
+    check("plan asysty przelatuje obok Perły", !flybys.empty() && flybys[0].body == kMoon, flybys.empty() ? 0.0 : flybys[0].gain);
+    {
+        std::string why;
+        const auto direct = planner.transfer(sim.state(), kHome, sim.time(), kInner, why);
+        const double assistCost = planner.exactCost(sim.state(), kHome, sim.time(), sim.nodes[0], kInner, kMoon);
+        const double directCost = direct ? planner.exactCost(sim.state(), kHome, sim.time(), planner.refine(sim.state(), kHome, sim.time(), direct->node, kInner), kInner) : 1e9;
+        check("asysta Perły w pełnym modelu tańsza od lotu wprost [m/s]", assistCost < directCost - 30.0, directCost - assistCost);
+    }
     auto execute = [&]() {
         Autopilot ap(sim);
         ap.start(AutoTask::ExecuteNode);
@@ -602,17 +930,20 @@ void assistTests() {
         return !ap.failed() && sim.nodes.empty();
     };
     check("autopilot wykonuje zapłon asysty", execute());
-    const auto fix = planner.correctionVia(sim.state(), sim.refBody(), sim.time(), kTarget, sim.time() + 240.0);
-    check("korekta przed przelotem obok Perły (mała) [m/s]", fix && length(fix->dv) < 15.0, fix ? length(fix->dv) : -1.0);
+    // Jak autopilot: korekta w pełnym modelu (cały tor z przelotem), a gdy nie zbiega - ze stożkowych.
+    auto fix = planner.correctionExact(sim.state(), sim.refBody(), sim.time(), kInner, sim.time() + 240.0, planner.safePeriapsis(kInner));
+    if (!fix) fix = planner.correctionVia(sim.state(), sim.refBody(), sim.time(), kInner, sim.time() + 240.0);
+    // Korekta w pełnym modelu: tor po zapłonie ze stożkowych mija Perłę inaczej, niż obiecywał plan - poprawka jest mała.
+    check("korekta przed przelotem obok Perły (mała) [m/s]", fix && length(fix->dv) < 40.0, fix ? length(fix->dv) : -1.0);
     if (fix) {
         sim.nodes = {*fix};
         check("autopilot wykonuje korektę", execute());
     }
     const auto path = sim.predict();
     bool reaches = false;
-    for (const auto& seg : path) reaches |= seg.body == kTarget;
+    for (const auto& seg : path) reaches |= seg.body == kInner;
     flybys = findFlybys(sim.system(), path);
-    check("po korekcie tor: przelot obok Perły i strefa Rdzy", reaches && !flybys.empty() && flybys[0].gain > 20.0, flybys.empty() ? 0.0 : flybys[0].gain);
+    check("po korekcie tor: przelot obok Perły i strefa Żaru", reaches && !flybys.empty() && flybys[0].body == kMoon, flybys.empty() ? 0.0 : flybys[0].gain);
     // Na Żar (bliżej gwiazdy) z tej samej orbity: asysta albo działa, albo planista uczciwie mówi, że się nie opłaca.
     const auto inner = planner.assisted(sim.state(), sim.refBody(), sim.time(), kInner, kMoon, text);
     check("asysta: plan albo wyjaśnienie", inner.has_value() || !text.empty());
@@ -623,18 +954,27 @@ void assistTests() {
 // (prawdziwe zapłony, korekty przed przelotem i w strefie mijanej planety) dolatuje i ląduje, a na orbicie celu ma więcej paliwa
 // niż ten sam autopilot lecący wprost.
 void planetAssistTests() {
+    // worth - czy w pełnym modelu (exactCost, z zapasem na korekty) asysta się opłaca. Iskra przez Żar: tak (ok. 1000 m/s taniej).
+    // Szron przez Grom: na stożkowych 150 m/s taniej, w pełnym modelu tylko ok. 80 m/s - mniej niż zapas na czułe korekty przed
+    // przelotem (w locie wychodziło 300 m/s straty), więc planista odmawia, a autopilot leci wprost.
     struct Case {
         int target, flyby;
         double saving;   // ile co najmniej taniej w planie [m/s]
+        bool worth;
     };
-    for (const Case c : {Case{kSpark, kInner, 200.0}, Case{kIce, kGiant, 100.0}}) {
+    for (const Case c : {Case{kSpark, kInner, 200.0, true}, Case{kIce, kGiant, 100.0, false}}) {
         FlightSim sim;
         sim.placeInOrbit(kHome, 45000.0, 1);
         const std::string name = sim.system().body(c.target).name;
         std::string text;
         const auto plan = Planner(sim.system()).bestAssist(sim.state(), kHome, sim.time(), c.target, text);
-        check(("asysta w drodze na " + name + ": właściwa planeta i oszczędność [m/s]").c_str(),
-              plan && plan->flyby == c.flyby && plan->cost < plan->directCost - c.saving, plan ? plan->directCost - plan->cost : 0.0);
+        if (c.worth) {
+            check(("asysta w drodze na " + name + ": właściwa planeta i oszczędność [m/s]").c_str(),
+                  plan && plan->flyby == c.flyby && plan->cost < plan->directCost - c.saving, plan ? plan->directCost - plan->cost : 0.0);
+        } else {
+            check(("asysta w drodze na " + name + ": planista w pełnym modelu odmawia i mówi dlaczego").c_str(),
+                  !plan && text.find("nie opłaca") != std::string::npos, plan ? plan->directCost - plan->cost : 0.0);
+        }
         double orbitDv[2] = {0.0, 0.0};
         for (const bool assist : {true, false}) {
             FlightSim m;
@@ -642,7 +982,6 @@ void planetAssistTests() {
             m.targetBody = c.target;
             Autopilot ap(m);
             ap.useAssist = assist;
-            ap.asyncPlanning = false;
             ap.start(AutoTask::Mission);
             bool passed = false;
             for (long i = 0; i < 60L * 20000 && ap.active() && !ap.missionDone(); ++i) {
@@ -652,18 +991,24 @@ void planetAssistTests() {
                 if (orbitDv[assist ? 0 : 1] == 0.0 && ap.status() == "Orbita celu osiągnięta") orbitDv[assist ? 0 : 1] = m.vessel().totalDeltaV();
             }
             if (assist) {
-                check(("autopilot z asystą: przelot i lądowanie na " + name).c_str(), passed && ap.missionDone() && m.landed() && m.refBody() == c.target,
+                check(("autopilot z asystą: przelot i lądowanie na " + name).c_str(), (passed || !c.worth) && ap.missionDone() && m.landed() && m.refBody() == c.target,
                       m.time() / 3600.0);
             } else {
                 check(("autopilot wprost: lądowanie na " + name).c_str(), ap.missionDone() && m.landed() && m.refBody() == c.target, m.time() / 3600.0);
             }
         }
-        check(("na orbicie " + name + " z asystą zostaje więcej paliwa [m/s]").c_str(), orbitDv[0] > orbitDv[1] + 50.0, orbitDv[0] - orbitDv[1]);
+        // Opłacalna asysta - więcej paliwa na orbicie celu; nieopłacalna - autopilot leci wprost, więc nie gorzej.
+        if (c.worth) check(("na orbicie " + name + " z asystą zostaje więcej paliwa [m/s]").c_str(), orbitDv[0] > orbitDv[1] + 50.0, orbitDv[0] - orbitDv[1]);
+        else check(("na orbicie " + name + " tryb asysty nie gorszy od lotu wprost [m/s]").c_str(), orbitDv[0] > orbitDv[1] - 50.0, orbitDv[0] - orbitDv[1]);
     }
 }
 
 void transferTests() {
-    const struct { int from, to; double limit; } cases[] = {{kHome, kTarget, 740.0}, {kHome, kInner, 740.0}, {kTarget, kHome, 720.0}, {kInner, kHome, 730.0}};
+    // limit - zapłon + hamowanie w pełnym modelu (Encke): plan ze stożkowych dopracowany refine() trafia w cel, ale przelot
+    // kosztuje więcej - pływy gwiazdy przy celu i przyciąganie planet za granicą strefy (najwięcej przy Żarze, głęboko w polu gwiazdy).
+    // Orbity planet to lekko zmienne elipsy (ephemeris.h) - koszt zależy też od tego, gdzie na swojej elipsie jest cel.
+    const struct { int from, to; double limit; } cases[] = {
+        {kHome, kTarget, 790.0}, {kHome, kInner, 800.0}, {kTarget, kHome, 775.0}, {kInner, kHome, 750.0}};
     for (const auto& c : cases) {
         FlightSim sim;
         sim.placeInOrbit(c.from, 45000.0, 1);
@@ -672,34 +1017,57 @@ void transferTests() {
         const auto plan = planner.transfer(sim.state(), c.from, sim.time(), c.to, why);
         double total = 1e9;
         if (plan) {
-            sim.nodes = {plan->node};
+            // Jak autopilot: plan ze stożkowych dopracowany w dokładnym modelu grawitacji.
+            sim.nodes = {planner.refine(sim.state(), c.from, sim.time(), plan->node, c.to)};
             const CelestialBody& t = sim.system().body(c.to);
             const double peri = planner.safePeriapsis(c.to);
-            for (const auto& seg : sim.predict(true, 7)) {
-                if (seg.body == c.to) total = plan->node.dv.x + std::sqrt(lengthSq(seg.start.v) + 2.0 * t.mu * (1.0 / peri - 1.0 / t.soi)) - std::sqrt(t.mu / peri);
+            // Hamowanie z energii orbity względem celu w chwili największego zbliżenia (przy granicy strefy działa jeszcze pływ
+            // gwiazdy, więc prędkość na samej granicy byłaby przybliżeniem).
+            const auto path = sim.predict(true, 7);
+            const ClosestApproach ca = TrajectoryPredictor(sim.system(), true).closestApproach(path, c.to);
+            for (const auto& seg : path) {
+                if (!ca.valid || seg.body != c.to || ca.time < seg.tStart || (ca.time > seg.tEnd + 1.0 && seg.end != SegmentEnd::Impact) || total < 1e9) continue;
+                const OrbitState st = seg.at(std::min(ca.time, seg.tEnd));   // tor w środek celu: w chwili uderzenia
+                const double energy = 0.5 * lengthSq(st.v) - t.mu / length(st.r);
+                total = length(sim.nodes[0].dv) + std::sqrt(2.0 * energy + 2.0 * t.mu / peri) - std::sqrt(t.mu / peri);
             }
         }
-        check(("przelot " + sim.system().body(c.from).name + " -> " + sim.system().body(c.to).name + ": zapłon + hamowanie [m/s]").c_str(), total < c.limit, total);
+        check(("przelot " + sim.system().body(c.from).name + " -> " + sim.system().body(c.to).name + ": zapłon + hamowanie [m/s]").c_str(),
+              total < c.limit, total);
+    }
+    // Z orbity WSTECZNEJ (start na zachód, i = 180°): plan ze stożkowych ledwo ucieka ze strefy Modrej, a strzał w ustalonej chwili
+    // kończył się powrotem i uderzeniem w Modrą (zgłoszenie gracza) - refine szuka wtedy też chwili zapłonu.
+    {
+        FlightSim m;
+        m.placeInOrbit(kHome, 50000.0, 1, kPi);
+        const Planner planner(m.system());
+        std::string reason;
+        bool reaches = false;
+        if (const auto plan = planner.transfer(m.state(), kHome, m.time(), kTarget, reason)) {
+            m.nodes = {planner.refine(m.state(), kHome, m.time(), plan->node, kTarget)};
+            for (const auto& seg : m.predict(true, 7)) reaches |= seg.body == kTarget;
+        }
+        check("przelot Modra -> Rdza z orbity wstecznej (i = 180°): tor wchodzi w strefę Rdzy", reaches, m.nodes.empty() ? -1.0 : m.nodes[0].dv.x);
     }
     FlightSim sim;
     sim.placeInOrbit(kHome, 45000.0, 1);
     std::string why;
-    // Z wysokiej orbity wokół Żaru na Popiół (zgłoszenie gracza: 258 km było odrzucane jako "brak orbity parkingowej").
-    for (const double alt : {60000.0, 258000.0}) {
+    // Z wysokiej orbity wokół Żaru na Popiół (zgłoszenie gracza: wysoka orbita była odrzucana jako "brak orbity parkingowej").
+    for (const double alt : {60000.0, 90000.0}) {
         FlightSim m;
         m.placeInOrbit(kInner, alt, 2);
         std::string reason;
         const auto plan = Planner(m.system()).transfer(m.state(), kInner, m.time(), kInnerMoon, reason);
         bool reaches = false;
         if (plan) {
-            m.nodes = {plan->node};
+            m.nodes = {Planner(m.system()).refine(m.state(), kInner, m.time(), plan->node, kInnerMoon)};   // jak autopilot
             for (const auto& seg : m.predict(true, 4)) reaches |= seg.body == kInnerMoon;
         }
         check(("przelot Żar -> Popiół z orbity " + std::to_string(static_cast<int>(alt / 1000)) + " km").c_str(), reaches, plan ? plan->node.dv.x : -1.0);
     }
     {
         FlightSim m;
-        m.placeInOrbit(kInner, 380000.0, 2);
+        m.placeInOrbit(kInner, 200000.0, 2);
         std::string reason;
         check("orbita tuż pod Popiołem: planista mówi, ile obniżyć", !Planner(m.system()).transfer(m.state(), kInner, m.time(), kInnerMoon, reason) &&
                                                                      reason.find("obniż") != std::string::npos);
@@ -894,12 +1262,16 @@ int main() {
     freeFallTests();
     railsTests();
     hohmannTests();
+    multiNodeTests();
     soiTests();
     transferTests();
     assistTests();
     planetAssistTests();
     inclinationTests();
     recordTests();
+    gravityTests();
+    lagrangeTests();
+    gravityMethodsReport();
     dockTests();
     brakeTests();
     landingTests();

@@ -6,6 +6,7 @@
 #include "app/space_app.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/shape_overlay.h"
+#include "sim/lagrange.h"
 
 namespace space {
 
@@ -40,6 +41,15 @@ std::string formatTime(double s) {
     return b;
 }
 
+// Czas pracy silnika: krótkie zapłony (korekty po ułamku m/s trwają ułamek sekundy) z dziesiątymi częściami sekundy - w formacie
+// mm:ss wyglądałyby jak "00:00", czyli jakby nie było czego palić.
+std::string formatBurnTime(double s) {
+    if (!std::isfinite(s) || s >= 10.0) return formatTime(s);
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.1f s", std::max(0.0, s));
+    return b;
+}
+
 const std::vector<ControlHelp>& controlsList() {
     static const std::vector<ControlHelp> list = {
         {"W / S, A / D, Q / E", "pochylenie, odchylenie, obrót statku"},
@@ -54,14 +64,14 @@ const std::vector<ControlHelp>& controlsList() {
         {"B / 0 / Y", "prędkość względem stopnia / oś złącza / autopilot cumowania"},
         {"Mapa: Nachylenie", "\"Zmień i\" - zmiana płaszczyzny w węźle; L startuje z tym nachyleniem"},
         {"G / P", "nogi lądownika / spadochron (lądownik)"},
-        {"M", "mapa orbit; klik w orbitę - węzeł, uchwyty wokół niego przeciągaj"},
+        {"M", "mapa; klik w tor - nowy manewr (też za innymi), klik w znacznik - wybór, < > w panelu"},
         {", / .", "czas wolniej / szybciej"},
         {"Tab", "zmiana celu podróży"},
-        {"O", "zaplanuj przelot do celu (węzeł manewru)"},
+        {"O", "zaplanuj przelot do celu (węzeł manewru); w misji L1 - do punktu, przy nim - korekta"},
         {"Mapa: Asysta", "przelot na planetę obok księżyca albo innej planety (Iskra - Żar, Szron - Grom)"},
-        {"N", "autopilot: wykonaj manewr"},
+        {"N", "autopilot: wykonaj manewry (po kolei)"},
         {"L / K", "autopilot: start na orbitę / lądowanie (celuje w bazę - żółte kółko)"},
-        {"J", "autopilot: cała misja"},
+        {"J", "autopilot: cała misja (w misji L1 - lot do punktu i utrzymanie)"},
         {"F5 / F9", "zapis lotu (także na dysk) / wczytanie"},
         {"Mysz (przeciąganie)", "obrót kamery i mapy; kółko - odległość; środkowy - przesuwa mapę"},
         {"Strzałki, PgUp / PgDn", "to samo klawiaturą: obrót, odległość"},
@@ -242,7 +252,7 @@ void SpaceApp::drawFlightHud() {
         textRight(formatTime(toBurn), px + 240 * u, py, 18.0f, toBurn < 30.0 ? kAmber : kText);
         py += 21 * u;
         text("Czas pracy silnika", px + 12 * u, py, 16.0f, kDim);
-        textRight(formatTime(v.burnTime(left)), px + 240 * u, py, 17.0f, kText);
+        textRight(formatBurnTime(v.burnTime(left)), px + 240 * u, py, 17.0f, kText);
     }
 
     // --- Czekający stopień ---
@@ -461,7 +471,8 @@ void SpaceApp::drawBodyLabels() {
 
 void SpaceApp::drawObjectives(float x, float y) {
     const float u = ui_;
-    panel(x, y, 250 * u, (34 + 23 * static_cast<float>(objectives_.size())) * u);
+    const bool l1 = mission_ == MissionKind::Lagrange;
+    panel(x, y, 250 * u, (34 + 23 * static_cast<float>(objectives_.size() + (l1 ? 2 : 0))) * u);
     text("CELE MISJI", x + 12 * u, y + 22 * u, 16.0f, kCyan);
     y += 24 * u;
     for (const Objective& o : objectives_) {
@@ -470,6 +481,16 @@ void SpaceApp::drawObjectives(float x, float y) {
         shapes_->circle(bx, by, 5.5f * u, 1.4f, o.done ? kGreen : kDim, 20);
         if (o.done) shapes_->disk(bx, by, 3.2f * u, kGreen, 14);
         text(o.text, x + 32 * u, y, 16.0f, o.done ? kGreen : kText);
+    }
+    // Misja L1: odległość i prędkość względem punktu oraz czas w nim (bez przerwy).
+    if (l1 && !sim_.destroyed()) {
+        const OrbitState rel = relativeToL1(sim_.system(), sim_.state(), sim_.refBody(), kMoon, sim_.time());
+        const bool in = inL1();
+        char line[96];
+        std::snprintf(line, sizeof(line), "L1: %s, %.1f m/s", formatDistance(length(rel.r)).c_str(), length(rel.v));
+        text(line, x + 32 * u, y += 24 * u, 16.0f, in ? kGreen : kText);
+        std::snprintf(line, sizeof(line), "w punkcie: %.0f / %.0f s", in ? l1Hold_ : 0.0, kL1HoldTime);
+        text(line, x + 32 * u, y += 22 * u, 16.0f, in ? kGreen : kDim);
     }
 }
 

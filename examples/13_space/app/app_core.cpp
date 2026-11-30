@@ -37,6 +37,8 @@ SpaceApp::~SpaceApp() { planets_.shutdown(); }
 bool SpaceApp::initialize() {
     if (!engine_.initialize("engine3d: Szlak Orbitalny", 1440, 900)) return false;
     test_ = std::getenv("SPACE_TEST") != nullptr;
+    // W grze planowanie przelotu w tle; w testach (bez okna i SPACE_TEST) od razu - wynik nie zależy od szybkości komputera.
+    autopilot_.asyncPlanning = !test_;
     tutorialTest_ = test_ && std::string(std::getenv("SPACE_TEST")) == "tutorial";
     if (!test_) settings_.load(kSettingsPath);
     engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
@@ -108,6 +110,11 @@ bool SpaceApp::initialize() {
         // Lądowisko w słońcu: kierunek do gwiazdy widziany z planety, trochę z boku.
         auto sunny = [&](int body) { return normalize(normalize(-sim_.system().absoluteState(body, 0.0).r) + DVec3{0.35, 0.25, 0.4}); };
         if (s == "landing") sim_.placeAbove(kTarget, sunny(kTarget), 900.0, sunny(kTarget) * -35.0, 2);
+        // Spadochron (zrzuty ekranu): lądownik 1,5 km nad Modrą, opada, spadochron otwarty.
+        if (s == "chute") {
+            sim_.placeAbove(kHome, sunny(kHome), 1500.0, sunny(kHome) * -40.0, 2);
+            sim_.deployChute();
+        }
         // Ćwiczenie lądowania precyzyjnego: 2,5 km nad terenem, 1,5 km od bazy Rdzy, opadanie z lekkim dryfem w bok.
         if (s == "base") newGame(MissionKind::LandBase);
         if (s == "surface" || s == "moonsurface") {
@@ -141,13 +148,15 @@ bool SpaceApp::initialize() {
         }
         if (s == "assistspark") newGame(MissionKind::AssistSpark);
         if (s == "assistice") newGame(MissionKind::AssistIce);
+        if (s == "lagrange") newGame(MissionKind::Lagrange);
         if (s == "dock") newGame(MissionKind::Docking);
         if (s == "return") newGame(MissionKind::ReturnFromTarget);
         if (s == "home") newGame(MissionKind::LandHome);
         if (s == "sky") sim_.placeAbove(kHome, normalize(sim_.terrain(kHome).launchDir() + DVec3{0.0, 0.06, 0.02}), 9000.0, {}, 1);
         sim_.events().clear();
         mode_ = Mode::Menu;   // cele spełnione z góry (start z orbity) - bez komunikatów
-        updateObjectives();
+        updateL1Hold();
+    updateObjectives();
         mode_ = Mode::Flight;
     } else {
         setMode(Mode::Menu);
@@ -158,7 +167,8 @@ bool SpaceApp::initialize() {
         camDist_ = camDistTarget_ = dist;
     }
     if (tutorialTest_ || (start && std::string(start) == "tutorial")) newGame(MissionKind::Tutorial);
-    if (std::getenv("SPACE_AUTO")) autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : AutoTask::Mission);
+    if (std::getenv("SPACE_AUTO"))
+        autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : mission_ == MissionKind::Lagrange ? AutoTask::Lagrange : AutoTask::Mission);
     if (std::getenv("SPACE_HELP")) showHelp_ = true;
     if (mode_ == Mode::Menu && std::getenv("SPACE_MENU")) {   // SPACE_MENU=exercises - od razu podmenu ćwiczeń (zrzuty ekranu)
         menuWindow_->setVisible(false);
@@ -242,12 +252,18 @@ void SpaceApp::update(float dt) {
             sim_.update(dt);
         }
     }
+    // Efemeryda planet: liczona w tle z wyprzedzeniem 60 dni, żeby daleka prognoza (lot do Szronu) nie czekała na nią w klatce.
+    sim_.system().prefetch(sim_.time() + 60.0 * 86400.0);
     processEvents();
     pollAssist();
+    pollPlan();
     trackFlybys();
     updateObjectives();
     updateCamera(dt);
     updateMap(dt);
+    // Kliknięcie (puszczenie bez przeciągania) zapamiętane przed wyzerowaniem dragging_ - mapa sprawdza je dopiero przy rysowaniu
+    // (drawHud niżej); wcześniej w tej klatce dragging_ było już false i klik na torze nie dodawał manewru.
+    mapClick_ = engine_.mouseReleased(0) && dragging_ && dragDistance_ <= 6.0f;
     if (!anyDown) dragging_ = false;
     updateSun();
     planets_.update(view_);

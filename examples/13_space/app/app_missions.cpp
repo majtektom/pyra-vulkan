@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "app/space_app.h"
+#include "sim/lagrange.h"
 #include "feature/audio/audio_system.h"
 
 namespace space {
@@ -33,6 +34,9 @@ void SpaceApp::newGame(MissionKind mission) {
     missionTarget_ = mission == MissionKind::FullInner || mission == MissionKind::LandInner || mission == MissionKind::LandInnerMoon ? kInner : kTarget;
     if (mission == MissionKind::AssistSpark) missionTarget_ = kSpark;
     if (mission == MissionKind::AssistIce) missionTarget_ = kIce;
+    if (mission == MissionKind::Lagrange) missionTarget_ = kMoon;
+    l1Hold_ = 0.0;
+    l1HoldFrom_ = 0.0;
     const bool assistMission = mission == MissionKind::AssistSpark || mission == MissionKind::AssistIce;
     flybyDone_ = 0;
     prevRef_ = kHome;
@@ -112,6 +116,12 @@ void SpaceApp::newGame(MissionKind mission) {
         sim_.placeInOrbit(kHome, 48000.0, 1);
         break;
     }
+    // L1 między Modrą a Perłą: przelot (O planuje oba zapłony, J - autopilot), potem utrzymanie się 10 minut w punkcie.
+    case MissionKind::Lagrange:
+        objectives_ = {{Goal::ReachL1, "Dolot do L1 (do 25 km, do 10 m/s)"}, {Goal::HoldL1, "10 minut w L1"}};
+        sim_.placeInOrbit(kHome, 48000.0, 1);
+        sim_.targetBody = kMoon;
+        break;
     case MissionKind::Docking:
         objectives_ = {dock};
         sim_.placeForDocking(kTarget, 38000.0, 250.0);
@@ -150,6 +160,24 @@ void SpaceApp::newGame(MissionKind mission) {
     mapPan_ = mapFocusOffset_ = {};
 }
 
+// Statek w punkcie L1 Perły: blisko i prawie bez ruchu względem niego.
+bool SpaceApp::inL1() const {
+    if (sim_.landed() || sim_.destroyed()) return false;
+    const OrbitState rel = relativeToL1(sim_.system(), sim_.state(), sim_.refBody(), kMoon, sim_.time());
+    return length(rel.r) < kL1Radius && length(rel.v) < kL1Speed;
+}
+
+// Misja L1: czas spędzony w punkcie bez przerwy (wyjście z niego - od nowa).
+void SpaceApp::updateL1Hold() {
+    if (mission_ != MissionKind::Lagrange) return;
+    if (!inL1()) {
+        l1Hold_ = 0.0;
+        l1HoldFrom_ = sim_.time();
+        return;
+    }
+    l1Hold_ = sim_.time() - l1HoldFrom_;
+}
+
 // Przelot: statek był w strefie ciała i wyleciał z niej z powrotem do układu jego "rodzica" (bez lądowania).
 void SpaceApp::trackFlybys() {
     const int ref = sim_.refBody();
@@ -181,6 +209,8 @@ bool SpaceApp::goalReached(const Objective& o, bool orbit) const {
     case Goal::MoonLanding: return ref == missionMoon_ && sim_.landed();
     case Goal::BaseLanding: return ref == o.body && sim_.landed() && sim_.launched() && sim_.baseDistance() < kSilverDistance;
     case Goal::Flyby: return (flybyDone_ >> o.body) & 1u;
+    case Goal::ReachL1: return inL1();
+    case Goal::HoldL1: return l1Hold_ >= kL1HoldTime;
     }
     return false;
 }
