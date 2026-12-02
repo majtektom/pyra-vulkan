@@ -93,7 +93,8 @@ struct RenderPacket {
     float metallicFactor = 0.0f;
     float roughnessFactor = 1.0f;
     std::array<float,4> materialColor{1,1,1,1};
-    float tessellationFactor = 1.0f;           // teren: teselacja węzła (zależna od jego LOD)
+    float tessellationFactor = 1.0f;
+    float tessellationDistance = 1.0f;         // teren: do tej odległości od kamery pełna teselacja (terrainEdgeTess)           // teren: teselacja węzła (zależna od jego LOD)
     VkBuffer boneBuffer = VK_NULL_HANDLE;      // animacja szkieletowa: UBO z macierzami kości (push descriptor)
     VkDeviceSize boneOffset = 0;
     VkDeviceSize boneRange = 0;

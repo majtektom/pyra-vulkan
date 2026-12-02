@@ -38,10 +38,12 @@ struct MaterialPushConstants {
     uint32_t layerMaskTextureSets[3][4];
     uint32_t heightmapTextureSet;               // teren teselowany (terrain.hlsl)
     float scaleY;
-    float tessellationFactor;
+    float tessellationFactor;                   // teselacja: podział krawędzi blisko kamery (poziom T w 06_terrain)
     uint32_t heightmapEnabled;
+    float tessellationDistance;                 // do tej odległości od kamery pełna teselacja, dalej maleje (terrainEdgeTess)
+    float pad[3];
 };
-static_assert(sizeof(MaterialPushConstants) == 240, "układ musi odpowiadać blokowi push constants w shaderach");
+static_assert(sizeof(MaterialPushConstants) == 256, "układ musi odpowiadać blokowi push constants w shaderach");
 static_assert(sizeof(MaterialPushConstants) <= 256, "zakres push constants w layoutach potoków to 256 B");
 
 /** Mapa cieni zwykłych i animowanych siatek - w shaderach shared/shadow_push.hlsl. */
@@ -62,8 +64,10 @@ struct TerrainShadowPushConstants {
     float scaleY;
     float tessellationFactor;
     float layerWorldSize;
+    float tessellationDistance;
+    float pad[3];
 };
-static_assert(sizeof(TerrainShadowPushConstants) == 144, "układ jak w terrain_shadow.hlsl");
+static_assert(sizeof(TerrainShadowPushConstants) == 160, "układ jak w terrain_shadow.hlsl");
 
 // Wypełnia push constants materiału z paczki (indeksy tekstur są już ustalone przez renderer).
 inline MaterialPushConstants makeMaterialPush(const RenderPacket& packet) {
@@ -80,6 +84,7 @@ inline MaterialPushConstants makeMaterialPush(const RenderPacket& packet) {
     push.emissiveTextureSet = packet.emissiveTextureIndex;
     push.alphaMaskCutoff = packet.material ? packet.material->getAlphaCutoff() : 0.5f;
     push.tessellationFactor = packet.tessellationFactor;
+    push.tessellationDistance = packet.tessellationDistance;
     if (const TerrainSurface* t = packet.terrain.get()) {
         push.layerBlendEnabled = t->layerBlendEnabled ? 1u : 0u;
         push.layerCount = t->layerCount;

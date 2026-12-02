@@ -2,7 +2,7 @@
 #define SHARED_MATERIAL_PUSH_HLSL
 
 // Push constants materiału - małe dane "na obiekt" wysyłane razem z poleceniem rysowania.
-// Układ bajtów = struktura MaterialPushConstants w engine/render/push_constants.h (240 B) - nowe pole
+// Układ bajtów = struktura MaterialPushConstants w engine/render/push_constants.h (256 B) - nowe pole
 // dopisujemy w OBU miejscach, w tej samej kolejności. Jeden blok dla wszystkich shaderów materiałów
 // (default, G-Buffer, teren, roślinność, cząsteczki, sprite'y); pola terenu inne shadery po prostu pomijają.
 [[vk::push_constant]]
@@ -29,6 +29,7 @@ cbuffer PushConstants
     float scaleY;
     float tessellationFactor;
     uint heightmapEnabled;
+    float tessellationDistance;             // do tej odległości od kamery pełna teselacja (terrainEdgeTess)
 };
 
 #endif

@@ -438,7 +438,7 @@ void Terrain::updateLeafLods(Node* node, const Vec3& camPos) {
 
         node->lodLevel = 0;
         for (int pp = 0; pp < maxLodLevels_; ++pp) {
-            float threshold = (node->sizeXZ * 2.0f * (pp + 1) + node->sizeXZ * 2.0f) * multiplier;
+            float threshold = (node->sizeXZ * 2.0f * (pp + 1) + node->sizeXZ * 2.0f) * multiplier * lodDistanceScale_;
             if (dist < threshold) {
                 break;
             }
@@ -514,11 +514,11 @@ void Terrain::collectRenderPackets(
         const int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
             needLeftStitch, needRightStitch, needBottomStitch, needTopStitch);
 
-        float tessFactor = 1.0f;
-        if (tessellationActive) {
-            tessFactor = tessellationLevel / (1 << node->lodLevel);
-            if (tessFactor < 1.0f) tessFactor = 1.0f;
-        }
+        // Teselacja: podział krawędzi liczy shader z długości krawędzi i odległości jej środka od kamery (terrainEdgeTess w
+        // shared/terrain_height.hlsl) - nie ze współczynnika węzła, bo sąsiedzi o różnym LOD dzieliliby wspólną krawędź
+        // inaczej i powstawały szczeliny. Pełna gęstość do odległości przejścia na LOD1 (ten sam mnożnik setLodDistanceScale).
+        const float tessFactor = tessellationActive ? std::max(1.0f, tessellationLevel) : 1.0f;
+        const float tessDistance = node->sizeXZ * 4.0f * lodDistanceScale_;
 
         std::string indexMeshName = meshName_ + "_indices_lod" + std::to_string(cpuLod) + "_config" + std::to_string(stitchConfig);
         auto gpuIndexMesh = meshManager.getMesh(indexMeshName);
@@ -556,7 +556,8 @@ void Terrain::collectRenderPackets(
         packet.instanceBuffer = VK_NULL_HANDLE;
         packet.instanceCount = 0;
         packet.terrain = surface_;
-        packet.tessellationFactor = tessFactor;   // teselacja zależna od LOD węzła
+        packet.tessellationFactor = tessFactor;     // podział krawędzi długości teksela blisko kamery
+        packet.tessellationDistance = tessDistance; // do tej odległości pełna teselacja, dalej maleje
 
         // Teren teselowany rzuca cień przez potok terrain_shadow (renderer), z tej samej geometrii co na ekranie.
         packets.push_back(std::move(packet));

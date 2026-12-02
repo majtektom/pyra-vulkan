@@ -242,7 +242,8 @@ float SkydomeRenderer::getAmbientStrength() const {
     float ambientFactor = std::clamp((sunElevationDegrees() + 12.0f) / 22.0f, 0.0f, 1.0f);
     ambientFactor = ambientFactor * ambientFactor * (3.0f - 2.0f * ambientFactor); // Smoothstep
     
-    float nightStrength = 0.065f;
+    // W nocy delikatna poświata (SkydomeConfig::nightAmbient) - dawniej 0,065 razy ciemny granat i scena była czarna.
+    float nightStrength = config_.nightAmbient;
     float dayStrength = 0.28f;
     return nightStrength + (dayStrength - nightStrength) * ambientFactor;
 }
@@ -252,7 +253,7 @@ float SkydomeRenderer::getAmbientStrength() const {
 Vec3 SkydomeRenderer::getAmbientColor() const {
     float ambientFactor = std::clamp((sunElevationDegrees() + 12.0f) / 22.0f, 0.0f, 1.0f);
     ambientFactor = ambientFactor * ambientFactor * (3.0f - 2.0f * ambientFactor);   // smoothstep
-    const Vec3 nightColor{0.08f, 0.10f, 0.18f};
+    const Vec3 nightColor{0.20f, 0.25f, 0.42f};   // chłodne światło księżyca (dawniej 0,08/0,10/0,18 - prawie czerń)
     const Vec3 zenith = skyRadiance(atmosphere_, Vec3{0.0f, 1.0f, 0.0f}, getSunDirection(), cameraHeight_, 12);
     const float m = std::max({zenith.x, zenith.y, zenith.z});
     Vec3 day = m > 1e-4f ? Vec3{zenith.x / m * 0.45f, zenith.y / m * 0.45f, zenith.z / m * 0.45f} : nightColor;

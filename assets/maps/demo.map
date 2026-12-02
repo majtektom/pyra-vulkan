@@ -7,9 +7,10 @@
   "fog": {
     "enabled": true,
     "color": { "r": 0.575, "g": 0.68, "b": 0.88 },
-    "start": 150.0,
-    "end": 3500.0,
-    "density": 0.83
+    "start": 400.0,
+    "end": 6000.0,
+    "density": 0.55,
+    "volumetricDensity": 0.005
   },
   "camera": {
     "position": { "x": -110.0, "y": 290.0, "z": -110.0 },

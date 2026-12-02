@@ -84,6 +84,11 @@ bool cloudLayerHit(float3 dir, float altitude, float curve, out float3 pos, out 
     bool inside = dot(center, center) < radius * radius;
     t = inside ? t1 : t0;
     if (t <= 0.0) return false;
+    // Ziemia (kula poziomu 0 o tej samej krzywiźnie) zasłania chmury za horyzontem. Z wysoka horyzont ziemi leży poniżej
+    // poziomu oczu, a warstwa chmur zakrzywia się razem z nią - chmury schodzą aż do niego (dawniej urywały się na poziomie
+    // oczu i zostawał pas pustego nieba). Nisko oba horyzonty prawie się pokrywają.
+    float g0, g1;
+    if (sphereHit(center, curve, dir, g0, g1) && g0 > 0.0 && g0 < t) return false;
     pos = cameraPosition.xyz + dir * t;
     grazing = abs(dot(normalize(dir * t - center), dir));
     return true;
@@ -146,10 +151,9 @@ float3 skyColor(AtmosphereLayer air, float3 dir, float3 sunDir, out float tGroun
     return 1.0 - exp(-light * cameraPosition.w);
 }
 
-// Krzywizna warstw chmur: dużo mocniejsza niż prawdziwej planety (promień ok. 12x wysokości chmur). Z prawdziwym
-// promieniem chmury leżałyby na prawie płaskiej płaszczyźnie i ciągnęły do horyzontu; tak warstwa schodzi w dół jak
-// kopuła nieba.
-float cloudCurve() { return cloudParams.z * 12.0; }
+// Krzywizna warstw chmur: promień 60x wysokości chmur - warstwa prawie płaska, więc dalekie chmury ściskają się w gęsty
+// pas przy horyzoncie (jak naprawdę). Dawniej 12x: warstwa szybko opadała pod poziom kamery i z gór chmury leżały na terenie.
+float cloudCurve() { return cloudParams.z * 60.0; }
 
 // Najbliższa odległość, w jakiej promień dir może trafić w chmury (spód warstwy od dołu albo wierzch od góry).
 float nearestCloudDistance(float3 dir)
@@ -199,6 +203,10 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
         if (!cloudLayerHit(dir, layerH, curve, hitPos, tHit, grazing) || tHit > maxDist) continue;
         float2 uv = (hitPos.xz + wind) / max(cloudScale0, 1.0);
         float d = saturate(cumulusDensity(uv, cloudCoverage, storm, time) - frac01 * (0.30 - 0.2 * storm));
+        // Daleko szum chmur zmienia się szybciej niż piksele (migotałby) - gęstość przechodzi w średnią: przy horyzoncie
+        // chmury zlewają się w gęsty pas, jak w prawdziwym świecie (perspektywa ściska wiele chmur w wąski pasek).
+        float far = saturate(tHit / (cloudParams.z * 40.0));
+        d = lerp(d, saturate(cloudCoverage * 0.9 + storm * 0.3) * (1.0 - frac01 * 0.3), far * far);
         if (d < 0.002) continue;
         // Cień własny: gęstość kawałek w stronę słońca.
         float dSun = cumulusDensity(uv + toSun, cloudCoverage, storm, time);
@@ -216,9 +224,10 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
         // Błyskawica: w burzy czasem rozświetla chmury od środka (silniej grube miejsca).
         float flash = strike * storm * exp(-length(uv - camUv - flashAt) * 1.2) * (0.6 + 0.4 * sin(time * 60.0));
         col += float3(0.75, 0.8, 1.0) * flash * d * 2.0;
-        float haze = 1.0 - exp(-tHit / (cloudParams.z * 18.0));   // dalekie chmury bledną w powietrzu
-        col = lerp(col, sky, haze * 0.85);
-        float alpha = smoothstep(0.0, 0.3, d) * smoothstep(0.02, 0.15, grazing) * 0.85;   // stycznie - przezroczyste
+        // Dalekie chmury bledną w powietrzu (przy horyzoncie płynnie przechodzą w niebo), ale zostają widoczne.
+        float haze = 1.0 - exp(-tHit / (cloudParams.z * 30.0));
+        col = lerp(col, sky, haze * 0.7);
+        float alpha = smoothstep(0.0, 0.3, d) * smoothstep(0.0, 0.03, grazing) * 0.85;
         light += T * alpha * saturate(col);
         T *= 1.0 - alpha;
     }
@@ -231,7 +240,7 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
         float3 highSun = sunTransmittance(air, skyMisc.y + 9000.0, sunDir.y) * smoothstep(-0.16, 0.02, sunDir.y);
         float3 col = highSun * (0.55 + 1.6 * phaseHG(cosSun, 0.5)) + skyAmbient;
         float haze = 1.0 - exp(-tHit / (cloudParams.z * 20.0));   // daleko toną w niebie
-        float alpha = saturate(c * 0.7) * smoothstep(0.02, 0.15, grazing);
+        float alpha = saturate(c * 0.7) * smoothstep(0.0, 0.03, grazing);
         light += T * alpha * lerp(col, sky, haze);
         T *= 1.0 - alpha;
     }

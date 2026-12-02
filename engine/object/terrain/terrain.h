@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <array>
@@ -263,6 +264,15 @@ public:
     // Usuwa z MeshManager wszystkie siatki tego terenu (węzły, warianty LOD) - np. przy zmianie mapy.
     void releaseMeshes(MeshManager& mgr);
 
+    /**
+     * @brief Jak szybko teren upraszcza się z odległością od kamery: mnożnik odległości przejścia na kolejny poziom LOD.
+     *
+     * 1 - domyślnie; 2 - każdy poziom LOD zaczyna się dwa razy dalej (więcej szczegółów w oddali, więcej trójkątów);
+     * 0,5 - dwa razy bliżej (szybsze uproszczenie, mniej trójkątów). Zakres 0,1..10.
+     */
+    void setLodDistanceScale(float scale) { lodDistanceScale_ = std::clamp(scale, 0.1f, 10.0f); }
+    [[nodiscard]] float lodDistanceScale() const { return lodDistanceScale_; }
+
     // =========================================================================
     // Aktualizacja per-klatka i renderowanie
     // =========================================================================
@@ -371,6 +381,8 @@ public:
     const std::string& meshName() const { return meshName_; }
     Vec3 worldOffset() const;
     float worldSizeXZ() const { return static_cast<float>(hmSize_) * scaleXZ_; }
+    // Najwyższy punkt terenu w świecie (np. wysokość chmur nad szczytami); 0 - teren bez danych.
+    [[nodiscard]] float maxHeight() const { return root_ ? root_->maxY + worldOffset().y : 0.0f; }
     const std::vector<Node*>& getVisibleNodes() const { return visibleNodes_; }
     const std::vector<float>& getHeightmapData() const { return heightmap_; }
     int getHeightmapSize() const { return hmSize_; }
@@ -472,7 +484,7 @@ private:
      *   2. Oblicza nachylenie terenu w węźle: slope = (maxY - minY) / (sizeXZ + 0.1).
      *   3. Wyznacza mnożnik: multiplier = min(1.0 + slope * 2.0, 4.0).
      *   4. Zaczynając od LOD 0, zwiększa LOD dopóki:
-     *      dist < (sizeXZ * 2 * (LOD + 1) + sizeXZ * 2) * multiplier.
+     *      dist < (sizeXZ * 2 * (LOD + 1) + sizeXZ * 2) * multiplier * lodDistanceScale.
      *
      * Efekt: płaskie obszary szybciej przechodzą na niższy LOD,
      *        strome/górzyste obszary dłużej zachowują wyższy LOD.
@@ -486,6 +498,7 @@ private:
     float scaleY_ = 1.0f;              // Skala pionowa: mnożnik wartości heightmapy.
     float texScale_ = 1.0f;            // Skala teksturowania: kafelki / cały teren.
     int maxLodLevels_ = 6;             // Maksymalna liczba poziomów LOD.
+    float lodDistanceScale_ = 1.0f;    // Mnożnik odległości przejść LOD (setLodDistanceScale).
     int hmSize_ = 0;                   // Rozmiar heightmapy (szerokość = wysokość).
     int gridRes_ = 0;                  // Rozdzielczość siatki węzła (liczba komórek = 16).
 

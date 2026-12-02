@@ -82,11 +82,22 @@ VertexOutput vertexMainNoTess(VertexInput input)
 HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : SV_PrimitiveID)
 {
     HS_CONSTANT_DATA_OUTPUT output;
-    float tf = tessellationFactor;
-    output.EdgeTessFactor[0] = tf;
-    output.EdgeTessFactor[1] = tf;
-    output.EdgeTessFactor[2] = tf;
-    output.InsideTessFactor  = tf;
+    // Podział każdej krawędzi zależy tylko od niej samej (długość, odległość jej środka od kamery) - sąsiednie węzły o różnym
+    // LOD dzielą wspólną krawędź identycznie, więc na granicy nie ma szczelin. (Dawniej jeden współczynnik na cały węzeł,
+    // zależny od jego LOD: wspólna krawędź była z jednej strony pocięta na 4 kawałki podniesione do terenu, z drugiej na 1-2.)
+    // Krawędź k leży naprzeciw wierzchołka k.
+    if (heightmapEnabled == 0)
+    {
+        output.EdgeTessFactor[0] = tessellationFactor;
+        output.EdgeTessFactor[1] = tessellationFactor;
+        output.EdgeTessFactor[2] = tessellationFactor;
+        output.InsideTessFactor  = tessellationFactor;
+        return output;
+    }
+    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
+    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
+    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
+    output.InsideTessFactor  = max(output.EdgeTessFactor[0], max(output.EdgeTessFactor[1], output.EdgeTessFactor[2]));
     return output;
 }
 
@@ -132,19 +143,7 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
     {
         // Wysokość: wspólna funkcja z shaderem map cieni terenu (shared/terrain_height.hlsl).
         position.y = terrainHeightAt(textures[heightmapTextureSet], globalSampler, position.xz, layerWorldSize, scaleY);
-        float2 heightmapUV = position.xz / max(layerWorldSize, 0.0001);
-        float heightmapMip = 0.0;
-
-        // Obliczenie szczegółowej normalnej z mapy wysokości za pomocą różnic centralnych
-        float offset = 0.5; // Krok w jednostkach świata
-        float uvOffset = offset / max(layerWorldSize, 0.0001);
-        
-        float hL = textures[heightmapTextureSet].SampleLevel(globalSampler, heightmapUV + float2(-uvOffset, 0), heightmapMip).r * 255.0 * scaleY;
-        float hR = textures[heightmapTextureSet].SampleLevel(globalSampler, heightmapUV + float2(uvOffset, 0), heightmapMip).r * 255.0 * scaleY;
-        float hD = textures[heightmapTextureSet].SampleLevel(globalSampler, heightmapUV + float2(0, -uvOffset), 0).r * 255.0 * scaleY;
-        float hU = textures[heightmapTextureSet].SampleLevel(globalSampler, heightmapUV + float2(0, uvOffset), 0).r * 255.0 * scaleY;
-        
-        normal = normalize(float3(hL - hR, 2.0 * offset, hD - hU));
+        normal = terrainNormalAt(textures[heightmapTextureSet], globalSampler, position.xz, layerWorldSize, scaleY);
     }
     
     float4 worldPos4 = mul(model, float4(position, 1.0));

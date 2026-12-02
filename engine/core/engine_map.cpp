@@ -132,7 +132,7 @@ bool Engine::loadMap(const std::string& path, Scene* scene) {
 
     clearMapFeatures();
     loadMapAtmosphere(root);
-    loadMapSkyAndOcean(root);
+    loadMapSkyAndOcean(root, scene);
     loadMapVolumetricFog(root);
     loadMapCamera(root, scene);
     loadMap3dsModels(root, scene);
@@ -185,7 +185,7 @@ void Engine::loadMapAtmosphere(const nlohmann::json& root) {
     }
 }
 
-void Engine::loadMapSkyAndOcean(const nlohmann::json& root) {
+void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
     if (root.contains("skydome") && root["skydome"].value("enabled", false)) {
         const json& node = root["skydome"];
         SkydomeConfig cfg;
@@ -199,6 +199,12 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root) {
         cfg.cloudScale1 = node.value("cloudScale1", 820.0f);
         cfg.sunElevation = node.value("sunElevation", 50.0f);
         cfg.enableSunLight = node.value("enableSunLight", true);
+        cfg.nightAmbient = node.value("nightAmbient", cfg.nightAmbient);   // nocne światło otoczenia
+        // Wysokość chmur: z mapy ("cloudHeight"), a bez niej 1500 nad najwyższym szczytem terenu - ze szczytu gór chmury mają
+        // być nad głową, nie na wysokości oczu (najniżej dawne 1500).
+        const std::shared_ptr<Terrain> terrain = scene ? findTerrain(scene) : nullptr;
+        cfg.cloudHeight = node.value("cloudHeight", std::max(1500.0f, (terrain ? terrain->maxHeight() : 0.0f) + 1500.0f));
+        LOG_INFO("Chmury na wysokości {:.0f} (teren do {:.0f})", cfg.cloudHeight, terrain ? terrain->maxHeight() : 0.0f);
         currentSkydome_ = std::make_shared<SkydomeRenderer>();
         currentSkydome_->configure(cfg, "bin/assets/shaders/skydome", "skydome");
         currentSkydome_->setEnabled(true);
@@ -230,6 +236,7 @@ void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     if (!fog.value("volumetric", true)) return;
     volumetricFogRenderer_ = std::make_shared<VolumetricFogRenderer>();
     volumetricFogRenderer_->configure("bin/assets/shaders/fog");
+    volumetricFogRenderer_->setEnabled(volumetricFogEnabled_);   // osobny przełącznik (setVolumetricFogEnabled) - zostaje po zmianie mapy
     volumetricFogRenderer_->setFogDensity(fog.value("volumetricDensity", 0.002f));
     volumetricFogRenderer_->setHeightFalloff(fog.value("heightFalloff", 0.004f));
     volumetricFogRenderer_->setSeaLevel(fog.value("seaLevel", 0.0f));

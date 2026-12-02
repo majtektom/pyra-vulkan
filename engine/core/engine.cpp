@@ -534,12 +534,20 @@ void Engine::setFogEnabled(bool enabled) {
     if (renderer) renderer->setFogEnabled(enabled);
 }
 
+void Engine::setVolumetricFogEnabled(bool enabled) {
+    volumetricFogEnabled_ = enabled;
+    if (volumetricFogRenderer_) volumetricFogRenderer_->setEnabled(enabled);
+}
+
 bool Engine::isFogEnabled() const {
     return renderer ? renderer->isFogEnabled() : false;
 }
 
 void Engine::setFogColor(float r, float g, float b) {
     if (renderer) renderer->setFogColor(r, g, b);
+    // Mgła wolumetryczna z mapy ma ten sam kolor co mgła sceny - gra przyciemnia go w nocy (08_game: z siły światła otoczenia),
+    // inaczej pas mgły przy ziemi świecił w ciemności stałym, dziennym kolorem i wyglądał na dużo gęstszy niż w dzień.
+    if (volumetricFogRenderer_) volumetricFogRenderer_->setFogColor({r, g, b});
 }
 
 void Engine::setFogStart(float start) {

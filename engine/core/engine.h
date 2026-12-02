@@ -171,6 +171,9 @@ public:
 
     void setFogEnabled(bool enabled);
     bool isFogEnabled() const;
+    // Mgła wolumetryczna z mapy (pas mgły przy ziemi i w dolinach) - osobno od odległościowej (setFogEnabled), żeby je porównywać.
+    void setVolumetricFogEnabled(bool enabled);
+    bool isVolumetricFogEnabled() const { return volumetricFogEnabled_; }
     void setFogColor(float r, float g, float b);
     void setFogStart(float start);
     void setFogEnd(float end);
@@ -225,7 +228,7 @@ private:
     // Sekcje pliku mapy (engine_map.cpp).
     void clearMapFeatures();
     void loadMapAtmosphere(const nlohmann::json& root);
-    void loadMapSkyAndOcean(const nlohmann::json& root);
+    void loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene);
     void loadMapVolumetricFog(const nlohmann::json& root);
     void loadMapCamera(const nlohmann::json& root, Scene* scene);
     void loadMap3dsModels(const nlohmann::json& root, Scene* scene);
@@ -242,6 +245,7 @@ private:
 
     std::shared_ptr<TextOverlayRenderer> textOverlayRenderer_;
     std::shared_ptr<VolumetricFogRenderer> volumetricFogRenderer_;
+    bool volumetricFogEnabled_ = true;
     std::unique_ptr<ShaderHotReload> shaderHotReload_;
     std::unique_ptr<AudioSystem> audio_;
 

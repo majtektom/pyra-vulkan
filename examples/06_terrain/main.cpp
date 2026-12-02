@@ -5,7 +5,11 @@
  * a teselacja na GPU dodaje szczegóły blisko kamery. Tekstury warstw (trawa, skała, piasek...) są mieszane
  * według masek (texture splatting). Do tego ocean, kopuła nieba z cyklem dnia i mgła w dolinach.
  * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, G - przy ziemi, 1/2/3/4 - nowy teren (plazma, uskoki,
- * osypywanie, szum gradientowy z core/noise.h), B - napisy debug, T - teselacja, +/- - poziom teselacji, F1 - kursor, Esc - wyjście.
+ * osypywanie, szum gradientowy z core/noise.h), B - napisy debug, T - teselacja, +/- - poziom teselacji, L - siatka (linie trójkątów -
+ * widać granice węzłów LOD i teselację), [ / ] - teren upraszcza się bliżej / dalej od kamery (mnożnik odległości LOD),
+ * F1 - kursor, Esc - wyjście.
+ * Do zrzutów: TERRAIN06_GEN=1..4 - start od razu z tym generatorem, TERRAIN06_WIREFRAME=1 - siatka od startu,
+ * TERRAIN06_LOD=<mnożnik> - mnożnik odległości LOD od startu.
  */
 #include <SDL3/SDL.h>
 
@@ -310,7 +314,7 @@ void handleTessellationKeys(Engine& e) {
 void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
-    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom", "ui", 10, 50,
+    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom | L - siatka | [ ] - odległość LOD", "ui", 10, 50,
                    0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
 
     if (showDebug) {
@@ -321,7 +325,7 @@ void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool
         info << "[" << generatorName(generator) << "]  węzłów: " << terrain.getTotalLeafCount()
              << "  widocznych: " << terrain.visibleCount << " (";
         for (int lod = 0; lod < 6; ++lod) info << (lod ? " " : "") << "LOD" << lod << ":" << lodCounts[lod];
-        info << ") | teselacja: ";
+        info << ") | odległość LOD: x" << std::fixed << std::setprecision(2) << terrain.lodDistanceScale() << " | teselacja: ";
         if (!e.isTessellationSupported()) {
             info << "BRAK";
         } else {
@@ -378,6 +382,15 @@ int main() {
     bool cursorGrabbed = true;
     bool showDebug = true;
     TerrainGenerator generator = TerrainGenerator::Plasma;
+    // TERRAIN06_GEN=1..4 - od razu teren z tego generatora (jak klawisz), TERRAIN06_WIREFRAME=1 - siatka od startu.
+    if (const char* g = std::getenv("TERRAIN06_GEN")) {
+        const int n = std::atoi(g);
+        generator = n == 2 ? TerrainGenerator::Fault : n == 3 ? TerrainGenerator::Deposition : n == 4 ? TerrainGenerator::Noise : TerrainGenerator::Plasma;
+        regenerateTerrain(engine, *terrain, *terrainComponent, *valleyFog, generator);
+        snapCameraToGround(engine, *terrain);
+    }
+    if (std::getenv("TERRAIN06_WIREFRAME")) engine.setWireframeEnabled(true);
+    if (const char* lod = std::getenv("TERRAIN06_LOD")) terrain->setLodDistanceScale(static_cast<float>(std::atof(lod)));
     Weather weather;
     float animTime = 0.0f;
 
@@ -402,6 +415,18 @@ int main() {
             LOG_INFO("Napisy debug terenu: {}", showDebug);
         }
         handleTessellationKeys(e);
+        // L - siatka: same krawędzie trójkątów (teren, woda, obiekty). Widać, gdzie kończy się węzeł LOD, jak gęsta jest jego
+        // siatka i co dokłada teselacja - szczeliny między węzłami to miejsca, gdzie krawędzie sąsiadów się nie pokrywają.
+        // [ / ] - jak szybko teren upraszcza się z odległością: mnożnik odległości przejść LOD (większy - szczegóły sięgają dalej).
+        if (e.keyPressed(SDL_SCANCODE_LEFTBRACKET) || e.keyPressed(SDL_SCANCODE_RIGHTBRACKET)) {
+            const float factor = e.keyPressed(SDL_SCANCODE_RIGHTBRACKET) ? 1.25f : 0.8f;
+            terrain->setLodDistanceScale(terrain->lodDistanceScale() * factor);
+            LOG_INFO("Odległość LOD terenu: x{:.2f}", terrain->lodDistanceScale());
+        }
+        if (e.keyPressed(SDL_SCANCODE_L)) {
+            e.setWireframeEnabled(!e.isWireframeEnabled());
+            LOG_INFO("Siatka terenu: {}", e.isWireframeEnabled() ? "WŁĄCZONA" : "WYŁĄCZONA");
+        }
 
         // Klawisze 1/2/3/4: nowy teren wybranym algorytmem, kamera ląduje na jego powierzchni.
         const bool regenerate = e.actionPressed(kActionTerrainModePlasma) || e.actionPressed(kActionTerrainModeFault) ||

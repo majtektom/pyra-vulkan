@@ -125,9 +125,10 @@ public:
                     worldTime_ = std::fmod(static_cast<float>(std::atof(hour)) - 11.0f + 24.0f, 24.0f) / 0.05f;
                 }
                 enterGame();
-                // GAME08_NOLIGHT=1 / GAME08_NOFOG=1 - bez oświetlenia / mgły (cienie lepiej widoczne)
+                // GAME08_NOLIGHT=1 / GAME08_NOFOG=1 / GAME08_NOVFOG=1 - bez oświetlenia / mgły odległościowej / wolumetrycznej
                 if (std::getenv("GAME08_NOLIGHT")) engine_.setLightingEnabled(false);
                 if (std::getenv("GAME08_NOFOG")) engine_.setFogEnabled(false);
+                if (std::getenv("GAME08_NOVFOG")) engine_.setVolumetricFogEnabled(false);   // bez mgły wolumetrycznej
                 // GAME08_CAMY=<wysokość> - kamera wyżej nad terenem (test cieni przy oddaleniu)
                 if (const char* camY = std::getenv("GAME08_CAMY"); camY && gameCamera_) {
                     Vec3 pos = gameCamera_->getOwner()->transform().position;
@@ -280,23 +281,28 @@ private:
         checkWireframe_->setChecked(engine_.isWireframeEnabled());
 
         checkFog_ = new GuiCheckBox(settingsWindow_, "fog", 10, 314);
-        checkFog_->setText("Wlacz mgle (Fog)");
+        checkFog_->setText("Mgla odleglosciowa (Fog)");
         checkFog_->setChecked(engine_.isFogEnabled());
 
-        checkLighting_ = new GuiCheckBox(settingsWindow_, "lighting", 10, 344);
+        // Druga, osobna mgła: wolumetryczna z mapy (pas przy ziemi, doliny) - osobne ptaszki, żeby porównywać.
+        checkVolumetricFog_ = new GuiCheckBox(settingsWindow_, "volumetric_fog", 10, 344);
+        checkVolumetricFog_->setText("Mgla wolumetryczna (przy ziemi)");
+        checkVolumetricFog_->setChecked(engine_.isVolumetricFogEnabled());
+
+        checkLighting_ = new GuiCheckBox(settingsWindow_, "lighting", 10, 374);
         checkLighting_->setText("Wlacz oswietlenie (Lighting)");
         checkLighting_->setChecked(engine_.isLightingEnabled());
 
-        checkShadows_ = new GuiCheckBox(settingsWindow_, "shadows", 10, 374);
+        checkShadows_ = new GuiCheckBox(settingsWindow_, "shadows", 10, 404);
         checkShadows_->setText("Wlacz cienie (Shadows)");
         checkShadows_->setChecked(engine_.shadowsEnabled());
 
-        auto* timeSpeedLabel = new GuiStaticText(settingsWindow_, "time_speed_label", 10, 398);
+        auto* timeSpeedLabel = new GuiStaticText(settingsWindow_, "time_speed_label", 10, 428);
         timeSpeedLabel->setText("Szybkosc uplywu czasu (mnoznik)");
-        trackTimeSpeed_ = new GuiTrackBar(settingsWindow_, "time_speed", 10, 422, 260, 1, 500);
+        trackTimeSpeed_ = new GuiTrackBar(settingsWindow_, "time_speed", 10, 452, 260, 1, 500);
         trackTimeSpeed_->setValue(static_cast<int>(timeSpeedMultiplier_));
 
-        btnSettingsBack_ = new GuiButton(settingsWindow_, "back", 10, 456, 180, 30);
+        btnSettingsBack_ = new GuiButton(settingsWindow_, "back", 10, 486, 180, 30);
         btnSettingsBack_->setText("Wroc");
 
         // Okno wyboru mapy przy nowej grze
@@ -430,6 +436,9 @@ private:
         });
         checkFog_->setOnToggle([this](bool on) {
             engine_.setFogEnabled(on);
+        });
+        checkVolumetricFog_->setOnToggle([this](bool on) {
+            engine_.setVolumetricFogEnabled(on);
         });
         checkLighting_->setOnToggle([this](bool on) {
             engine_.setLightingEnabled(on);
@@ -681,11 +690,13 @@ private:
                 engine_.setAmbientStrength(ambientStrength);
                 engine_.setAmbientColor(ambientColor.x, ambientColor.y, ambientColor.z);
 
-                // Kolor mgły zależy od światła otoczenia (w nocy prawie czarny)
-                float t = std::clamp((ambientStrength - 0.065f) / (0.28f - 0.065f), 0.0f, 1.0f);
-                float fogR = 0.005f + (0.575f - 0.005f) * t;
-                float fogG = 0.006f + (0.68f - 0.006f) * t;
-                float fogB = 0.012f + (0.88f - 0.012f) * t;
+                // Kolor mgły zależy od światła otoczenia (w nocy ciemny, księżycowy)
+                const float night = skydome_->getConfig().nightAmbient;
+                float t = std::clamp((ambientStrength - night) / std::max(0.28f - night, 0.01f), 0.0f, 1.0f);
+                // W nocy mgła w kolorze poświaty księżyca (nie czarna - scena ma nocne światło otoczenia).
+                float fogR = 0.05f + (0.575f - 0.05f) * t;
+                float fogG = 0.06f + (0.68f - 0.06f) * t;
+                float fogB = 0.09f + (0.88f - 0.09f) * t;
                 engine_.setFogColor(fogR, fogG, fogB);
             }
         }
@@ -845,6 +856,7 @@ private:
         root["worldTime"] = worldTime_;
         root["mapPath"] = currentMapPath_;
         root["fogEnabled"] = engine_.isFogEnabled();
+        root["volumetricFogEnabled"] = engine_.isVolumetricFogEnabled();
         root["lightingEnabled"] = engine_.isLightingEnabled();
         root["shadowsEnabled"] = engine_.shadowsEnabled();
 
@@ -907,6 +919,9 @@ private:
         bool fogOn = root.value("fogEnabled", true);
         engine_.setFogEnabled(fogOn);
         if (checkFog_) checkFog_->setChecked(fogOn);
+        const bool volumetricOn = root.value("volumetricFogEnabled", true);
+        engine_.setVolumetricFogEnabled(volumetricOn);
+        if (checkVolumetricFog_) checkVolumetricFog_->setChecked(volumetricOn);
 
         bool lightOn = root.value("lightingEnabled", true);
         engine_.setLightingEnabled(lightOn);
@@ -982,6 +997,7 @@ private:
     GuiCheckBox* checkFullscreen_ = nullptr;
     GuiCheckBox* checkWireframe_ = nullptr;
     GuiCheckBox* checkFog_ = nullptr;
+    GuiCheckBox* checkVolumetricFog_ = nullptr;
     GuiCheckBox* checkLighting_ = nullptr;
     GuiCheckBox* checkShadows_ = nullptr;
 

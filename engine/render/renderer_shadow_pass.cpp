@@ -222,6 +222,7 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         push.heightmapTextureSet = packet.terrain->heightmapTextureIndex;
         push.scaleY = packet.terrain->scaleY;
         push.tessellationFactor = packet.tessellationFactor;
+        push.tessellationDistance = packet.tessellationDistance;
         push.layerWorldSize = packet.terrain->layerWorldSize;
         vkCmdPushConstants(cmd, terrainShadowPipelineLayout_,
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |

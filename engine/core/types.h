@@ -312,6 +312,8 @@ struct SkydomeConfig {
     // Burza 0..1: ciemne, gęste spody chmur i błyskawice. < 0 - sama rośnie z zachmurzeniem (od ok. 0,6).
     float storminess = -1.0f;
     float cirrus = 0.5f;          // ilość wysokich, pierzastych chmur (smugi lodu na ok. 5x wyższej warstwie)
+    float nightAmbient = 0.12f;   // siła światła otoczenia w nocy (poświata księżyca i gwiazd) - jak dawny ambient w OpenGL:
+                                  // scena nigdy nie jest całkiem czarna; w dzień 0,28
     float cloudHeight = 1500.0f;  // wysokość warstwy chmur nad poziomem 0 [jednostki świata] (stała - kamera może wlecieć ponad chmury)
 };
 
