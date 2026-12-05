@@ -243,6 +243,10 @@ public:
     [[nodiscard]] const HeightFunction& terrain() const { return terrain_; }
 
     [[nodiscard]] const AabbTree& broadphaseTree() const { return tree_; }
+    // Szeroka (4-kierunkowa) kopia drzewa do zapytań - przed serią wielu zapytań broadphaseTree() (np. tłum: jedno
+    // na agenta). Koszt ok. 20 ns na ciało, gdy coś się zmieniło; nie wołać równolegle z zapytaniami. step() robi
+    // to sam, gdy przebudowanych ciał jest dość dużo (AabbTree::prepareQueries).
+    void prepareQueries() { tree_.prepareQueries(); }
 
     // Równoległość jest wstrzykiwana przez właściciela wątków (engine3d::JobSystem implements TaskSystem).
     // Bez TaskSystem fizyka liczy na jednym wątku (tak działają testy bez okna).

@@ -356,6 +356,31 @@ dopóki prawdziwy AABB mieści się w grubym, liść się nie zmienia. Z drzewa 
 zapytania (`raycast` - przechodzenie promieniem z obcinaniem do najbliższego trafienia, `shapeCast`, `penetrations`,
 `overlapSphere`, CCD). Ten sam algorytm co `b2DynamicTree` w Box2D.
 
+**Szeroka kopia drzewa do zapytań (BVH 4-kierunkowe, SIMD).** Drzewo binarne łatwo zmieniać, ale zapytanie skacze
+po pamięci: jeden węzeł = jedno pudło, węzły rozrzucone w tablicy w kolejności wstawiania. `AabbTree::prepareQueries()`
+spłaszcza je do węzłów `WideNode` po 4 dzieci: węzeł szeroki zbiera potomków węzła binarnego, rozwijając zawsze
+wewnętrznego o największej powierzchni, aż będzie ich 4. Pudła dzieci leżą kolumnami (`loX[4]`, `loY[4]`, ...), więc
+jedna instrukcja SSE porównuje tę samą współrzędną czterech pudeł, a `_mm_movemask_ps` daje maskę trafionych.
+Węzeł ma 128 bajtów (dwie linie pamięci podręcznej), drzewo jest dwa razy płytsze, a węzły leżą w kolejności
+schodzenia. Pudła są kopiowane z drzewa binarnego, więc zbiór wyników jest identyczny - zmienia się tylko kolejność.
+Promień odwiedza trafione dzieci od najbliższego (stos z odległością wejścia - pudło dalsze niż skrócone `maxT`
+odpada bez ponownego testu). Pomiar (pudła 0,8 m, ok. 1-2 trafienia na zapytanie):
+
+| Liście | zapytanie: binarne -> szerokie | promień | przebudowa kopii |
+|---|---|---|---|
+| 1 000 | 310 -> 76 ns | 710 -> 243 ns | 16 µs |
+| 20 000 | 1061 -> 257 ns | 2784 -> 850 ns | 480 µs |
+| 100 000 | 2526 -> 498 ns | 5159 -> 1402 ns | ok. 7 ms (pierwsza) |
+
+Każda zmiana drzewa (`insert`/`remove`/`move`, który przebudował liść) unieważnia kopię - do następnego
+`prepareQueries()` zapytania idą drzewem binarnym, z tym samym wynikiem. Przebudowa kosztuje ok. 20 ns na liść,
+więc woła ją ten, kto wie, ile zapytań nadchodzi: siatka trójkątów raz po zbudowaniu, tłum (`Crowd`) przed
+rozpychaniem (zapytanie na każdego agenta) i po nim (`forEachNear` gry), faza szeroka w `updateBroadPairs`, gdy
+przebudowanych ciał jest co najmniej 1/16 wszystkich (po wstawieniu ciał, duży ruch - inaczej kilkanaście zapytań
+nie zwróci kosztu przebudowy). `prepareQueries` nie wolno wołać równolegle z zapytaniami. W kroku fizyki zysk jest
+niemierzalny (faza szeroka po trwałej liście par i tak jest tania), w Osadnikach (1000 osadników) rozpychanie
+0,065 -> 0,06 ms na klatkę; najwięcej dostają promienie po dużych siatkach trójkątów i gry z wieloma zapytaniami.
+
 **Trwała lista par zamiast zapytań w każdym podkroku.** Dawniej każde ruchome ciało w każdym podkroku pytało drzewo
 o sąsiadów. W stosie 1500 ciał to 6000 zapytań na klatkę po ok. 2 µs (w gęstym stosie grube AABB węzłów nachodzą
 na siebie, więc zapytanie schodzi do wielu gałęzi), a każdą parę dwóch ruchomych ciał znajdowano dwa razy. Razem

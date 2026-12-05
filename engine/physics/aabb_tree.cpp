@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace engine3d::physics {
 
@@ -41,6 +42,8 @@ void AabbTree::clear() {
     free_.clear();
     root_ = -1;
     leaves_ = 0;
+    wide_.clear();
+    wideDirty_ = true;
 }
 
 int AabbTree::insert(const Vec3& lo, const Vec3& hi, int userData, float margin) {
@@ -52,6 +55,7 @@ int AabbTree::insert(const Vec3& lo, const Vec3& hi, int userData, float margin)
     nodes_[leaf].height = 0;
     insertLeaf(leaf);
     ++leaves_;
+    wideDirty_ = true;
     return leaf;
 }
 
@@ -60,6 +64,7 @@ void AabbTree::remove(int proxy) {
     removeLeaf(proxy);
     release(proxy);
     --leaves_;
+    wideDirty_ = true;
 }
 
 bool AabbTree::move(int proxy, const Vec3& lo, const Vec3& hi, float margin, const Vec3& displacement) {
@@ -75,6 +80,7 @@ bool AabbTree::move(int proxy, const Vec3& lo, const Vec3& hi, float margin, con
     nodes_[proxy].lo = l;
     nodes_[proxy].hi = h;
     insertLeaf(proxy);
+    wideDirty_ = true;
     return true;
 }
 
@@ -197,6 +203,90 @@ int AabbTree::balance(int iA) {
     if (diff > 1) return rotate(iC, iB);
     if (diff < -1) return rotate(iB, iC);
     return iA;
+}
+
+void AabbTree::prepareQueries() {
+    if (!wideDirty_) return;
+    buildWide();
+    wideDirty_ = false;
+}
+
+// Spłaszczenie drzewa binarnego do 4-kierunkowego: węzeł szeroki zbiera do 4 potomków węzła binarnego - zaczyna
+// od jego dwojga dzieci i rozwija to wewnętrzne, które ma największą powierzchnię (największą szansę trafienia),
+// aż będzie ich 4 albo zostaną same liście. Pudła potomków są już w drzewie binarnym - nic nie liczymy od nowa,
+// więc wynik zapytań jest identyczny, zmienia się tylko kolejność, w jakiej je odwiedzamy.
+void AabbTree::buildWide() {
+    wide_.clear();
+    if (root_ < 0) return;
+    wide_.reserve(static_cast<size_t>(leaves_ / 2 + 1));
+    struct Work {
+        int binary;   // węzeł binarny, którego potomków zbiera węzeł szeroki
+        int wide;
+    };
+    std::vector<Work> work;
+    work.push_back({root_, 0});
+    wide_.emplace_back();
+    const float inf = std::numeric_limits<float>::infinity();
+    while (!work.empty()) {
+        const Work job = work.back();
+        work.pop_back();
+        int slots[4];
+        int count = 0;
+        const Node& b = nodes_[job.binary];
+        if (b.leaf()) {
+            slots[count++] = job.binary;   // drzewo z jednym liściem: korzeń jest liściem
+        } else {
+            slots[count++] = b.left;
+            slots[count++] = b.right;
+        }
+        while (count < 4) {
+            int best = -1;
+            float bestArea = -1.0f;
+            for (int k = 0; k < count; ++k) {
+                const Node& n = nodes_[slots[k]];
+                if (n.leaf()) continue;
+                const float a = area(n.lo, n.hi);
+                if (a > bestArea) {
+                    bestArea = a;
+                    best = k;
+                }
+            }
+            if (best < 0) break;
+            // Rozwinięcie w miejscu: [.., X, ..] -> [.., X.left, X.right, ..] - zachowuje kolejność lewo-prawo.
+            const Node& n = nodes_[slots[best]];
+            for (int k = count; k > best + 1; --k) slots[k] = slots[k - 1];
+            slots[best + 1] = n.right;
+            slots[best] = n.left;
+            ++count;
+        }
+        for (int k = 0; k < 4; ++k) {
+            WideNode& w = wide_[static_cast<size_t>(job.wide)];
+            if (k >= count) {
+                w.loX[k] = w.loY[k] = w.loZ[k] = inf;
+                w.hiX[k] = w.hiY[k] = w.hiZ[k] = -inf;
+                w.child[k] = kEmptyChild;
+                w.user[k] = -1;
+                continue;
+            }
+            const Node& n = nodes_[slots[k]];
+            w.loX[k] = n.lo.x;
+            w.loY[k] = n.lo.y;
+            w.loZ[k] = n.lo.z;
+            w.hiX[k] = n.hi.x;
+            w.hiY[k] = n.hi.y;
+            w.hiZ[k] = n.hi.z;
+            if (n.leaf()) {
+                w.child[k] = kLeafChild;
+                w.user[k] = n.user;
+            } else {
+                const int child = static_cast<int>(wide_.size());
+                w.child[k] = child;
+                w.user[k] = -1;
+                work.push_back({slots[k], child});
+                wide_.emplace_back();   // uwaga: unieważnia referencję w - dlatego bierzemy ją na nowo w każdej pętli
+            }
+        }
+    }
 }
 
 } // namespace engine3d::physics

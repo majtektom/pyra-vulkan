@@ -32,6 +32,7 @@ std::shared_ptr<const TriangleMesh> TriangleMesh::create(std::vector<Vec3> verti
         mesh->hi_ = first ? hi : vmax(mesh->hi_, hi);
         first = false;
     }
+    mesh->tree_.prepareQueries();   // siatka się nie zmienia - szeroka kopia drzewa raz, na zawsze
     return mesh;
 }
 

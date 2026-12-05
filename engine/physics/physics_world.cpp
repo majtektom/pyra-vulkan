@@ -479,6 +479,10 @@ void PhysicsWorld::markProxyMoved(BodyId id) {
 void PhysicsWorld::updateBroadPairs() {
     if (movedProxies_.empty()) return;
     for (BodyId m : movedProxies_) movedFlag_[m] = 0;
+    // Szeroka kopia drzewa: przebudowa kosztuje ok. 20 ns na liść, a każde zapytanie oszczędza ok. 250 ns i więcej -
+    // opłaca się, gdy pytających ciał jest co najmniej 1/16 wszystkich (świat po wstawieniu ciał, duży ruch). Przy
+    // kilku przebudowanych ciałach zostaje drzewo binarne. Kopia przydaje się też promieniom gry między krokami.
+    if (static_cast<int>(movedProxies_.size()) * 16 >= tree_.leafCount()) tree_.prepareQueries();
     // Zapytania drzewa (tylko odczyt) równolegle, po kMovedChunk ciał; każda paczka ma własną listę.
     const int movedCount = static_cast<int>(movedProxies_.size());
     const int chunks = (movedCount + kMovedChunk - 1) / kMovedChunk;

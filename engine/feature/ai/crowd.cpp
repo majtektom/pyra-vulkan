@@ -101,6 +101,7 @@ void Crowd::update(float dt, const GatherAgents& gather) {
     pushes_.assign(agents.size(), Vec3{});
     // Mały tłum na jednym wątku - rozdanie zadań kosztowałoby więcej niż samo liczenie.
     const int chunk = agents.size() < kParallelFrom ? static_cast<int>(agents.size()) : 32;
+    space_.prepareQueries();   // zapytanie na każdego agenta - szerokie drzewo (SIMD) się opłaca
     space_.runParallel(static_cast<int>(agents.size()), chunk, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const Agent& a = agents[static_cast<size_t>(i)];
@@ -152,6 +153,7 @@ void Crowd::update(float dt, const GatherAgents& gather) {
     // Kule tam, gdzie teraz stoją jednostki (zapytania forEachNear widzą prawdziwe położenie; drzewo przebudowuje
     //    się tylko dla kul, które wyszły poza swój "gruby" AABB).
     for (int i = 0; i < static_cast<int>(agents.size()); ++i) syncBody(i, agents[static_cast<size_t>(i)]);
+    space_.prepareQueries();   // dla forEachNear gry do następnej aktualizacji
 }
 
 void Crowd::forEachNear(const Vec3& center, float radius, float margin, const std::function<void(int)>& fn) const {

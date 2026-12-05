@@ -1847,6 +1847,51 @@ void aabbTree() {
         same &= std::includes(t.begin(), t.end(), b.begin(), b.end());
     }
     check(same, "drzewo AABB: promień znajduje wszystkie pudła na drodze");
+
+    // Szeroka kopia (4 dzieci w węźle, SIMD): te same wyniki co drzewo binarne - zbiory trafień zapytań i promieni
+    // oraz najbliższe trafienie, gdy fn skraca maxT (dalsze gałęzie są wtedy pomijane w innej kolejności).
+    auto collect = [&](std::vector<std::vector<int>>& sets, std::vector<float>& nearest) {
+        unsigned s2 = 777;
+        auto r2 = [&](float lo, float hi) {
+            s2 = s2 * 1664525u + 1013904223u;
+            return lo + (hi - lo) * static_cast<float>(s2 >> 8) / static_cast<float>(1u << 24);
+        };
+        for (int q = 0; q < 200; ++q) {
+            const Vec3 c{r2(-100, 100), r2(-10, 10), r2(-100, 100)};
+            const Vec3 e{r2(1, 10), r2(1, 10), r2(1, 10)};
+            sets.push_back(viaTree(c - e, c + e));
+            const Vec3 o{r2(-100, 100), r2(-10, 10), -120.0f};
+            const Vec3 d = normalize(Vec3{r2(-0.3f, 0.3f), r2(-0.05f, 0.05f), 1.0f});
+            std::vector<int> all;
+            tree.raycast(o, d, 300.0f, [&](int id, float maxT) { all.push_back(id); return maxT; });
+            std::sort(all.begin(), all.end());
+            sets.push_back(all);
+            // Najbliższe trafienie: "trafienie" = wejście w pudło, maxT skracane do niego.
+            const Vec3 inv{1.0f / d.x, 1.0f / d.y, 1.0f / d.z};
+            float best = 300.0f;
+            tree.raycast(o, d, best, [&](int id, float maxT) {
+                for (float t = 0.0f; t <= maxT; t += 0.05f) {
+                    if (AabbTree::rayHitsBox(o, inv, boxes[id].first, boxes[id].second, t)) {
+                        best = std::min(best, t);
+                        break;
+                    }
+                }
+                return std::min(maxT, best);
+            });
+            nearest.push_back(best);
+        }
+    };
+    std::vector<std::vector<int>> binarySets, wideSets;
+    std::vector<float> binaryNearest, wideNearest;
+    check(!tree.wideReady(), "drzewo AABB: po zmianach szeroka kopia nieaktualna (zapytania idą drzewem binarnym)");
+    collect(binarySets, binaryNearest);
+    tree.prepareQueries();
+    check(tree.wideReady(), "drzewo AABB: prepareQueries buduje szeroką kopię");
+    collect(wideSets, wideNearest);
+    check(binarySets == wideSets, "drzewo AABB: szeroka kopia (SIMD) zwraca te same zbiory co drzewo binarne");
+    check(binaryNearest == wideNearest, "drzewo AABB: najbliższe trafienie promienia takie samo w obu drzewach");
+    tree.move(proxies[1], boxes[1].first + Vec3{500, 0, 0}, boxes[1].second + Vec3{500, 0, 0}, 0.5f);
+    check(!tree.wideReady(), "drzewo AABB: przebudowa liścia unieważnia szeroką kopię");
 }
 // Przesunięcie początku układu w trakcie spadania wieży i zmiana układu odniesienia (prędkość): ruch względny ten sam
 // co bez przesunięcia - górna skrzynia ląduje w tym samym miejscu względem podłogi.
