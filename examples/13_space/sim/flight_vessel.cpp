@@ -401,21 +401,9 @@ void FlightSim::updateDebris(double dt) {
             RigidBody& b = physics_.body(d.id);
             // Opór powietrza odłamków (zgrubny): hamuje i rozkręca jak w rzeczywistości spadające stopnie.
             const double rho = ref().density(length(origin_ + toDouble(b.position)) - ref().radius);
-            const DVec3 v = frameVel_ + toDouble(b.linearVelocity);
-            const double sp = length(v);
-            if (rho > 0.0 && sp > 1.0) {
-                const double area = d.stage >= 0 ? 22.0 : 1.5;
-                const double f = std::min(0.5 * rho * sp * sp * area, sp / b.invMass / (kFixed * 4.0));
-                physics_.applyForce(d.id, toFloat(v * (-f / sp)));
-            }
-            // Pływy: bańka spada z przyspieszeniem swojego środka, a odłamek jest obok - dokładamy różnicę grawitacji, żeby leciał
-            // po własnej orbicie. (Przy ziemi bańka nie spada i wystarcza jeden wektor grawitacji.)
-            if (mode_ == MotionMode::FreeFall) {
-                // Ta sama grawitacja co ruch bańki (z pływami innych ciał - gravity.h).
-                const auto gravityAt = [&](const DVec3& r) { return gravityAcceleration(system_, refBody_, r, time_); };
-                const DVec3 tide = gravityAt(origin_ + toDouble(b.position)) - gravityAt(origin_);
-                physics_.applyForce(d.id, toFloat(tide * (1.0 / b.invMass)));
-            }
+            // Powietrze stoi względem planety, a bańka leci z prędkością frameVel_ - w bańce wieje więc wiatr -frameVel_.
+            // (Pływy w swobodnym spadku liczy pole grawitacji silnika - fixedStep.)
+            physics_.applyDrag(d.id, static_cast<float>(rho), d.stage >= 0 ? 22.0f : 1.5f, toFloat(frameVel_ * -1.0));
             const float far = length(b.position - (physics_.valid(ship_) ? physics_.body(ship_).position : Vec3{}));
             remove = far > 2500.0f || d.age > 240.0;
             // Odłamek pod ziemią (poza obszarem kolidera) znika.

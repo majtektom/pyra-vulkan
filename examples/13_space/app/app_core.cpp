@@ -211,6 +211,9 @@ void SpaceApp::message(const std::string& text, const Color& color) {
 
 void SpaceApp::update(float dt) {
     dt = std::min(dt, 0.1f);
+    // Testy (SPACE_TEST): stały krok 1/60 s na klatkę. Klawisze wstrzykiwane są według numerów klatek ("D od 402 do 470"),
+    // więc z prawdziwym czasem klatki ruch sterem i czas lotu zależały od FPS i testy losowo nie przechodziły.
+    if (test_) dt = physics::PhysicsWorld::kFixedStep;
     clock_ += dt;
     frameDt_ = dt;
     screenW_ = static_cast<float>(engine_.getRenderer()->width());

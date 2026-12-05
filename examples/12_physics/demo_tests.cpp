@@ -1,4 +1,5 @@
-// PHYS_TEST=1: scenariusz sprawdzający każdą funkcję placu zabaw na prawdziwej scenie (kroki wg klatek).
+// PHYS_TEST=1: scenariusz sprawdzający każdą funkcję placu zabaw na prawdziwej scenie. Kroki wg klatek, a w trybie
+// testu klatka = dokładnie jeden krok fizyki (1/60 s, PhysicsDemo::run) - 60 klatek to zawsze 1 s symulacji.
 // Kamera ustawiana jest w kodzie (lookAt), narzędzia wołane bezpośrednio - bez myszy gracza.
 #include <SDL3/SDL.h>
 
@@ -213,6 +214,16 @@ void PhysicsDemo::runTestStep() {
         check("laboratorium: wahadło trzyma długość 2,5 j.", pendulumError < 0.15f);
         // Domino: popchnięcie pierwszej kostki w kierunku drugiej ma przewrócić cały rząd.
         if (physics_.valid(dominoFirst_) && dominoBodies_.size() > 1) {
+            // Przed popchnięciem wszystkie kostki stoją prosto (nic w nie nie wjechało - dawniej kula odrzucona
+            // przez obrotowe ramię przewracała kilka kostek i fala stawała) i śpią (domino może zasypiać).
+            int asleep = 0, upright = 0;
+            for (BodyId id : dominoBodies_) {
+                const RigidBody& b = physics_.body(id);
+                asleep += b.sleeping ? 1 : 0;
+                upright += rotateVector(b.orientation, {0.0f, 1.0f, 0.0f}).y > 0.99f ? 1 : 0;
+            }
+            LOG_INFO("[test] domino: przed popchnięciem stoi {}, śpi {} z {} kostek", upright, asleep, dominoBodies_.size());
+            check("domino: przed popchnięciem wszystkie kostki stoją nietknięte", upright == static_cast<int>(dominoBodies_.size()));
             const RigidBody& first = physics_.body(dominoFirst_);
             const Vec3 dir = normalize(physics_.body(dominoBodies_[1]).position - first.position);
             physics_.applyImpulseAt(dominoFirst_, dir * 2.5f, first.position + Vec3{0.0f, 0.5f, 0.0f});

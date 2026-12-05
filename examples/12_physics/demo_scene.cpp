@@ -199,6 +199,8 @@ void PhysicsDemo::buildScene() {
     const char* solver = std::getenv("PHYS_SOLVER");
     physics_.parallelSolver = solver && std::string(solver) == "islands" ? PhysicsWorld::ParallelSolver::Islands
                                                                           : PhysicsWorld::ParallelSolver::Coloring;
+    // Solver kontaktów SIMD (4 kontakty naraz); PHYS_SIMD=0 - zwykły, do porównań (ENGINE_PROFILE=1: fizyka.solver.kontakty).
+    if (const char* simd = std::getenv("PHYS_SIMD")) physics_.simdSolver = std::string(simd) != "0";
     syncEntities();
 }
 
@@ -552,6 +554,19 @@ void PhysicsDemo::createSweeper() {
     d.shape = Shape::box({5.0f, 0.3f, 0.25f});
     d.position = {center.x, 0.5f, center.z};
     sweeper_ = addBody(d, kSweeperColor);
+    // Niski płot wokół ramienia: odrzucone kule zostają w zagrodzie. Bez niego jedna z nich toczyła się ~12 j.
+    // po gładkiej ziemi prosto w rząd domina i przewracała kostki przed testem. Promień 7: ramię (5) + kapsuła
+    // ułożona wzdłuż niego (1,2) nie sięga płotu - przy 6,5 ramię dociskało ją do płotu i wyrzucało górą.
+    constexpr int kFenceSegments = 30;
+    constexpr float kFenceRadius = 7.0f, kFenceHalfH = 0.5f, kPi = 3.14159265f;
+    const float halfLength = kPi * kFenceRadius / static_cast<float>(kFenceSegments) + 0.03f;   // lekka zakładka
+    for (int k = 0; k < kFenceSegments; ++k) {
+        const float a = 2.0f * kPi * static_cast<float>(k) / static_cast<float>(kFenceSegments);
+        const float x = center.x + std::cos(a) * kFenceRadius, z = center.z + std::sin(a) * kFenceRadius;
+        // Oś X segmentu wzdłuż okręgu (styczna (-sin a, 0, cos a)) - obrót wokół Y o -(a + 90°).
+        addStatic(Shape::box({halfLength, kFenceHalfH, 0.12f}), {x, groundHeight(x, z) + kFenceHalfH, z},
+                  yawQ(-(a + kPi * 0.5f)), kStoneColor);
+    }
     for (int i = 0; i < 10; ++i) {
         const float a = static_cast<float>(i) * 0.63f, rr = 2.0f + static_cast<float>(i % 3) * 1.1f;
         BodyDesc b;
@@ -897,7 +912,8 @@ void PhysicsDemo::createDominoRun() {
         d.restitution = 0.0f;
         d.linearDamping = 0.05f;
         d.angularDamping = 0.2f;
-        d.canSleep = false;   // fala domina ma budzić każdą kostkę; sen ucinał łańcuch w połowie
+        // Kostki mogą zasypiać (domyślne canSleep): przewracająca się kostka budzi następną, gdy ich AABB się
+        // stykają, a ona sama jest szybsza od 2x progu snu (detectContacts) - test sleepingDomino w physics_tests.
         const BodyId id = addBody(d, i == 0 ? kBallColor : colors[i % 3]);
         dominoBodies_.push_back(id);
         if (i == 0) dominoFirst_ = id;

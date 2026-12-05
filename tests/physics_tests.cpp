@@ -185,6 +185,12 @@ void raycasts() {
     check(t.hit && t.body == kTerrainBody && std::abs(t.point.y - 2.0f) < 0.02f, "promień trafia pochyły teren");
     const RaycastHit miss = w.raycast({0.0f, 50.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 100.0f);
     check(!miss.hit, "promień w niebo nic nie trafia");
+    // Krótki promień, którego koniec wypada między krokami marszu po terenie (0,25 - 0,5 - 0,75 przy długości 0,78):
+    // teren 0,76 pod startem musi zostać trafiony (koło auta gubiło przez to kontakt z ziemią).
+    PhysicsWorld flat;
+    flat.setTerrain([](float, float) { return 0.0f; });
+    const RaycastHit wheel = flat.raycast({0.0f, 0.76f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.78f);
+    check(wheel.hit && std::abs(wheel.distance - 0.76f) < 0.001f, "krótki promień trafia teren w końcówce zasięgu");
 }
 
 // Postać (kapsuła z blokadą obrotu) na zboczu: nie przewraca się i stoi na powierzchni.
@@ -880,6 +886,34 @@ void broadphaseTree() {
     check(moved.hit && moved.body == wallId && !old.hit, "drzewo AABB w świecie: setTransform przenosi liść");
     w.destroyBody(wallId);
     check(!w.raycast({90.0f, 10.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 20.0f).hit, "drzewo AABB w świecie: usunięte ciało znika");
+}
+
+// Domino z usypianiem: rząd kostek zasypia, a popchnięcie pierwszej przewraca wszystkie - przewracająca się
+// kostka musi obudzić śpiącą następną (dawniej 12_physics wyłączał sen domina, bo łańcuch stawał w połowie).
+void sleepingDomino() {
+    PhysicsWorld w;
+    addGroundBox(w);
+    std::vector<BodyId> row;
+    for (int i = 0; i < 20; ++i) {
+        BodyDesc d;
+        d.shape = Shape::box({0.12f, 0.6f, 0.4f});
+        d.position = {-6.0f + 0.6f * static_cast<float>(i), 0.61f, 0.0f};
+        d.mass = 0.55f;
+        d.friction = 0.75f;
+        d.restitution = 0.0f;
+        row.push_back(w.createBody(d));
+    }
+    simulate(w, 3.0f);
+    int asleep = 0;
+    for (BodyId id : row) asleep += w.body(id).sleeping ? 1 : 0;
+    check(asleep == static_cast<int>(row.size()), "domino: wszystkie kostki zasypiają");
+    const RigidBody& first = w.body(row[0]);
+    w.applyImpulseAt(row[0], {0.5f, 0.0f, 0.0f}, first.position + Vec3{0.0f, 0.5f, 0.0f});   // słabe popchnięcie
+    simulate(w, 10.0f);
+    int fallen = 0;
+    for (BodyId id : row) fallen += rotateVector(w.body(id).orientation, {0.0f, 1.0f, 0.0f}).y < 0.7f ? 1 : 0;
+    std::printf("       domino: śpi przed popchnięciem %d, przewróconych %d z %zu\n", asleep, fallen, row.size());
+    check(fallen == static_cast<int>(row.size()), "domino: fala budzi śpiące kostki i przewraca cały rząd");
 }
 
 // Wysoka wieża (8 skrzyń) przy domyślnych ustawieniach: stoi pionowo i zasypia. Przy jednym kroku
@@ -1813,6 +1847,138 @@ void aabbTree() {
     }
     check(same, "drzewo AABB: promień znajduje wszystkie pudła na drodze");
 }
+// Przesunięcie początku układu w trakcie spadania wieży i zmiana układu odniesienia (prędkość): ruch względny ten sam
+// co bez przesunięcia - górna skrzynia ląduje w tym samym miejscu względem podłogi.
+void originShift() {
+    auto build = [](PhysicsWorld& w, BodyId& top, BodyId& ground) {
+        ground = addGroundBox(w);
+        for (int i = 0; i < 3; ++i) {
+            BodyDesc d;
+            d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+            d.position = {0.0f, 0.5f + 1.3f * static_cast<float>(i), 0.0f};
+            d.mass = 5.0f;
+            top = w.createBody(d);
+        }
+    };
+    PhysicsWorld a, b;
+    BodyId topA, topB, groundA, groundB;
+    build(a, topA, groundA);
+    build(b, topB, groundB);
+    simulate(a, 0.5f);
+    simulate(b, 0.5f);
+    b.shiftOrigin({300.0f, 0.0f, -200.0f});
+    simulate(a, 3.0f);
+    simulate(b, 3.0f);
+    const Vec3 relA = a.body(topA).position - a.body(groundA).position;
+    const Vec3 relB = b.body(topB).position - b.body(groundB).position;
+    check(length(relA - relB) < 0.02f, "shiftOrigin: wieża ląduje tak samo względem podłogi");
+    check(std::abs(b.body(groundB).position.x + 300.0f) < 1e-3f, "shiftOrigin: podłoga przesunięta o -offset");
+
+    // Zmiana prędkości układu: swobodny lot dwóch kul w stanie nieważkości - odległość między nimi bez zmian.
+    PhysicsWorld f;
+    f.setGravity({});
+    BodyDesc d;
+    d.shape = Shape::sphere(0.5f);
+    d.linearVelocity = {5.0f, 0.0f, 0.0f};
+    const BodyId s1 = f.createBody(d);
+    d.position = {0.0f, 3.0f, 0.0f};
+    const BodyId s2 = f.createBody(d);
+    simulate(f, 1.0f);
+    f.shiftOrigin(f.body(s1).position, f.body(s1).linearVelocity);
+    simulate(f, 1.0f);
+    check(length(f.body(s1).position) < 1e-3f && length(f.body(s1).linearVelocity) < 1e-4f,
+          "shiftOrigin z prędkością: kula w układzie z nią związanym stoi w miejscu");
+    check(std::abs(length(f.body(s2).position - f.body(s1).position) - 3.0f) < 1e-3f, "shiftOrigin: odległość kul bez zmian (argumenty to pola ciała)");
+}
+
+// Pole grawitacji ku punktowi (mała "planeta" w środku układu): kula na orbicie kołowej wraca po okrążeniu w pobliże startu.
+void gravityField() {
+    PhysicsWorld w;
+    const float mu = 400.0f;   // przyspieszenie mu / r^2
+    w.setGravityField([mu](const Vec3& p) {
+        const float r2 = lengthSq(p);
+        return p * (-mu / (r2 * std::sqrt(r2)));
+    });
+    BodyDesc d;
+    d.shape = Shape::sphere(0.2f);
+    d.linearDamping = 0.0f;
+    d.canSleep = false;
+    const float r = 10.0f;
+    d.position = {r, 0.0f, 0.0f};
+    d.linearVelocity = {0.0f, 0.0f, std::sqrt(mu / r)};   // prędkość orbity kołowej
+    const BodyId id = w.createBody(d);
+    const float period = 2.0f * PI * std::sqrt(r * r * r / mu);
+    float minR = 1e9f, maxR = 0.0f;
+    const int steps = static_cast<int>(period / PhysicsWorld::kFixedStep + 0.5f);
+    for (int i = 0; i < steps; ++i) {
+        w.step(PhysicsWorld::kFixedStep);
+        minR = std::min(minR, length(w.body(id).position));
+        maxR = std::max(maxR, length(w.body(id).position));
+    }
+    std::printf("       orbita: r od %.3f do %.3f, po okresie %.3f od startu\n", minR, maxR, length(w.body(id).position - d.position));
+    check(minR > 9.8f && maxR < 10.2f, "pole grawitacji: orbita kołowa (promień +-2%)");
+    check(length(w.body(id).position - d.position) < 0.6f, "pole grawitacji: po okresie kula wraca do startu");
+}
+
+// Opór powietrza: spadające ciało osiąga prędkość graniczną v = sqrt(2 m g / (gęstość * dragArea)).
+void airDrag() {
+    PhysicsWorld w;
+    BodyDesc d;
+    d.shape = Shape::sphere(0.5f);
+    d.mass = 2.0f;
+    d.linearDamping = 0.0f;
+    d.canSleep = false;
+    d.position = {0.0f, 1000.0f, 0.0f};
+    const BodyId id = w.createBody(d);
+    const float rho = 1.2f, area = 0.4f;
+    for (int i = 0; i < 600; ++i) {
+        w.applyDrag(id, rho, area);
+        w.step(PhysicsWorld::kFixedStep);
+    }
+    const float expected = std::sqrt(2.0f * 2.0f * 9.81f / (rho * area));
+    const float v = -w.body(id).linearVelocity.y;
+    std::printf("       prędkość graniczna %.2f (wzór %.2f)\n", v, expected);
+    check(std::abs(v - expected) < 0.02f * expected, "opór powietrza: prędkość graniczna zgodna ze wzorem");
+    // Wiatr: ciało w spoczynku w poziomie zaczyna płynąć z wiatrem, nie szybciej niż wiatr.
+    PhysicsWorld g;
+    g.setGravity({});
+    d.position = {};
+    const BodyId leaf = g.createBody(d);
+    for (int i = 0; i < 600; ++i) {
+        g.applyDrag(leaf, rho, area, {6.0f, 0.0f, 0.0f});
+        g.step(PhysicsWorld::kFixedStep);
+    }
+    const float vx = g.body(leaf).linearVelocity.x;
+    check(vx > 5.0f && vx <= 6.0f + 1e-3f, "opór powietrza: wiatr niesie ciało (do prędkości wiatru)");
+}
+
+// Pudła stykające się skrzyżowanymi krawędziami: dolne obrócone o 45° wokół Z (krawędź na górze biegnie wzdłuż Z),
+// górne o 45° wokół X (krawędź na dole wzdłuż X). Punkt kontaktu ma leżeć tam, gdzie krawędzie się krzyżują,
+// a nie na losowym końcu krawędzi (dawniej wybór końca zależał od zaokrągleń).
+void boxEdgeEdgeContact() {
+    const Shape box = Shape::box({0.5f, 0.5f, 0.5f});
+    const float diag = 0.5f * std::sqrt(2.0f);   // od środka do krawędzi pudła obróconego o 45°
+    const Quaternion qa = quaternionFromAxisAngle({0, 0, 1}, PI * 0.25f);
+    const Quaternion qb = quaternionFromAxisAngle({1, 0, 0}, PI * 0.25f);
+    float worst = 0.0f;
+    bool allHit = true;
+    for (int k = 0; k < 8; ++k) {
+        // Kilka przesunięć wzdłuż krawędzi i lekkie przenikanie - punkt ma iść za skrzyżowaniem.
+        const float sx = -0.3f + 0.08f * static_cast<float>(k), sz = 0.25f - 0.06f * static_cast<float>(k);
+        Manifold m;
+        const bool hit = collideShapes({&box, {sx, 0.0f, 0.0f}, qa}, {&box, {0.0f, 2.0f * diag - 0.01f, sz}, qb}, m);
+        allHit = allHit && hit && m.count == 1;
+        if (hit && m.count > 0) {
+            const Vec3 p = m.points[0].position;
+            // Krawędź dolnego pudła: x = sx, wzdłuż Z; krawędź górnego: z = sz, wzdłuż X - krzyżują się w (sx, diag, sz).
+            worst = std::max({worst, std::abs(p.x - sx), std::abs(p.z - sz), std::abs(p.y - diag)});
+        }
+    }
+    std::printf("       krawędź-krawędź: największy odstęp punktu od skrzyżowania %.4f\n", worst);
+    check(allHit, "pudła krawędź o krawędź: jeden punkt kontaktu");
+    check(worst < 0.02f, "pudła krawędź o krawędź: punkt w miejscu skrzyżowania krawędzi");
+}
+
 } // namespace
 
 // --- Solver równoległy: kolorowanie grafu kontaktów ---
@@ -1878,6 +2044,109 @@ void coloredSolver() {
     check(topY > 7.5f && drift < 0.1f, "ściana 120 skrzyń stoi przy solverze z kolorowaniem");
 }
 
+// Solver SIMD (4 kontakty naraz) ma dawać ten sam wynik co zwykły solver z kolorowaniem: kontakty jednego koloru nie
+// dzielą ciał dynamicznych, a działania są wykonywane w tej samej kolejności. Mieszanka kształtów, kontakty z różną
+// liczbą punktów (puste miejsca w paczkach) i ciało kinematyczne (czytane, nie zapisywane).
+void wideSolver() {
+    auto build = [](PhysicsWorld& w) {
+        addGroundBox(w);
+        for (int i = 0; i < 160; ++i) {
+            BodyDesc d;
+            d.mass = 1.0f + 0.1f * static_cast<float>(i % 7);
+            d.shape = i % 3 == 0 ? Shape::sphere(0.4f) : (i % 3 == 1 ? Shape::capsule(0.25f, 0.3f) : Shape::box({0.4f, 0.35f, 0.4f}));
+            d.position = {(i % 8) * 0.9f - 3.5f + (i / 8 % 2) * 0.3f, 0.5f + (i / 8) * 0.9f, (i % 3) * 0.2f};
+            d.orientation = normalize(Quaternion{0.05f * (i % 5), 0.1f, 0.03f * (i % 4), 1.0f});
+            w.createBody(d);
+        }
+        BodyDesc k;
+        k.type = BodyType::Kinematic;
+        k.shape = Shape::box({0.5f, 2.0f, 4.0f});
+        k.position = {-5.0f, 2.0f, 0.0f};
+        k.linearVelocity = {0.8f, 0.0f, 0.0f};   // spychacz wjeżdża w stos
+        w.createBody(k);
+    };
+    TestTasks tasks(4);
+    PhysicsWorld wide, scalar;
+    build(wide);
+    build(scalar);
+    wide.setTaskSystem(&tasks);
+    scalar.setTaskSystem(&tasks);
+    wide.parallelSolver = scalar.parallelSolver = PhysicsWorld::ParallelSolver::Coloring;
+    scalar.simdSolver = false;
+    for (int i = 0; i < 240; ++i) {   // 4 s
+        wide.step(1.0f / 60.0f);
+        scalar.step(1.0f / 60.0f);
+    }
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < wide.bodies().size(); ++i) {
+        maxDiff = std::max(maxDiff, length(wide.bodies()[i].position - scalar.bodies()[i].position));
+    }
+    std::printf("       solver SIMD vs zwykły (kolorowanie): różnica położeń %.8f, kolorów %d\n", maxDiff, wide.contactColorCount());
+    check(maxDiff == 0.0f, "solver SIMD: ten sam wynik co zwykły solver z kolorowaniem");
+}
+
+// Trwała lista par fazy szerokiej: pary muszą powstać po każdej zmianie grubego AABB - nowe ciało w slocie
+// po usuniętym, ciało statyczne zamienione na dynamiczne (wcześniej bez par z innymi statycznymi), teleport.
+// Do tego wynik niezależny od liczby wątków (faza wąska w paczkach par, scalanych po kolei).
+void broadphasePairs() {
+    PhysicsWorld w;
+    BodyDesc shelf;
+    shelf.type = BodyType::Static;
+    shelf.shape = Shape::box({2.0f, 0.2f, 2.0f});
+    shelf.position = {0.0f, 3.0f, 0.0f};
+    w.createBody(shelf);
+    BodyDesc crate;
+    crate.type = BodyType::Static;
+    crate.shape = Shape::box({0.4f, 0.4f, 0.4f});
+    crate.position = {0.0f, 3.6f, 0.0f};   // leży na półce, ale jako statyczna nie ma z nią pary
+    const BodyId crateId = w.createBody(crate);
+    simulate(w, 0.2f);
+    w.setBodyType(crateId, BodyType::Dynamic, 1.0f);
+    simulate(w, 1.0f);
+    check(w.body(crateId).position.y > 3.4f, "pary: ciało statyczne zmienione na dynamiczne leży na półce");
+
+    BodyDesc ball;
+    ball.shape = Shape::sphere(0.3f);
+    ball.position = {20.0f, 1.0f, 0.0f};
+    const BodyId first = w.createBody(ball);
+    simulate(w, 0.1f);
+    w.destroyBody(first);
+    ball.position = {0.0f, 5.0f, 0.0f};   // nowe ciało (ten sam slot) spada na skrzynię
+    const BodyId second = w.createBody(ball);
+    simulate(w, 1.5f);
+    check(w.body(second).position.y > 4.0f, "pary: nowe ciało w zwolnionym slocie zatrzymuje się na skrzyni");
+
+    w.setTransform(crateId, {0.0f, 3.6f, 1.2f}, {0.0f, 0.0f, 0.0f, 1.0f});   // przestawiona obok kuli
+    simulate(w, 1.0f);
+    check(w.body(crateId).position.y > 3.4f, "pary: przestawiona skrzynia nadal leży na półce");
+
+    auto build = [](PhysicsWorld& world) {
+        addGroundBox(world);
+        for (int i = 0; i < 300; ++i) {
+            BodyDesc d;
+            d.shape = i % 3 == 0 ? Shape::sphere(0.4f) : (i % 3 == 1 ? Shape::capsule(0.25f, 0.3f) : Shape::box({0.4f, 0.35f, 0.4f}));
+            d.position = {(i % 10) * 0.9f - 4.5f, 0.5f + (i / 10) * 0.9f, (i % 4) * 0.25f};
+            d.orientation = normalize(Quaternion{0.05f * (i % 5), 0.1f, 0.03f * (i % 4), 1.0f});
+            world.createBody(d);
+        }
+    };
+    TestTasks tasks(4);
+    PhysicsWorld single, threaded;
+    build(single);
+    build(threaded);
+    threaded.setTaskSystem(&tasks);
+    for (int i = 0; i < 180; ++i) {
+        single.step(1.0f / 60.0f);
+        threaded.step(1.0f / 60.0f);
+    }
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < single.bodies().size(); ++i) {
+        maxDiff = std::max(maxDiff, length(single.bodies()[i].position - threaded.bodies()[i].position));
+    }
+    std::printf("       faza szeroka: 1 wątek vs 4 wątki - różnica położeń %.8f\n", maxDiff);
+    check(maxDiff == 0.0f, "pary: ten sam wynik na jednym wątku i na wielu");
+}
+
 int main() {
     sphereRestsOnTerrain();
     boxRestsStable();
@@ -1912,12 +2181,19 @@ int main() {
     aabbTree();
     broadphaseTree();
     tallTower();
+    sleepingDomino();
     triangleMeshes();
     convexHulls();
     compoundShapes();
     vehicles();
     splitImpulse();
     coloredSolver();
+    wideSolver();
+    broadphasePairs();
+    originShift();
+    gravityField();
+    airDrag();
+    boxEdgeEdgeContact();
     std::printf("physics_tests: błędów %d\n", failures);
     return failures == 0 ? 0 : 1;
 }

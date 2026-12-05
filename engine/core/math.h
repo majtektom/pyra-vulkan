@@ -205,11 +205,47 @@ struct Matrix4 {
     });
 }
 
+// Obrót wektora kwaternionem: q * v * q^-1. Zamiast dwóch pełnych iloczynów kwaternionów (32 mnożenia) rozpisany wzór
+// (u = część wektorowa q, w = skalarna): v' = (w^2 - u.u) v + 2 (u.v) u + 2 w (u x v) - ok. 2x mniej działań,
+// a wynik ten sam (także dla kwaternionu o długości różnej od 1 - wtedy, jak q v q*, skaluje przez |q|^2).
 [[nodiscard]] inline Vec3 rotateVector(const Quaternion& rotation, const Vec3& vector) {
-    const Quaternion vectorQuaternion{vector.x, vector.y, vector.z, 0.0f};
-    const Quaternion rotated = multiply(multiply(rotation, vectorQuaternion), conjugate(rotation));
-    return {rotated.x, rotated.y, rotated.z};
+    const Vec3 u{rotation.x, rotation.y, rotation.z};
+    const float w = rotation.w;
+    return vector * (w * w - dot(u, u)) + u * (2.0f * dot(u, vector)) + cross(u, vector) * (2.0f * w);
 }
+
+/**
+ * Macierz 3x3 (kolumnami) - obrót i bezwładność w fizyce. Np. tensor bezwładności w świecie: liczony raz na krok
+ * z orientacji ciała, potem każde "I^-1 razy wektor" to 9 mnożeń zamiast dwóch obrotów kwaternionem.
+ */
+struct Matrix3 {
+    Vec3 col[3]{};
+
+    [[nodiscard]] constexpr Vec3 operator*(const Vec3& v) const { return col[0] * v.x + col[1] * v.y + col[2] * v.z; }
+
+    // Macierz obrotu z (jednostkowego) kwaternionu: kolumny = obrócone osie X, Y, Z.
+    [[nodiscard]] static Matrix3 fromQuaternion(const Quaternion& q) {
+        const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+        const float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+        const float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+        Matrix3 m;
+        m.col[0] = {1.0f - 2.0f * (yy + zz), 2.0f * (xy + wz), 2.0f * (xz - wy)};
+        m.col[1] = {2.0f * (xy - wz), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + wx)};
+        m.col[2] = {2.0f * (xz + wy), 2.0f * (yz - wx), 1.0f - 2.0f * (xx + yy)};
+        return m;
+    }
+
+    // R * diag(d) * R^T - macierz o osiach głównych R i wartościach d (tensor bezwładności ciała obróconego o R).
+    [[nodiscard]] static Matrix3 rotatedDiagonal(const Matrix3& r, const Vec3& d) {
+        Matrix3 m;
+        for (int j = 0; j < 3; ++j) {
+            // kolumna j = suma po k: R[:,k] * d[k] * R[j,k]
+            const float rj0 = (&r.col[0].x)[j], rj1 = (&r.col[1].x)[j], rj2 = (&r.col[2].x)[j];
+            m.col[j] = r.col[0] * (d.x * rj0) + r.col[1] * (d.y * rj1) + r.col[2] * (d.z * rj2);
+        }
+        return m;
+    }
+};
 
 // Mnozy dwie macierze 4x4, aby laczyc kolejne transformacje w jedna (najpierw right, potem left).
 // Kolumna j wyniku = left * (kolumna j z right) = suma po k: (kolumna k z left) * right[j][k].

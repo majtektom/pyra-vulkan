@@ -292,7 +292,17 @@ void FlightSim::fixedStep() {
         physics_.setGravity(toFloat(grav));
         physics_.step(PhysicsWorld::kFixedStep);
     } else {
+        // Pływy: bańka spada razem ze statkiem (po kroku wraca na niego - recenterFreeFall), a ciała obok (odłamki, zaparkowany
+        // stopień) są w innym miejscu pola - każde dostaje różnicę grawitacji względem statku, żeby leciało po własnej orbicie
+        // (ta sama grawitacja co ruch bańki, gravity.h). Statek dostaje wtedy zero - jego tor liczy ruch bańki.
+        // Pole ustawiamy tylko na czas kroku: przechwytuje `this`, a kopia FlightSim (szybki zapis) nie może go zabrać.
+        const DVec3 shipPos = origin_ + toDouble(physics_.valid(ship_) ? physics_.body(ship_).position : Vec3{});
+        const DVec3 gShip = gravityAcceleration(system_, refBody_, shipPos, time_);
+        physics_.setGravityField([this, gShip](const Vec3& p) {
+            return toFloat(gravityAcceleration(system_, refBody_, origin_ + toDouble(p), time_) - gShip);
+        });
         physics_.step(PhysicsWorld::kFixedStep);
+        physics_.setGravityField({});
         // Bańka spada po swojej orbicie (stożkowa + zaburzenia, gravity.h); zmianę prędkości statku (ciąg) przejmuje zaraz potem.
         const OrbitState o = propagatePerturbed(system_, refBody_, {origin_, frameVel_}, time_, kFixed);
         origin_ = o.r;
@@ -329,13 +339,8 @@ void FlightSim::fixedStep() {
 
 void FlightSim::shiftOrigin(const Vec3& d) {
     origin_ += toDouble(d);
-    const auto& bodies = physics_.bodies();
-    for (int i = 0; i < static_cast<int>(bodies.size()); ++i) {
-        if (bodies[static_cast<size_t>(i)].alive && bodies[static_cast<size_t>(i)].type == BodyType::Dynamic) {
-            physics_.setTransform(i, bodies[static_cast<size_t>(i)].position - d, bodies[static_cast<size_t>(i)].orientation);
-        }
-    }
-    // Ciała nieruchome liczymy z położeń w double - bez narastania błędów zaokrągleń.
+    physics_.shiftOrigin(d);   // silnik przesuwa wszystkie ciała, drzewo AABB i pamięć kontaktów
+    // Ciała nieruchome ustawiamy jeszcze raz z położeń w double - bez narastania błędów zaokrągleń.
     for (auto& [key, t] : tiles_) physics_.setTransform(t.id, toFloat(t.position - origin_), {0.0f, 0.0f, 0.0f, 1.0f});
     for (PadBody& p : pad_) {
         if (!p.arm) physics_.setTransform(p.id, toFloat(p.position - origin_), physics_.body(p.id).orientation);
@@ -349,12 +354,7 @@ void FlightSim::recenterFreeFall() {
     if (engine3d::lengthSq(dv) > 1e-12f) nodeCacheValid_ = false;
     origin_ += toDouble(dp);
     frameVel_ += toDouble(dv);
-    const auto& bodies = physics_.bodies();
-    for (int i = 0; i < static_cast<int>(bodies.size()); ++i) {
-        if (!bodies[static_cast<size_t>(i)].alive) continue;
-        physics_.setTransform(i, bodies[static_cast<size_t>(i)].position - dp, bodies[static_cast<size_t>(i)].orientation);
-        physics_.body(i).linearVelocity -= dv;
-    }
+    physics_.shiftOrigin(dp, dv);   // nowy początek i układ odniesienia: statek w (0,0,0) i w spoczynku
 }
 
 void FlightSim::enterFreeFall() {

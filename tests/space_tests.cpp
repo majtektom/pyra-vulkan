@@ -3,6 +3,7 @@
 #include <chrono>
 #include <thread>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <string>
 
@@ -1254,28 +1255,33 @@ void autopilotTests() {
 } // namespace
 
 int main() {
-    keplerTests();
-    systemTests();
-    vesselTests();
-    terrainTests();
-    padTests();
-    freeFallTests();
-    railsTests();
-    hohmannTests();
-    multiNodeTests();
-    soiTests();
-    transferTests();
-    assistTests();
-    planetAssistTests();
-    inclinationTests();
-    recordTests();
-    gravityTests();
-    lagrangeTests();
-    gravityMethodsReport();
-    dockTests();
-    brakeTests();
-    landingTests();
-    autopilotTests();
+    // SPACE_TESTS_ONLY=autopilot (fragment nazwy funkcji) - tylko wybrane grupy testów (szybsze sprawdzanie jednej rzeczy).
+    const char* only = std::getenv("SPACE_TESTS_ONLY");
+    const auto run = [&](const char* name, void (*fn)()) {
+        if (!only || std::strstr(name, only)) fn();
+    };
+    run("keplerTests", keplerTests);
+    run("systemTests", systemTests);
+    run("vesselTests", vesselTests);
+    run("terrainTests", terrainTests);
+    run("padTests", padTests);
+    run("freeFallTests", freeFallTests);
+    run("railsTests", railsTests);
+    run("hohmannTests", hohmannTests);
+    run("multiNodeTests", multiNodeTests);
+    run("soiTests", soiTests);
+    run("transferTests", transferTests);
+    run("assistTests", assistTests);
+    run("planetAssistTests", planetAssistTests);
+    run("inclinationTests", inclinationTests);
+    run("recordTests", recordTests);
+    run("gravityTests", gravityTests);
+    run("lagrangeTests", lagrangeTests);
+    run("gravityMethodsReport", gravityMethodsReport);
+    run("dockTests", dockTests);
+    run("brakeTests", brakeTests);
+    run("landingTests", landingTests);
+    run("autopilotTests", autopilotTests);
     std::printf("koniec, błędów: %d\n", failures);
     return failures == 0 ? 0 : 1;
 }

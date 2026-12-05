@@ -54,6 +54,7 @@ struct RigidBody {
     Vec3 torque{};                // suma momentów sił (applyForceAt), jak force
     float invMass = 0.0f;         // 0 = nieskończona masa (statyczne, kinematyczne)
     Vec3 invInertiaLocal{};       // odwrotność głównych momentów bezwładności w układzie ciała
+    Matrix3 invInertiaWorld{};    // to samo w układzie świata (R * diag * R^T) - liczone z orientacji przez refreshInertia
     float friction = 0.6f;
     float restitution = 0.1f;
     float linearDamping = 0.05f;
@@ -122,6 +123,28 @@ public:
     // --- Świat ---
     void setGravity(const Vec3& g) { gravity_ = g; }
     [[nodiscard]] const Vec3& gravity() const { return gravity_; }
+    // Pole grawitacji: przyspieszenie zależne od miejsca (planeta - ku jej środkowi, siły pływowe, studnia grawitacyjna).
+    // Ustawione zastępuje stały wektor gravity() w ruchu ciał (wypór w wodzie dalej używa gravity()). Wołane dla każdego
+    // ruchomego ciała w każdym podkroku, na wątku wywołującym step. Pusta funkcja = stała grawitacja.
+    // Uwaga: funkcja z przechwyconym `this` przetrwa kopię PhysicsWorld - gra, która kopiuje świat (szybki zapis),
+    // powinna ustawiać pole tuż przed step() i czyścić po nim.
+    using GravityField = std::function<Vec3(const Vec3& position)>;
+    void setGravityField(GravityField field) { gravityField_ = std::move(field); }
+    [[nodiscard]] Vec3 gravityAt(const Vec3& position) const { return gravityField_ ? gravityField_(position) : gravity_; }
+    // Przesunięcie początku układu (floating origin): wszystkie ciała przesuwają się o -offset, a ciała ruchome dostają
+    // prędkość -velocityOffset (zmiana układu odniesienia na poruszający się). Fizyka liczy we float - przy współrzędnych
+    // ~10 km krok floata to już milimetry, a przy 40 000 km - metry; gra trzyma prawdziwe położenie początku w double
+    // i co jakiś czas przenosi go do gracza. Przesuwa też wodę, pamięć kontaktów (ciepły start) i drzewo AABB.
+    // Teren (setTerrain) to funkcja współrzędnych świata - po przesunięciu gra musi podać go w nowym układzie.
+    // Parametry przez wartość: wywołanie shiftOrigin(body(id).position, ...) przekazałoby referencję do pola, które funkcja
+    // sama zmienia - po pierwszym ciele "przesunięcie" byłoby zerem.
+    void shiftOrigin(Vec3 offset, Vec3 velocityOffset = {});
+    // Opór powietrza (aerodynamiczny): F = -1/2 * gęstość * |v| * v * dragArea, gdzie v - prędkość ciała względem
+    // powietrza (airVelocity - wiatr), dragArea = Cd * pole przekroju. Siła na jeden krok (jak applyForce), ograniczona tak,
+    // żeby nie odwróciła prędkości (lekkie ciało w gęstym powietrzu). Bez punktu - w środku masy, z punktem - też moment
+    // (spadochron nad środkiem masy ustawia ciało).
+    void applyDrag(BodyId id, float density, float dragArea, const Vec3& airVelocity = {});
+    void applyDragAt(BodyId id, float density, float dragArea, const Vec3& point, const Vec3& airVelocity = {});
     // Woda (wypór i opór) - dowolnie wiele obszarów.
     int addWater(const WaterVolume& water);
     void clearWater() { waters_.clear(); }
@@ -187,6 +210,9 @@ public:
     //   Auto     - kolorowanie, gdy największa wyspa ma ponad połowę kontaktów, inaczej wyspy.
     enum class ParallelSolver { Auto, Islands, Coloring };
     ParallelSolver parallelSolver = ParallelSolver::Auto;
+    // Solver kontaktów SIMD (contact_solver_wide.cpp): kontakty kolorowane i liczone po 4 naraz instrukcjami SSE, na jednym
+    // i na wielu wątkach. Włączany przy co najmniej 64 kontaktach; false - zwykły solver (porównania, 12_physics: PHYS_SIMD=0).
+    bool simdSolver = true;
     float maxAngularSpeed = 60.0f;     // bezpiecznik: szybciej (rad/s) nic w grze się nie kręci
     float warmStartFactor = 1.0f;      // jaka część zeszłego impulsu jest punktem wyjścia (1 = cały)
     // Limit impulsu startowego (jako zmiana prędkości punktu, m/s): ciało zgniatane między dwiema nieruchomymi
@@ -301,6 +327,9 @@ private:
     void integrateVelocities(float h);
     void detectContacts();
     void prepareContacts(float h);
+    // Jeden kontakt: ramiona, masy efektywne, bias, dopasowanie ciepłego startu. Nie zmienia ciał - można liczyć równolegle.
+    // Zwraca liczbę dopasowanych punktów, w approach - najszybsze zbliżanie (do zdarzeń zderzeń).
+    int prepareContact(SolverContact& c, float h, float& approach) const;
     void integratePositions(float h);
     void applyPseudoImpulse(SolverContact& c, const SolverPoint& p, float impulse);
     void continuousCollisionPass(float h);
@@ -313,7 +342,8 @@ private:
     int findIslandRoot(int i);
     void addContact(const Manifold& m);
     void computeMassProperties(RigidBody& b, float mass) const;
-    [[nodiscard]] Vec3 applyInvInertia(const RigidBody& b, const Vec3& v) const;   // I^-1 w świecie razy v
+    [[nodiscard]] static Vec3 applyInvInertia(const RigidBody& b, const Vec3& v) { return b.invInertiaWorld * v; }   // I^-1 w świecie razy v
+    static void refreshInertia(RigidBody& b);   // invInertiaWorld z orientacji (po każdej zmianie orientacji lub masy)
     [[nodiscard]] Vec3 velocityAt(BodyId id, const Vec3& r) const;
     void applyImpulsePair(SolverContact& c, const SolverPoint& p, const Vec3& impulse);
     [[nodiscard]] bool canCollide(const RigidBody& a, const RigidBody& b) const;
@@ -322,6 +352,8 @@ private:
     [[nodiscard]] ShapeInstance instance(const RigidBody& b) const { return {&b.shape, b.position, b.orientation}; }
     void bodyAabb(const RigidBody& b, Vec3& lo, Vec3& hi) const;
     void updateProxy(BodyId id);
+    void updateBroadPairs();
+    void markProxyMoved(BodyId id);
     // Ciała, których gruby AABB w drzewie przecina [lo, hi] (kandydaci - dokładny test robi wołający).
     template <class Fn>
     void forEachCandidate(const Vec3& lo, const Vec3& hi, Fn&& fn) const {
@@ -347,6 +379,7 @@ private:
     std::vector<Vec3> aabbLo_, aabbHi_;
     HeightFunction terrain_;
     Vec3 gravity_{0.0f, -9.81f, 0.0f};
+    GravityField gravityField_;
     float accumulator_ = 0.0f;
     float eventThreshold_ = 1.0f;
     // Ciepły start: kontakty z poprzedniego kroku, klucz = para ciał.
@@ -359,18 +392,56 @@ private:
     std::vector<int> islandParent_;     // wyspy (union-find) - pamięć wielokrotnego użytku
     std::vector<char> sleepReady_, sleepIslandReady_, sleepCounted_;   // bufory updateSleep (bez alokacji co krok)
     TaskSystem* taskSystem_ = nullptr;   // nie właściciel - pulę wątków posiada Engine
-    // Równoległa faza wąska: zbieranie kontaktów per ciało (kolejność kontaktów jak w wersji jednowątkowej).
+    // Faza szeroka (updateBroadPairs): pary ciał z przecinającymi się grubymi AABB, posortowane klucze pairKey.
+    std::vector<uint64_t> broadPairs_, newPairs_, mergedPairs_;
+    std::vector<BodyId> movedProxies_;   // ciała, których gruby AABB zmienił się od ostatniej detekcji
+    std::vector<char> movedFlag_;        // ciało już jest w movedProxies_
+    std::vector<std::pair<BodyId, BodyId>> pairWork_;   // pary do fazy wąskiej w tym podkroku
+    // Równoległe części fazy szerokiej: zapytania przesuniętych ciał i przegląd listy par, worek na paczkę.
+    static constexpr int kMovedChunk = 16;
+    static constexpr int kReviewChunk = 2048;
+    std::vector<std::vector<uint64_t>> movedPairBuckets_;
+    struct ReviewBucket {
+        std::vector<uint64_t> kept;
+        std::vector<std::pair<BodyId, BodyId>> work;
+    };
+    std::vector<ReviewBucket> reviewBuckets_;
+    // Faza wąska w paczkach par: worek na paczkę, scalany po kolei (wynik niezależny od liczby wątków).
+    static constexpr int kPairChunk = 32;
     struct DetectBucket {
         std::vector<Manifold> manifolds;
-        std::vector<Manifold> terrain;
         std::vector<BodyId> wake;
         std::vector<std::pair<BodyId, BodyId>> triggers;
     };
-    std::vector<DetectBucket> detectBuckets_;
+    std::vector<DetectBucket> pairBuckets_;
+    std::vector<std::vector<Manifold>> terrainBuckets_;   // kontakty z terenem, worek na ciało
     // Równoległy solver: grupy kontaktów/przegubów po wyspach (indeksy w contacts_/joints_).
     std::vector<std::vector<int>> islandContacts_;
     std::vector<int> islandList_;
     // Kolorowanie kontaktów (ParallelSolver::Coloring): kolory po kolei, kontakty koloru równolegle.
+    // Paczka 4 kontaktów jednego koloru dla solvera SIMD, układ SoA (struktura tablic): każde pole to 4 liczby, po jednej
+    // na kontakt ("tor" SIMD). Kontakty w paczce nie mają wspólnych ciał dynamicznych, więc 4 tory liczą się niezależnie.
+    // Puste miejsca (kontakt z mniej niż 4 punktami, paczka niepełna) mają zerowe masy - ich impuls wychodzi zero.
+    struct alignas(16) WidePoint {
+        float rAx[4], rAy[4], rAz[4], rBx[4], rBy[4], rBz[4];
+        float t0x[4], t0y[4], t0z[4], t1x[4], t1y[4], t1z[4];
+        float normalMass[4], tangentMass0[4], tangentMass1[4], bias[4];
+        float normalImpulse[4], tangentImpulse0[4], tangentImpulse1[4];
+    };
+    struct alignas(16) WideBatch {
+        float nx[4], ny[4], nz[4], friction[4];
+        WidePoint points[4];
+        int contact[4];          // indeks w contacts_ (-1 = puste miejsce)
+        int bodyA[4], bodyB[4];  // -1 = brak ciała (teren, puste miejsce) - prędkość zero
+        bool writeA[4], writeB[4];   // zapis prędkości tylko ciałom dynamicznym (statyczne/kinematyczne tylko czytamy)
+        int pointCount = 0;      // najwięcej punktów w torach paczki
+    };
+    void buildWideBatches();                 // po buildContactColors: paczki z kontaktów każdego koloru
+    void solveWideBatch(WideBatch& wb, int iteration);
+    void solveWide(int iteration);           // jedna iteracja: kolory po kolei, paczki koloru równolegle
+    void storeWideImpulses();                // sumy impulsów z paczek z powrotem do contacts_ (ciepły start, split)
+    std::vector<WideBatch> wideBatches_;
+    std::vector<int> wideColorStart_;        // paczki koloru c: [wideColorStart_[c], wideColorStart_[c + 1])
     std::vector<std::vector<int>> contactColors_;
     std::vector<int> serialContacts_;      // kontakty, dla których zabrakło koloru (liczone na jednym wątku)
     std::vector<uint64_t> bodyColorMask_;  // bit k - ciało ma już kontakt w kolorze k
@@ -379,6 +450,8 @@ private:
     void solveColored(const std::function<void(SolverContact&)>& fn);
     int islandCount_ = 0;
     int warmStarted_ = 0;
+    std::vector<float> contactApproach_;   // prepareContacts: zbliżanie każdego kontaktu (zdarzenia po części równoległej)
+    std::vector<int> contactWarm_;         // i liczba dopasowanych punktów ciepłego startu
     int ccdHits_ = 0;
 };
 

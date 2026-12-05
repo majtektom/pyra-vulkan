@@ -89,6 +89,10 @@ bool PhysicsDemo::initialize() {
 void PhysicsDemo::run() {
     engine_.onUpdate = [this](float dt, Engine& e) {
         (void)e;
+        // Test (PHYS_TEST): każda klatka to dokładnie jeden krok fizyki (1/60 s), niezależnie od FPS. Kroki testu
+        // liczone są w klatkach - z prawdziwym czasem klatki (75 Hz, zacięcia) między sprawdzeniami upływało
+        // różnie dużo czasu symulacji i testy (auto, domino) losowo nie przechodziły.
+        if (test_) dt = PhysicsWorld::kFixedStep;
         update(dt);
     };
     engine_.run();

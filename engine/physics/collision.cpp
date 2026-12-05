@@ -24,12 +24,14 @@ struct WorldBox {
     float half[3];
 };
 
+// Osie pudła = kolumny macierzy obrotu (jedno przeliczenie kwaternionu zamiast trzech obrotów wektorów).
 WorldBox worldBox(const ShapeInstance& s) {
     WorldBox b;
     b.center = s.position;
-    b.axis[0] = rotateVector(s.orientation, {1.0f, 0.0f, 0.0f});
-    b.axis[1] = rotateVector(s.orientation, {0.0f, 1.0f, 0.0f});
-    b.axis[2] = rotateVector(s.orientation, {0.0f, 0.0f, 1.0f});
+    const Matrix3 r = Matrix3::fromQuaternion(s.orientation);
+    b.axis[0] = r.col[0];
+    b.axis[1] = r.col[1];
+    b.axis[2] = r.col[2];
     b.half[0] = s.shape->halfExtents.x;
     b.half[1] = s.shape->halfExtents.y;
     b.half[2] = s.shape->halfExtents.z;
@@ -145,27 +147,66 @@ bool sphereBox(const Vec3& c, float r, const WorldBox& b, Manifold& out) {
     return true;
 }
 
+// Kula (środek c, promień r) i pudło - wszystko w układzie pudła (pudło w początku, osie = osie układu, połowy
+// wymiarów h). Normalna od kuli do pudła i punkt kontaktu też w tym układzie. Zwraca głębokość albo < 0.
+float sphereBoxLocal(const Vec3& c, float r, const Vec3& h, Vec3& normal, Vec3& point) {
+    // Najbliższy punkt pudła: każda współrzędna obcięta do [-h, h].
+    const Vec3 q{std::clamp(c.x, -h.x, h.x), std::clamp(c.y, -h.y, h.y), std::clamp(c.z, -h.z, h.z)};
+    if (q.x != c.x || q.y != c.y || q.z != c.z) {   // środek kuli na zewnątrz pudła
+        const Vec3 d = q - c;
+        const float dist2 = lengthSq(d);
+        if (dist2 >= r * r) return -1.0f;
+        const float dist = std::sqrt(dist2);
+        normal = dist > kEpsilon ? d * (1.0f / dist) : Vec3{0.0f, -1.0f, 0.0f};
+        point = q;
+        return r - dist;
+    }
+    // Środek kuli we wnętrzu pudła: wypychamy przez najbliższą ścianę.
+    const float toFace[3] = {h.x - std::abs(c.x), h.y - std::abs(c.y), h.z - std::abs(c.z)};
+    const float coord[3] = {c.x, c.y, c.z};
+    int axis = 0;
+    if (toFace[1] < toFace[axis]) axis = 1;
+    if (toFace[2] < toFace[axis]) axis = 2;
+    Vec3 n{};
+    (axis == 0 ? n.x : axis == 1 ? n.y : n.z) = coord[axis] >= 0.0f ? -1.0f : 1.0f;   // od kuli w głąb pudła
+    normal = n;
+    point = c;
+    return r + toFace[axis];
+}
+
 // Kapsuła i pudło: kule na obu końcach odcinka i w punkcie odcinka najbliższym pudłu (leżąca kapsuła
 // opiera się wtedy na dwóch punktach i nie kołysze). Normalna - z najgłębszego kontaktu.
+// Liczymy w układzie pudła: odcinek przenosimy raz (6 iloczynów skalarnych), a potem rzut punktu na pudło to
+// samo obcięcie współrzędnych - w układzie świata każdy z 6 rzutów to 3 iloczyny z osiami pudła i dzielenie,
+// a każdy czeka na poprzedni (połowa czasu całej pary: 147 z 283 ns).
 bool capsuleBox(const Vec3& p0, const Vec3& p1, float r, const WorldBox& b, Manifold& out) {
+    const auto toLocal = [&](const Vec3& p) {
+        const Vec3 d = p - b.center;
+        return Vec3{dot(d, b.axis[0]), dot(d, b.axis[1]), dot(d, b.axis[2])};
+    };
+    const auto toWorldDir = [&](const Vec3& v) { return b.axis[0] * v.x + b.axis[1] * v.y + b.axis[2] * v.z; };
+    const Vec3 h{b.half[0], b.half[1], b.half[2]};
+    const Vec3 a0 = toLocal(p0), a1 = toLocal(p1);
+    const Vec3 dir = a1 - a0;
+    const float len2 = lengthSq(dir);
+    const float invLen2 = len2 > kEpsilon ? 1.0f / len2 : 0.0f;
     // Najbliższy punkt odcinka do pudła: kilka naprzemiennych rzutów (punkt pudła <-> punkt odcinka).
-    Vec3 s = (p0 + p1) * 0.5f;
+    Vec3 s = (a0 + a1) * 0.5f;
     for (int i = 0; i < 6; ++i) {
-        bool inside = false;
-        const Vec3 q = closestPointOnBox(b, s, inside);
-        s = closestPointOnSegment(p0, p1, q);
+        const Vec3 q{std::clamp(s.x, -h.x, h.x), std::clamp(s.y, -h.y, h.y), std::clamp(s.z, -h.z, h.z)};
+        s = a0 + dir * std::clamp(dot(q - a0, dir) * invLen2, 0.0f, 1.0f);
     }
     float bestDepth = -1.0f;
     Vec3 bestNormal{0.0f, -1.0f, 0.0f};
     Vec3 pts[3];
     float depths[3];
     int count = 0;
-    for (const Vec3& c : {p0, p1, s}) {
+    for (const Vec3& c : {a0, a1, s}) {
         Vec3 n, p;
-        const float depth = sphereBoxContact(c, r, b, n, p);
+        const float depth = sphereBoxLocal(c, r, h, n, p);
         if (depth <= 0.0f) continue;
         bool duplicate = false;
-        for (int i = 0; i < count; ++i) duplicate |= lengthSq(pts[i] - p) < 1e-4f;
+        for (int i = 0; i < count; ++i) duplicate |= lengthSq(pts[i] - p) < 1e-4f;   // obrót nie zmienia odległości
         if (duplicate) continue;
         pts[count] = p;
         depths[count] = depth;
@@ -176,8 +217,8 @@ bool capsuleBox(const Vec3& p0, const Vec3& p1, float r, const WorldBox& b, Mani
         }
     }
     if (count == 0) return false;
-    out.normal = bestNormal;
-    for (int i = 0; i < count; ++i) out.add(pts[i], depths[i]);
+    out.normal = toWorldDir(bestNormal);
+    for (int i = 0; i < count; ++i) out.add(b.center + toWorldDir(pts[i]), depths[i]);
     return true;
 }
 
@@ -218,30 +259,35 @@ int clipFaceContacts(const WorldBox& R, int refAxis, const Vec3& nr, const World
     const float incSign = dot(I.axis[inc], nr) > 0.0f ? -1.0f : 1.0f;   // ściana I zwrócona do R
     const Vec3 incCenter = I.center + I.axis[inc] * (incSign * I.half[inc]);
     const int a = (inc + 1) % 3, b = (inc + 2) % 3;
-    std::vector<Vec3> poly = {
+    // Wielokąt na stałej tablicy (bez alokacji - to najczęściej liczona para w scenach ze skrzyniami). Czworokąt obcięty
+    // czterema płaszczyznami ma najwyżej 8 wierzchołków (każde obcięcie wielokąta wypukłego dodaje najwyżej jeden).
+    Vec3 poly[12] = {
         incCenter + I.axis[a] * I.half[a] + I.axis[b] * I.half[b],
         incCenter - I.axis[a] * I.half[a] + I.axis[b] * I.half[b],
         incCenter - I.axis[a] * I.half[a] - I.axis[b] * I.half[b],
         incCenter + I.axis[a] * I.half[a] - I.axis[b] * I.half[b],
     };
+    int polyCount = 4;
     // Obcięcie wielokąta płaszczyzną dot(p - refCenter, axis) <= limit.
     auto clip = [&](const Vec3& axis, float limit) {
-        std::vector<Vec3> outPoly;
-        for (size_t k = 0; k < poly.size(); ++k) {
+        Vec3 outPoly[12];
+        int outCount = 0;
+        // Tolerancja: narożnik leżący dokładnie na granicy (skrzynie równe co do milimetra) przez błąd
+        // zaokrąglenia wypadał "na zewnątrz" i ginął - zostawały 3 punkty zamiast 4.
+        const float eps = 1e-4f * (1.0f + limit);
+        for (int k = 0; k < polyCount; ++k) {
             const Vec3& p0 = poly[k];
-            const Vec3& p1 = poly[(k + 1) % poly.size()];
-            // Tolerancja: narożnik leżący dokładnie na granicy (skrzynie równe co do milimetra) przez błąd
-            // zaokrąglenia wypadał "na zewnątrz" i ginął - zostawały 3 punkty zamiast 4.
-            const float eps = 1e-4f * (1.0f + limit);
+            const Vec3& p1 = poly[(k + 1) % polyCount];
             const float d0 = dot(p0 - refCenter, axis) - limit;
             const float d1 = dot(p1 - refCenter, axis) - limit;
             const bool in0 = d0 <= eps, in1 = d1 <= eps;
-            if (in0) outPoly.push_back(p0);
-            if (in0 != in1 && std::abs(d0 - d1) > 1e-9f) {
-                outPoly.push_back(p0 + (p1 - p0) * std::clamp(d0 / (d0 - d1), 0.0f, 1.0f));
+            if (in0 && outCount < 12) outPoly[outCount++] = p0;
+            if (in0 != in1 && std::abs(d0 - d1) > 1e-9f && outCount < 12) {
+                outPoly[outCount++] = p0 + (p1 - p0) * std::clamp(d0 / (d0 - d1), 0.0f, 1.0f);
             }
         }
-        poly.swap(outPoly);
+        for (int k = 0; k < outCount; ++k) poly[k] = outPoly[k];
+        polyCount = outCount;
     };
     clip(R.axis[u], R.half[u]);
     clip(-R.axis[u], R.half[u]);
@@ -250,7 +296,8 @@ int clipFaceContacts(const WorldBox& R, int refAxis, const Vec3& nr, const World
 
     int count = 0;
     constexpr float kSpeculative = 0.02f;   // kontakt także tuż nad powierzchnią (stabilny spoczynek)
-    for (const Vec3& p : poly) {
+    for (int k = 0; k < polyCount; ++k) {
+        const Vec3& p = poly[k];
         const float depth = dot(refCenter - p, nr);
         if (depth < -kSpeculative || count >= 8) continue;
         outPts[count] = p + nr * (std::max(depth, 0.0f) * 0.5f);
@@ -315,32 +362,59 @@ void addReduced(Manifold& out, const Vec3& n, const Vec3* ptsIn, const float* de
 // punkty z obcinania ścian (clipFaceContacts), gdy krawędź-krawędź - jeden punkt między krawędziami.
 bool boxBox(const WorldBox& A, const WorldBox& B, Manifold& out) {
     const Vec3 T = B.center - A.center;
+    // Wszystkie 15 osi korzysta z tych samych iloczynów: R[i][j] = osie A razy osie B (cosinusy kątów między nimi)
+    // i T w układzie A. Rzut pudła na oś to wtedy kilka mnożeń przez |R| zamiast 6 iloczynów skalarnych na oś
+    // (test OBB Gottschalka, "Real-Time Collision Detection" 4.4). Wynik ten sam co przy liczeniu wprost.
+    float R[3][3], absR[3][3], t[3];
+    for (int i = 0; i < 3; ++i) {
+        t[i] = dot(T, A.axis[i]);
+        for (int j = 0; j < 3; ++j) {
+            R[i][j] = dot(A.axis[i], B.axis[j]);
+            absR[i][j] = std::abs(R[i][j]);
+        }
+    }
     float bestOverlap = 1e30f, bestRaw = 0.0f;
     Vec3 bestAxis{0.0f, 1.0f, 0.0f};
     int faceOwner = 0, faceIndex = 0;   // 1 = oś ściany A, 2 = oś ściany B, 0 = krawędź-krawędź
-    auto test = [&](Vec3 L, int owner, int index) {
-        const float len2 = lengthSq(L);
-        if (len2 < 1e-8f) return true;   // równoległe krawędzie - oś zdegenerowana
-        L = L * (1.0f / std::sqrt(len2));
-        const float overlap = projectBox(A, L) + projectBox(B, L) - std::abs(dot(T, L));
+    // Oś L (jednostkowa po podzieleniu przez invLen): projA + projB = suma rzutów pudeł, tL = rzut odstępu środków.
+    // Brak nakładania na jakiejkolwiek osi = pudła się nie stykają.
+    auto consider = [&](float projSum, float tL, float invLen, int owner, int index, auto axisFn) {
+        const float overlap = (projSum - std::abs(tL)) * invLen;
         if (overlap < 0.0f) return false;
         // Osie ścian lekko preferowane (stabilniejsze kontakty niż krawędź-krawędź przy podobnym wyniku).
         const float score = owner != 0 ? overlap : overlap * 1.05f + 0.01f;
         if (score < bestOverlap) {
             bestOverlap = score;
             bestRaw = overlap;
-            bestAxis = dot(T, L) < 0.0f ? -L : L;
+            const Vec3 L = axisFn();
+            bestAxis = tL < 0.0f ? -L : L;
             faceOwner = owner;
             faceIndex = index;
         }
         return true;
     };
     for (int i = 0; i < 3; ++i) {
-        if (!test(A.axis[i], 1, i) || !test(B.axis[i], 2, i)) return false;
+        // Oś ściany A nr i: A rzutuje się na nią połową boku, B - przez cosinusy.
+        const float projA = A.half[i];
+        const float projB = B.half[0] * absR[i][0] + B.half[1] * absR[i][1] + B.half[2] * absR[i][2];
+        if (!consider(projA + projB, t[i], 1.0f, 1, i, [&] { return A.axis[i]; })) return false;
+        // Oś ściany B nr i.
+        const float projA2 = A.half[0] * absR[0][i] + A.half[1] * absR[1][i] + A.half[2] * absR[2][i];
+        const float tB = t[0] * R[0][i] + t[1] * R[1][i] + t[2] * R[2][i];
+        if (!consider(projA2 + B.half[i], tB, 1.0f, 2, i, [&] { return B.axis[i]; })) return false;
     }
     for (int i = 0; i < 3; ++i) {
+        const int i1 = (i + 1) % 3, i2 = (i + 2) % 3;
         for (int j = 0; j < 3; ++j) {
-            if (!test(cross(A.axis[i], B.axis[j]), 0, 0)) return false;
+            const int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+            // Oś krawędź-krawędź: a_i x b_j (długość = sinus kąta; równoległe krawędzie - oś zdegenerowana, pomijamy).
+            const Vec3 L = cross(A.axis[i], B.axis[j]);
+            const float len2 = lengthSq(L);
+            if (len2 < 1e-8f) continue;
+            const float projA = A.half[i1] * absR[i2][j] + A.half[i2] * absR[i1][j];
+            const float projB = B.half[j1] * absR[i][j2] + B.half[j2] * absR[i][j1];
+            const float invLen = 1.0f / std::sqrt(len2);
+            if (!consider(projA + projB, dot(T, L), invLen, 0, i * 3 + j, [&] { return L * invLen; })) return false;
         }
     }
     const Vec3 n = bestAxis;   // od A do B
@@ -354,11 +428,22 @@ bool boxBox(const WorldBox& A, const WorldBox& B, Manifold& out) {
         addReduced(out, n, pts, depth, count);
     }
     if (out.count == 0) {
-        // Krawędź o krawędź: jeden punkt między podporami obu pudeł.
+        // Krawędź o krawędź: punkt w połowie między najbliższymi punktami dwóch stykających się krawędzi.
+        // Krawędź A biegnie wzdłuż osi ei, krawędź B - wzdłuż ej (oś rozdzielająca to ei x ej). Wzdłuż pozostałych osi
+        // wybieramy stronę zwróconą do drugiego pudła. Wzdłuż osi samej krawędzi dot(oś, n) to w teorii zero - jego
+        // znak zależał od zaokrągleń i punkt lądował na losowym końcu krawędzi, dlatego ta oś zostaje w środku.
+        const int ei = faceOwner == 0 ? faceIndex / 3 : -1, ej = faceOwner == 0 ? faceIndex % 3 : -1;
         Vec3 sa = A.center, sb = B.center;
         for (int i = 0; i < 3; ++i) {
-            sa += A.axis[i] * (A.half[i] * (dot(A.axis[i], n) >= 0.0f ? 1.0f : -1.0f));
-            sb -= B.axis[i] * (B.half[i] * (dot(B.axis[i], n) >= 0.0f ? 1.0f : -1.0f));
+            if (i != ei) sa += A.axis[i] * (A.half[i] * (dot(A.axis[i], n) >= 0.0f ? 1.0f : -1.0f));
+            if (i != ej) sb -= B.axis[i] * (B.half[i] * (dot(B.axis[i], n) >= 0.0f ? 1.0f : -1.0f));
+        }
+        if (ei >= 0) {
+            Vec3 ca, cb;
+            closestPointsSegments(sa - A.axis[ei] * A.half[ei], sa + A.axis[ei] * A.half[ei], sb - B.axis[ej] * B.half[ej],
+                                  sb + B.axis[ej] * B.half[ej], ca, cb);
+            sa = ca;
+            sb = cb;
         }
         out.add((sa + sb) * 0.5f, bestRaw);
     }
@@ -1162,6 +1247,18 @@ bool collideShapes(const ShapeInstance& a, const ShapeInstance& b, Manifold& out
         if (aIsMesh) out.normal = -out.normal;
         return true;
     }
+    if (margin > 0.0f && a.shape->type == ShapeType::Box && b.shape->type == ShapeType::Box) {
+        // Najczęstsza para (skrzynie): pudła powiększone wprost w WorldBox, bez kopiowania kształtów.
+        WorldBox wa = worldBox(a), wb = worldBox(b);
+        for (int k = 0; k < 3; ++k) {
+            wa.half[k] += margin * 0.5f;
+            wb.half[k] += margin * 0.5f;
+        }
+        out.count = 0;
+        if (!boxBox(wa, wb, out)) return false;
+        for (int i = 0; i < out.count; ++i) out.points[i].depth -= margin;
+        return true;
+    }
     if (margin > 0.0f) {
         const Shape sa = inflated(*a.shape, margin * 0.5f), sb = inflated(*b.shape, margin * 0.5f);
         if (!collideShapes({&sa, a.position, a.orientation}, {&sb, b.position, b.orientation}, out, 0.0f)) return false;
@@ -1448,9 +1545,8 @@ void shapeAabb(const ShapeInstance& s, Vec3& lo, Vec3& hi) {
     }
     case ShapeType::Box: {
         const Vec3& h = s.shape->halfExtents;
-        const Vec3 ax = rotateVector(s.orientation, {h.x, 0.0f, 0.0f});
-        const Vec3 ay = rotateVector(s.orientation, {0.0f, h.y, 0.0f});
-        const Vec3 az = rotateVector(s.orientation, {0.0f, 0.0f, h.z});
+        const Matrix3 r = Matrix3::fromQuaternion(s.orientation);   // osie pudła - jedno przeliczenie zamiast 3 obrotów
+        const Vec3 ax = r.col[0] * h.x, ay = r.col[1] * h.y, az = r.col[2] * h.z;
         ext = {std::abs(ax.x) + std::abs(ay.x) + std::abs(az.x), std::abs(ax.y) + std::abs(ay.y) + std::abs(az.y),
                std::abs(ax.z) + std::abs(ay.z) + std::abs(az.z)};
         break;

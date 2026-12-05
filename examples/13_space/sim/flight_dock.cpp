@@ -154,9 +154,7 @@ void FlightSim::updateParked() {
         return;
     }
     RigidBody& b = physics_.body(parked_.id);
-    // Pływy (jak u odłamków): bańka spada z przyspieszeniem statku, stopień jest obok.
-    const auto gravityAt = [&](const DVec3& r) { return gravityAcceleration(system_, refBody_, r, time_); };   // jak ruch bańki
-    physics_.applyForce(parked_.id, toFloat((gravityAt(origin_ + toDouble(b.position)) - gravityAt(origin_)) * (1.0 / b.invMass)));
+    // Pływy (bańka spada z przyspieszeniem statku, stopień jest obok) liczy pole grawitacji silnika w fixedStep.
     // Stopień sam trzyma swoje położenie (jak SAS): potrącony łagodnie wraca.
     Quaternion err = engine3d::multiply(engine3d::conjugate(b.orientation), parked_.orientation);
     if (err.w < 0.0f) err = {-err.x, -err.y, -err.z, -err.w};

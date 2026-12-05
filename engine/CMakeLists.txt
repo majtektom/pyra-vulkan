@@ -15,6 +15,7 @@ target_include_directories(engine3d_profiling PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 add_library(engine3d_physics SHARED
     physics/collision.cpp
     physics/physics_world.cpp
+    physics/contact_solver_wide.cpp
     physics/ragdoll.cpp
     physics/character_controller.cpp
     physics/physics_debug.cpp

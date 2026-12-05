@@ -309,8 +309,8 @@ wynik nie zależy od FPS. Krok dzieli się na `substeps = 4` podkroki (h = 1/240
 `solverIterations = 3` iteracje. Kolejno, w każdym podkroku:
 
 1. **Prędkości**: grawitacja i siły, tłumienie `v *= 1 / (1 + c*h)`; wypór wody.
-2. **Faza szeroka**: dynamiczne drzewo AABB (`aabb_tree.h`, niżej). Pyta je tylko ciało
-   "aktywne" (w ruchu albo wyzwalacz) - para dwóch ciał, które się nie ruszają, nic nie zmienia.
+2. **Faza szeroka**: trwała lista par z dynamicznego drzewa AABB (`aabb_tree.h`, niżej). Dalej idą
+   tylko pary z ciałem "aktywnym" (w ruchu albo wyzwalacz) - para dwóch ciał, które się nie ruszają, nic nie zmienia.
 3. **Faza wąska** (`collision.cpp`) daje *manifold*: normalną od A do B i do 4 punktów
    z głębokością przenikania. Kula/kapsuła - najbliższe punkty odcinków, potem test dwóch
    kul. Pudło-kula - punkt pudła najbliższy środkowi kuli (zaciśnięcie w układzie pudła).
@@ -355,6 +355,20 @@ które przecina - ok. log N węzłów zamiast N ciał. Wstawianie wybiera miejsc
 dopóki prawdziwy AABB mieści się w grubym, liść się nie zmienia. Z drzewa korzystają faza szeroka i wszystkie
 zapytania (`raycast` - przechodzenie promieniem z obcinaniem do najbliższego trafienia, `shapeCast`, `penetrations`,
 `overlapSphere`, CCD). Ten sam algorytm co `b2DynamicTree` w Box2D.
+
+**Trwała lista par zamiast zapytań w każdym podkroku.** Dawniej każde ruchome ciało w każdym podkroku pytało drzewo
+o sąsiadów. W stosie 1500 ciał to 6000 zapytań na klatkę po ok. 2 µs (w gęstym stosie grube AABB węzłów nachodzą
+na siebie, więc zapytanie schodzi do wielu gałęzi), a każdą parę dwóch ruchomych ciał znajdowano dwa razy. Razem
+ok. 15 ms na klatkę, choć sama faza wąska to 5 ms. Spostrzeżenie (Box2D: "move buffer"): para grubych AABB może
+się pojawić tylko wtedy, gdy któryś z nich się zmienił, a gruby AABB zmienia się rzadko - w tym stosie u kilkunastu
+ciał na klatkę. Dlatego `broadPairs_` trzyma posortowaną listę par, których grube AABB się przecinają.
+O nowe pary pytają drzewo tylko ciała, których liść się przebudował (`movedProxies_`: nowe ciało, `tree_.move` zwróciło
+true, zmiana typu). Przy przeglądzie listy w każdym podkroku wypadają pary z martwym ciałem albo rozłącznymi grubymi
+AABB, a do fazy wąskiej idą te, w których jedno ciało jest aktywne i przecinają się dokładne AABB. Zbiór par jest
+dokładnie taki sam jak ze starych zapytań (gruby AABB zawiera dokładny), tylko w innej, stałej kolejności.
+Zapytania, przegląd i faza wąska działają na wątkach w paczkach o stałym rozmiarze, a worki paczek scalamy
+po kolei - wynik jest bit w bit ten sam na jednym wątku i na wielu (test `broadphasePairs`).
+Stos 1500 kul, kapsuł i pudeł, jeden wątek: detekcja 18,8 -> 6 ms, krok 21,7 -> 11,5 ms.
 
 **Siatka trójkątów (`ShapeType::Mesh`).** Nieruchoma powierzchnia o dowolnym kształcie - sama powierzchnia, bez
 wnętrza i masy. Kształt wypukły przenosimy do układu siatki (odwrotny obrót ciała siatki), drzewo AABB nad trójkątami
@@ -433,6 +447,40 @@ Bezpieczne podziały pracy (`PhysicsWorld::parallelSolver`):
 - `Auto` (domyślnie) - kolorowanie, gdy największa wyspa ma ponad połowę kontaktów.
 Pomiar (12_physics, `PHYS_STRESS=600` - ściana 600 skrzyń): solver kontaktów 13,7 ms na jednym wątku, 6,0 ms z
 wyspami, 2,3 ms z kolorowaniem; cały krok fizyki 29,9 / 10,1 / 6,7 ms.
+
+**Tensor bezwładności w świecie (raz na zmianę orientacji).** Każde "I^-1 razy wektor" (masa efektywna punktu
+styku, impuls w każdej iteracji solvera) wymagało obrotu wektora do układu ciała, mnożenia przez lokalne I^-1 i obrotu
+z powrotem - dwa obroty kwaternionem. Teraz ciało trzyma `invInertiaWorld = R * diag(I^-1) * R^T` (`Matrix3`, core/math.h),
+liczone po każdej zmianie orientacji lub masy (`refreshInertia`), i mnożenie kosztuje 9 mnożeń. Tak robią Box2D, Bullet
+i Jolt. Przygotowanie kontaktów działa w dwóch częściach: liczenie (ramiona, masy efektywne, dopasowanie ciepłego startu)
+równolegle, bo nie zmienia ciał, a nakładanie impulsów startowych i zdarzenia zderzeń - na jednym wątku.
+Pomiar (ściana 600 skrzyń, krok fizyki): 27,8 -> 15,8 ms na jednym wątku, 12,4 -> 4,5 ms na wątkach;
+12_physics `PHYS_STRESS=1500` z 7 kl./s (fizyka nie nadążała - 8 kroków na klatkę) do limitu 75 kl./s.
+
+**Pudło-pudło: SAT na macierzy cosinusów.** 15 osi (3 ściany A, 3 ściany B, 9 iloczynów krawędzi) korzysta z tych
+samych liczb: `R[i][j] = a_i . b_j` i odstępu środków w układzie A. Rzut pudła na oś to wtedy kilka mnożeń przez `|R|`
+(np. oś ściany A nr i: `hB0 |R[i][0]| + hB1 |R[i][1]| + hB2 |R[i][2]|`), a nie 6 iloczynów skalarnych ("Real-Time Collision
+Detection", 4.4). Gdy wygrywa oś krawędź-krawędź `a_i x b_j`, punkt kontaktu to środek między najbliższymi punktami tych
+dwóch krawędzi. Obcinanie ściany padającej (Sutherland-Hodgman) działa na tablicy 12 punktów - czworokąt po czterech
+obcięciach ma najwyżej 8 wierzchołków, więc alokacje nie są potrzebne. Para: 635 -> 328 ns.
+
+**Solver SIMD: 4 kontakty naraz (`contact_solver_wide.cpp`).** Rejestr SSE mieści 4 liczby float. Zamiast wektora
+(x, y, z, pusta) trzymamy w nim tę samą wielkość z 4 różnych kontaktów - np. `normalna.x` kontaktów 0..3 (układ SoA,
+struktura tablic; Box2D v3 robi tak samo). Kontakty jednego koloru nie dzielą ciał dynamicznych, więc 4 z nich liczą
+się naraz bez konfliktów: prędkości ciał paczki są pobierane raz (gather), wszystkie punkty liczone instrukcjami SSE,
+a wyniki zapisywane tylko ciałom dynamicznym (scatter) - statycznych i kinematycznych nikt nie zapisuje, więc wątki się
+o nie nie ścigają. Kontakt z mniej niż 4 punktami i niepełna paczka mają w pustych miejscach zerowe masy efektywne:
+impuls = prędkość * 0, więc nie trzeba osobnych warunków. Działania idą w tej samej kolejności co w zwykłym solverze -
+wynik jest bit w bit ten sam (test `wideSolver`). Ściana 600 skrzyń: solver 7,2 -> 1,8 ms na jednym wątku.
+
+**Duże światy i siły zewnętrzne.**
+- `shiftOrigin(offset, velocityOffset)` - floating origin: float ma ok. 7 cyfr, więc przy współrzędnych 40 000 km
+  krok to metry. Gra trzyma prawdziwy początek w double i przenosi go do gracza; silnik przesuwa ciała, drzewo AABB,
+  wodę i pamięć kontaktów, a z prędkością - zmienia układ odniesienia na poruszający się (13_space: bańka na orbicie).
+- `setGravityField(funkcja)` - przyspieszenie zależne od miejsca zamiast stałego wektora: planeta, pływy (13_space:
+  różnica grawitacji między odłamkiem a statkiem), studnia grawitacyjna.
+- `applyDrag` / `applyDragAt` - opór powietrza `F = -1/2 rho |v| v Cd*A` względem wiatru, ograniczony tak, żeby
+  w jednym kroku nie odwrócił prędkości; z punktem zaczepienia daje też moment (spadochron).
 
 **CCD (ciągłe wykrywanie kolizji).** W kroku 1/60 s skrzynia lecąca 60 j./s przesuwa się o 1 j. - przez cieńszą
 ścianę przeleci, bo w żadnym kroku się z nią nie przenika. Ciało, które w kroku przesunęło się o więcej niż połowę
