@@ -205,6 +205,8 @@ void PhysicsDemo::buildScene() {
         physics_.simdSolver = std::string(simd) != "0";
         if (std::string(simd) == "4") physics_.simdLanes = 4;
     }
+    // Pamięć kolizji par (stojące skrzynie nie liczą kolizji od nowa w każdym podkroku); PHYS_CACHE=0 - pełny test zawsze.
+    if (const char* cache = std::getenv("PHYS_CACHE")) physics_.contactCaching = std::string(cache) != "0";
     syncEntities();
 }
 

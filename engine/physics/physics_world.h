@@ -194,6 +194,17 @@ public:
     int substeps = 4;
     // Zapas kontaktów spekulacyjnych: kontakt powstaje, gdy ciała są bliżej niż tyle (zanim się dotkną).
     float speculativeDistance = 0.02f;
+    // Pamięć kolizji par z pudłami (jak "persistent contact manifold" w PhysX): para, która od ostatniego pełnego testu
+    // przesunęła się względem siebie o mniej niż cacheLinearTolerance (i 5% grubości cieńszego kształtu) i obróciła
+    // o mniej niż cacheAngularTolerance, nie liczy kolizji od nowa - punkty kontaktu jadą za ciałami, a głębokość
+    // liczymy z ich bieżącego położenia. Leżące stosy i ściany skrzyń. false - pełny test w każdym podkroku.
+    // Wynik różni się od pełnego testu w każdym podkroku tylko nieznacznie (ściana 600 skrzyń po 5 s: średnie położenie
+    // różni się o mniej niż 1 mm), ale nie jest bit w bit ten sam.
+    bool contactCaching = true;
+    float cacheLinearTolerance = 0.005f;   // m
+    float cacheAngularTolerance = 0.01f;   // rad (ok. 0,6 stopnia)
+    int cacheRefreshSubsteps = 4;          // pełny test co najmniej co tyle podkroków (4 = raz na krok)
+    [[nodiscard]] int cachedPairs() const { return cachedPairs_; }   // pary z pamięci w ostatnim podkroku
     float penetrationSlop = 0.005f;    // przenikanie tolerowane bez korekty (mniej drgań w spoczynku)
     float correctionFactor = 0.6f;     // jaka część przenikania jest usuwana w jednym kroku
     float sleepLinearSpeed = 0.15f;
@@ -261,12 +272,31 @@ private:
         Vec3 position;
         Vec3 localA, localB;      // punkt w układach ciał A i B (dopasowanie kontaktu do zeszłego kroku)
     };
+    // Pamięć kolizji pary (contactCaching): stan z ostatniego PEŁNEGO testu. Wynik testu zależy tylko od kształtów
+    // i położenia B względem A - póki oba prawie się nie zmieniły, punkty przenosimy za ciałami zamiast liczyć od nowa.
+    struct ShapeSignature {
+        ShapeType type = ShapeType::Sphere;
+        float radius = 0.0f, halfHeight = 0.0f;
+        Vec3 halfExtents{};
+        bool operator==(const ShapeSignature&) const = default;
+    };
+    struct ContactCache {
+        bool valid = false;            // false - kontakt bez pamięci (teren, siatki, kształty złożone, kule i kapsuły)
+        int count = 0;                 // liczba punktów
+        int age = 0;                   // ile podkroków przeniesiono punkty od pełnego testu
+        ShapeSignature shapeA, shapeB; // kształty przy pełnym teście (gra może podmienić kształt albo slot ciała)
+        Vec3 relPos;                   // środek B w układzie A
+        Quaternion relRot;             // obrót B względem A
+        Vec3 normal;                   // normalna (od A do B) w układzie A
+        Vec3 anchorA[4], anchorB[4];   // punkt na powierzchni A (układ A) i na powierzchni B (układ B)
+    };
     struct SolverContact {
         BodyId a, b;              // b może być kTerrainBody
         Vec3 normal;
         float friction, restitution;
         int pointCount = 0;
         SolverPoint points[4];
+        ContactCache cache;
     };
 
     // Przegub: punkty i osie w układach ciał + dane solvera z bieżącego kroku.
@@ -344,7 +374,16 @@ private:
     void updateSleep(float h);
     void rememberContacts();
     int findIslandRoot(int i);
-    void addContact(const Manifold& m);
+    void addContact(const Manifold& m, const ContactCache* cache = nullptr);
+    [[nodiscard]] bool cacheable(const RigidBody& a, const RigidBody& b) const;
+    void fillCache(const Manifold& m, ContactCache& cache) const;
+    // Moved - para przesunęła się za bardzo (pełny test), Contact - punkty przeniesione, Separated - rozeszły się.
+    enum class CacheResult { Moved, Contact, Separated };
+    [[nodiscard]] CacheResult refreshFromCache(const ContactCache& cache, const RigidBody& a, const RigidBody& b, float margin,
+                                               Manifold& out) const;
+    [[nodiscard]] static ShapeSignature shapeSignature(const Shape& s) {
+        return {s.type, s.radius, s.halfHeight, s.halfExtents};
+    }
     void computeMassProperties(RigidBody& b, float mass) const;
     [[nodiscard]] static Vec3 applyInvInertia(const RigidBody& b, const Vec3& v) { return b.invInertiaWorld * v; }   // I^-1 w świecie razy v
     static void refreshInertia(RigidBody& b);   // invInertiaWorld z orientacji (po każdej zmianie orientacji lub masy)
@@ -416,6 +455,8 @@ private:
     static constexpr int kPairChunk = 32;
     struct DetectBucket {
         std::vector<Manifold> manifolds;
+        std::vector<ContactCache> caches;   // pamięć kolizji każdego manifoldu (nowa albo przeniesiona z poprzedniego)
+        int reused = 0;                     // pary bez pełnego testu (diagnostyka)
         std::vector<BodyId> wake;
         std::vector<std::pair<BodyId, BodyId>> triggers;
     };
@@ -468,6 +509,7 @@ private:
     void solveColored(const std::function<void(SolverContact&)>& fn);
     int islandCount_ = 0;
     int warmStarted_ = 0;
+    int cachedPairs_ = 0;
     std::vector<float> contactApproach_;   // prepareContacts: zbliżanie każdego kontaktu (zdarzenia po części równoległej)
     std::vector<int> contactWarm_;         // i liczba dopasowanych punktów ciepłego startu
     int ccdHits_ = 0;

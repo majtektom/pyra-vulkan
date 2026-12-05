@@ -2144,6 +2144,48 @@ void warmStartTerrain() {
     check(w.warmStartedPoints() * 10 >= points * 9, "ciepły start: leżące ciała dopasowują punkty z poprzedniego kroku (też z terenem)");
 }
 
+// Pamięć kolizji par (contactCaching): ściana skrzyń stojąca kilka sekund. Pary pudło-pudło biorą punkty z pamięci,
+// a wynik ma być prawie taki sam jak z pełnym testem w każdym podkroku - bez dodatkowego dryfu ściany w bok (zamrożone
+// punkty bez odświeżania co krok przesuwały ścianę o kilka-kilkanaście cm) i bez zapadania.
+void contactCache() {
+    auto build = [](PhysicsWorld& w) {
+        addGroundBox(w);
+        for (int i = 0; i < 360; ++i) {   // 30 rzędów - dryf bez odświeżania pamięci widać dopiero w wysokiej ścianie
+            const int row = i / 12, col = i % 12;
+            BodyDesc d;
+            d.canSleep = false;
+            d.shape = Shape::box({0.4f, 0.4f, 0.4f});
+            d.position = {static_cast<float>(col) * 0.81f + static_cast<float>(row % 2) * 0.4f, 0.4f + static_cast<float>(row) * 0.8f, 0.0f};
+            w.createBody(d);
+        }
+    };
+    PhysicsWorld cached, full;
+    build(cached);
+    build(full);
+    full.contactCaching = false;
+    int reused = 0;
+    for (int i = 0; i < 60 * 5; ++i) {
+        cached.step(1.0f / 60.0f);
+        full.step(1.0f / 60.0f);
+        reused = std::max(reused, cached.cachedPairs());
+    }
+    Vec3 meanCached{}, meanFull{};
+    float maxDiff = 0.0f;
+    const auto count = static_cast<float>(cached.bodies().size());
+    for (size_t i = 0; i < cached.bodies().size(); ++i) {
+        meanCached += cached.bodies()[i].position * (1.0f / count);
+        meanFull += full.bodies()[i].position * (1.0f / count);
+        maxDiff = std::max(maxDiff, length(cached.bodies()[i].position - full.bodies()[i].position));
+    }
+    std::printf("       pamięć kolizji: par z pamięci %d, średnie położenie różni się o %.5f, największa różnica %.5f, z = %.5f (pełny test: %.5f)\n",
+                reused, length(meanCached - meanFull), maxDiff, meanCached.z, meanFull.z);
+    check(reused > 100, "pamięć kolizji: stojące pary pudeł nie liczą kolizji od nowa");
+    // Wysoka ściana pełznie trochę także przy pełnym teście (ok. 2 cm w 5 s) - porównujemy z nim. Bez odświeżania pamięci
+    // co krok różnica średniego położenia wynosiła 8,6 cm, z odświeżaniem ok. 0,4 cm.
+    check(length(meanCached - meanFull) < 0.015f && maxDiff < 0.05f, "pamięć kolizji: ściana stoi jak przy pełnym teście");
+    check(std::abs(meanCached.z - meanFull.z) < 0.015f, "pamięć kolizji: ściana nie dryfuje w bok bardziej niż przy pełnym teście");
+}
+
 // Trwała lista par fazy szerokiej: pary muszą powstać po każdej zmianie grubego AABB - nowe ciało w slocie
 // po usuniętym, ciało statyczne zamienione na dynamiczne (wcześniej bez par z innymi statycznymi), teleport.
 // Do tego wynik niezależny od liczby wątków (faza wąska w paczkach par, scalanych po kolei).
@@ -2250,6 +2292,7 @@ int main() {
     wideSolver();
     broadphasePairs();
     warmStartTerrain();
+    contactCache();
     originShift();
     gravityField();
     airDrag();

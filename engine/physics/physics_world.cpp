@@ -32,6 +32,10 @@ uint64_t contactKey(const Contact& c) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) | static_cast<uint32_t>(c.b);
 }
 
+uint64_t pairKeyOf(BodyId a, BodyId b) {
+    return (static_cast<uint64_t>(static_cast<uint32_t>(a)) << 32) | static_cast<uint32_t>(b);
+}
+
 // Dwa wektory prostopadłe do n (kierunki tarcia).
 void tangentBasis(const Vec3& n, Vec3& t1, Vec3& t2) {
     t1 = std::abs(n.x) > 0.57f ? Vec3{n.y, -n.x, 0.0f} : Vec3{0.0f, n.z, -n.y};
@@ -572,13 +576,25 @@ void PhysicsWorld::detectContacts() {
     const int pairCount = static_cast<int>(pairWork_.size());
     const int chunks = (pairCount + kPairChunk - 1) / kPairChunk;
     if (static_cast<int>(pairBuckets_.size()) < chunks) pairBuckets_.resize(chunks);
+    const size_t prevCount = previousContacts_.size();
     const auto narrowPhase = [&](int chunkBegin, int chunkEnd) {
         for (int c = chunkBegin; c < chunkEnd; ++c) {
             DetectBucket& bucket = pairBuckets_[c];
             bucket.manifolds.clear();
+            bucket.caches.clear();
             bucket.wake.clear();
             bucket.triggers.clear();
+            bucket.reused = 0;
             const int last = std::min(pairCount, (c + 1) * kPairChunk);
+            // Kontakty par z poprzedniego podkroku (pamięć kolizji): pary paczki i previousContacts_ są posortowane
+            // kluczem pary - początek wyszukiwaniem binarnym, dalej kursor idzie tylko naprzód.
+            size_t prev = prevCount;
+            if (contactCaching && c * kPairChunk < last) {
+                const uint64_t firstKey = pairKeyOf(pairWork_[c * kPairChunk].first, pairWork_[c * kPairChunk].second);
+                prev = static_cast<size_t>(std::lower_bound(previousContacts_.begin(), previousContacts_.end(), firstKey,
+                                                            [](const SolverContact& pc, uint64_t key) { return contactKey(pc) < key; }) -
+                                           previousContacts_.begin());
+            }
             for (int k = c * kPairChunk; k < last; ++k) {
                 const BodyId ia = pairWork_[k].first, ib = pairWork_[k].second;
                 const RigidBody& A = bodies_[ia];
@@ -598,12 +614,36 @@ void PhysicsWorld::detectContacts() {
                 if (B.sleeping && (lengthSq(A.linearVelocity) > wakeSpeed2 || A.type == BodyType::Kinematic)) bucket.wake.push_back(ib);
                 float margin = speculativeDistance;
                 if (A.restitution > 0.8f && B.restitution > 0.8f) margin = 0.0f;
+                const bool useCache = contactCaching && margin > 0.0f && cacheable(A, B);
+                if (useCache) {
+                    const uint64_t key = pairKeyOf(ia, ib);
+                    while (prev < prevCount && contactKey(previousContacts_[prev]) < key) ++prev;
+                    // Pamięć tylko dla pary, która w poprzednim podkroku miała jeden kontakt (jedną grupę punktów).
+                    if (prev < prevCount && contactKey(previousContacts_[prev]) == key && previousContacts_[prev].cache.valid &&
+                        (prev + 1 == prevCount || contactKey(previousContacts_[prev + 1]) != key)) {
+                        Manifold m;
+                        const CacheResult r = refreshFromCache(previousContacts_[prev].cache, A, B, margin, m);
+                        if (r != CacheResult::Moved) {
+                            ++bucket.reused;
+                            if (r == CacheResult::Contact) {
+                                m.a = ia;
+                                m.b = ib;
+                                bucket.manifolds.push_back(m);
+                                bucket.caches.push_back(previousContacts_[prev].cache);   // pamięć zostaje z pełnego testu
+                                ++bucket.caches.back().age;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 Manifold groups[8];
                 const int count = collideMulti(instance(A), instance(B), groups, 8, margin);
                 for (int g = 0; g < count; ++g) {
                     groups[g].a = ia;
                     groups[g].b = ib;
                     bucket.manifolds.push_back(groups[g]);
+                    ContactCache& cache = bucket.caches.emplace_back();
+                    if (useCache && count == 1) fillCache(groups[g], cache);
                 }
             }
         }
@@ -645,18 +685,22 @@ void PhysicsWorld::detectContacts() {
             for (const Manifold& m : terrainBuckets_[nextTerrain]) addContact(m);
         }
     };
+    cachedPairs_ = 0;
     for (int c = 0; c < chunks; ++c) {
-        for (const Manifold& m : pairBuckets_[c].manifolds) {
-            addTerrainBefore(static_cast<size_t>(m.a));   // kontakty z terenem ciał przed m.a (i nie samego m.a)
-            addContact(m);
+        const DetectBucket& bucket = pairBuckets_[c];
+        cachedPairs_ += bucket.reused;
+        for (size_t i = 0; i < bucket.manifolds.size(); ++i) {
+            addTerrainBefore(static_cast<size_t>(bucket.manifolds[i].a));   // kontakty z terenem ciał przed a (i nie samego a)
+            addContact(bucket.manifolds[i], &bucket.caches[i]);
         }
     }
     addTerrainBefore(n);
 }
 
-void PhysicsWorld::addContact(const Manifold& m) {
+void PhysicsWorld::addContact(const Manifold& m, const ContactCache* cache) {
     if (m.count == 0) return;
     SolverContact c;
+    if (cache) c.cache = *cache;
     c.a = m.a;
     c.b = m.b;
     c.normal = m.normal;
@@ -674,6 +718,69 @@ void PhysicsWorld::addContact(const Manifold& m) {
     if (m.normal.y < -0.5f) bodies_[m.a].onGround = true;
     if (m.b >= 0 && m.normal.y > 0.5f) bodies_[m.b].onGround = true;
     contacts_.push_back(c);
+}
+
+// =====================================================================================
+// Pamięć kolizji par (persistent contact manifold)
+// =====================================================================================
+//
+// Wynik testu kolizji zależy tylko od dwóch kształtów i położenia B względem A. Skrzynia leżąca w stosie co podkrok
+// drga o ułamki milimetra, a pełny test pudło-pudło to ok. 350 ns - zamiast liczyć go od nowa, zapamiętujemy punkty
+// kontaktu jako zaczepienia na obu ciałach (punkt na powierzchni A w układzie A, na powierzchni B w układzie B). Póki
+// para przesunęła się względem siebie mniej niż o tolerancję, punkty jadą za ciałami, a głębokość liczymy na nowo:
+// rzut odległości zaczepień na normalną (dodatnia - przenikanie, ujemna - odstęp). Porównujemy zawsze z położeniem
+// z PEŁNEGO testu (pamięć przechodzi z podkroku na podkrok bez zmian), więc błąd nie narasta, a pełny test i tak
+// wraca co cacheRefreshSubsteps podkroków.
+
+// Pamięć dla par z pudłem (kula-kula, kula-kapsuła i kapsuła-kapsuła liczą się tak szybko jak samo przeniesienie).
+bool PhysicsWorld::cacheable(const RigidBody& a, const RigidBody& b) const {
+    const auto simple = [](ShapeType t) { return t == ShapeType::Box || t == ShapeType::Sphere || t == ShapeType::Capsule; };
+    return simple(a.shape.type) && simple(b.shape.type) && (a.shape.type == ShapeType::Box || b.shape.type == ShapeType::Box);
+}
+
+void PhysicsWorld::fillCache(const Manifold& m, ContactCache& cache) const {
+    const RigidBody& A = bodies_[m.a];
+    const RigidBody& B = bodies_[m.b];
+    const Quaternion invA = conjugateQ(A.orientation), invB = conjugateQ(B.orientation);
+    cache.valid = m.count > 0;
+    cache.count = m.count;
+    cache.shapeA = shapeSignature(A.shape);
+    cache.shapeB = shapeSignature(B.shape);
+    cache.relPos = rotateVector(invA, B.position - A.position);
+    cache.relRot = multiply(invA, B.orientation);
+    cache.normal = rotateVector(invA, m.normal);
+    for (int k = 0; k < m.count; ++k) {
+        // Punkt manifoldu leży w połowie przenikania: powierzchnia A jest o pół głębokości dalej wzdłuż normalnej, B - bliżej.
+        const Vec3 half = m.normal * (m.points[k].depth * 0.5f);
+        cache.anchorA[k] = rotateVector(invA, m.points[k].position + half - A.position);
+        cache.anchorB[k] = rotateVector(invB, m.points[k].position - half - B.position);
+    }
+}
+
+PhysicsWorld::CacheResult PhysicsWorld::refreshFromCache(const ContactCache& cache, const RigidBody& A, const RigidBody& B,
+                                                         float margin, Manifold& out) const {
+    // Co najmniej raz na cacheRefreshSubsteps podkroków pełny test, nawet gdy para stoi. Bez tego zamrożone punkty
+    // leżących na sobie skrzyń powoli "pchały" ścianę w bok (ściana 600 skrzyń: 22 cm w 5 s; z odświeżaniem co 4
+    // podkroki - czyli raz na krok, jak Box2D v3 - dryfu nie ma, co 8 - już jest).
+    if (cache.age + 1 >= cacheRefreshSubsteps) return CacheResult::Moved;
+    if (!(shapeSignature(A.shape) == cache.shapeA) || !(shapeSignature(B.shape) == cache.shapeB)) return CacheResult::Moved;
+    const Quaternion invA = conjugateQ(A.orientation);
+    const float linTol = std::min(cacheLinearTolerance, 0.05f * std::min(shapeThickness(A.shape), shapeThickness(B.shape)));
+    if (lengthSq(rotateVector(invA, B.position - A.position) - cache.relPos) > linTol * linTol) return CacheResult::Moved;
+    // Kąt obrotu między zapamiętanym a obecnym ustawieniem: kwaternion różnicy ma |xyz| = sin(kąt / 2) ~ kąt / 2.
+    const Quaternion dq = multiply(conjugateQ(cache.relRot), multiply(invA, B.orientation));
+    if (4.0f * (dq.x * dq.x + dq.y * dq.y + dq.z * dq.z) > cacheAngularTolerance * cacheAngularTolerance) return CacheResult::Moved;
+    const Vec3 n = rotateVector(A.orientation, cache.normal);
+    out.normal = n;
+    out.count = 0;
+    for (int k = 0; k < cache.count; ++k) {
+        const Vec3 pa = A.position + rotateVector(A.orientation, cache.anchorA[k]);
+        const Vec3 pb = B.position + rotateVector(B.orientation, cache.anchorB[k]);
+        const float depth = dot(pa - pb, n);
+        if (depth < -margin) continue;   // rozeszły się dalej niż zapas kontaktu spekulacyjnego
+        out.points[out.count++] = {(pa + pb) * 0.5f, depth};
+    }
+    return out.count > 0 ? CacheResult::Contact : CacheResult::Separated;
 }
 
 // Przygotowanie punktów: ramiona rA/rB, "masy efektywne" wzdłuż normalnej i stycznych, prędkość odbicia.

@@ -507,6 +507,21 @@ pierwiastkiem) liczone raz na kontakt, a masa efektywna wzorem `k = 1/m_A + 1/m_
 - z tożsamości `d . (X x r) = X . (r x d)` to samo co dawny `d . ((I^-1 (r x d)) x r)`, o iloczyn wektorowy krótsze.
 Ściana 600 skrzyń: przygotowanie 2,58 -> 1,91 ms na jednym wątku.
 
+**Pamięć kolizji par (`contactCaching`).** Faza wąska to największy koszt kroku przy skrzyniach: pełny test pudło-pudło
+(SAT + obcinanie ściany + wybór 4 punktów) to ok. 350 ns, a w ścianie 600 skrzyń jest ok. 1700 par w każdym z 4 podkroków.
+Wynik testu zależy jednak tylko od dwóch kształtów i położenia B względem A, a leżąca skrzynia drga o ułamki milimetra.
+Po pełnym teście zapamiętujemy więc (w `SolverContact::cache`) położenie i obrót B w układzie A, normalną w układzie A
+i każdy punkt jako dwa zaczepienia: punkt na powierzchni A w układzie A i punkt na powierzchni B w układzie B (punkt
+manifoldu leży w połowie przenikania, więc zaczepienia to punkt +- pół głębokości wzdłuż normalnej). W kolejnym podkroku
+para, która względem tamtej chwili przesunęła się mniej niż o 5 mm i obróciła mniej niż o 0,01 rad, nie liczy testu:
+zaczepienia przenosimy do świata z bieżącymi położeniami ciał, a głębokość to `dot(pA - pB, n)`. Ciała, które się
+zbliżą, mają głębszy kontakt, rozsuwające się - płytszy albo żaden (odstęp większy niż zapas spekulacyjny).
+Porównujemy zawsze z chwilą PEŁNEGO testu, więc przybliżenie nie narasta z podkroku na podkrok. Dodatkowo pełny test
+wraca co 4 podkroki: z punktami zamrożonymi na dłużej leżące na sobie skrzynie powoli spychały ścianę w bok (22 cm w 5 s
+przy 30 rzędach) - ta sama obserwacja stoi za liczeniem kolizji raz na krok w Box2D v3. Ściana: krok 7,2 -> 5,8 ms.
+Odrzucone: obcinanie ściany w układzie 2D ściany odniesienia (jak Box2D) - zysku nie było, bo koszt obcinania to
+rozgałęzienia zależne od danych (narożniki skrzyń leżą dokładnie na granicach obcinania), a nie arytmetyka.
+
 **Duże światy i siły zewnętrzne.**
 - `shiftOrigin(offset, velocityOffset)` - floating origin: float ma ok. 7 cyfr, więc przy współrzędnych 40 000 km
   krok to metry. Gra trzyma prawdziwy początek w double i przenosi go do gracza; silnik przesuwa ciała, drzewo AABB,
