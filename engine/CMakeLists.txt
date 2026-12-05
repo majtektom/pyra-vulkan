@@ -46,6 +46,7 @@ add_library(engine3d SHARED
     camera/camera_picking.cpp
     camera/rts_camera_controller.cpp
     core/mesh_builder.cpp
+    core/mesh_lod.cpp
     core/game_settings.cpp
     feature/ai/nav_grid.cpp
     feature/ai/crowd.cpp
@@ -129,6 +130,7 @@ add_library(engine3d SHARED
     scene/camera_extraction_system.cpp
     scene/light_system.cpp
     scene/render_frame_prep_system.cpp
+    scene/render_cells.cpp
     scene/render_extraction_system.cpp
     object/vegetation/vegetation_system.cpp
     scene/transform_system.cpp

@@ -13,6 +13,7 @@ struct VertexOutput
 };
 
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
+#include "shared/instancing.hlsl"   // objectModel - macierz z push constants albo z bufora instancji
 
 /**
  * @brief Shader wierzchołków dla generowania mapy cieni (Shadow Pass VS).
@@ -20,10 +21,10 @@ struct VertexOutput
  * Transformuje wierzchołki ze współrzędnych lokalnych obiektu bezpośrednio 
  * do przestrzeni rzutowania światła (Light Space).
  */
-VertexOutput vertexMain(VertexInput input)
+VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
 {
     VertexOutput output;
-    float4 worldPos = mul(model, float4(input.position, 1.0));
+    float4 worldPos = mul(objectModel(instanceId), float4(input.position, 1.0));
     output.position = mul(lightViewProj, worldPos);
     output.texCoord = input.texCoord;
     return output;

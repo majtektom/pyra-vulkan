@@ -21,4 +21,7 @@ struct ImageRgba {
 // Dekoduje obraz z pamięci (np. osadzony w glTF) przez SDL3_image i konwertuje do RGBA8.
 [[nodiscard]] ImageRgba decodeImageRgba(const unsigned char* bytes, size_t size, const char* context = "obraz");
 
+// Zapisuje obraz RGBA8 do pliku PNG (SDL3_image). false - błąd (opis w logu).
+bool saveImageRgbaPng(const std::string& path, const ImageRgba& image);
+
 }  // namespace engine3d

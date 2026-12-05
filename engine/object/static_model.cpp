@@ -9,6 +9,7 @@
 #include "core/entity.h"
 #include "core/logger.h"
 #include "core/mesh_component.h"
+#include "core/mesh_manager.h"
 #include "object/gltf/model_gltf.h"
 #include "object/model_3ds.h"
 #include "render/renderer.h"
@@ -84,7 +85,8 @@ StaticModel loadStaticModel3ds(Engine& engine, const std::string& path, const st
         if (merged[m].vertices.empty()) continue;
         const std::string meshName = "static_3ds_mesh_" + std::to_string(m) + "_" + path;
         engine.getMeshManager()->loadMesh(meshName, merged[m]);
-        out.parts.push_back({meshName, handles.empty() ? MaterialHandle{} : handles[m]});
+        out.parts.push_back({meshName, handles.empty() ? MaterialHandle{} : handles[m],
+                             std::make_shared<const MeshData>(std::move(merged[m])), {}});
     }
     return out;
 }
@@ -115,7 +117,7 @@ StaticModelPart loadGltfPart(Engine& engine, const GltfPrimitive& primitive, con
     if (!primitive.ormTexture.empty()) material.metallicRoughnessTextureHandle = texture(primitive.ormTexture, "_orm");
     if (!primitive.occlusionTexture.empty()) material.occlusionTextureHandle = texture(primitive.occlusionTexture, "_occ");
     if (!primitive.emissiveTexture.empty()) material.emissiveTextureHandle = texture(primitive.emissiveTexture, "_em");
-    return {meshName, engine.getMaterialManager()->add(material)};
+    return {meshName, engine.getMaterialManager()->add(material), std::make_shared<const MeshData>(primitive.mesh), {}};
 }
 } // namespace
 
@@ -168,18 +170,54 @@ StaticModel tintStaticModel(Engine& engine, const StaticModel& model, const std:
     return out;
 }
 
+void addStaticModelLods(Engine& engine, StaticModel& model, const std::vector<StaticModelLodLevel>& levels) {
+    MeshManager* meshes = engine.getMeshManager();
+    for (StaticModelPart& part : model.parts) {
+        part.lods.clear();
+        for (size_t i = 0; i < levels.size(); ++i) {
+            const StaticModelLodLevel& level = levels[i];
+            if (level.hide) {
+                part.lods.push_back({"", level.distance});
+                continue;
+            }
+            if (!part.cpuMesh) continue;   // brak danych CPU - ten poziom zostaje pełną siatką
+            MeshLodSettings settings = level.mesh;
+            if (level.clusterCellOfHeight > 0.0f) settings.clusterCell = level.clusterCellOfHeight * model.height();
+            MeshLodStats stats;
+            const MeshData lod = buildMeshLod(*part.cpuMesh, settings, &stats);
+            const std::string name = part.meshName + "_lod" + std::to_string(i + 1);
+            if (lod.indices.empty()) {
+                part.lods.push_back({"", level.distance});   // część znikła cała (np. drobne gałązki)
+            } else {
+                meshes->loadMesh(name, lod);
+                part.lods.push_back({name, level.distance});
+            }
+            LOG_INFO("LOD {} od {:.0f}: trójkąty {} -> {} (kartki {} -> {})", name, level.distance,
+                     stats.trianglesBefore, stats.trianglesAfter, stats.cards, stats.cardsKept);
+        }
+    }
+}
+
 Entity* spawnStaticModel(Scene& scene, const StaticModel& model, const std::string& name, const Vec3& position,
                          const Vec3& rotation, const Vec3& scale, bool castShadows) {
+    // Korzeń niesie transformację i od razu pierwszą część modelu; kolejne części to encje-dzieci. Model z jedną
+    // częścią (krzew, trawa) to więc jedna encja, drzewo z pniem i liśćmi - dwie (dawniej korzeń bez siatki + po
+    // encji na część): mniej pracy dla systemu transformacji i ekstrakcji w scenach z tysiącami roślin.
     Entity* root = scene.createEntity(name + "_root");
     root->transform().position = position;
     root->transform().rotation = rotation;
     root->transform().scale = scale;
     for (size_t i = 0; i < model.parts.size(); ++i) {
-        Entity* part = scene.createEntity(name + "_part_" + std::to_string(i));
-        scene.setParent(part, root);
+        Entity* part = root;
+        if (i > 0) {
+            part = scene.createEntity(name + "_part_" + std::to_string(i));
+            scene.setParent(part, root);
+        }
         auto* mc = part->addComponent<MeshComponent>(model.parts[i].meshName);
         mc->materialHandle = model.parts[i].material;
         mc->castShadows = castShadows;
+        mc->lods = model.parts[i].lods;
+        mc->stationary = true;
     }
     return root;
 }

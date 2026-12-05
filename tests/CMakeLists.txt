@@ -84,3 +84,7 @@ add_test(NAME particle_tests COMMAND particle_tests)
 add_executable(space_tests space_tests.cpp)
 target_link_libraries(space_tests PRIVATE space_sim)
 add_test(NAME space_tests COMMAND space_tests)
+
+add_executable(mesh_lod_tests mesh_lod_tests.cpp)
+target_link_libraries(mesh_lod_tests PRIVATE engine3d)
+add_test(NAME mesh_lod_tests COMMAND mesh_lod_tests)

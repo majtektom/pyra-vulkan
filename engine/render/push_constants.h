@@ -41,7 +41,11 @@ struct MaterialPushConstants {
     float tessellationFactor;                   // teselacja: podział krawędzi blisko kamery (poziom T w 06_terrain)
     uint32_t heightmapEnabled;
     float tessellationDistance;                 // do tej odległości od kamery pełna teselacja, dalej maleje (terrainEdgeTess)
-    float pad[3];
+    // Instancing (G-Buffer zwykłych siatek): useInstances != 0 - macierz obiektu z bufora instancji klatki
+    // (binding 3 setu 0, shared/instancing.hlsl) pod indeksem instanceBase + numer instancji, a nie z pola model.
+    uint32_t instanceBase;
+    uint32_t useInstances;
+    float lodFade;                              // przejście poziomów LOD (RenderPacket::lodFade, shared/lod_fade.hlsl)
 };
 static_assert(sizeof(MaterialPushConstants) == 256, "układ musi odpowiadać blokowi push constants w shaderach");
 static_assert(sizeof(MaterialPushConstants) <= 256, "zakres push constants w layoutach potoków to 256 B");
@@ -52,7 +56,8 @@ struct ShadowPushConstants {
     Matrix4 lightViewProj;                      // kaskada słońca albo światło lokalne
     float alphaCutoff;                          // > 0: odrzucanie przezroczystych pikseli (liście)
     uint32_t baseColorTextureSet;
-    float pad[2];
+    uint32_t instanceBase;                      // instancing jak w MaterialPushConstants
+    uint32_t useInstances;
 };
 static_assert(sizeof(ShadowPushConstants) == 144, "układ jak w shared/shadow_push.hlsl");
 
@@ -85,6 +90,7 @@ inline MaterialPushConstants makeMaterialPush(const RenderPacket& packet) {
     push.alphaMaskCutoff = packet.material ? packet.material->getAlphaCutoff() : 0.5f;
     push.tessellationFactor = packet.tessellationFactor;
     push.tessellationDistance = packet.tessellationDistance;
+    push.lodFade = packet.lodFade;
     if (const TerrainSurface* t = packet.terrain.get()) {
         push.layerBlendEnabled = t->layerBlendEnabled ? 1u : 0u;
         push.layerCount = t->layerCount;

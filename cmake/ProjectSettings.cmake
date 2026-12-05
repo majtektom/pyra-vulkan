@@ -86,6 +86,44 @@ option(ENGINE3D_PORTABLE "Statyczne libstdc++/libgcc (paczka do przekazania)" OF
 if(ENGINE3D_PORTABLE)
     add_link_options(-static-libstdc++ -static-libgcc)
 endif()
+
+# Optymalizacje całego programu (opcjonalne, dłuższe budowanie - pomiary w changelog.md, wersja 0.9):
+# ENGINE3D_LTO=ON - optymalizacja przy łączeniu (LTO): kompilator widzi wszystkie pliki biblioteki naraz i może
+#   wstawiać funkcje z jednego pliku .cpp do drugiego (bez LTO każdy plik kompiluje się osobno).
+# ENGINE3D_PGO=generate|use - optymalizacja z profilu (PGO), dwa przebiegi w TYM SAMYM katalogu budowania:
+#   1) generate: binarki zliczają, które gałęzie i funkcje są gorące (wolniejsze, piszą pliki .gcda),
+#   2) uruchomić typowe scenariusze (tools/pgo_train.sh),
+#   3) use: kompilator układa kod wg zebranego profilu (gorące ścieżki razem, rzadkie gałęzie na bok).
+#   Profil leży w ENGINE3D_PGO_DIR. Po zmianach w kodzie profil starzeje się - funkcje bez profilu kompilują się
+#   jak zwykle (-fprofile-partial-training), więc stary profil nie psuje wyniku, najwyżej mniej daje.
+option(ENGINE3D_LTO "Optymalizacja przy łączeniu (LTO)" OFF)
+set(ENGINE3D_PGO "" CACHE STRING "Optymalizacja z profilu: puste, generate albo use")
+set_property(CACHE ENGINE3D_PGO PROPERTY STRINGS "" generate use)
+set(ENGINE3D_PGO_DIR ${CMAKE_BINARY_DIR}/pgo-profile CACHE PATH "Katalog profilu PGO (pliki .gcda)")
+if(ENGINE3D_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT ENGINE3D_LTO_OK OUTPUT ENGINE3D_LTO_ERROR LANGUAGES CXX)
+    if(ENGINE3D_LTO_OK)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # Łączenie LTO na wszystkich rdzeniach (domyślnie GCC dzieli pracę, ale uruchamia ją szeregowo).
+            add_link_options(-flto=auto)
+        endif()
+    else()
+        message(WARNING "LTO niedostępne: ${ENGINE3D_LTO_ERROR}")
+    endif()
+endif()
+if(ENGINE3D_PGO STREQUAL "generate")
+    # -fprofile-update=atomic: liczniki zwiększane atomowo - fizyka i tłum liczą na wielu wątkach naraz.
+    add_compile_options(-fprofile-generate=${ENGINE3D_PGO_DIR} -fprofile-update=atomic)
+    add_link_options(-fprofile-generate=${ENGINE3D_PGO_DIR})
+elseif(ENGINE3D_PGO STREQUAL "use")
+    add_compile_options(-fprofile-use=${ENGINE3D_PGO_DIR} -fprofile-partial-training -fprofile-correction -Wno-missing-profile)
+    add_link_options(-fprofile-use=${ENGINE3D_PGO_DIR})
+elseif(NOT ENGINE3D_PGO STREQUAL "")
+    message(FATAL_ERROR "ENGINE3D_PGO: dozwolone generate albo use, podano '${ENGINE3D_PGO}'")
+endif()
+
 set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 set(CMAKE_INSTALL_RPATH "$ORIGIN")

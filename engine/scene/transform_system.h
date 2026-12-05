@@ -14,8 +14,14 @@ namespace engine3d {
  *
  * TransformSystem przetwarza drzewo hierarchii (Scene Graph) i wyznacza te macierze przed renderingiem.
  */
+class JobSystem;
+
 class TransformSystem final : public ISceneSystem {
 public:
+    // Pula wątków (Engine::configureScene): poddrzewa różnych korzeni liczą się równolegle - każde pisze tylko
+    // do własnych encji. Bez puli - jeden wątek.
+    void setJobSystem(JobSystem* jobs) { jobs_ = jobs; }
+
     /**
      * @brief Aktualizuje macierze świata dla wszystkich aktywnych encji na scenie.
      * @param scene Referencja do przetwarzanej sceny.
@@ -25,6 +31,9 @@ public:
 
     // Nazwa systemu do celów diagnostycznych.
     const char* name() const override { return "TransformSystem"; }
+
+private:
+    JobSystem* jobs_ = nullptr;
 };
 
 } // namespace engine3d

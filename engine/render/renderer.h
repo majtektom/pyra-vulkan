@@ -37,6 +37,18 @@ class JobSystem;
  * Wykorzystuje wzorzec projektowy Pimpl (Pointer to Implementation) poprzez wskaźnik impl_,
  * co ukrywa bezpośrednie zależności od wewnętrznych struktur Vulkan i przyspiesza kompilację kodu.
  */
+/**
+ * Obszary, z których obiekt może rzucić cień widoczny w kadrze - z poprzedniej klatki (kaskady liczy render,
+ * po ekstrakcji paczek). RenderExtractionSystem odrzuca nimi całe komórki obiektów poza kadrem.
+ * valid = false (pierwsza klatka, zmiana sceny): nie wiadomo - wszystko może rzucać cień.
+ */
+struct ShadowCullVolumes {
+    bool valid = false;
+    bool shadowsEnabled = true;
+    std::vector<Matrix4> sunCascades;                 // widok-projekcja kaskad słońca (ortho, x/y w [-1, 1])
+    std::vector<std::pair<Vec3, float>> localLights;  // światła lokalne z cieniem: pozycja i zasięg mapy cieni
+};
+
 class Renderer {
 public:
     static constexpr uint32_t kMaxFrames = kFramesInFlight;
@@ -120,6 +132,8 @@ public:
     bool isWireframeEnabled() const;
     void setTessellationEnabled(bool enabled);
     bool isTessellationEnabled() const;
+    // Obszary rzucania cieni z ostatniej klatki (ShadowCullVolumes).
+    const ShadowCullVolumes& shadowCullVolumes() const;
     bool isTessellationSupported() const;
     void setTessellationLevel(float level);
     float getTessellationLevel() const;

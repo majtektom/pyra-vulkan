@@ -1,5 +1,7 @@
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"
+#include "platform/image_loader.h"
+#include <SDL3/SDL_timer.h>
 #include <cstdlib>
 
 namespace engine3d {
@@ -10,6 +12,10 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         return false;
     }
     try {
+        // ENGINE_NOVSYNC=1: bez synchronizacji pionowej niezależnie od ustawień gry - do pomiarów wydajności GPU.
+        // Z VSync karta czeka na monitor i obniża zegary, więc czasy przebiegów (ENGINE_PROFILE) są zawyżone, a mniej
+        // pracy często w ogóle nie skraca ich czasu (karta zwalnia jeszcze bardziej).
+        if (std::getenv("ENGINE_NOVSYNC")) presentMode_ = PresentMode::Immediate;
         swapchain_ = std::make_unique<VulkanSwapchain>(vulkanContext_, platform_->width(), platform_->height(),
                                                        presentMode_ == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                                        presentMode_ == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
@@ -116,6 +122,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             }
         }
 
+        instancesUsed_ = 0;   // bufor instancji tej klatki - od początku (GPU skończyło już poprzednie użycie slotu)
         if (shadowsEnabled()) {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
             recordShadowPass(cmd, scene);
@@ -143,6 +150,8 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             recordOverlayPass(cmd, view, imageIndex);
         }
 
+        const bool screenshot = screenshotDue();
+        if (screenshot) recordScreenshotCopy(cmd, imageIndex);   // zostawia obraz w COLOR_ATTACHMENT_OPTIMAL
         // Gotowy obraz do prezentacji (dalej czeka semafor submit -> present, więc dst bez etapów).
         vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
                                .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -163,6 +172,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     presentReady.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     timelineCounters_[currentFrame_] = vulkanContext_->graphicsTimeline().submit(cmd, {&acquired, 1}, {&presentReady, 1});
     gpuProfiler_->submitted(currentFrame_, timelineCounters_[currentFrame_]);
+    if (screenshotBuffer_ && !screenshotDone_) saveScreenshot(timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.submit");
     if (!swapchain_->present(imageIndex, presentReadySemaphores_[imageIndex]))
         recreateSwapChain();
@@ -209,6 +219,7 @@ void Renderer::RendererImpl::cleanup() {
         if (imageAvailableSemaphores_[i]) { vkDestroySemaphore(device, imageAvailableSemaphores_[i], nullptr); imageAvailableSemaphores_[i] = VK_NULL_HANDLE; }
     }
     uniformBuffers_.clear();
+    instanceBuffers_.clear();
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
     if (descriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, descriptorSetLayout_, nullptr); descriptorSetLayout_ = VK_NULL_HANDLE; }
     if (boneDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, boneDescriptorSetLayout_, nullptr); boneDescriptorSetLayout_ = VK_NULL_HANDLE; }
@@ -222,6 +233,7 @@ void Renderer::RendererImpl::cleanup() {
 }
 
 void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
+    if (std::getenv("ENGINE_NOVSYNC")) mode = PresentMode::Immediate;   // pomiary: wygrywa z ustawieniami gry
     if (presentMode_ == mode) return;
     presentMode_ = mode;
     if (swapchain_ && vulkanContext_) {
@@ -331,11 +343,82 @@ void Renderer::RendererImpl::removeFeature(const std::string& name) {
 void Renderer::RendererImpl::createUniformBuffers() {
     const VkDeviceSize bufferSize = sizeof(GlobalUBO);
     uniformBuffers_.resize(kMaxFrames);
+    instanceBuffers_.resize(kMaxFrames);
     for (int i = 0; i < kMaxFrames; i++) {
         uniformBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        // Macierze instancji: 64 B na obiekt, 4 MB na klatkę. Pamięć widoczna dla CPU - zapis wprost, bez kopii.
+        instanceBuffers_[i] = std::make_unique<VulkanBuffer>(
+            vulkanContext_, VkDeviceSize{kMaxInstancesPerFrame} * sizeof(Matrix4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
+    const char* inst = std::getenv("ENGINE_INSTANCING");
+    instancingEnabled_ = !(inst && inst[0] == '0');
+    if (const char* shot = std::getenv("ENGINE_SCREENSHOT")) screenshotPath_ = shot;
+    if (const char* t = std::getenv("ENGINE_SCREENSHOT_TIME")) screenshotTime_ = std::atof(t);
+    screenshotStartTicks_ = SDL_GetTicks();
+}
+
+bool Renderer::RendererImpl::screenshotDue() const {
+    if (screenshotPath_.empty() || screenshotDone_ || screenshotBuffer_) return false;
+    return static_cast<double>(SDL_GetTicks() - screenshotStartTicks_) / 1000.0 >= screenshotTime_;
+}
+
+// Kopia gotowego obrazu swapchaina do bufora hosta (przed przejściem do prezentacji).
+void Renderer::RendererImpl::recordScreenshotCopy(VkCommandBuffer cmd, uint32_t imageIndex) {
+    const VkExtent2D ext = swapchain_->extent();
+    screenshotBuffer_ = std::make_unique<VulkanBuffer>(vulkanContext_, VkDeviceSize{ext.width} * ext.height * 4,
+                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    const VkImage image = swapchain_->images()[imageIndex];
+    vk::imageBarrier(cmd, {.image = image,
+                           .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT});
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {ext.width, ext.height, 1};
+    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, screenshotBuffer_->handle(), 1, &region);
+    vk::imageBarrier(cmd, {.image = image,
+                           .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                           .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .dstAccess = VK_ACCESS_2_NONE});
+    vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                      VK_ACCESS_2_HOST_READ_BIT);
+}
+
+// Czeka na koniec klatki ze zrzutem (jednorazowo - tylko wtedy CPU stoi) i zapisuje PNG.
+void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
+    screenshotDone_ = true;
+    vulkanContext_->graphicsTimeline().wait(timelineValue);
+    const VkExtent2D ext = swapchain_->extent();
+    ImageRgba img;
+    img.width = ext.width;
+    img.height = ext.height;
+    img.pixels.resize(size_t{ext.width} * ext.height * 4);
+    const auto* src = static_cast<const uint8_t*>(screenshotBuffer_->map());
+    const bool bgra = swapchain_->imageFormat() == VK_FORMAT_B8G8R8A8_SRGB || swapchain_->imageFormat() == VK_FORMAT_B8G8R8A8_UNORM;
+    for (size_t i = 0; i < img.pixels.size(); i += 4) {
+        img.pixels[i + 0] = src[i + (bgra ? 2 : 0)];
+        img.pixels[i + 1] = src[i + 1];
+        img.pixels[i + 2] = src[i + (bgra ? 0 : 2)];
+        img.pixels[i + 3] = 255;
+    }
+    if (saveImageRgbaPng(screenshotPath_, img)) LOG_INFO("Zrzut ekranu zapisany: {} ({}x{})", screenshotPath_, ext.width, ext.height);
+    else LOG_ERROR("Nie udało się zapisać zrzutu ekranu: {}", screenshotPath_);
+    screenshotBuffer_.reset();
+}
+
+Matrix4* Renderer::RendererImpl::allocateInstances(uint32_t count, uint32_t& base) {
+    if (count > kMaxInstancesPerFrame - instancesUsed_) return nullptr;
+    auto* mapped = static_cast<Matrix4*>(instanceBuffers_[currentFrame_]->map());
+    if (!mapped) return nullptr;
+    base = instancesUsed_;
+    instancesUsed_ += count;
+    return mapped + base;
 }
 
 void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
@@ -427,6 +510,15 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             for (uint32_t cascade = 0; cascade < activeShadowCascades_; ++cascade) {
                 const float splitFar = depthToT(dirShadowSplitDepths_[cascade]);
                 l.lightViewProj[cascade] = buildDirectionalCascadeMatrix(frustumCorners, shadowDir, previousSplit, splitFar);
+                // Odbiorcy tej kaskady (shadow_pcf.hlsl): kaskada 0 - od kamery (bliżej niż start też jej używa),
+                // dalsze - od 90% poprzedniej (tam shader miesza obie).
+                float receiverNear = 0.0f;
+                if (cascade > 0) {
+                    const float prevNear = cascade >= 2 ? dirShadowSplitDepths_[cascade - 2] : 0.0f;
+                    receiverNear = depthToT(prevNear + (dirShadowSplitDepths_[cascade - 1] - prevNear) * 0.9f);
+                }
+                buildCascadeReceivers(cascadeReceivers_[i][cascade], frustumCorners, receiverNear, splitFar,
+                                      l.lightViewProj[cascade], shadowDir);
                 previousSplit = splitFar;
             }
         } else if (type == 3) { // Spot
@@ -450,6 +542,21 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
 
     std::memcpy(ubo.lights, storedLights_, sizeof(storedLights_));
     uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
+
+    // Obszary cieni tej klatki - w następnej ekstrakcja odrzuci nimi komórki obiektów, które nie mogą rzucić
+    // cienia w kadr (ShadowCullVolumes).
+    shadowCullVolumes_.valid = true;
+    shadowCullVolumes_.shadowsEnabled = shadowsEnabled();
+    shadowCullVolumes_.sunCascades.clear();
+    shadowCullVolumes_.localLights.clear();
+    for (const ShadowCaster& caster : shadowCasters_) {
+        const LightData& l = storedLights_[caster.lightIndex];
+        if (caster.atlasSlot < 0) {
+            for (uint32_t c = 0; c < caster.cascadeCount; ++c) shadowCullVolumes_.sunCascades.push_back(l.lightViewProj[c]);
+        } else {
+            shadowCullVolumes_.localLights.push_back({{l.position[0], l.position[1], l.position[2]}, l.params[2] * kLightReachFactor});
+        }
+    }
 }
 
 void Renderer::RendererImpl::createDescriptorResources() {
@@ -457,12 +564,13 @@ void Renderer::RendererImpl::createDescriptorResources() {
     
     VkDescriptorPoolSize poolSizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxFrames},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + kMaxFrames)}
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + kMaxFrames)},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxFrames}   // macierze instancji (binding 3)
     };
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
-    poolInfo.poolSizeCount = 2;
+    poolInfo.poolSizeCount = 3;
     poolInfo.pPoolSizes = poolSizes;
     poolInfo.maxSets = kMaxFrames;
     if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool_) != VK_SUCCESS) {
@@ -490,14 +598,23 @@ void Renderer::RendererImpl::createDescriptorResources() {
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(GlobalUBO);
 
-        VkWriteDescriptorSet w{};
-        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        w.dstSet = descriptorSets_[i];
-        w.dstBinding = 0;
-        w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        w.descriptorCount = 1;
-        w.pBufferInfo = &bufferInfo;
-        vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+        VkDescriptorBufferInfo instanceInfo{};
+        instanceInfo.buffer = instanceBuffers_[i]->handle();
+        instanceInfo.offset = 0;
+        instanceInfo.range = VK_WHOLE_SIZE;
+
+        VkWriteDescriptorSet w[2]{};
+        w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[0].dstSet = descriptorSets_[i];
+        w[0].dstBinding = 0;
+        w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        w[0].descriptorCount = 1;
+        w[0].pBufferInfo = &bufferInfo;
+        w[1] = w[0];
+        w[1].dstBinding = 3;
+        w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w[1].pBufferInfo = &instanceInfo;
+        vkUpdateDescriptorSets(device, 2, w, 0, nullptr);
     }
 }
 
@@ -622,6 +739,7 @@ void Renderer::setWireframeEnabled(bool enabled) { impl_->setWireframeEnabled(en
 bool Renderer::isWireframeEnabled() const { return impl_->isWireframeEnabled(); }
 void Renderer::setTessellationEnabled(bool enabled) { impl_->setTessellationEnabled(enabled); }
 bool Renderer::isTessellationEnabled() const { return impl_->isTessellationEnabled(); }
+const ShadowCullVolumes& Renderer::shadowCullVolumes() const { return impl_->shadowCullVolumes_; }
 bool Renderer::isTessellationSupported() const { return impl_->isTessellationSupported(); }
 void Renderer::setTessellationLevel(float level) { impl_->setTessellationLevel(level); }
 float Renderer::getTessellationLevel() const { return impl_->getTessellationLevel(); }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "core/component.h"
 #include "core/math.h"
 
@@ -29,6 +31,23 @@ struct TransformComponent : public Component {
     const Matrix4& getWorldMatrix() const {
         return worldMatrix;
     }
+
+    // Pamięć TransformSystem: z jakich danych policzono worldMatrix. Nieruchoma encja (drzewo, dom) nie liczy macierzy
+    // od nowa w każdej klatce - system porównuje położenie, obrót, skalę i wersję macierzy rodzica z zapamiętanymi.
+    // worldVersion rośnie przy każdym przeliczeniu - dzieci po nim widzą, że rodzic się zmienił (także gdy same były
+    // w tym czasie wyłączone).
+    struct WorldCache {
+        bool valid = false;
+        Vec3 position{}, rotation{}, scale{};
+        const TransformComponent* parent = nullptr;
+        uint32_t parentVersion = 0;
+    };
+    WorldCache worldCache;
+    uint32_t worldVersion = 0;
+    // Komórki renderu (RenderExtractionSystem): encja jest w komórce - TransformSystem zgłasza jej przesunięcie
+    // (Scene::markRenderCellsMoved) i zapamiętuje, że się rusza (movedFromRenderCells) - od tej pory zwykła ścieżka.
+    bool inRenderCells = false;
+    bool movedFromRenderCells = false;
 };
 
 } // namespace engine3d

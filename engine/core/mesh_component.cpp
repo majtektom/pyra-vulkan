@@ -1,4 +1,6 @@
 #include "core/mesh_component.h"
+
+#include <cmath>
 #include "core/entity.h"
 #include "core/mesh_manager.h"
 
@@ -12,10 +14,53 @@ MeshComponent::MeshComponent(const std::string& meshName)
 MeshComponent::MeshComponent(const MeshData& meshData)
     : Component("Mesh"), meshData(meshData) {}
 
-void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, MeshManager& meshManager) {
-    if (!isActive() || !owner) return;
+MeshComponent::LodChoice MeshComponent::chooseLod(float distance, float lodScale, bool allowFade) const {
+    LodChoice choice;
+    for (size_t k = 0; k < lods.size(); ++k) {
+        const float boundary = lods[k].fromDistance * lodScale;
+        const float width = allowFade ? boundary * lodFadeFraction : 0.0f;
+        const float start = boundary - 0.5f * width;
+        if (distance >= start + width) {   // za strefą przejścia - cały następny poziom
+            choice.from = k + 1;
+            continue;
+        }
+        if (width > 0.0f && distance > start) choice.fade = (distance - start) / width;   // w strefie przejścia
+        break;
+    }
+    return choice;
+}
 
-    auto gpuMesh = meshManager.getMesh(meshName);
+void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, MeshManager& meshManager,
+                                         const Vec3* viewPoint, float lodScale, bool lodFade) {
+    if (!isActive() || !owner) return;
+    if (!viewPoint || lods.empty()) {
+        emitPacket(packets, meshManager, meshName, 0.0f, castShadows);
+        return;
+    }
+    // LOD: odległość od początku układu obiektu (np. podstawy drzewa) - ten sam poziom dostaje ekran i mapy cieni.
+    const Matrix4& world = owner->transform().getWorldMatrix();
+    const Vec3 d = Vec3{world.values[12], world.values[13], world.values[14]} - *viewPoint;
+    LodChoice lod = chooseLod(std::sqrt(dot(d, d)), lodScale, lodFade);
+    // Postęp przejścia w 32 krokach: paczki tej samej siatki z tym samym krokiem mają identyczne push constants,
+    // więc renderer łączy je instancingiem (inaczej każde przechodzące drzewo to osobne rysowanie).
+    lod.fade = std::round(lod.fade * 32.0f) / 32.0f;
+    if (lod.fade >= 1.0f) {
+        lod = {lod.from + 1, 0.0f};
+    }
+    if (lod.fade <= 0.0f) {
+        emitPacket(packets, meshManager, lodMeshName(lod.from), 0.0f, castShadows);
+        return;
+    }
+    // Strefa przejścia: oba poziomy, dopełniające się wzory ditheringu (shared/lod_fade.hlsl). Cień rzuca tylko
+    // jeden z nich (przełączenie w połowie) - dithering w mapie cieni dałby migoczący, dziurawy cień.
+    emitPacket(packets, meshManager, lodMeshName(lod.from), -lod.fade, castShadows && lod.fade < 0.5f);
+    emitPacket(packets, meshManager, lodMeshName(lod.from + 1), lod.fade, castShadows && lod.fade >= 0.5f);
+}
+
+void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& meshManager, const std::string& name,
+                               float lodFade, bool shadows) {
+    if (name.empty()) return;   // poziom "nie rysuj" (obiekt za granicą widoczności)
+    auto gpuMesh = meshManager.getMesh(name);
     if (!gpuMesh) return;
     // Siatka instancjonowana bez instancji (np. emiter cząsteczek, który akurat nic nie wyrzuca) - nic do
     // narysowania. Bez tego rysowanie z liczbą instancji 1 pokazałoby starą cząsteczkę z bufora.
@@ -29,7 +74,8 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
     // Uzywamy world matrix wyliczonej przez TransformSystem,
     // aby poprawnie wspierac hierarchie parent-child.
     packet.transform = owner->transform().getWorldMatrix();
-    packet.castShadows = castShadows;
+    packet.castShadows = shadows;
+    packet.lodFade = lodFade;
     // Instancje rozsiane po świecie i siatki animowane szkieletowo nie mają wiarygodnych granic.
     if (gpuMesh->hasBounds && !gpuMesh->instanceBuffer && skinVertexBuffer == VK_NULL_HANDLE) {
         packet.hasBounds = true;

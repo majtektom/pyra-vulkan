@@ -5,7 +5,7 @@
 namespace engine3d {
 
 VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t bindlessTextureCount) {
-    VkDescriptorSetLayoutBinding bindings[3] = {};
+    VkDescriptorSetLayoutBinding bindings[4] = {};
 
     // Binding 0: UBO klatki - kamera, światła, mgła (wszystkie etapy potoku).
     bindings[0].binding = 0;
@@ -27,22 +27,28 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[2].descriptorCount = 1;
     bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
+    // Binding 3: macierze instancji (StructuredBuffer w globals.hlsl, shared/instancing.hlsl) - osobny bufor na klatkę.
+    bindings[3].binding = 3;
+    bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[3].descriptorCount = 1;
+    bindings[3].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+
     // UPDATE_UNUSED_WHILE_PENDING: nowe tekstury dopisujemy do setów używanych przez klatki w locie -
     // wolno ruszać tylko te elementy tablicy, których te klatki nie czytają.
-    VkDescriptorBindingFlags bindingFlags[3] = {0,
+    VkDescriptorBindingFlags bindingFlags[4] = {0,
         VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
             VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-        0};
+        0, 0};
     VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
     flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flagsInfo.bindingCount = 3;
+    flagsInfo.bindingCount = 4;
     flagsInfo.pBindingFlags = bindingFlags;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.pNext = &flagsInfo;
     layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = 3;
+    layoutInfo.bindingCount = 4;
     layoutInfo.pBindings = bindings;
 
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;

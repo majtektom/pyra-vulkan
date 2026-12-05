@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/job_system.h"
+#include "scene/render_cells.h"
 #include "scene/scene.h"
 
 namespace engine3d {
@@ -51,6 +52,8 @@ private:
     JobSystem& jobs_;
     const class Renderer& renderer_;
     std::vector<std::vector<RenderPacket>> localBuffers_;   // paczki z każdego wątku (pamięć między klatkami)
+    RenderCells cells_;                                     // komórki nieruchomych obiektów (render_cells.h)
+    std::vector<RenderVisit> visits_;                       // obiekty do odwiedzenia w tej klatce
 };
 
 } // namespace engine3d

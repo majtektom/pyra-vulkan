@@ -65,7 +65,7 @@ właściciela i woła `initialize()`.
 | Komponent | Plik | Rola |
 |---|---|---|
 | `TransformComponent` | `core/transform_component.h` | pozycja/rotacja/skala + `worldMatrix` |
-| `MeshComponent` | `core/mesh_component.h` | nazwa siatki, `MaterialHandle`, cienie, warstwy terenu |
+| `MeshComponent` | `core/mesh_component.h` | nazwa siatki, `MaterialHandle`, cienie, warstwy terenu, poziomy szczegółów `lods`, `stationary` (komórki renderu) |
 | `LightComponent` | `core/light_component.h` | typ, kolor, intensywność, zasięg, kąty |
 | `CameraComponent` | `camera/camera_component.h` | FOV, near/far, target, up, aspect |
 | `HierarchyComponent` | `core/hierarchy_component.h` | `parent` + `children` |

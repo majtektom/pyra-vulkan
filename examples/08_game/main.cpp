@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <fstream>
+#include <cstdio>
 #include <nlohmann/json.hpp>
 
 #include "camera/camera_component.h"
@@ -36,6 +37,7 @@
 #include "object/terrain/terrain_placement_system.h"
 #include "object/terrain/terrain_loader.h"
 #include "render/renderer.h"
+#include "forest.h"
 
 using namespace engine3d;
 
@@ -137,6 +139,17 @@ public:
                     Vec3 target = gameCamera_->target;
                     target.y += dy * 0.3f;
                     engine_.getCameraController()->setPositionAndTarget(pos, target);
+                }
+                // GAME08_CAM=x,y,z,celX,celY,celZ - kamera dokładnie w tym miejscu (powtarzalne pomiary i zrzuty).
+                if (const char* cam = std::getenv("GAME08_CAM"); cam && gameCamera_) {
+                    float v[6] = {};
+                    if (std::sscanf(cam, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
+                        engine_.getCameraController()->setPositionAndTarget({v[0], v[1], v[2]}, {v[3], v[4], v[5]});
+                    }
+                }
+                if (gameCamera_) {
+                    const Vec3 p = gameCamera_->getOwner()->transform().position, t = gameCamera_->target;
+                    LOG_INFO("Kamera: GAME08_CAM={},{},{},{},{},{}", p.x, p.y, p.z, t.x, t.y, t.z);
                 }
             }
         }
@@ -498,6 +511,8 @@ private:
             LOG_ERROR("Nie udało się wczytać mapy: {}", mapPath);
             return false;
         }
+        // Gęsty las (drzewa, krzewy, trawa z modeli 11_rpg) - forest.cpp; GAME08_FOREST=0 wyłącza.
+        if (gameTerrain_) game08::spawnForest(engine_, *gameScene_, *gameTerrain_, game08::forestSettingsFromEnv());
 
         skydome_ = engine_.getSkydome();
         ocean_ = engine_.getOcean();

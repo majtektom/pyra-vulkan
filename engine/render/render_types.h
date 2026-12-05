@@ -99,6 +99,9 @@ struct RenderPacket {
     VkDeviceSize boneOffset = 0;
     VkDeviceSize boneRange = 0;
     float distanceToCamera = 0.0f;
+    // Płynne przejście poziomów szczegółów (MeshComponent::lods): 0 - bez ditheringu; t > 0 - rysowany ułamek t
+    // pikseli (poziom, który się pojawia); -t - dopełnienie (poziom, który znika). shared/lod_fade.hlsl.
+    float lodFade = 0.0f;
     int renderPriority = 0;
     float windTime = 0.0f;
     float windStrength = 0.0f;

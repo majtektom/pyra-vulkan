@@ -1,11 +1,14 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "core/asset_registry.h"
 #include "core/math.h"
+#include "core/mesh_component.h"
+#include "core/mesh_lod.h"
 
 namespace engine3d {
 
@@ -17,6 +20,18 @@ class Scene;
 struct StaticModelPart {
     std::string meshName;
     MaterialHandle material;
+    std::shared_ptr<const MeshData> cpuMesh;   // kopia siatki w pamięci (budowa LOD); wspólna dla kopii modelu
+    std::vector<MeshLod> lods;                 // poziomy szczegółów (addStaticModelLods), kopiowane do MeshComponent
+};
+
+// Poziom szczegółów modelu: od odległości `distance` od kamery siatki uproszczone ustawieniami `mesh`
+// (mesh_lod.h). clusterCell podaje się jako ułamek wysokości modelu - te same ustawienia pasują do modeli
+// w różnej skali pliku. hide = true: od tej odległości modelu nie rysujemy (mesh pomijane).
+struct StaticModelLodLevel {
+    float distance = 0.0f;
+    MeshLodSettings mesh{};
+    float clusterCellOfHeight = 0.0f;   // bok komórki grupowania = ułamek wysokości modelu (0 - bez grupowania)
+    bool hide = false;
 };
 
 /**
@@ -59,7 +74,14 @@ StaticModel loadStaticModel(Engine& engine, const std::string& path);
 // jako zielony krzew. Siatki są wspólne, nowe są tylko materiały (nazwa + suffix).
 StaticModel tintStaticModel(Engine& engine, const StaticModel& model, const std::array<float, 4>& color, const std::string& suffix);
 
-// Instancja modelu: encja-korzeń z transformacją (zwracana) i pod nią po jednej encji na część.
+// Dodaje poziomy szczegółów do wszystkich części modelu (rosnąco po distance): buduje uproszczone siatki
+// (buildMeshLod) i ładuje je do MeshManager pod nazwą części + "_lodN". Odległości są w jednostkach świata -
+// dobiera je gra (zależą od skali, w jakiej stawia model). Wypisuje do logu liczbę trójkątów poziomów.
+void addStaticModelLods(Engine& engine, StaticModel& model, const std::vector<StaticModelLodLevel>& levels);
+
+// Instancja modelu: encja-korzeń z transformacją i pierwszą częścią modelu (zwracana), kolejne części to jej dzieci.
+// Części są oznaczone MeshComponent::stationary (renderer grupuje je w komórki) - przesunięcie korzenia jest
+// dozwolone (obiekt wraca wtedy do zwykłej ścieżki renderu), ale nie podmiana siatki części.
 // name musi być unikalna w scenie. castShadows = false dla drobnej roślinności (tańsze cienie).
 Entity* spawnStaticModel(Scene& scene, const StaticModel& model, const std::string& name, const Vec3& position,
                          const Vec3& rotation = {0.0f, 0.0f, 0.0f}, const Vec3& scale = {1.0f, 1.0f, 1.0f},

@@ -6,6 +6,7 @@
 #include "core/entity.h"
 #include "core/hierarchy_component.h"
 #include "core/transform_component.h"
+#include "core/job_system.h"
 #include "core/math.h"
 
 namespace engine3d {
@@ -18,29 +19,51 @@ void TransformSystem::update(Scene& scene, float /*deltaTime*/) {
     const auto& entities = scene.getEntities();
 
     // Generic lambda zamiast std::function - rekurencja bez alokacji typu i bez cache.
-    auto resolve = [&](auto&& self, Entity* entity, const Matrix4& parentWorld, bool hasParentWorld) -> void {
+    // Macierz liczymy tylko, gdy zmieniła się transformacja lokalna albo macierz rodzica (TransformComponent::WorldCache):
+    // las 13 500 roślin (30 000 encji) - 3 ms -> ułamek, bo nieruchome rośliny tylko porównują 9 liczb.
+    auto resolve = [&](auto&& self, Entity* entity, const TransformComponent* parent) -> void {
         if (!entity || !entity->isActive()) return;
         TransformComponent& transform = entity->transform();
-        const Matrix4 local = transform.getLocalMatrix();
-        const Matrix4 world = hasParentWorld ? multiply(parentWorld, local) : local;
-        transform.setWorldMatrix(world);
+        auto& c = transform.worldCache;
+        const uint32_t parentVersion = parent ? parent->worldVersion : 0u;
+        const bool unchanged = c.valid && c.parent == parent && c.parentVersion == parentVersion &&
+                               c.position == transform.position && c.rotation == transform.rotation &&
+                               c.scale == transform.scale;
+        if (!unchanged) {
+            const Matrix4 local = transform.getLocalMatrix();
+            transform.setWorldMatrix(parent ? multiply(parent->getWorldMatrix(), local) : local);
+            c = {true, transform.position, transform.rotation, transform.scale, parent, parentVersion};
+            ++transform.worldVersion;
+            if (transform.inRenderCells) {
+                // Obiekt "stojący" jednak się ruszył: komórki renderu mają stare granice - przebudowa bez niego.
+                transform.inRenderCells = false;
+                transform.movedFromRenderCells = true;
+                scene.markRenderCellsMoved();
+            }
+        }
 
         if (auto* hierarchy = entity->hierarchy()) {
             for (Entity* child : hierarchy->children) {
-                if (child) self(self, child, world, true);
+                if (child) self(self, child, &transform);
             }
         }
     };
 
-    for (const auto& entity : entities) {
-        if (!entity->isActive()) continue;
-        // Encja z aktywnym rodzicem zostanie odwiedzona z rodzica. Rodzic nieaktywny lub brak
-        // rodzica oznacza korzeń - liczmy go od macierzy lokalnej.
-        const auto* hierarchy = entity->hierarchy();
-        const bool hasActiveParent = hierarchy && hierarchy->parent && hierarchy->parent->isActive();
-        if (hasActiveParent) continue;
-        resolve(resolve, entity.get(), Matrix4::identity(), false);
-    }
+    // Korzenie (encje bez aktywnego rodzica) - każdy z całym poddrzewem; encja z aktywnym rodzicem zostanie
+    // odwiedzona z rodzica. Rodzic nieaktywny lub brak rodzica oznacza korzeń - liczymy go od macierzy lokalnej.
+    // Duże sceny równolegle: koszt to głównie skoki po pamięci (encja -> komponent -> hierarchia), nie arytmetyka.
+    auto visit = [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            Entity* entity = entities[i].get();
+            if (!entity->isActive()) continue;
+            const auto* hierarchy = entity->hierarchy();
+            const bool hasActiveParent = hierarchy && hierarchy->parent && hierarchy->parent->isActive();
+            if (hasActiveParent) continue;
+            resolve(resolve, entity, nullptr);
+        }
+    };
+    if (jobs_ && entities.size() >= 2048) jobs_->parallelFor(entities.size(), visit, 256);
+    else visit(0, entities.size());
 }
 
 } // namespace engine3d

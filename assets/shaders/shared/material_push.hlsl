@@ -30,6 +30,9 @@ cbuffer PushConstants
     float tessellationFactor;
     uint heightmapEnabled;
     float tessellationDistance;             // do tej odległości od kamery pełna teselacja (terrainEdgeTess)
+    uint instanceBase;                      // instancing: pierwsza macierz w buforze instancji (shared/instancing.hlsl)
+    uint useInstances;                      // != 0: macierz obiektu z bufora instancji zamiast pola model
+    float lodFade;                          // płynne przejście poziomów LOD (shared/lod_fade.hlsl), 0 - wyłączone
 };
 
 #endif

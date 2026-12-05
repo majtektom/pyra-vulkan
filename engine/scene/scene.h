@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -173,6 +175,14 @@ public:
     // Czyści widok kamery klatki.
     void clearFrameView() { hasFrameView_ = false; }
 
+    // Licznik zmian listy encji (dodanie, usunięcie) - systemy trzymające wskaźniki do encji (komórki renderu
+    // w RenderExtractionSystem) po jego zmianie budują swoje dane od nowa.
+    uint64_t structureVersion() const { return structureVersion_; }
+    // TransformSystem: obiekt z komórek renderu (TransformComponent::inRenderCells) się przesunął - komórki trzeba
+    // zbudować od nowa. Wołane z wielu wątków naraz (atomowa flaga).
+    void markRenderCellsMoved() { renderCellsMoved_.store(true, std::memory_order_relaxed); }
+    bool takeRenderCellsMoved() { return renderCellsMoved_.exchange(false, std::memory_order_relaxed); }
+
 private:
     std::string name_;                                            // Nazwa sceny.
     std::vector<std::unique_ptr<Entity>> entities_;               // Wszystkie encje posiadane przez scenę.
@@ -185,6 +195,8 @@ private:
     CameraComponent* activeCamera_ = nullptr;                     // Wskaźnik na aktywną kamerę.
     RenderView frameView_{};                                      // Wyekstrahowany widok kamery dla renderera.
     bool hasFrameView_ = false;                                   // Flaga poprawności widoku kamery.
+    uint64_t structureVersion_ = 0;                               // structureVersion()
+    std::atomic<bool> renderCellsMoved_{false};                   // markRenderCellsMoved()
 };
 
 } // namespace engine3d

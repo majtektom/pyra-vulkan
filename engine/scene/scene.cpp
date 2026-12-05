@@ -100,6 +100,7 @@ Entity* Scene::createEntity(EntityId id, const std::string& name) {
     entityIdMap_[ptr->id()] = ptr;
     entityMap_[name] = ptr;
     entities_.push_back(std::move(entity));
+    ++structureVersion_;
 
     // Aktualizujemy licznik kolejnego ID, aby zapobiec konfliktom identyfikatorów
     // w przypadku wczytywania encji o konkretnych ID z plików.
@@ -222,6 +223,7 @@ bool Scene::removeEntity(const std::string& name, HierarchyRemovalPolicy policy)
             entityIdMap_.erase(target->id());
             entities_.erase(eit);
             entityMap_.erase(it);
+            ++structureVersion_;
             return true;
         }
     }

@@ -44,4 +44,15 @@ ImageRgba decodeImageRgba(const unsigned char* bytes, size_t size, const char* c
     return convertSurface(loaded, context);
 }
 
+bool saveImageRgbaPng(const std::string& path, const ImageRgba& image) {
+    if (image.empty()) return false;
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(static_cast<int>(image.width), static_cast<int>(image.height),
+                                                 SDL_PIXELFORMAT_RGBA32, const_cast<uint8_t*>(image.pixels.data()),
+                                                 static_cast<int>(image.width * 4));
+    if (!surface) return false;
+    const bool ok = IMG_SavePNG(surface, path.c_str());
+    SDL_DestroySurface(surface);
+    return ok;
+}
+
 }  // namespace engine3d

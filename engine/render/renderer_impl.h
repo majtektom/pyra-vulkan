@@ -87,6 +87,18 @@ struct LightData {
 };
 
 // Światło rzucające cień w bieżącej klatce (wynik assignShadowSlots).
+// Obszar odbiorców kaskady słońca (do odrzucania casterów): wycinek widoku kamery, który ta kaskada naprawdę
+// oświetla (z mieszaniem 10% poprzedniej), rzucony na płaszczyznę mapy cieni - otoczka wypukła w x/y przestrzeni
+// światła (clip) - oraz najdalsza od słońca odległość odbiorcy. Kwadrat kaskady jest opisany na kuli wokół
+// wycinka, więc jego rogi (i część za kamerą) nie oświetlają niczego widocznego; caster, którego cień nie może
+// trafić w wycinek, nie musi być rysowany. Liczone w updateUniformBuffer, używane w cullShadowCasters.
+struct CascadeReceivers {
+    std::array<float, 16> hull{};   // x0,y0,x1,y1,... (przeciwnie do wskazówek zegara), clip [-1,1]
+    int count = 0;                  // 0 = brak (odrzucanie tylko kwadratem kaskady)
+    Vec3 towardLight{};             // kierunek do słońca (jednostkowy)
+    float minLightDistance = 0.0f;  // najmniejsze dot(odbiorca, towardLight) - "najgłębszy" odbiorca
+};
+
 struct ShadowCaster {
     uint32_t lightIndex;
     uint32_t layer;
@@ -180,8 +192,26 @@ public:
     };
     void recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene);
     void sortShadowDraws(const RenderScene& scene);
+    void buildCascadeReceivers(CascadeReceivers& out, const std::array<Vec3, 8>& frustumCorners, float tNear, float tFar,
+                               const Matrix4& lightViewProj, const Vec3& towardLight) const;
+    std::array<std::array<CascadeReceivers, kShadowCascades>, kMaxLights> cascadeReceivers_{};
+    ShadowCullVolumes shadowCullVolumes_;   // Renderer::shadowCullVolumes - wypełniane w updateUniformBuffer
+
+    // Zrzut ekranu z poziomu silnika (ENGINE_SCREENSHOT=plik.png, ENGINE_SCREENSHOT_TIME=<s>, domyślnie 8 s):
+    // gotowy obraz swapchaina kopiowany do bufora hosta i zapisywany jako PNG - niezależnie od tego, które okno
+    // jest aktywne (spectacle -a łapie okno, na którym akurat pracuje użytkownik).
+    std::string screenshotPath_;
+    double screenshotTime_ = 8.0;
+    uint64_t screenshotStartTicks_ = 0;
+    bool screenshotDone_ = false;
+    std::unique_ptr<VulkanBuffer> screenshotBuffer_;
+    bool screenshotDue() const;
+    void recordScreenshotCopy(VkCommandBuffer cmd, uint32_t imageIndex);
+    void saveScreenshot(uint64_t timelineValue);
+
     struct ShadowCullTask {
         const Matrix4* lightViewProj = nullptr;
+        const CascadeReceivers* receivers = nullptr;   // kaskada słońca: obszar odbiorców (może być pusty)
         Vec3 cullCenter{};
         float cullRadius = 0.0f;
         bool sun = true;
@@ -194,7 +224,7 @@ public:
     void cullShadowCasters(ShadowCullTask& task);
     void drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task);
     void drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw, const Matrix4& lightViewProj,
-                          bool sun);
+                          bool sun, uint32_t instanceBase = 0, uint32_t instanceCount = 0);
     void beginShadowLayer(VkCommandBuffer cmd, uint32_t layer);
     void setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace = -1);
 
@@ -203,6 +233,10 @@ public:
     void beginGBufferRendering(VkCommandBuffer cmd, uint32_t imageIndex);
     void sortGBufferDraws(const RenderScene& scene);
     void drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const RenderPacket& packet);
+    // Rysuje paczki gbufferOrder_[begin, end) tej samej siatki i materiału jednym poleceniem z instancjami.
+    void drawGBufferInstanced(VkCommandBuffer cmd, DrawBindCache& bound, size_t begin, size_t end);
+    // Koniec serii paczek od `begin`, które można narysować razem (ta sama siatka, potok i materiał).
+    size_t gbufferBatchEnd(size_t begin) const;
 
     // Część 1 na obrazie swapchaina: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
     void recordLightingPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
@@ -605,6 +639,18 @@ private:
     std::vector<VkDescriptorSet> descriptorSets_;
 
     std::vector<std::unique_ptr<VulkanBuffer>> uniformBuffers_;
+
+    // Instancing: macierze obiektów rysowanych jednym poleceniem (binding 3 setu 0, shared/instancing.hlsl).
+    // Osobny bufor na każdą klatkę w locie (jak UBO) - zapis CPU nie nadpisze danych czytanych przez GPU.
+    // Bufor wypełniamy od początku w każdej klatce (cienie, potem G-Buffer); gdy się zapełni, kolejne paczki
+    // rysujemy po staremu, pojedynczo.
+    static constexpr uint32_t kMaxInstancesPerFrame = 65536;
+    std::vector<std::unique_ptr<VulkanBuffer>> instanceBuffers_;
+    uint32_t instancesUsed_ = 0;
+    uint32_t shadowDrawCalls_ = 0;             // polecenia rysowania cieni w tej klatce (profiler)                // ile macierzy zapisano w buforze bieżącej klatki
+    bool instancingEnabled_ = true;             // ENGINE_INSTANCING=0 - każda paczka osobno (porównania)
+    // Rezerwuje miejsce na `count` macierzy w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
+    Matrix4* allocateInstances(uint32_t count, uint32_t& base);
 
     SolidTexture defaultTex_;
     SolidTexture defaultNormalTex_;

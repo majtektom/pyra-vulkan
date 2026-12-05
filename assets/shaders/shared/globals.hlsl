@@ -54,4 +54,12 @@ Texture2D textures[] : register(t1, space0);
 [[vk::binding(2, 0)]] Texture2DArray<float> globalShadowMap;
 [[vk::binding(2, 0)]] SamplerComparisonState globalShadowSampler;
 
+// Macierze obiektów rysowanych instancjami (jedno polecenie rysowania na wiele kopii tej samej siatki - las, trawa).
+// Wypełnia renderer co klatkę (osobny bufor na każdą klatkę w locie); czyta shared/instancing.hlsl.
+struct InstanceData
+{
+    column_major float4x4 model;
+};
+[[vk::binding(3, 0)]] StructuredBuffer<InstanceData> instanceData;
+
 #endif

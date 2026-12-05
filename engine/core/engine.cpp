@@ -12,6 +12,7 @@
 #include "render/shader_hot_reload.h"
 #include "scene/camera_extraction_system.h"
 #include "scene/light_system.h"
+#include "scene/transform_system.h"
 #include "scene/render_frame_prep_system.h"
 #include "scene/render_extraction_system.h"
 #include "scene/scene.h"
@@ -204,15 +205,20 @@ const Scene* Engine::activeScene() const {
 }
 
 void Engine::configureScene(Scene& scene) {
+    if (auto* transforms = dynamic_cast<TransformSystem*>(scene.getSystem("TransformSystem"))) {
+        transforms->setJobSystem(&jobSystem_);
+    }
+    // Kamera przed ekstrakcją paczek: wybór poziomu szczegółów (MeshComponent::lods) potrzebuje jej pozycji
+    // z tej samej klatki.
+    if (!scene.hasSystem("CameraExtractionSystem")) {
+        scene.addSystem(std::make_unique<CameraExtractionSystem>());
+    }
     if (!scene.hasSystem("RenderExtractionSystem")) {
         scene.addSystem(std::make_unique<RenderExtractionSystem>(
             materialManager, *materialSystem, *meshManager, *assetRegistry, jobSystem_, *renderer));
     }
     if (!scene.hasSystem("LightSystem")) {
         scene.addSystem(std::make_unique<LightSystem>());
-    }
-    if (!scene.hasSystem("CameraExtractionSystem")) {
-        scene.addSystem(std::make_unique<CameraExtractionSystem>());
     }
     if (!scene.hasSystem("RenderFramePrepSystem")) {
         scene.addSystem(std::make_unique<RenderFramePrepSystem>(jobSystem_));

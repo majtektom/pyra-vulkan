@@ -1,5 +1,7 @@
 #include "render/renderer_impl.h"
 
+#include <cstring>
+
 namespace engine3d {
 
 // G-Buffer: obiekty nieprzezroczyste zapisują albedo, normalne, materiał i pozycję (oświetlenie - deferred).
@@ -10,9 +12,19 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
     beginGBufferRendering(cmd, imageIndex);
     sortGBufferDraws(scene);
     DrawBindCache bound;
-    for (const GBufferDraw& draw : gbufferOrder_) drawGBufferPacket(cmd, bound, *draw.packet);
+    // Kolejne paczki tej samej siatki i materiału (drzewa jednego gatunku w pierścieniu odległości) idą jednym
+    // poleceniem z instancjami; pozostałe - pojedynczo.
+    uint32_t drawCalls = 0;
+    for (size_t i = 0; i < gbufferOrder_.size();) {
+        const size_t end = gbufferBatchEnd(i);
+        if (end - i > 1) drawGBufferInstanced(cmd, bound, i, end);
+        else drawGBufferPacket(cmd, bound, *gbufferOrder_[i].packet);
+        ++drawCalls;
+        i = end;
+    }
     vkCmdEndRendering(cmd);
     Profiler::get().count("pominięte bindowania G-Buffer", static_cast<double>(bound.skipped));
+    Profiler::get().count("rysowania G-Buffer", static_cast<double>(drawCalls));
 
     // G-Buffer gotowy: zapisy rysowania widoczne dla odczytu w shaderze oświetlenia (głębia zostaje celem rysowania).
     vk::ImageBarrier toRead[kGBufferAttachments];
@@ -112,6 +124,62 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         if (a.packet->vertexBuffer != b.packet->vertexBuffer) return a.packet->vertexBuffer < b.packet->vertexBuffer;
         return a.packet->distanceToCamera < b.packet->distanceToCamera;
     });
+}
+
+namespace {
+
+// Czy dwie paczki dają te same push constants materiału poza macierzą obiektu (kolor, tekstury, parametry).
+bool sameMaterialPush(const MaterialPushConstants& a, const MaterialPushConstants& b) {
+    constexpr size_t kAfterModel = offsetof(MaterialPushConstants, baseColorFactor);
+    return std::memcmp(reinterpret_cast<const char*>(&a) + kAfterModel, reinterpret_cast<const char*>(&b) + kAfterModel,
+                       sizeof(MaterialPushConstants) - kAfterModel) == 0;
+}
+
+} // namespace
+
+// Seria do instancingu: zwykłe (nie animowane, bez własnego potoku materiału) paczki z tym samym potokiem,
+// tymi samymi buforami siatki i identycznym materiałem. Sortowanie (sortGBufferDraws) układa je obok siebie.
+size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
+    const GBufferDraw& first = gbufferOrder_[begin];
+    const RenderPacket& a = *first.packet;
+    if (!instancingEnabled_ || first.group != 0 || a.indexBuffer == VK_NULL_HANDLE || a.boneBuffer != VK_NULL_HANDLE)
+        return begin + 1;
+    const MaterialPushConstants pushA = makeMaterialPush(a);
+    size_t end = begin + 1;
+    for (; end < gbufferOrder_.size(); ++end) {
+        const GBufferDraw& d = gbufferOrder_[end];
+        const RenderPacket& b = *d.packet;
+        if (d.group != 0 || d.pipeline != first.pipeline || b.vertexBuffer != a.vertexBuffer ||
+            b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount || b.doubleSided != a.doubleSided ||
+            b.boneBuffer != VK_NULL_HANDLE || !sameMaterialPush(pushA, makeMaterialPush(b))) break;
+    }
+    return end;
+}
+
+// Jedno polecenie rysowania dla serii paczek: macierze do bufora instancji klatki, push constants z pierwszej
+// paczki (useInstances = 1). Brak miejsca w buforze - rysujemy pojedynczo.
+void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindCache& bound, size_t begin, size_t end) {
+    const uint32_t count = static_cast<uint32_t>(end - begin);
+    uint32_t base = 0;
+    Matrix4* out = allocateInstances(count, base);
+    if (!out) {
+        for (size_t i = begin; i < end; ++i) drawGBufferPacket(cmd, bound, *gbufferOrder_[i].packet);
+        return;
+    }
+    for (size_t i = begin; i < end; ++i) *out++ = gbufferOrder_[i].packet->transform;
+
+    const RenderPacket& packet = *gbufferOrder_[begin].packet;
+    bound.bindGlobalSet(cmd, gbufferPipelineLayout_, descriptorSets_[currentFrame_]);
+    bound.bindPipeline(cmd, packet.doubleSided ? gbufferDoubleSidedPipeline_ : gbufferPipeline_);
+    bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
+    bound.bindIndexBuffer(cmd, packet.indexBuffer);
+    MaterialPushConstants push = makeMaterialPush(packet);
+    push.instanceBase = base;
+    push.useInstances = 1;
+    vkCmdPushConstants(cmd, gbufferPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+    // firstInstance = 0: SV_InstanceID liczy się od zera, początek serii podaje instanceBase.
+    vkCmdDrawIndexed(cmd, packet.indexCount, count, 0, 0, 0);
 }
 
 void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const RenderPacket& packet) {

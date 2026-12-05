@@ -1,4 +1,6 @@
 #include "gbuffer/gbuffer_common.hlsl"
+#include "shared/instancing.hlsl"   // objectModel - macierz z push constants albo z bufora instancji
+#include "shared/lod_fade.hlsl"     // applyLodFade - płynne przejście poziomów szczegółów
 
 struct VertexInput
 {
@@ -14,8 +16,9 @@ struct VertexInput
  * Transformuje wierzchołki statycznej siatki do przestrzeni projekcji ekranu 
  * oraz oblicza normalne i pozycje świata niezbędne do napełnienia G-Buffera.
  */
-VertexOutput vertexMain(VertexInput input)
+VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
 {
+    const float4x4 model = objectModel(instanceId);
     float4 worldPos4 = mul(model, float4(input.position, 1.0));
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
@@ -34,5 +37,6 @@ VertexOutput vertexMain(VertexInput input)
  */
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
+    applyLodFade(input.position.xy);
     return shadeGBuffer(input, frontFace);
 }

@@ -14,6 +14,39 @@
 
 namespace engine3d {
 
+// Typy komponentów, o które systemy silnika pytają co klatkę u KAŻDEJ encji (ekstrakcja paczek, światła, teren).
+// Encja zapamiętuje je w szybkich slotach przy addComponent - getComponent<T> dla nich to jeden odczyt zamiast
+// przeglądania listy komponentów z dynamic_cast (przy 30 000 encji lasu w 08_game: ok. 10 ms CPU na klatkę, bo
+// prawie każde zapytanie kończyło się "nie ma" po sprawdzeniu wszystkich komponentów). Wystarczy deklaracja klasy.
+class MeshComponent;
+class TerrainComponent;
+struct LightComponent;
+class TerrainPlacementComponent;
+class CameraComponent;
+
+namespace detail {
+template <class... T>
+struct ComponentTypeList {};
+using FastComponentTypes =
+    ComponentTypeList<MeshComponent, TerrainComponent, LightComponent, TerrainPlacementComponent, CameraComponent>;
+
+// Numer slotu typu T na liście (albo -1 - zwykłe wyszukiwanie).
+template <class T, class List>
+struct FastSlot;
+template <class T>
+struct FastSlot<T, ComponentTypeList<>> {
+    static constexpr int value = -1;
+};
+template <class T, class Head, class... Rest>
+struct FastSlot<T, ComponentTypeList<Head, Rest...>> {
+    static constexpr int next = FastSlot<T, ComponentTypeList<Rest...>>::value;
+    static constexpr int value = std::is_same_v<T, Head> ? 0 : (next < 0 ? -1 : next + 1);
+};
+template <class... T>
+constexpr int listSize(ComponentTypeList<T...>) { return static_cast<int>(sizeof...(T)); }
+inline constexpr int kFastComponentSlots = listSize(FastComponentTypes{});
+} // namespace detail
+
 /**
  * @brief Klasa reprezentująca encję w silniku (byt/obiekt).
  * 
@@ -71,6 +104,7 @@ public:
         if constexpr (std::is_base_of_v<HierarchyComponent, T>) {
             if (!hierarchy_) hierarchy_ = componentPtr;
         }
+        rememberFastSlots(componentPtr, detail::FastComponentTypes{});
         components_.push_back(std::move(component));
         componentPtr->initialize();
         return componentPtr;
@@ -86,6 +120,13 @@ public:
     template <typename T>
     T* getComponent() const {
         static_assert(std::is_base_of<Component, T>::value, "T must derive from Component");
+        // Szybkie sloty (typy pytane co klatkę przez systemy) - ten sam wynik co przeglądanie listy: ostatnio dodany
+        // komponent typu T albo pochodnego.
+        if constexpr (detail::FastSlot<T, detail::FastComponentTypes>::value >= 0) {
+            return static_cast<T*>(fast_[detail::FastSlot<T, detail::FastComponentTypes>::value]);
+        } else if constexpr (std::is_same_v<T, HierarchyComponent>) {
+            return hierarchy_;
+        }
         for (auto it = components_.rbegin(); it != components_.rend(); ++it) {
             if (auto* casted = dynamic_cast<T*>(it->get())) {
                 return casted;
@@ -95,12 +136,21 @@ public:
     }
 
 private:
+    // Wpisuje nowy komponent do slotów typów, którymi jest (is_base_of - klasa pochodna też się liczy). Późniejszy
+    // komponent tego samego typu nadpisuje slot - jak getComponent, które szuka od końca listy.
+    template <class T, class... Fast>
+    void rememberFastSlots(T* component, detail::ComponentTypeList<Fast...>) {
+        int slot = 0;
+        ((std::is_base_of_v<Fast, T> ? (fast_[slot++] = component) : (++slot, nullptr)), ...);
+    }
+
     EntityId id_ = 0;
     std::string name_;
     bool active_ = true;
     TransformComponent* transform_ = nullptr;
     HierarchyComponent* hierarchy_ = nullptr;
     std::vector<std::unique_ptr<Component>> components_;
+    Component* fast_[detail::kFastComponentSlots] = {};
 };
 
 } // namespace engine3d

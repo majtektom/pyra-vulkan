@@ -159,6 +159,21 @@ Kolejność rysowania:
 * grupa 1 — animowane (skinning),
 * grupa 2 — własny materiał zapisujący G-Buffer (teren z teselacją).
 
+**Instancing.** Po sortowaniu kolejne paczki grupy 0 z tą samą siatką (bufory
+wierzchołków i indeksów), tym samym potokiem i identycznymi push constants
+materiału poza macierzą (`gbufferBatchEnd`) idą jednym `vkCmdDrawIndexed` z
+liczbą instancji = długość serii (`drawGBufferInstanced`). Macierze trafiają do
+bufora instancji klatki (`instanceBuffers_`, binding 3 setu 0 - `StructuredBuffer`
+w `shared/globals.hlsl`), a push constants dostają `instanceBase` i
+`useInstances = 1`. Vertex shader bierze macierz przez `objectModel(SV_InstanceID)`
+(`shared/instancing.hlsl`) - pojedyncza paczka ma `useInstances = 0` i macierz z
+push constants jak dawniej. Rysujemy zawsze z `firstInstance = 0`, więc
+`SV_InstanceID` liczy się od zera niezależnie od kompilatora shaderów. Te same
+serie robią mapy cieni (`drawShadowCasterList`: ta sama siatka i tekstura
+albedo). Bufor ma 65 536 macierzy na klatkę (zapełniony - reszta rysuje się
+pojedynczo). `ENGINE_INSTANCING=0` wyłącza łączenie (porównania); profiler
+podaje `rysowania G-Buffer` i `rysowania cieni`.
+
 Po przebiegu G-Buffer przechodzi w `SHADER_READ_ONLY_OPTIMAL`.
 
 `RenderPacket` niesie m.in. `gbufferMaterialPass`, `forwardOpaquePass`,
@@ -284,7 +299,40 @@ descriptorem (set 1) przed rysowaniem animowanej siatki.
 set 0 oraz bufory wierzchołków/indeksów. Jeśli kolejna paczka używa tego samego,
 nie woła `vkCmdBind*` ponownie. To ważne przy tysiącach obiektów.
 
-Push constants materiału: `push_constants.h` (`MaterialPushConstants`, 240 B).
+**Odrzucanie przed ekstrakcją.** `RenderExtractionSystem` odwiedza tylko część
+encji: nieruchome modele (`MeshComponent::stationary`, `spawnStaticModel`) leżą
+w komórkach 80 x 80 j. (`scene/render_cells.h`) z granicami obiektów. Komórka w
+kadrze - normalnie; poza kadrem, ale w kwadracie kaskady słońca lub zasięgu
+światła z cieniem (`Renderer::shadowCullVolumes`, poprzednia klatka) - jej
+paczki są `shadowOnly`; dalej niż najdalszy poziom LOD albo poza wszystkim -
+pomijana. Przesunięty obiekt (`TransformSystem` -> `Scene::markRenderCellsMoved`)
+wraca do zwykłej ścieżki, komórki przebudowuje zmiana `Scene::structureVersion`.
+Każda paczka z granicami spoza stożka widoku kamery staje się `shadowOnly`
+(G-Buffer jej nie rysuje). `ENGINE_RENDER_CELLS=0`, `ENGINE_FRUSTUM_CULL=0`.
+
+**Poziomy szczegółów (LOD).** `MeshComponent::lods` to lista `{meshName,
+fromDistance}`: od tej odległości kamery od początku układu obiektu paczka bierze
+uproszczoną siatkę (pusta nazwa - obiektu dalej nie rysujemy). Wybiera
+`collectRenderPackets` w ekstrakcji, więc ekran i mapy cieni dostają ten sam
+poziom. `CameraExtractionSystem` działa przed `RenderExtractionSystem` - pozycja
+kamery jest z tej samej klatki. Siatki poziomów buduje `buildMeshLod`
+(`core/mesh_lod.h`): małe kawałki siatki (kartki liści) są przerzedzane i
+powiększane o 1/sqrt(ułamka), duże - grupowane w komórkach (wierzchołki komórki
+zlewają się w jeden, drobne gałązki znikają). Dla modeli statycznych:
+`addStaticModelLods(engine, model, poziomy)` (`object/static_model.h`) - potem
+`spawnStaticModel` kopiuje poziomy do komponentów. `ENGINE_LOD=0` - zawsze pełne
+siatki, `ENGINE_LOD_SCALE=<x>` - mnożnik odległości.
+
+Przejście między poziomami jest płynne: w strefie wokół granicy
+(`lodFadeFraction`, 15% odległości) `collectRenderPackets` wysyła obie siatki -
+znikającą z `lodFade = -t`, pojawiającą się z `lodFade = t` (t = postęp 0..1,
+zaokrąglony do 1/32, żeby paczki dalej łączyły się instancingiem). Shader
+G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/lod_fade.hlsl`): ten sam
+szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nich.
+Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
+przeskok.
+
+Push constants materiału: `push_constants.h` (`MaterialPushConstants`, 256 B).
 Układ **musi** się zgadzać z `assets/shaders/shared/material_push.hlsl` —
 `static_assert` pilnuje rozmiaru.
 
