@@ -71,12 +71,12 @@ void SettlersApp::showcaseBuildings() {
         for (float r = 35.0f; r < 175.0f && !placed; r += 8.0f) {
             for (int k = 0; k < 48 && !placed; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 48.0f;
-                const Vec3 p = w.snapToGrid(add(castlePos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(castlePos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(type, p, kPlayer)) {
                     const int id = w.placeBuilding(type, p, kPlayer, true);
                     w.autoConnectFlag(w.buildings[id].flag);
                     if (r < 120.0f) {
-                        sum = add(sum, p);
+                        sum = sum + p;
                         ++count;
                     }
                     placed = true;
@@ -84,7 +84,7 @@ void SettlersApp::showcaseBuildings() {
             }
         }
     }
-    cam_.setFocus(count > 0 ? multiply(sum, 1.0f / static_cast<float>(count)) : castlePos);
+    cam_.setFocus(count > 0 ? sum * (1.0f / static_cast<float>(count)) : castlePos);
     cam_.setDistance(160.0f);
 }
 
@@ -99,13 +99,13 @@ void SettlersApp::runUiTestStep() {
     if (f == 20) {
         // Picking: promień z ekranowej pozycji zamku musi trafić w zamek i w teren obok niego
         float sx, sy;
-        const Vec3 c = add(w.buildings[castle].pos, {0.0f, 8.0f, 0.0f});
+        const Vec3 c = w.buildings[castle].pos + Vec3{0.0f, 8.0f, 0.0f};
         const bool vis = project(c, sx, sy);
         const Ray ray = screenPointToRay(*camera_, sx, sy, screenW_, screenH_);
         uiCheck("worldToScreen/screenPointToRay -> pickBuilding(zamek)", vis && w.pickBuilding(ray) == castle);
         Vec3 hit;
         float gx, gy;
-        const Vec3 g = add(w.buildings[castle].pos, {40.0f, 0.0f, 40.0f});
+        const Vec3 g = w.buildings[castle].pos + Vec3{40.0f, 0.0f, 40.0f};
         project({g.x, w.heightAt(g.x, g.z), g.z}, gx, gy);
         const bool ground = w.pickGround(screenPointToRay(*camera_, gx, gy, screenW_, screenH_), hit);
         uiCheck("Terrain::raycast trafia w punkt terenu", ground && std::abs(hit.x - g.x) < 3.0f && std::abs(hit.z - g.z) < 3.0f);
@@ -114,7 +114,7 @@ void SettlersApp::runUiTestStep() {
         uiTarget_ = {};
         for (int i = 0; i < 400 && uiTarget_.y == 0.0f; ++i) {
             const float a = i * 0.37f, r = 35.0f + (i % 10) * 6.0f;
-            const Vec3 p = w.snapToGrid(add(w.buildings[castle].pos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(w.buildings[castle].pos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             float px, py;
             if (w.canPlace(BuildingType::House, p, kPlayer) && project(p, px, py) && px > 300 && px < screenW_ - 300 &&
                 py > 100 && py < screenH_ - 250) {
@@ -146,7 +146,7 @@ void SettlersApp::runUiTestStep() {
         for (const auto& u : w.units) {
             if (!u.alive || u.faction != kPlayer || u.type == UnitType::Settler) continue;
             float sx, sy;
-            if (!project(add(u.pos, {0.0f, 3.0f, 0.0f}), sx, sy)) continue;
+            if (!project(u.pos + Vec3{0.0f, 3.0f, 0.0f}, sx, sy)) continue;
             minX = std::min(minX, sx); minY = std::min(minY, sy);
             maxX = std::max(maxX, sx); maxY = std::max(maxY, sy);
         }
@@ -161,7 +161,7 @@ void SettlersApp::runUiTestStep() {
     } else if (f == 53) {
         uiCheck("ramka zaznacza wojsko", !selectedSoldiers().empty());
         // Rozkaz ruchu PPM
-        uiMoveTarget_ = add(w.buildings[castle].pos, {0.0f, 0.0f, -45.0f});
+        uiMoveTarget_ = w.buildings[castle].pos + Vec3{0.0f, 0.0f, -45.0f};
         uiMoveTarget_.y = w.heightAt(uiMoveTarget_.x, uiMoveTarget_.z);
         float sx, sy;
         project(uiMoveTarget_, sx, sy);
@@ -179,7 +179,7 @@ void SettlersApp::runUiTestStep() {
         uiCheck("PPM wydaje rozkaz marszu", ordered);
         // Kliknięcie w zamek zaznacza budynek
         float sx, sy;
-        project(add(w.buildings[castle].pos, {0.0f, 8.0f, 0.0f}), sx, sy);
+        project(w.buildings[castle].pos + Vec3{0.0f, 8.0f, 0.0f}, sx, sy);
         pushMouseMotion(sx, sy);
     } else if (f == 65) {
         pushMouseButton(SDL_BUTTON_LEFT, true);
@@ -189,7 +189,7 @@ void SettlersApp::runUiTestStep() {
         uiCheck("LPM na zamku zaznacza budynek", selectedBuilding_ == castle);
         // Kółko myszy z ułamkowymi wartościami (precyzyjna mysz / touchpad)
         float sx, sy;
-        project(add(w.buildings[castle].pos, {60.0f, 0.0f, 60.0f}), sx, sy);
+        project(w.buildings[castle].pos + Vec3{60.0f, 0.0f, 60.0f}, sx, sy);
         pushMouseMotion(std::clamp(sx, 400.0f, screenW_ - 400.0f), std::clamp(sy, 200.0f, screenH_ - 300.0f));
         uiDistBefore_ = cam_.distance();
         for (int i = 0; i < 4; ++i) {
@@ -396,7 +396,7 @@ void SettlersApp::runUiTestStep() {
         std::vector<Vec3> pts;
         for (int i = 0; i < 300 && uiTarget_.y == 0.0f; ++i) {
             const float a = i * 0.41f, r = 30.0f + (i % 8) * 6.0f;
-            Vec3 p = add(w.flags[castleFlag].pos, {std::cos(a) * r, 0.0f, std::sin(a) * r});
+            Vec3 p = w.flags[castleFlag].pos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r};
             p.y = w.heightAt(p.x, p.z);
             float px, py;
             if (w.planRoad(kPlayer, castleFlag, p, pts) && project(p, px, py) && px > 350 && px < screenW_ - 350 && py > 120 &&
@@ -412,7 +412,7 @@ void SettlersApp::runUiTestStep() {
     } else if (f == 250) {
         uiCheck("klawisz T włącza tryb drogi", roadMode_ && roadStart_ < 0);
         float sx, sy;
-        project(add(w.buildings[castle].pos, {0.0f, 8.0f, 0.0f}), sx, sy);
+        project(w.buildings[castle].pos + Vec3{0.0f, 8.0f, 0.0f}, sx, sy);
         pushMouseMotion(sx, sy);
     } else if (f == 252) {
         pushMouseButton(SDL_BUTTON_LEFT, true);

@@ -26,7 +26,7 @@ void RenderFramePrepSystem::update(Scene& scene, float /*deltaTime*/) {
         for (size_t i = begin; i < end; ++i) {
             const auto& t = packets[i].transform;
             const Vec3 objPos = {t.values[12], t.values[13], t.values[14]};
-            const Vec3 diff = subtract(objPos, cameraPos);
+            const Vec3 diff = objPos - cameraPos;
             packets[i].distanceToCamera = dot(diff, diff);
         }
     };

@@ -67,12 +67,12 @@ bool AiPlanner::expansionTarget(int f, BuildingType wanted, Vec3& target, bool* 
     if (blind) *blind = true;
     // Wolny teren: kierunek od ZNANYCH budynków wroga (rozbudowa "do tyłu" jest bezpieczniejsza); gdy wroga jeszcze
     // nie odkryto - w stronę środka mapy. Nieodkryty ląd też jest dobrym celem: wieża go odsłoni.
-    Vec3 away = multiply(home, -1.0f);   // do środka mapy
+    Vec3 away = home * -1.0f;   // do środka mapy
     const auto& enemies = eco_[f].knownEnemyBuildings;
     if (!enemies.empty()) {
         Vec3 c{};
-        for (int bi : enemies) c = add(c, w_.buildings[bi].pos);
-        away = subtract(home, multiply(c, 1.0f / static_cast<float>(enemies.size())));
+        for (int bi : enemies) c = c + w_.buildings[bi].pos;
+        away = home - c * (1.0f / static_cast<float>(enemies.size()));
     }
     const float len = std::sqrt(away.x * away.x + away.z * away.z);
     const float base = len > 1.0f ? std::atan2(away.z, away.x) : 0.0f;
@@ -101,11 +101,11 @@ bool AiPlanner::findSpot(int f, BuildingType t, Vec3& spot) {
         int n = 0;
         for (BuildingType ty : types) {
             for (int bi : e.own[static_cast<size_t>(ty)]) {
-                sum = add(sum, w_.buildings[bi].pos);
+                sum = sum + w_.buildings[bi].pos;
                 ++n;
             }
         }
-        if (n > 0) c = multiply(sum, 1.0f / static_cast<float>(n));
+        if (n > 0) c = sum * (1.0f / static_cast<float>(n));
         return n > 0;
     };
     Vec3 c;
@@ -153,11 +153,11 @@ bool AiPlanner::findSpot(int f, BuildingType t, Vec3& spot) {
         for (size_t t = 0; t < e.own.size(); ++t) {
             if (!producesGoods(static_cast<BuildingType>(t))) continue;
             for (int bi : e.own[t]) {
-                sum = add(sum, w_.buildings[bi].pos);
+                sum = sum + w_.buildings[bi].pos;
                 ++n;
             }
         }
-        if (n > 0 && w_.findPlacementNear(t, f, multiply(sum, 1.0f / static_cast<float>(n)), 10.0f, 70.0f, spot)) return true;
+        if (n > 0 && w_.findPlacementNear(t, f, sum * (1.0f / static_cast<float>(n)), 10.0f, 70.0f, spot)) return true;
         break;
     }
     case BuildingType::Tower: {
@@ -192,15 +192,15 @@ bool AiPlanner::findSpot(int f, BuildingType t, Vec3& spot) {
         // W stronę tego, czego brakuje: idziemy od celu w stronę zamku aż do pierwszego punktu na własnym terenie.
         Vec3 target;
         if (expansionTarget(f, w_.factions[f].aiExpandFor >= 0 ? static_cast<BuildingType>(w_.factions[f].aiExpandFor) : BuildingType::Count, target)) {
-            Vec3 dir = subtract(home, target);
+            Vec3 dir = home - target;
             dir.y = 0.0f;
             const float len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
             if (len > 1.0f) {
-                dir = multiply(dir, 1.0f / len);
+                dir = dir * (1.0f / len);
                 for (float d = 0.0f; d < len; d += 15.0f) {
-                    const Vec3 p = add(target, multiply(dir, d));
+                    const Vec3 p = target + dir * d;
                     if (w_.territoryOwnerAt(p) != f) continue;
-                    const Vec3 inside = add(p, multiply(dir, 20.0f));   // kawałek w głąb, żeby budynek zmieścił się na naszym
+                    const Vec3 inside = p + dir * 20.0f;   // kawałek w głąb, żeby budynek zmieścił się na naszym
                     if (w_.findPlacementNear(t, f, inside, 0.0f, 35.0f, spot, worthIt)) return true;
                     break;
                 }
@@ -231,12 +231,12 @@ void AiPlanner::chooseDefenseTower(int f, const Economy& e, Choice& choice) {
     // przesuwa się z każdą wieżą i wieże pełzłyby w stronę wroga bez końca).
     constexpr float kCos35 = kAiFrontTowerCos;
     const Vec3 home = homeOf(f);
-    Vec3 toFront = subtract(front, home);
+    Vec3 toFront = front - home;
     toFront.y = 0.0f;
     const float frontLen = std::max(1.0f, std::sqrt(toFront.x * toFront.x + toFront.z * toFront.z));
     int frontTowers = 0;
     for (int bi : e.own[static_cast<size_t>(BuildingType::Tower)]) {
-        Vec3 v = subtract(w_.buildings[bi].pos, home);
+        Vec3 v = w_.buildings[bi].pos - home;
         v.y = 0.0f;
         const float len = std::sqrt(v.x * v.x + v.z * v.z);
         if (len < 1.0f) continue;
@@ -380,18 +380,18 @@ bool AiPlanner::defenseFront(int f, Vec3& front, int& level) const {
     }
     if (level == 0) return false;
     // Od zagrożenia w stronę zamku do pierwszego punktu na naszym terenie, potem kawałek w głąb.
-    Vec3 dir = subtract(home, threat);
+    Vec3 dir = home - threat;
     dir.y = 0.0f;
     const float len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
     if (len < 1.0f) {
         front = home;
         return true;
     }
-    dir = multiply(dir, 1.0f / len);
+    dir = dir * (1.0f / len);
     for (float d = 0.0f; d < len; d += 10.0f) {
-        const Vec3 p = add(threat, multiply(dir, d));
+        const Vec3 p = threat + dir * d;
         if (w_.territoryOwnerAt(p) == f) {
-            front = add(p, multiply(dir, 20.0f));
+            front = p + dir * 20.0f;
             return true;
         }
     }

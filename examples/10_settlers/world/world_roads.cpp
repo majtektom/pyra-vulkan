@@ -245,8 +245,8 @@ void World::buildRoadMesh(int id) {
             const Vec3 p1 = ground(b2.x + side.x, b2.z + side.z);
             const Vec3 p2 = ground(b2.x - side.x, b2.z - side.z);
             const Vec3 p3 = ground(a2.x - side.x, a2.z - side.z);
-            const Vec3 mid = multiply(add(add(p0, p1), add(p2, p3)), 0.25f);
-            mb.polygon({p0, p1, p2, p3}, add(mid, down), color);
+            const Vec3 mid = (p0 + p1 + (p2 + p3)) * 0.25f;
+            mb.polygon({p0, p1, p2, p3}, mid + down, color);
         }
     };
     strip(1.9f, 0.25f, {0.43f, 0.35f, 0.24f});

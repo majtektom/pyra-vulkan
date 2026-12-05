@@ -111,7 +111,7 @@ void World::releaseGarrison(int tower) {
         if (u.state == UnitState::Garrison || u.state == UnitState::GoGarrison) {
             u.state = UnitState::Moving;
             u.pos = door;
-            const Vec3 spot = add(door, rotateY({-6.0f + 6.0f * static_cast<float>(k++), 0.0f, 8.0f}, buildings[tower].rotY));
+            const Vec3 spot = door + rotateY({-6.0f + 6.0f * static_cast<float>(k++), 0.0f, 8.0f}, buildings[tower].rotY);
             u.guardPos = spot;
             setPath(u, spot);
         }
@@ -498,7 +498,7 @@ void World::soldierStrike(Unit& u, int id, const Vec3& targetPos, float dt) {
     u.attackCooldown = def.cooldown * randf(0.9f, 1.1f);
     if (def.ranged) {
         // Łucznik: strzała leci po łuku, obrażenia zadaje dopiero po trafieniu (updateProjectiles).
-        fireArrow(add(u.pos, {0.0f, 4.5f, 0.0f}), u.faction, u.targetUnit, u.targetBuilding, def.damage, id);
+        fireArrow(u.pos + Vec3{0.0f, 4.5f, 0.0f}, u.faction, u.targetUnit, u.targetBuilding, def.damage, id);
     } else if (u.targetUnit >= 0) {
         emitSound("sword", u.pos, 0.6f);
         damageUnit(u.targetUnit, def.damage * randf(0.85f, 1.15f), u.faction, id);
@@ -517,10 +517,10 @@ void World::soldierChase(Unit& u, const Vec3& targetPos, float dt) {
         Vec3 approach = targetPos;
         if (u.targetBuilding >= 0) {
             // Do budynku podchodzimy do ściany od naszej strony, nie do jego środka.
-            Vec3 dir = subtract(u.pos, targetPos);
+            Vec3 dir = u.pos - targetPos;
             dir.y = 0.0f;
             dir = normalize(dir);
-            approach = add(targetPos, multiply(dir, buildingDef(buildings[u.targetBuilding].type).halfSize + 1.0f));
+            approach = targetPos + dir * (buildingDef(buildings[u.targetBuilding].type).halfSize + 1.0f);
         }
         setPath(u, approach);
         if (u.path.empty()) {
@@ -629,7 +629,7 @@ void World::reactToTowerFire(Unit& u, int tower) {
     // Za mało sił: cała grupa wycofuje się poza zasięg wieży.
     for (int id : group) {
         Unit& a = units[id];
-        Vec3 away = subtract(a.pos, tw.pos);
+        Vec3 away = a.pos - tw.pos;
         away.y = 0.0f;
         const float len = std::sqrt(away.x * away.x + away.z * away.z);
         if (len < 0.01f) away = {1.0f, 0.0f, 0.0f};
@@ -642,7 +642,7 @@ void World::reactToTowerFire(Unit& u, int tower) {
             const float ang = angles[k];
             const float c = std::cos(ang), sn = std::sin(ang);
             const Vec3 dir{away.x * c - away.z * sn, 0.0f, away.x * sn + away.z * c};
-            const Vec3 p = add(tw.pos, multiply(dir, safeDist));
+            const Vec3 p = tw.pos + dir * safeDist;
             if (nav_.isWalkableWorld(p.x, p.z)) {
                 target = p;
                 target.y = heightAt(p.x, p.z);
@@ -713,9 +713,9 @@ void World::fireArrow(const Vec3& from, int faction, int targetUnit, int targetB
     p.shooter = shooter;
     p.shooterBuilding = shooterBuilding;
     if (targetUnit >= 0) {
-        p.end = add(units[targetUnit].pos, {0.0f, 3.0f, 0.0f});
+        p.end = units[targetUnit].pos + Vec3{0.0f, 3.0f, 0.0f};
     } else {
-        p.end = add(buildings[targetBuilding].pos, {0.0f, buildingDef(buildings[targetBuilding].type).height * 0.3f, 0.0f});
+        p.end = buildings[targetBuilding].pos + Vec3{0.0f, buildingDef(buildings[targetBuilding].type).height * 0.3f, 0.0f};
     }
     const float d = distanceXZ(p.start, p.end);
     p.duration = 0.25f + d / 110.0f;
@@ -734,13 +734,13 @@ void World::updateProjectiles(float dt) {
         if (!p.alive) continue;
         // Strzała naprowadzana na aktualną pozycję celu
         if (p.targetUnit >= 0 && units[p.targetUnit].alive) {
-            p.end = add(units[p.targetUnit].pos, {0.0f, 3.0f, 0.0f});
+            p.end = units[p.targetUnit].pos + Vec3{0.0f, 3.0f, 0.0f};
         }
         p.t += dt / p.duration;
         const float t = std::min(p.t, 1.0f);
         Vec3 pos = lerp(p.start, p.end, t);
         pos.y += p.arcHeight * 4.0f * t * (1.0f - t);
-        Vec3 vel = subtract(p.end, p.start);
+        Vec3 vel = p.end - p.start;
         vel.y += p.arcHeight * 4.0f * (1.0f - 2.0f * t);
         const float horiz = std::sqrt(vel.x * vel.x + vel.z * vel.z);
         auto& tr = p.entity->transform();

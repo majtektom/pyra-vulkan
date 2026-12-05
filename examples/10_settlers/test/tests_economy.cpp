@@ -27,7 +27,7 @@ void SettlersApp::crowdAndAccessTest() {
     bool found = false;
     for (int i = 0; i < 200 && !found; ++i) {
         const float a = i * 0.31f;
-        const Vec3 p = w.snapToGrid(add(door, {std::sin(a) * 45.0f, 0.0f, std::cos(a) * 45.0f}));
+        const Vec3 p = w.snapToGrid(door + Vec3{std::sin(a) * 45.0f, 0.0f, std::cos(a) * 45.0f});
         if (w.canPlace(BuildingType::House, p, kPlayer)) {
             site = p;
             found = true;
@@ -73,7 +73,7 @@ void SettlersApp::crowdAndAccessTest() {
     } else {
         std::string reason;
         // canPlace odrzuca też "poza terytorium" - sprawdzamy sam warunek dojścia
-        const bool sameRegion = nav.sameRegion(door, add(isolated, {0.0f, 0.0f, 10.0f}));
+        const bool sameRegion = nav.sameRegion(door, isolated + Vec3{0.0f, 0.0f, 10.0f});
         uiCheck("obszar odcięty od zamku wykryty", !sameRegion);
         const int b = w.placeBuilding(BuildingType::House, isolated, kPlayer, false);
         for (int i = 0; i < 400 && !w.buildings[b].unreachable; ++i) w.update(0.1f);
@@ -87,7 +87,7 @@ void SettlersApp::crowdAndAccessTest() {
         const Vec3 c = w.buildings[castle].pos;
         for (int i = 0; i < 4000 && !sawAccess; ++i) {
             const float a = i * 0.0731f, r = 40.0f + (i % 37) * 4.0f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (!w.canPlace(BuildingType::House, p, kPlayer, &reason)) sawAccess = sawAccess || reason.find("dojścia") != std::string::npos;
         }
         LOG_INFO("[uitest] canPlace zgłosił 'Brak dojścia' w terytorium: {}", sawAccess ? "tak" : "nie (brak odciętych miejsc w zasięgu)");
@@ -98,7 +98,7 @@ void SettlersApp::crowdAndAccessTest() {
     bool ok = false;
     for (int i = 0; i < 300 && !ok; ++i) {
         const float a = i * 0.53f, r = 50.0f + (i % 9) * 8.0f;
-        const Vec3 p = w.snapToGrid(add(w.buildings[castle].pos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+        const Vec3 p = w.snapToGrid(w.buildings[castle].pos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
         if (w.canPlace(BuildingType::Barracks, p, kPlayer)) {
             spot = p;
             ok = true;
@@ -245,7 +245,7 @@ void SettlersApp::mountainBuildingsTest() {
         for (float r = 40.0f; r < 175.0f; r += 8.0f) {
             for (int k = 0; k < 48; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 48.0f;
-                const Vec3 p = w.snapToGrid(add(castlePos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(castlePos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(type, p, kPlayer)) {
                     out = p;
                     return true;
@@ -260,7 +260,7 @@ void SettlersApp::mountainBuildingsTest() {
     const bool haveMine = findSpot(BuildingType::Mine, mineSpot);
     uiCheck("jest miejsce na kopalnię w górach przy bazie", haveMine);
     std::string reason;
-    w.canPlace(BuildingType::Mine, add(castlePos, {0.0f, 0.0f, 40.0f}), kPlayer, &reason);   // nizina przy zamku
+    w.canPlace(BuildingType::Mine, castlePos + Vec3{0.0f, 0.0f, 40.0f}, kPlayer, &reason);   // nizina przy zamku
     LOG_INFO("[uitest] kopalnia na nizinie: \"{}\"", reason);
     if (haveMine) {
         const int mine = w.placeBuilding(BuildingType::Mine, mineSpot, kPlayer, true);
@@ -308,7 +308,7 @@ void SettlersApp::economyRoadTest() {
         for (float r = minR; r < maxR; r += 6.0f) {
             for (int k = 0; k < 40; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 40.0f + r * 0.01f;
-                const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(type, p, kPlayer)) {
                     out = p;
                     return true;
@@ -484,7 +484,7 @@ void SettlersApp::storageJamTest() {
         for (float r = 40.0f; r < 170.0f; r += 6.0f) {
             for (int k = 0; k < 40; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 40.0f + r * 0.013f;
-                const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(type, p, kPlayer)) {
                     out = p;
                     return true;
@@ -583,7 +583,7 @@ void SettlersApp::autoRecruitTest() {
     for (float r = 45.0f; r < 230.0f && bar < 0; r += 5.0f) {   // mapy są losowe - szukamy szeroko
         for (int k = 0; k < 64 && bar < 0; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 64.0f + r * 0.01f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (w.canPlace(BuildingType::Barracks, p, kPlayer)) bar = w.placeBuilding(BuildingType::Barracks, p, kPlayer, true);
         }
     }
@@ -599,7 +599,7 @@ void SettlersApp::autoRecruitTest() {
     for (int k = 0; k < 4; ++k) {
         for (float r = 40.0f; r < 200.0f; r += 9.0f) {
             const float a = static_cast<float>(k) * 1.7f + r * 0.05f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (w.canPlace(BuildingType::House, p, kPlayer)) {
                 w.placeBuilding(BuildingType::House, p, kPlayer, true);
                 break;
@@ -859,7 +859,7 @@ void SettlersApp::sleepBuildingTest() {
     const Vec3 door = b.door();
     const Vec3 offsets[4] = {{0.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 3.0f}, {-3.0f, 0.0f, 0.0f}};
     for (const Vec3& off : offsets) {
-        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, add(door, off));
+        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, door + off);
         w.units[s].state = UnitState::Idle;
         w.units[s].timer = 1000.0f;   // stoją w miejscu (nie spacerują), czekają na przydział
     }
@@ -930,7 +930,7 @@ void SettlersApp::populationGrowthTest() {
         w.debugKillUnit(victim);
     }
     for (int i = 0; i < 4; ++i) {
-        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, add(keep.door(), {static_cast<float>(i) * 2.0f, 0.0f, 0.0f}));
+        const int s = w.debugSpawnUnit(UnitType::Settler, kPlayer, keep.door() + Vec3{static_cast<float>(i) * 2.0f, 0.0f, 0.0f});
         w.units[s].state = UnitState::Idle;
         w.units[s].timer = 1000.0f;   // stoją i czekają, nie rozchodzą się
     }
@@ -966,7 +966,7 @@ void SettlersApp::idleSpreadTest() {
     for (float r = 240.0f; r < 340.0f && !found; r += 12.0f) {
         for (int k = 0; k < 48 && !found; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.011f;
-            const Vec3 p = w.snapToGrid(add(home, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(home + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (std::abs(p.x) > kWorldHalf - 20.0f || std::abs(p.z) > kWorldHalf - 20.0f) continue;
             if (!w.nav().isWalkableWorld(p.x, p.z)) continue;
             if (w.heightAt(p.x, p.z) < kWaterLevel + 2.0f) continue;
@@ -1042,7 +1042,7 @@ void SettlersApp::productionChainTest() {
                 for (float r = 8.0f; r <= 50.0f; r += 6.0f) {
                     for (int k = 0; k < 32; ++k) {
                         const float a = static_cast<float>(k) * 2.0f * PI / 32.0f;
-                        const Vec3 p = w.snapToGrid(add(n.pos, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                        const Vec3 p = w.snapToGrid(n.pos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                         if (w.canPlace(type, p, kPlayer)) {
                             out = p;
                             return true;
@@ -1055,7 +1055,7 @@ void SettlersApp::productionChainTest() {
         for (float r = 30.0f; r < 175.0f; r += 6.0f) {
             for (int k = 0; k < 48; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
-                const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(type, p, kPlayer)) {
                     out = p;
                     return true;
@@ -1116,7 +1116,7 @@ void SettlersApp::productionChainTest() {
     for (float r = 30.0f; r < 175.0f && !haveQuiet; r += 6.0f) {
         for (int k = 0; k < 48 && !haveQuiet; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (!w.canPlace(BuildingType::Hunter, p, kPlayer) || nearForester(p)) continue;
             quiet = p;
             haveQuiet = true;
@@ -1166,7 +1166,7 @@ bool SettlersApp::constructionStressTest() {
         for (BuildingType t : types) {
             for (int i = 0; i < 300; ++i, ++attempt) {
                 const float a = attempt * 2.399f, r = 40.0f + static_cast<float>((attempt * 7) % 120);
-                const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(t, p, kPlayer)) {
                     sites.push_back(w.placeBuilding(t, p, kPlayer, false, (attempt % 4) * PI * 0.5f));
                     w.autoConnectFlag(w.buildings[sites.back()].flag);   // materiały dowożą tragarze

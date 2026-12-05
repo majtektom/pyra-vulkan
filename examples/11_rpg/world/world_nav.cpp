@@ -45,7 +45,7 @@ Vec3 World::steer(PathFollower& f, const Vec3& from, const Vec3& goal, float dt)
     auto toward = [&](const Vec3& p) {
         const Vec3 d{p.x - from.x, 0.0f, p.z - from.z};
         const float len = std::sqrt(d.x * d.x + d.z * d.z);
-        return len > 0.01f ? multiply(d, 1.0f / len) : Vec3{};
+        return len > 0.01f ? d * (1.0f / len) : Vec3{};
     };
     if (nav_.width() == 0 || nav_.lineWalkable(from, goal)) {
         f.points.clear();

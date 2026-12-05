@@ -39,7 +39,7 @@ int World::pickUnit(const Ray& ray) const {
         if (u.faction != kPlayer && !visibleToPlayer(u.pos)) continue;   // mgła wojny
         const UnitDef& def = unitDef(u.type);
         float t;
-        if (raySphere(ray, add(u.pos, {0.0f, def.height * 0.5f, 0.0f}), std::max(3.2f, def.radius * 1.5f), t) && t < bestT) {
+        if (raySphere(ray, u.pos + Vec3{0.0f, def.height * 0.5f, 0.0f}, std::max(3.2f, def.radius * 1.5f), t) && t < bestT) {
             bestT = t;
             best = static_cast<int>(i);
         }
@@ -58,7 +58,7 @@ int World::pickBuilding(const Ray& ray) const {
         const BuildingDef& def = buildingDef(b.type);
         float t;
         const float h = def.height * (b.constructed ? 0.4f : 0.15f);
-        if (raySphere(ray, add(b.pos, {0.0f, h, 0.0f}), def.halfSize * 1.05f, t) && t < bestT) {
+        if (raySphere(ray, b.pos + Vec3{0.0f, h, 0.0f}, def.halfSize * 1.05f, t) && t < bestT) {
             bestT = t;
             best = static_cast<int>(i);
         }
@@ -152,7 +152,7 @@ bool World::canPlace(BuildingType type, const Vec3& pos, int faction, std::strin
         if (fl.alive && std::abs(fl.pos.x - pos.x) < hr && std::abs(fl.pos.z - pos.z) < hr) return fail("Na fladze");
     }
 
-    const Vec3 door = add(pos, rotateY({0.0f, 0.0f, h + 3.0f}, rotY));
+    const Vec3 door = pos + rotateY({0.0f, 0.0f, h + 3.0f}, rotY);
     if (!nav_.isWalkableWorld(door.x, door.z)) return fail("Wejście zablokowane");
     // Flaga przed wejściem: może to być istniejąca flaga (tuż przy drzwiach), ale nie flaga "prawie" w tym miejscu.
     for (const auto& fl : flags) {

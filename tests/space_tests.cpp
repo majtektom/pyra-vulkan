@@ -243,7 +243,7 @@ void freeFallTests() {
     const double err = length(p / m0 - toDouble(v0));
     check("odrzucenie stopnia zachowuje pęd [m/s]", err < 0.01, err);
     run(sim, 5.0);
-    const double gap = engine3d::physics::length(sim.physics().body(sim.shipBody()).position - sim.physics().body(sim.debris().back().id).position);
+    const double gap = engine3d::length(sim.physics().body(sim.shipBody()).position - sim.physics().body(sim.debris().back().id).position);
     check("stopień oddala się od statku [m]", gap > 10.0 && !sim.destroyed(), gap);
 
     // Odrzucony stopień leci po własnej orbicie Keplera, choć bańka spada ze statkiem (różnica grawitacji - pływy).

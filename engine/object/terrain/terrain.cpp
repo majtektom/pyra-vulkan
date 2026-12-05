@@ -318,7 +318,7 @@ void Terrain::updateNodes(Node* node, const CameraComponent* cam) {
         float centerY = (node->minY + node->maxY) * 0.5f;
         Vec3 nodeWorldCenter{nodeWorldX, centerY, nodeWorldZ};
         
-        Vec3 toNode = subtract(nodeWorldCenter, camPos);
+        Vec3 toNode = nodeWorldCenter - camPos;
         float dist = std::sqrt(dot(toNode, toNode));
         
         // 1. Zbyt daleko (poza farPlane kamery)
@@ -326,7 +326,7 @@ void Terrain::updateNodes(Node* node, const CameraComponent* cam) {
             inFrustum = false;
         } else {
             // 2. Za kamerą (back-of-camera culling)
-            Vec3 camForward = normalize(subtract(cam->target, camPos));
+            Vec3 camForward = normalize(cam->target - camPos);
             if (dot(toNode, camForward) < -radius) {
                 inFrustum = false;
             }

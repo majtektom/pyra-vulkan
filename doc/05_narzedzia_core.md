@@ -71,10 +71,10 @@ struct Matrix4   { float values[16]; static Matrix4 identity(); };
 
 | Grupa | Funkcje |
 |---|---|
-| Wektory | `add`, `subtract`, `multiply(vec, scalar)`, `dot`, `cross`, `normalize`, `lerp` |
+| Wektory | szablon `Vec3T<T>`: `Vec3` (float), `DVec3` (double); operatory `a + b`, `a - b`, `v * s`, `v / s`, `-v`, `+=`; `dot`, `cross`, `length`, `lengthSq`, `normalize`, `lerp`, `mulPerAxis`; zamiana precyzji `vec3Cast<float>(d)` |
 | Kąty | `radians(deg)`, `rotateY`, `angleLerp`, `smoothstep`, `distanceXZ` |
 | Kwaterniony | `normalize`, `conjugate`, `multiply`, `quaternionFromAxisAngle`, `rotateVector` |
-| Macierze | `translation`, `rotationX/Y/Z`, `scale`, `multiply`, `perspective`, `ortho`, `lookAt`, `inverse`, `removeTranslation` |
+| Macierze | `translation`, `rotationX/Y/Z`, `scale`, `composeTransform` (pozycja, kąty, skala), `multiply` (SSE), `perspective`, `ortho`, `lookAt`, `inverse`, `removeTranslation` |
 | Punkty | `transformPoint`, `projectPoint` |
 
 Przykład: kamera patrząca na cel.

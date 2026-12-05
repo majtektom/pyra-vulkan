@@ -81,7 +81,7 @@ void RpgApp::spawnDecoration(int generation) {
     const Vec3 village = world_.village, camp = world_.camp;
     const Vec3 along{camp.x - village.x, 0.0f, camp.z - village.z};
     const float len = std::max(1.0f, std::sqrt(along.x * along.x + along.z * along.z));
-    const Vec3 dir = multiply(along, 1.0f / len);
+    const Vec3 dir = along * (1.0f / len);
     const Vec3 side{dir.z, 0.0f, -dir.x};
 
     // Wolne miejsce: ląd, poza drogą, placem i obozem, z dala od rekwizytów (domy, drzewa, namioty).
@@ -134,7 +134,7 @@ Entity* RpgApp::spawnPlant(const PlantModel& p, const std::string& name, const V
                            bool shadows) {
     if (!p.model.valid() || p.model.height() <= 0.0001f) return nullptr;
     const float s = p.height * sizeJitter / p.model.height();
-    const Vec3 c = rotateY(multiply(p.model.baseCenter(), s), yaw);
+    const Vec3 c = rotateY(p.model.baseCenter() * s, yaw);
     const Vec3 pos{ground.x - c.x, ground.y - c.y, ground.z - c.z};
     return spawnStaticModel(*scene_, p.model, name, pos, {0.0f, yaw, 0.0f}, {s, s, s}, shadows);
 }

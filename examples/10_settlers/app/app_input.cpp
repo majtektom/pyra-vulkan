@@ -200,7 +200,7 @@ void SettlersApp::boxSelect(int x0, int y0, int x1, int y1, bool additive) {
         const Unit& u = world_->units[i];
         if (!u.alive || u.faction != kPlayer || u.state == UnitState::Garrison) continue;
         float sx, sy;
-        if (!worldToScreen(*camera_, add(u.pos, {0.0f, 3.0f, 0.0f}), screenW_, screenH_, sx, sy)) continue;
+        if (!worldToScreen(*camera_, u.pos + Vec3{0.0f, 3.0f, 0.0f}, screenW_, screenH_, sx, sy)) continue;
         if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue;
         (u.type == UnitType::Settler ? settlersSel : soldiers).push_back(static_cast<int>(i));
     }

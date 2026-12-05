@@ -87,12 +87,12 @@ void World::createStartingBases(Difficulty diff) {
         buildings[castle].stock = startRes[f];
         const Vec3 door = buildings[castle].door();
         for (int i = 0; i < 6; ++i) {
-            spawnUnit(UnitType::Settler, f, add(door, {randf(-8, 8), 0.0f, randf(2, 10)}));
+            spawnUnit(UnitType::Settler, f, door + Vec3{randf(-8, 8), 0.0f, randf(2, 10)});
         }
         for (int i = 0; i < 2; ++i) {   // ten sam oddział startowy dla obu stron
-            spawnUnit(UnitType::Swordsman, f, add(door, {-10.0f + i * 5.0f, 0.0f, 16.0f}));
+            spawnUnit(UnitType::Swordsman, f, door + Vec3{-10.0f + i * 5.0f, 0.0f, 16.0f});
         }
-        spawnUnit(UnitType::Archer, f, add(door, {12.0f, 0.0f, 14.0f}));
+        spawnUnit(UnitType::Archer, f, door + Vec3{12.0f, 0.0f, 14.0f});
     }
 
     // Przeciwnik zaczyna z kilkoma budynkami gospodarczymi (zależnie od poziomu trudności).
@@ -132,7 +132,7 @@ void World::generateHeightmap(uint32_t seed) {
     heightmap_.assign(static_cast<size_t>(n) * n, 0.0f);
 
     const Vec3 a = startPos[kPlayer], b = startPos[kEnemy];
-    const Vec3 ab = subtract(b, a);
+    const Vec3 ab = b - a;
     const float abLen2 = dot(ab, ab);
 
     for (int iz = 0; iz < n; ++iz) {

@@ -276,7 +276,7 @@ void AudioSystem::setDistanceModel(float refDistance, float maxDistance) {
 bool AudioSystem::play3D(const std::string& name, const Vec3& position, float volume, float pitchVariation) {
     if (!device_) return false;
     std::lock_guard<std::mutex> lock(mainMutex_);
-    const Vec3 d = subtract(position, listenerPos_);
+    const Vec3 d = position - listenerPos_;
     const float dist = std::sqrt(dot(d, d));
     float att = 1.0f;
     if (dist > refDistance_) {

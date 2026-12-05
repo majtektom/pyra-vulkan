@@ -406,15 +406,13 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             auto frustumCorners = buildCameraFrustumCorners(view);
             const float nearDepth = std::abs(transformPoint(view.view, frustumCorners[0]).z);
             for (int corner = 4; corner < 8; ++corner) {
-                const Vec3 ray = subtract(frustumCorners[corner], view.cameraPosition);
+                const Vec3 ray = frustumCorners[corner] - view.cameraPosition;
                 const Vec3 farViewPosition = transformPoint(view.view, frustumCorners[corner]);
                 const float farViewDepth = std::abs(farViewPosition.z);
                 if (farViewDepth > shadowFarDepth_) {
                     // Kaskady i shader wybierają zakres według głębokości widoku,
                     // więc również narożniki frustum muszą być przycinane tą miarą.
-                    frustumCorners[corner] = add(
-                        view.cameraPosition,
-                        multiply(ray, shadowFarDepth_ / farViewDepth));
+                    frustumCorners[corner] = view.cameraPosition + ray * (shadowFarDepth_ / farViewDepth);
                 }
             }
             // Narożniki dalekiej płaszczyzny leżą teraz na głębokości farUsed; punkt na promieniu
@@ -432,7 +430,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
                 previousSplit = splitFar;
             }
         } else if (type == 3) { // Spot
-            Vec3 target = add(lPos, lDir);
+            Vec3 target = lPos + lDir;
             Vec3 up = std::abs(lDir.y) > 0.99f ? Vec3{1,0,0} : Vec3{0,1,0};
             Matrix4 lView = lookAt(lPos, target, up);
             float outerAngle = std::acos(l.params[1]) * 2.0f;

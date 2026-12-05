@@ -204,7 +204,7 @@ void drawHud(Engine& e, particles::ParticleSystem& particles) {
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
     if (!camera) return;
     const Vec3 p = camera->getOwner()->transform().position;
-    const Vec3 dir = normalize(subtract(camera->target, p));
+    const Vec3 dir = normalize(camera->target - p);
     std::ostringstream pos, look;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z;
     look << "dir: " << std::fixed << std::setprecision(2) << dir.x << " " << dir.y << " " << dir.z;

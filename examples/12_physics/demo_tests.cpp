@@ -36,7 +36,7 @@ void PhysicsDemo::runTestStep() {
         testMemo_ = pos(pyramidTopBody_);
         shootBall(45.0f);
     } else if (f == 170) {
-        const float moved = length(subtract(pos(pyramidTopBody_), testMemo_));
+        const float moved = length(pos(pyramidTopBody_) - testMemo_);
         LOG_INFO("[test] strzał: szczyt piramidy przesunięty o {:.2f} m", moved);
         check("kula wystrzelona z kamery zbija szczyt piramidy", moved > 0.3f);
     } else if (f == 180) {
@@ -111,7 +111,7 @@ void PhysicsDemo::runTestStep() {
         lookAt({20.0f, 7.0f, -1.0f}, {20.0f, 0.5f, 6.0f});
         testMemo_ = {};
         int near = 0;
-        for (const RigidBody& b : physics_.bodies()) near += b.alive && b.isDynamic() && length(subtract(b.position, {20, 0.5f, 6})) < 6.0f;
+        for (const RigidBody& b : physics_.bodies()) near += b.alive && b.isDynamic() && length(b.position - Vec3{20, 0.5f, 6}) < 6.0f;
         testValue_ = static_cast<float>(near);
         explode();
     } else if (f == 325) {
@@ -193,7 +193,7 @@ void PhysicsDemo::runTestStep() {
     } else if (f == 800) {
         const RigidBody& car = physics_.body(car_.chassis());
         const float speed = car_.forwardSpeed(physics_);
-        const float moved = length(subtract(car.position, testMemo_));
+        const float moved = length(car.position - testMemo_);
         const float up = rotateVector(car.orientation, {0, 1, 0}).y;
         LOG_INFO("[test] auto: {:.1f} km/h po 2 s, przejechało {:.1f} m, koła na ziemi {}, 'w górę' {:.2f}", speed * 3.6f, moved,
                  car_.wheelsOnGround(), up);
@@ -205,7 +205,7 @@ void PhysicsDemo::runTestStep() {
         const float springRange = labSpringMaxY_ - labSpringMinY_;
         float pendulumError = 100.0f;
         if (physics_.valid(labPendulumBall_)) {
-            pendulumError = std::abs(length(subtract(physics_.body(labPendulumBall_).position, labPendulumAnchor_)) - 2.5f);
+            pendulumError = std::abs(length(physics_.body(labPendulumBall_).position - labPendulumAnchor_) - 2.5f);
         }
         LOG_INFO("[test] laboratorium: sprężyna ruch {:.2f} j. (min y {:.2f}), wahadło błąd długości {:.3f}",
                  springRange, labSpringMinY_, pendulumError);
@@ -214,8 +214,8 @@ void PhysicsDemo::runTestStep() {
         // Domino: popchnięcie pierwszej kostki w kierunku drugiej ma przewrócić cały rząd.
         if (physics_.valid(dominoFirst_) && dominoBodies_.size() > 1) {
             const RigidBody& first = physics_.body(dominoFirst_);
-            const Vec3 dir = normalize(subtract(physics_.body(dominoBodies_[1]).position, first.position));
-            physics_.applyImpulseAt(dominoFirst_, dir * 2.5f, add(first.position, {0.0f, 0.5f, 0.0f}));
+            const Vec3 dir = normalize(physics_.body(dominoBodies_[1]).position - first.position);
+            physics_.applyImpulseAt(dominoFirst_, dir * 2.5f, first.position + Vec3{0.0f, 0.5f, 0.0f});
         }
     } else if (f == 1880) {
         LOG_INFO("[test] domino: przewróconych {} z {}", dominoFallen_, dominoBodies_.size());

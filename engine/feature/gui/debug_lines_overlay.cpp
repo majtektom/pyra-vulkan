@@ -13,13 +13,13 @@ namespace engine3d {
 int drawDebugLines3D(GuiMgr& gui, const CameraComponent& camera, float screenW, float screenH,
                      const std::vector<physics::DebugLine>& lines, float thickness) {
     const Vec3 eye = camera.getOwner()->transform().position;
-    const Vec3 forward = normalize(subtract(camera.target, eye));
+    const Vec3 forward = normalize(camera.target - eye);
     const float nearDist = camera.nearPlane + 0.05f;
     int drawn = 0;
     for (const auto& l : lines) {
         Vec3 a = l.a, b = l.b;
-        const float da = dot(subtract(a, eye), forward) - nearDist;
-        const float db = dot(subtract(b, eye), forward) - nearDist;
+        const float da = dot(a - eye, forward) - nearDist;
+        const float db = dot(b - eye, forward) - nearDist;
         if (da < 0.0f && db < 0.0f) continue;   // cały odcinek za kamerą
         if (da < 0.0f) a = lerp(a, b, da / (da - db));
         if (db < 0.0f) b = lerp(b, a, db / (db - da));

@@ -33,7 +33,7 @@ void CameraController::setPositionAndTarget(const Vec3& pos, const Vec3& target)
     position_ = realPosition_ = pos;
     
     // Obliczamy wektor kierunku forward (wprost od pozycji do celu).
-    Vec3 forward = normalize(subtract(target, pos));
+    Vec3 forward = normalize(target - pos);
     
     // Wyznaczamy kąt Pitch (pochylenia) za pomocą funkcji arcsin (y to wysokość wektora).
     pitchDegrees_ = std::asin(std::clamp(forward.y, -1.0f, 1.0f)) * 180.0f / PI;
@@ -62,18 +62,16 @@ void CameraController::update(float deltaTime, CameraComponent& cam) {
     const Vec3 right = rotateVector(combined, {1.0f, 0.0f, 0.0f});    // Oś X w prawo.
 
     // Krok 4: Obliczamy wektor ruchu na podstawie naciśniętych klawiszy i kierunków kamery.
-    Vec3 movement = add(add(multiply(forward, forwardVelocity_ * moveSpeed * deltaTime),
-                            multiply(right, strafeVelocity_ * moveSpeed * deltaTime)),
-                       Vec3{0.0f, verticalVelocity_ * moveSpeed * deltaTime, 0.0f});
+    Vec3 movement = forward * (forwardVelocity_ * moveSpeed * deltaTime) + right * (strafeVelocity_ * moveSpeed * deltaTime) + Vec3{0.0f, verticalVelocity_ * moveSpeed * deltaTime, 0.0f};
 
     // Krok 5: Aktualizujemy pozycję i zapisujemy ją w encji kamery.
-    realPosition_ = add(realPosition_, movement);
+    realPosition_ = realPosition_ + movement;
     position_ = realPosition_;
 
     cam.getOwner()->transform().position = position_;
     
     // Nowy punkt target (cel patrzenia) to pozycja przesunięta w kierunku forward.
-    cam.target = add(position_, forward);
+    cam.target = position_ + forward;
     
     // Nowy wektor góry kamery (up) jest prostopadły do wektora prawego (right) i forward.
     cam.up = normalize(cross(right, forward));

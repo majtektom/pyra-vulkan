@@ -42,13 +42,6 @@ using engine3d::physics::BodyId;
 using engine3d::physics::JointId;
 using engine3d::physics::PhysicsWorld;
 using engine3d::physics::kInvalidBody;
-// Działania na Vec3 (float) z silnika fizyki - obok działań na DVec3 (double) z dvec3.h.
-using engine3d::physics::operator+;
-using engine3d::physics::operator-;
-using engine3d::physics::operator*;
-using engine3d::physics::operator+=;
-using engine3d::physics::operator-=;
-using engine3d::physics::length;
 
 enum class MotionMode { Surface, FreeFall };
 

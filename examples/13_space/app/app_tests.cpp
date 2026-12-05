@@ -74,7 +74,7 @@ void SpaceApp::runTestStep() {
     if (f == 400) check("rakieta wystartowała ręcznie", sim_.launched() && sim_.verticalSpeed() > 5.0);
     hold(402, 470, SDL_SCANCODE_D);
     if (f == 540) check("ster D pochyla rakietę, a SAS ją zatrzymuje", dot(sim_.forward(), sim_.up()) < 0.999 && !sim_.destroyed() &&
-                        engine3d::physics::length(sim_.physics().body(sim_.shipBody()).angularVelocity) < 0.2f);
+                        engine3d::length(sim_.physics().body(sim_.shipBody()).angularVelocity) < 0.2f);
     tap(542, SDL_SCANCODE_X);
     if (f == 548) check("X - silnik wyłączony", sim_.controls.throttle == 0.0);
     tap(550, SDL_SCANCODE_F9);
@@ -181,7 +181,7 @@ void SpaceApp::runTestStep() {
         check("silniczki manewrowe widać (cząsteczki)", rcs && rcs->aliveCount() > 0);
     }
     if (f == 864) {
-        spin = engine3d::physics::length(sim_.physics().body(sim_.shipBody()).angularVelocity);
+        spin = engine3d::length(sim_.physics().body(sim_.shipBody()).angularVelocity);
         check("D w trybie cumowania przesuwa statek", std::abs(static_cast<float>(length(sim_.dockInfo().velocity)) - before) > 0.02f && spin < 0.8f);
         autoSpeed_ = 20.0f;   // cumowanie trwa ok. 100-150 s gry
     }

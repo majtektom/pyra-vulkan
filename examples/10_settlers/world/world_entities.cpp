@@ -56,7 +56,7 @@ World::~World() {
 // Punkt przed wejściem: środek budynku + (halfSize + 3) w kierunku przodu (oś +Z obrócona o rotY).
 Vec3 Building::door() const {
     const float half = buildingDef(type).halfSize;
-    return add(pos, rotateY({0.0f, 0.0f, half + 3.0f}, rotY));
+    return pos + rotateY({0.0f, 0.0f, half + 3.0f}, rotY);
 }
 
 // Liczba losowa z przedziału [a, b].
@@ -297,7 +297,7 @@ void World::assignIdleRestPost(Unit& u) {
     if (chosen < 0) return;
     const float angle = randf(0.0f, 2.0f * PI);
     const float radius = randf(5.0f, 22.0f);
-    Vec3 post = add(flags[chosen].pos, {std::cos(angle) * radius, 0.0f, std::sin(angle) * radius});
+    Vec3 post = flags[chosen].pos + Vec3{std::cos(angle) * radius, 0.0f, std::sin(angle) * radius};
     if (!nav_.isWalkableWorld(post.x, post.z)) post = flags[chosen].pos;
     u.guardPos = post;
 }

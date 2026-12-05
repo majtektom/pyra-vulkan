@@ -67,7 +67,7 @@ void SettlersApp::drawHud(Engine& e, const InputSnapshot& in) {
     // Zaznaczona flaga: ramka wokół jej położenia na ekranie.
     if (selectedFlag_ >= 0 && w.flags[selectedFlag_].alive) {
         float sx, sy;
-        if (worldToScreen(*camera_, add(w.flags[selectedFlag_].pos, {0.0f, 2.5f, 0.0f}), screenW_, screenH_, sx, sy)) {
+        if (worldToScreen(*camera_, w.flags[selectedFlag_].pos + Vec3{0.0f, 2.5f, 0.0f}, screenW_, screenH_, sx, sy)) {
             gui_->addOverlayFrame(sx - 16.0f, sy - 26.0f, 32.0f, 44.0f, 2.0f, {0.4f, 1.0f, 0.5f, 0.95f}, 0.95f);
         }
     }
@@ -152,9 +152,9 @@ void SettlersApp::drawWorldBars() {
         const UnitDef& def = unitDef(u.type);
         const bool show = u.selected || u.hp < def.maxHp || w.gameTime - u.lastDamagedTime < kHpBarAfterHitSeconds;
         if (!show) continue;
-        if (length2(subtract(u.pos, eye)) > maxDist * maxDist) continue;
+        if (length2(u.pos - eye) > maxDist * maxDist) continue;
         float sx, sy;
-        if (!worldToScreen(*camera_, add(u.pos, {0.0f, def.height + 1.6f, 0.0f}), screenW_, screenH_, sx, sy)) continue;
+        if (!worldToScreen(*camera_, u.pos + Vec3{0.0f, def.height + 1.6f, 0.0f}, screenW_, screenH_, sx, sy)) continue;
         const float bw = 26.0f;
         const Color fill = u.faction == kPlayer ? hpColor(u.hp / def.maxHp) : Color{0.95f, 0.25f, 0.2f, 1.0f};
         bar(sx - bw * 0.5f, sy, bw, 4.0f, u.hp / def.maxHp, fill, kWorldBarDepth);
@@ -165,10 +165,10 @@ void SettlersApp::drawWorldBars() {
         const BuildingDef& def = buildingDef(b.type);
         const bool show = b.selected || !b.constructed || b.hp < def.maxHp * 0.999f || w.gameTime - b.lastDamagedTime < kHpBarAfterHitSeconds;
         if (!show) continue;
-        if (length2(subtract(b.pos, eye)) > maxDist * maxDist * 1.4f) continue;
+        if (length2(b.pos - eye) > maxDist * maxDist * 1.4f) continue;
         const float top = b.constructed ? def.height + 3.0f : def.height * 0.75f + 3.0f;
         float sx, sy;
-        if (!worldToScreen(*camera_, add(b.pos, {0.0f, top, 0.0f}), screenW_, screenH_, sx, sy)) continue;
+        if (!worldToScreen(*camera_, b.pos + Vec3{0.0f, top, 0.0f}, screenW_, screenH_, sx, sy)) continue;
         const float bw = 54.0f;
         const Color fill = b.faction == kPlayer ? hpColor(b.hp / def.maxHp) : Color{0.95f, 0.25f, 0.2f, 1.0f};
         bar(sx - bw * 0.5f, sy, bw, 5.0f, b.hp / def.maxHp, fill, kWorldBarDepth);
@@ -227,7 +227,7 @@ void SettlersApp::drawWorldBars() {
             continue;
         }
         float sx, sy;
-        if (!worldToScreen(*camera_, add(b.pos, {0.0f, def.height + 7.0f, 0.0f}), screenW_, screenH_, sx, sy)) continue;
+        if (!worldToScreen(*camera_, b.pos + Vec3{0.0f, def.height + 7.0f, 0.0f}, screenW_, screenH_, sx, sy)) continue;
         const float tw = engine_.measureText(label, 0.5f);
         const float iconPx = 2.0f;
         const float iconW = b.sleeping ? static_cast<float>(kSleepIcon.width()) * iconPx : 0.0f;
@@ -265,7 +265,7 @@ void SettlersApp::drawMinimap() {
                     const Vec3 p{(static_cast<float>(x) + 0.5f) / n * 2.0f * kWorldHalf - kWorldHalf, 0.0f,
                                  (static_cast<float>(y) + 0.5f) / n * 2.0f * kWorldHalf - kWorldHalf};
                     const float k = w.visibleToPlayer(p) ? 1.0f : (w.exploredByPlayer(p) ? 0.45f : 0.0f);
-                    c = multiply(c, k);
+                    c = c * k;
                 }
                 uint8_t* px = &rgba[(static_cast<size_t>(y) * n + x) * 4];
                 px[0] = static_cast<uint8_t>(std::clamp(c.x, 0.0f, 1.0f) * 255.0f);

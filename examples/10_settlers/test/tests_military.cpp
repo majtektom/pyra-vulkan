@@ -21,12 +21,12 @@ void SettlersApp::territoryCaptureTest() {
     w.aiEnabled = false;
     const Vec3 enemyCastle = w.buildings[w.factions[kEnemy].castle].pos;
     const Vec3 playerCastle = w.buildings[w.factions[kPlayer].castle].pos;
-    Vec3 dir = subtract(playerCastle, enemyCastle);
+    Vec3 dir = playerCastle - enemyCastle;
     dir.y = 0.0f;
     dir = normalize(dir);
     const float castleR = buildingDef(BuildingType::Castle).territoryRadius;
-    const Vec3 housePos = w.snapToGrid(add(enemyCastle, multiply(dir, castleR - 30.0f)));
-    const Vec3 towerPos = w.snapToGrid(add(enemyCastle, multiply(dir, castleR + 20.0f)));
+    const Vec3 housePos = w.snapToGrid(enemyCastle + dir * (castleR - 30.0f));
+    const Vec3 towerPos = w.snapToGrid(enemyCastle + dir * (castleR + 20.0f));
 
     const int house = w.placeBuilding(BuildingType::House, housePos, kEnemy, true);
     w.update(0.1f);
@@ -43,9 +43,9 @@ void SettlersApp::territoryCaptureTest() {
     Vec3 roadEnd = houseDoor;
     std::string roadReason;
     int enemyRoadFlag = -1;
-    for (const Vec3& d : {side, multiply(side, -1.0f), dir, normalize(add(side, dir)), normalize(subtract(dir, side))}) {
+    for (const Vec3& d : {side, side * -1.0f, dir, normalize(side + dir), normalize(dir - side)}) {
         if (houseFlag < 0 || enemyRoadFlag >= 0) break;
-        roadEnd = w.snapToGrid(add(houseDoor, multiply(d, 14.0f)));
+        roadEnd = w.snapToGrid(houseDoor + d * 14.0f);
         enemyRoadFlag = w.buildRoad(kEnemy, houseFlag, roadEnd, &roadReason);
     }
     if (enemyRoadFlag < 0) LOG_INFO("[uitest] droga wroga od domu niemożliwa na tej mapie: {}", roadReason);
@@ -83,7 +83,7 @@ void SettlersApp::territoryCaptureTest() {
     uiCheck("zamek wroga zostaje na jego terenie", w.territoryOwnerAt(enemyCastle) == kEnemy);
     // Granica w środku nakładania się zasięgów: punkt w połowie drogi wieża-zamek należy do kogoś (brak ziemi niczyjej).
     uiCheck("brak ziemi niczyjej między wieżą a zamkiem wroga",
-            w.territoryOwnerAt(multiply(add(towerPos, enemyCastle), 0.5f)) >= 0);
+            w.territoryOwnerAt((towerPos + enemyCastle) * 0.5f) >= 0);
 
     w.demolish(tower);
     w.update(0.1f);
@@ -108,7 +108,7 @@ void SettlersApp::towerAssaultTest() {
     }
     const Vec3 pc = w.buildings[w.factions[kPlayer].castle].pos;
     const Vec3 ec = w.buildings[w.factions[kEnemy].castle].pos;
-    Vec3 dir = subtract(ec, pc);
+    Vec3 dir = ec - pc;
     dir.y = 0.0f;
     dir = normalize(dir);
     Vec3 spot{};
@@ -120,7 +120,7 @@ void SettlersApp::towerAssaultTest() {
         const int side = (k % 2 == 0) ? k / 2 : -(k + 1) / 2;   // 0, -1, 1, -2, 2...
         for (float d = span * 0.3f; d < span * 0.7f && !found; d += 12.0f) {
             const int kk = side;
-            const Vec3 p = w.snapToGrid(add(add(pc, multiply(dir, d)), multiply(Vec3{-dir.z, 0.0f, dir.x}, kk * 15.0f)));
+            const Vec3 p = w.snapToGrid(pc + dir * d + Vec3{-dir.z, 0.0f, dir.x} * (kk * 15.0f));
             if (w.nav().isAreaFree(p.x - 9, p.z - 9, p.x + 9, p.z + 9) && w.nav().sameRegion(p, w.buildings[w.factions[kPlayer].castle].door()) &&
                 w.heightAt(p.x, p.z) > kWaterLevel + 3.0f && w.heightAt(p.x, p.z) < kMountainLevel) {
                 spot = p;
@@ -139,8 +139,8 @@ void SettlersApp::towerAssaultTest() {
     uiCheck("żołnierz obsadza wieżę", w.garrisonOf(tower) == 1);
 
     std::vector<int> attackers;
-    const Vec3 start = add(spot, multiply(dir, -45.0f));
-    for (int k = 0; k < 3; ++k) attackers.push_back(w.debugSpawnUnit(UnitType::Swordsman, kPlayer, add(start, {k * 4.0f, 0.0f, 0.0f})));
+    const Vec3 start = spot + dir * -45.0f;
+    for (int k = 0; k < 3; ++k) attackers.push_back(w.debugSpawnUnit(UnitType::Swordsman, kPlayer, start + Vec3{k * 4.0f, 0.0f, 0.0f}));
     w.commandAttackBuilding(attackers, tower);
     bool sally = false;
     float t = 0.0f;
@@ -170,7 +170,7 @@ void SettlersApp::towerHarassTest() {
     for (float r = 220.0f; r < 460.0f && !found; r += 12.0f) {
         for (int k = 0; k < 48 && !found; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.013f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (std::abs(p.x) > kWorldHalf - 30.0f || std::abs(p.z) > kWorldHalf - 30.0f) continue;
             if (w.territoryOwnerAt(p) == kPlayer) continue;   // nie zmieniamy terytorium gracza
             if (w.heightAt(p.x, p.z) < kWaterLevel + 3.0f || w.heightAt(p.x, p.z) > kSnowLine - 3.0f) continue;
@@ -193,7 +193,7 @@ void SettlersApp::towerHarassTest() {
     auto spawnNear = [&](float angle, float radius) {
         for (int k = 0; k < 12; ++k) {
             const float a = angle + static_cast<float>(k) * 0.5f;
-            const Vec3 p = add(spot, {std::cos(a) * radius, 0.0f, std::sin(a) * radius});
+            const Vec3 p = spot + Vec3{std::cos(a) * radius, 0.0f, std::sin(a) * radius};
             if (w.nav().isWalkableWorld(p.x, p.z)) return w.debugSpawnUnit(UnitType::Swordsman, kPlayer, p);
         }
         return -1;
@@ -213,7 +213,7 @@ void SettlersApp::towerHarassTest() {
     }
 
     // 2. Szturm na wieżę ma pierwszeństwo przed gonieniem wrogiego osadnika.
-    const int bait = w.debugSpawnUnit(UnitType::Settler, kEnemy, add(spot, {20.0f, 0.0f, 0.0f}));
+    const int bait = w.debugSpawnUnit(UnitType::Settler, kEnemy, spot + Vec3{20.0f, 0.0f, 0.0f});
     const int attacker = spawnNear(0.0f, 55.0f);
     if (attacker >= 0) {
         w.commandAttackBuilding({attacker}, tower);
@@ -298,7 +298,7 @@ void SettlersApp::fogOfWarTest() {
     const bool homeVisible = w.visibleToPlayer(home);
     const bool enemyHiddenAtStart = !w.exploredByPlayer(enemy) && !w.visibleToPlayer(enemy);
     // Zwiadowca obok zamku wroga
-    const int scout = w.debugSpawnUnit(UnitType::Swordsman, kPlayer, add(w.buildings[ec].door(), {0.0f, 0.0f, 25.0f}));
+    const int scout = w.debugSpawnUnit(UnitType::Swordsman, kPlayer, w.buildings[ec].door() + Vec3{0.0f, 0.0f, 25.0f});
     for (int i = 0; i < 5; ++i) w.update(0.1f);
     const bool enemySeen = w.exploredByPlayer(enemy) && w.visibleToPlayer(enemy);
     w.debugKillUnit(scout);
@@ -329,7 +329,7 @@ void SettlersApp::fleeAndDefenseTest() {
     for (float r = 70.0f; r < 200.0f && !found; r += 8.0f) {
         for (int k = 0; k < 32 && !found; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 32.0f + r * 0.03f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             // Wrogów test stawia 5, 50 i 60 j. dalej w osi X; zajęte pole przesunęłoby jednostkę na
             // najbliższe wolne (spawnUnit), a test sprawdza właśnie granicę zasięgu 55 - wszystkie muszą być wolne.
             auto free = [&](float dx) { return w.nav().isWalkableWorld(p.x + dx, p.z); };
@@ -344,7 +344,7 @@ void SettlersApp::fleeAndDefenseTest() {
         return;
     }
     const int settler = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
-    const int enemy = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {5.0f, 0.0f, 0.0f}));
+    const int enemy = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, spot + Vec3{5.0f, 0.0f, 0.0f});
     w.update(0.1f);
     const Unit& s = w.units[settler];
     const bool shelter = s.fleeTo >= 0 && w.buildings[s.fleeTo.get()].alive &&
@@ -359,7 +359,7 @@ void SettlersApp::fleeAndDefenseTest() {
     w.units[settler].fleeTo = -1;
     w.units[settler].fleeCheck = 0.8f;
     const Vec3 fieldStart = w.units[settler].pos;
-    const Vec3 fieldGoal = add(fieldStart, {-40.0f, 0.0f, 0.0f});
+    const Vec3 fieldGoal = fieldStart + Vec3{-40.0f, 0.0f, 0.0f};
     w.units[settler].goal = fieldGoal;
     w.units[settler].path = {fieldGoal};
     w.units[settler].pathIndex = 0;
@@ -374,7 +374,7 @@ void SettlersApp::fleeAndDefenseTest() {
 
     // Łucznik w zasięgu strzału (50 j.) - osadnik ma zacząć uciekać. Miecznik w tej odległości już nie.
     const int watcher = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
-    const int farEnemy = w.debugSpawnUnit(UnitType::Archer, kEnemy, add(spot, {50.0f, 0.0f, 0.0f}));
+    const int farEnemy = w.debugSpawnUnit(UnitType::Archer, kEnemy, spot + Vec3{50.0f, 0.0f, 0.0f});
     w.update(0.1f);
     LOG_INFO("[uitest] ucieczka przed łucznikiem: stan {}", World::stateName(w.units[watcher].state));
     uiCheck("osadnik ucieka, gdy jest w zasięgu strzału łucznika", w.units[watcher].alive &&
@@ -384,7 +384,7 @@ void SettlersApp::fleeAndDefenseTest() {
 
     // Miecznik w tej samej odległości (60 j.) nie sięga - osadnik nie ma powodu uciekać.
     const int calmSettler = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
-    const int farMelee = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(spot, {60.0f, 0.0f, 0.0f}));
+    const int farMelee = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, spot + Vec3{60.0f, 0.0f, 0.0f});
     w.update(0.1f);
     uiCheck("osadnik nie ucieka przed miecznikiem poza zasięgiem", w.units[calmSettler].alive &&
                                                                      w.units[calmSettler].state != UnitState::Flee);
@@ -393,7 +393,7 @@ void SettlersApp::fleeAndDefenseTest() {
 
     // Łucznik na 60 j. jest już poza nowym zasięgiem 55 - osadnik nie ma powodu uciekać.
     const int calmArcherTarget = w.debugSpawnUnit(UnitType::Settler, kPlayer, spot);
-    const int farArcher = w.debugSpawnUnit(UnitType::Archer, kEnemy, add(spot, {60.0f, 0.0f, 0.0f}));
+    const int farArcher = w.debugSpawnUnit(UnitType::Archer, kEnemy, spot + Vec3{60.0f, 0.0f, 0.0f});
     w.update(0.1f);
     uiCheck("osadnik nie ucieka przed łucznikiem poza zasięgiem 55", w.units[calmArcherTarget].alive &&
                                                                        w.units[calmArcherTarget].state != UnitState::Flee);
@@ -403,7 +403,7 @@ void SettlersApp::fleeAndDefenseTest() {
     // Osadnik JUŻ stoi przy zamku i jest atakowany. Ma porzucić to schronienie
     // i uciekać dalej (inna wieża/zamek albo pole), a nie stać w miejscu ataku.
     const int cornered = w.debugSpawnUnit(UnitType::Settler, kPlayer, ref);
-    const int pursuer = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, add(ref, {5.0f, 0.0f, 0.0f}));
+    const int pursuer = w.debugSpawnUnit(UnitType::Swordsman, kEnemy, ref + Vec3{5.0f, 0.0f, 0.0f});
     w.units[cornered].hp = 1000.0f;
     w.units[cornered].state = UnitState::Flee;
     w.units[cornered].fleeTo = castle;
@@ -428,7 +428,7 @@ void SettlersApp::fleeAndDefenseTest() {
     for (float r = 220.0f; r < 430.0f && !towerSpot; r += 10.0f) {
         for (int k = 0; k < 48 && !towerSpot; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.017f;
-            const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (std::abs(p.x) > kWorldHalf - 40.0f || std::abs(p.z) > kWorldHalf - 40.0f) continue;
             if (w.heightAt(p.x, p.z) < kWaterLevel + 4.0f || !w.nav().isAreaFree(p.x - 10.0f, p.z - 10.0f, p.x + 10.0f, p.z + 10.0f)) continue;
             bool nearPlayer = false;
@@ -452,7 +452,7 @@ void SettlersApp::fleeAndDefenseTest() {
         for (float r = 70.0f; r < towerReach - 10.0f && !settlerSpot; r += 6.0f) {
             for (int k = 0; k < 24 && !settlerSpot; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
-                const Vec3 p = add(towerPos, {std::cos(a) * r, 0.0f, std::sin(a) * r});
+                const Vec3 p = towerPos + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r};
                 if (w.nav().isWalkableWorld(p.x, p.z)) {
                     settlerPos = p;
                     settlerSpot = true;
@@ -517,7 +517,7 @@ void SettlersApp::aiPlannerTest() {
         for (float r = 40.0f; r < 230.0f; r += 6.0f) {
             for (int k = 0; k < 48; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 48.0f + r * 0.02f;
-                const Vec3 p = w.snapToGrid(add(home, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(home + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (!w.canPlace(t, p, f)) continue;
                 if (needRock && TestAccess::countNodesInRange(w, NodeKind::Rock, p, buildingDef(t).workRadius) > 0) continue;
                 return w.placeBuilding(t, p, f, true);
@@ -589,21 +589,21 @@ void SettlersApp::aiDefenseTest() {
     const Vec3 door = w.buildings[castle].door();
     std::vector<int> squad;
     for (int i = 0; i < 3; ++i) {
-        squad.push_back(w.debugSpawnUnit(UnitType::Swordsman, f, add(door, {static_cast<float>(i) * 5.0f, 0.0f, 6.0f})));
+        squad.push_back(w.debugSpawnUnit(UnitType::Swordsman, f, door + Vec3{static_cast<float>(i) * 5.0f, 0.0f, 6.0f}));
     }
     Vec3 threat{};
     bool found = false;
     for (float r = 100.0f; r < 200.0f && !found; r += 10.0f) {
         for (int k = 0; k < 24 && !found; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
-            const Vec3 p = w.snapToGrid(add(door, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(door + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (w.nav().isWalkableWorld(p.x, p.z) && w.nav().sameRegion(door, p)) {
                 threat = p;
                 found = true;
             }
         }
     }
-    if (!found) threat = add(door, {120.0f, 0.0f, 0.0f});
+    if (!found) threat = door + Vec3{120.0f, 0.0f, 0.0f};
     const int victim = w.debugSpawnUnit(UnitType::Settler, f, threat);
     w.gameTime += 10.0f;   // pewność, że cooldown poprzedniego rozkazu obrony minął
     w.debugDamageUnit(victim, 0.01f, kPlayer);   // atak gracza ustawia lastAttackPos/Time dla AI

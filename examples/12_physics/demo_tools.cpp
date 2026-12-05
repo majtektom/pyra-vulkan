@@ -101,7 +101,7 @@ void PhysicsDemo::lookAt(const Vec3& eye, const Vec3& target) {
 }
 
 Vec3 PhysicsDemo::aimOrigin() const { return camera_->getOwner()->transform().position; }
-Vec3 PhysicsDemo::aimDirection() const { return normalize(subtract(camera_->target, aimOrigin())); }
+Vec3 PhysicsDemo::aimDirection() const { return normalize(camera_->target - aimOrigin()); }
 
 // Klatka: klawisze -> kamera albo postać -> narzędzia -> krok fizyki -> modele -> HUD i debuger.
 void PhysicsDemo::update(float dt) {
@@ -178,8 +178,8 @@ void PhysicsDemo::stepPhysics(float dt) {
 void PhysicsDemo::shootBall(float speed, float radius) {
     BodyDesc d;
     d.shape = Shape::sphere(radius);
-    d.position = add(aimOrigin(), multiply(aimDirection(), 1.0f));
-    d.linearVelocity = multiply(aimDirection(), speed);
+    d.position = aimOrigin() + aimDirection() * 1.0f;
+    d.linearVelocity = aimDirection() * speed;
     d.mass = 2.0f;
     d.restitution = 0.3f;
     addBody(d, {0.95f, 0.85f, 0.2f});
@@ -204,19 +204,19 @@ void PhysicsDemo::updateGrab(float dt) {
         return;
     }
     RigidBody& b = physics_.body(held_);
-    const Vec3 target = add(aimOrigin(), multiply(aimDirection(), holdDistance_));
-    const Vec3 toTarget = subtract(target, b.position);
-    Vec3 v = multiply(toTarget, 10.0f);
+    const Vec3 target = aimOrigin() + aimDirection() * holdDistance_;
+    const Vec3 toTarget = target - b.position;
+    Vec3 v = toTarget * 10.0f;
     const float maxSpeed = 25.0f;
     const float len = length(v);
-    if (len > maxSpeed) v = multiply(v, maxSpeed / len);
+    if (len > maxSpeed) v = v * (maxSpeed / len);
     physics_.setVelocity(held_, v);
-    b.angularVelocity = multiply(b.angularVelocity, 0.9f);
+    b.angularVelocity = b.angularVelocity * 0.9f;
 }
 
 void PhysicsDemo::throwHeld() {
     if (held_ == kInvalidBody) return;
-    physics_.setVelocity(held_, multiply(aimDirection(), kThrowSpeed));
+    physics_.setVelocity(held_, aimDirection() * kThrowSpeed);
     held_ = kInvalidBody;
 }
 
@@ -229,19 +229,19 @@ void PhysicsDemo::explode() {
     for (BodyId id : physics_.overlapSphere(center, kExplosionRadius)) {
         const RigidBody& b = physics_.body(id);
         if (!b.isDynamic() || id == characterBody_) continue;
-        Vec3 dir = subtract(b.position, center);
+        Vec3 dir = b.position - center;
         const float d = length(dir);
         const float f = std::max(0.0f, 1.0f - d / kExplosionRadius);
-        dir = d > 0.01f ? multiply(dir, 1.0f / d) : Vec3{0.0f, 1.0f, 0.0f};
-        dir = normalize(add(dir, {0.0f, 0.8f, 0.0f}));
-        physics_.applyImpulseAt(id, multiply(dir, kExplosionSpeed * f / b.invMass), add(b.position, {0.0f, 0.2f, 0.0f}));
+        dir = d > 0.01f ? dir * (1.0f / d) : Vec3{0.0f, 1.0f, 0.0f};
+        dir = normalize(dir + Vec3{0.0f, 0.8f, 0.0f});
+        physics_.applyImpulseAt(id, dir * (kExplosionSpeed * f / b.invMass), b.position + Vec3{0.0f, 0.2f, 0.0f});
     }
 }
 
 // 1 skrzynia, 2 kula, 3 kapsuła, 4 ragdoll, 5 wieża 5 skrzyń - przed kamerą.
 void PhysicsDemo::spawnInFront(int kind) {
     const Vec3 f = aimDirection();
-    Vec3 p = add(aimOrigin(), multiply(Vec3{f.x, 0.0f, f.z}, 5.0f));
+    Vec3 p = aimOrigin() + Vec3{f.x, 0.0f, f.z} * 5.0f;
     p.y = std::max(p.y, 1.5f);
     if (kind == 3) {
         createRagdoll({p.x, 0.0f, p.z}, std::atan2(-f.x, -f.z));
@@ -288,7 +288,7 @@ void PhysicsDemo::toggleCharacter() {
         if (physics_.valid(characterBody_)) physics_.destroyBody(characterBody_);
         characterBody_ = kInvalidBody;
         characterGroundBody_ = kInvalidBody;
-        lookAt(aimOrigin(), add(aimOrigin(), aimDirection()));
+        lookAt(aimOrigin(), aimOrigin() + aimDirection());
     }
 }
 
@@ -299,12 +299,12 @@ void PhysicsDemo::updateCharacter(float dt) {
     const Vec3 forward{std::sin(characterYaw_), 0.0f, std::cos(characterYaw_)};
     const Vec3 right{forward.z, 0.0f, -forward.x};
     Vec3 move{};
-    if (engine_.actionDown(FlyCamera::kMoveForward)) move = add(move, forward);
-    if (engine_.actionDown(FlyCamera::kMoveBackward)) move = subtract(move, forward);
-    if (engine_.actionDown(FlyCamera::kMoveRight)) move = subtract(move, right);
-    if (engine_.actionDown(FlyCamera::kMoveLeft)) move = add(move, right);
+    if (engine_.actionDown(FlyCamera::kMoveForward)) move = move + forward;
+    if (engine_.actionDown(FlyCamera::kMoveBackward)) move = move - forward;
+    if (engine_.actionDown(FlyCamera::kMoveRight)) move = move - right;
+    if (engine_.actionDown(FlyCamera::kMoveLeft)) move = move + right;
     if (test_) move = testWalk_;
-    if (length(move) > 0.01f) move = multiply(normalize(move), kWalkSpeed * (in.keys[SDL_SCANCODE_LSHIFT] ? 2.0f : 1.0f));
+    if (length(move) > 0.01f) move = normalize(move) * (kWalkSpeed * (in.keys[SDL_SCANCODE_LSHIFT] ? 2.0f : 1.0f));
     if (characterGround_ && engine_.keyPressed(SDL_SCANCODE_SPACE)) characterVy_ = kJumpSpeed;
     characterVy_ -= 9.81f * dt;
     Vec3 displacement{move.x * dt, characterVy_ * dt, move.z * dt};
@@ -315,7 +315,7 @@ void PhysicsDemo::updateCharacter(float dt) {
         displacement += platformV * dt;
     }
     const CharacterMove m = moveCharacter(physics_, characterSettings_, characterPos_, displacement);
-    const Vec3 velocity = multiply(subtract(m.position, characterPos_), 1.0f / std::max(dt, 1e-4f));
+    const Vec3 velocity = (m.position - characterPos_) * (1.0f / std::max(dt, 1e-4f));
     characterPos_ = m.position;
     characterGround_ = m.onGround;
     characterGroundBody_ = m.onGround ? m.groundBody : kInvalidBody;
@@ -328,7 +328,7 @@ void PhysicsDemo::updateCharacter(float dt) {
     const Vec3 look{std::sin(characterYaw_) * std::cos(characterPitch_), std::sin(characterPitch_),
                     std::cos(characterYaw_) * std::cos(characterPitch_)};
     camera_->getOwner()->transform().position = eye;
-    camera_->target = add(eye, look);
+    camera_->target = eye + look;
 }
 
 // Ramię kinematyczne: obrót kodu gry; prędkość kątowa podana fizyce, żeby kontakty wiedziały, jak szybko pcha.

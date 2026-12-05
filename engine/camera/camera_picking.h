@@ -13,7 +13,7 @@ struct Ray {
     Vec3 origin{};
     Vec3 direction{0.0f, 0.0f, -1.0f};
 
-    [[nodiscard]] Vec3 at(float t) const { return add(origin, multiply(direction, t)); }
+    [[nodiscard]] Vec3 at(float t) const { return origin + direction * t; }
 };
 
 /**

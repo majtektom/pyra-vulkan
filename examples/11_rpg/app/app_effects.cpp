@@ -192,7 +192,7 @@ void RpgApp::updateEffects(float dt) {
             const physics::RigidBody* b = world_.looseBody(i);
             if (!b || o.kind != LooseKind::PowderBarrel || o.fuse < 0.0f) continue;
             // Koniec lontu: nad wierzchem beczki, wzdłuż jej osi (przewrócona beczka sypie iskry z boku).
-            const Vec3 tip = add(b->position, rotateVector(b->orientation, {0.0f, kBarrelHalf + kBarrelRadius + 0.6f, 0.0f}));
+            const Vec3 tip = b->position + rotateVector(b->orientation, {0.0f, kBarrelHalf + kBarrelRadius + 0.6f, 0.0f});
             fuse->burst(std::max(1, static_cast<int>(dt * 60.0f)), tip);
         }
     }

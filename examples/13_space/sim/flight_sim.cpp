@@ -346,7 +346,7 @@ void FlightSim::shiftOrigin(const Vec3& d) {
 void FlightSim::recenterFreeFall() {
     const Vec3 dp = physics_.body(ship_).position, dv = physics_.body(ship_).linearVelocity;
     // Każda zmiana prędkości poza grawitacją (ciąg, odrzucenie stopnia, zderzenie, opór) zmienia przyszły tor - nodeState od nowa.
-    if (engine3d::physics::lengthSq(dv) > 1e-12f) nodeCacheValid_ = false;
+    if (engine3d::lengthSq(dv) > 1e-12f) nodeCacheValid_ = false;
     origin_ += toDouble(dp);
     frameVel_ += toDouble(dv);
     const auto& bodies = physics_.bodies();

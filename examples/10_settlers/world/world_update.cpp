@@ -483,7 +483,7 @@ void World::promoteToSoldier(int barracks, int unitId, UnitType type) {
     soldier.attackCooldown = 0.0f;
     soldier.timer = 0.0f;
     const Vec3 door = b.door();
-    const Vec3 rally = add(door, rotateY({randf(-8.0f, 8.0f), 0.0f, randf(8.0f, 16.0f)}, b.rotY));
+    const Vec3 rally = door + rotateY({randf(-8.0f, 8.0f), 0.0f, randf(8.0f, 16.0f)}, b.rotY);
     soldier.guardPos = rally;
     soldier.state = UnitState::Moving;
     setPath(soldier, rally);
@@ -506,7 +506,7 @@ void World::updateBuildingDefense(int id, float dt) {
     const int t = findEnemyUnitNear(b.faction, b.pos, def.attackRange, true);
     if (t >= 0) {
         b.attackCooldown = def.attackCooldown;
-        fireArrow(add(b.pos, {0.0f, def.height * 0.75f, 0.0f}), b.faction, t, -1, def.attackDamage, -1, id);
+        fireArrow(b.pos + Vec3{0.0f, def.height * 0.75f, 0.0f}, b.faction, t, -1, def.attackDamage, -1, id);
     } else {
         b.attackCooldown = 0.3f;
     }
@@ -542,7 +542,7 @@ void World::syncVisuals(float dt) {
             if (since >= 0.0f && since < 0.3f) {
                 const float k = std::sin(since / 0.3f * PI);
                 rot.x = k * 0.45f;
-                p = add(p, {std::sin(u.yaw) * k * 0.8f, 0.0f, std::cos(u.yaw) * k * 0.8f});
+                p = p + Vec3{std::sin(u.yaw) * k * 0.8f, 0.0f, std::cos(u.yaw) * k * 0.8f};
             }
         }
         if (u.hitFlash > 0.0f) {

@@ -86,7 +86,7 @@ void PhysicsDemo::toggleVehicle() {
     if (characterMode_) toggleCharacter();
     if (!vehicleMode_) {
         car_.setInput(0.0f, 0.0f, 1.0f, true);   // wysiadając zaciągamy ręczny
-        lookAt(aimOrigin(), add(aimOrigin(), aimDirection()));
+        lookAt(aimOrigin(), aimOrigin() + aimDirection());
     }
 }
 

@@ -242,13 +242,13 @@ void PhysicsDemo::updateExperimentVisuals() {
             return;
         }
         const Vec3 center = physics_.body(bodyId).position;
-        Vec3 dir = subtract(center, anchor);
+        Vec3 dir = center - anchor;
         const float len = length(dir);
         if (len < 1e-4f) {
             entity->setActive(false);
             return;
         }
-        dir = multiply(dir, 1.0f / len);
+        dir = dir * (1.0f / len);
         const Vec3 up{0.0f, 1.0f, 0.0f};
         const float c = std::clamp(dot(up, dir), -1.0f, 1.0f);
         const Vec3 axis = cross(up, dir);

@@ -40,12 +40,12 @@ void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts,
     for (const auto& t : tris) {
         int i0 = t.vi[0], i1 = t.vi[2], i2 = t.vi[1];
         if (i0 < 0 || i0 >= vc || i1 < 0 || i1 >= vc || i2 < 0 || i2 >= vc) continue;
-        Vec3 a = subtract(verts[i1], verts[i0]);
-        Vec3 b = subtract(verts[i2], verts[i0]);
+        Vec3 a = verts[i1] - verts[i0];
+        Vec3 b = verts[i2] - verts[i0];
         Vec3 n = normalize(cross(a, b));
-        normals[i0] = add(normals[i0], n);
-        normals[i1] = add(normals[i1], n);
-        normals[i2] = add(normals[i2], n);
+        normals[i0] = normals[i0] + n;
+        normals[i1] = normals[i1] + n;
+        normals[i2] = normals[i2] + n;
     }
     for (auto& n : normals) n = normalize(n);
 }

@@ -95,7 +95,7 @@ bool SettlersApp::initialize() {
             for (float r = 45.0f; r < 150.0f && selectedBuilding_ < 0; r += 8.0f) {
                 for (int k = 0; k < 24 && selectedBuilding_ < 0; ++k) {
                     const float a = static_cast<float>(k) * 2.0f * PI / 24.0f;
-                    const Vec3 p = world_->snapToGrid(add(home, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                    const Vec3 p = world_->snapToGrid(home + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                     if (!world_->canPlace(BuildingType::Barracks, p, kPlayer)) continue;
                     selectedBuilding_ = world_->placeBuilding(BuildingType::Barracks, p, kPlayer, true);
                     cam_.moveTo(p);

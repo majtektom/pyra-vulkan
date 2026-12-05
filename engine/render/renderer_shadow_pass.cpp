@@ -128,8 +128,8 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
             d.kind = ShadowDrawKind::Skinned;
         }
         if (p->hasBounds) {
-            d.center = multiply(add(p->boundsMin, p->boundsMax), 0.5f);
-            d.extent = multiply(subtract(p->boundsMax, p->boundsMin), 0.5f);
+            d.center = (p->boundsMin + p->boundsMax) * 0.5f;
+            d.extent = (p->boundsMax - p->boundsMin) * 0.5f;
         }
         shadowOrder_.push_back(d);
     }
@@ -188,7 +188,7 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
         const RenderPacket& packet = *draw.packet;
         if (task.cullRadius > 0.0f) {
             const Vec3 p{packet.transform.values[12], packet.transform.values[13], packet.transform.values[14]};
-            const Vec3 d = subtract(p, task.cullCenter);
+            const Vec3 d = p - task.cullCenter;
             if (dot(d, d) > cullR2) continue;
         }
         if (!shadowBoundsVisible(packet, draw.center, draw.extent, *task.lightViewProj)) continue;
@@ -279,7 +279,7 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
 Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range) {
     static const Vec3 forward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     static const Vec3 up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
-    const Matrix4 view = lookAt(pos, add(pos, forward[face]), up[face]);
+    const Matrix4 view = lookAt(pos, pos + forward[face], up[face]);
     const Matrix4 proj = perspective(radians(90.0f), 1.0f, kPointShadowNear, std::max(range, kPointShadowNear + 1.0f));
     return multiply(proj, view);
 }

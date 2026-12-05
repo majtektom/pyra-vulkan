@@ -211,7 +211,7 @@ void SettlersApp::staleRefTest() {
         for (float r = 40.0f; r < 240.0f; r += 7.0f) {
             for (int k = 0; k < 24; ++k) {
                 const float a = static_cast<float>(k) * 2.0f * PI / 24.0f + r * 0.03f;
-                const Vec3 p = w.snapToGrid(add(c, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+                const Vec3 p = w.snapToGrid(c + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
                 if (w.canPlace(BuildingType::House, p, kPlayer)) return w.placeBuilding(BuildingType::House, p, kPlayer, true);
             }
         }
@@ -280,7 +280,7 @@ void SettlersApp::freePlayTest() {
     for (float r = 40.0f; r < 230.0f && house < 0; r += 6.0f) {
         for (int k = 0; k < 48 && house < 0; ++k) {
             const float a = static_cast<float>(k) * 2.0f * PI / 48.0f;
-            const Vec3 p = w.snapToGrid(add(home, {std::cos(a) * r, 0.0f, std::sin(a) * r}));
+            const Vec3 p = w.snapToGrid(home + Vec3{std::cos(a) * r, 0.0f, std::sin(a) * r});
             if (w.canPlace(BuildingType::House, p, kPlayer)) house = w.placeBuilding(BuildingType::House, p, kPlayer, false);
         }
     }

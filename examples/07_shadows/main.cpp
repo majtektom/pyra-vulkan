@@ -188,7 +188,7 @@ void animateLights(SceneLights& lights, float time) {
     const Vec3 spot{std::cos(-time * 0.45f) * 6.0f, 7.0f, std::sin(-time * 0.45f) * 6.0f};
     lights.spot->transform().position = spot;
     lights.spot->setActive(lights.enabled[2]);
-    if (lights.enabled[2]) lights.spot->getComponent<LightComponent>()->direction = normalize(multiply(spot, -1.0f));
+    if (lights.enabled[2]) lights.spot->getComponent<LightComponent>()->direction = normalize(spot * -1.0f);
 }
 
 void handleToggleKeys(Engine& e, SceneLights& lights) {

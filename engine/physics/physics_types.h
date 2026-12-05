@@ -15,18 +15,6 @@
 
 namespace engine3d::physics {
 
-// --- Pomocnicze działania na wektorach (czytelniej niż add/subtract/multiply w długich wzorach) ---
-inline Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline Vec3 operator-(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline Vec3 operator-(const Vec3& a) { return {-a.x, -a.y, -a.z}; }
-inline Vec3 operator*(const Vec3& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-inline Vec3 operator*(float s, const Vec3& a) { return {a.x * s, a.y * s, a.z * s}; }
-inline Vec3& operator+=(Vec3& a, const Vec3& b) { a = a + b; return a; }
-inline Vec3& operator-=(Vec3& a, const Vec3& b) { a = a - b; return a; }
-inline float lengthSq(const Vec3& a) { return a.x * a.x + a.y * a.y + a.z * a.z; }
-inline float length(const Vec3& a) { return std::sqrt(lengthSq(a)); }
-// Składowe mnożone parami (np. odwrotny tensor bezwładności w układzie ciała razy wektor).
-inline Vec3 mulPerAxis(const Vec3& a, const Vec3& b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
 
 class TriangleMesh;    // physics/triangle_mesh.h
 class ConvexHull;      // physics/convex_hull.h

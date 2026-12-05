@@ -125,7 +125,7 @@ static MeshData shapeMeshData(const Shape& s, const Vec3& color) {
         for (const auto& ch : s.compound->children()) {
             MeshData part = shapeMeshData(ch.shape, color);
             for (Vertex& v : part.vertices) {
-                const Vec3 p = add(ch.position, rotateVector(ch.orientation, {v.position[0], v.position[1], v.position[2]}));
+                const Vec3 p = ch.position + rotateVector(ch.orientation, {v.position[0], v.position[1], v.position[2]});
                 const Vec3 n = rotateVector(ch.orientation, {v.normal[0], v.normal[1], v.normal[2]});
                 v.position = {p.x, p.y, p.z};
                 v.normal = {n.x, n.y, n.z};
@@ -883,7 +883,7 @@ void PhysicsDemo::createDominoRun() {
     for (size_t i = 0; i < points.size(); ++i) {
         const Vec3& a = points[i > 0 ? i - 1 : i];
         const Vec3& b = points[i + 1 < points.size() ? i + 1 : i];
-        Vec3 tangent = subtract(b, a);
+        Vec3 tangent = b - a;
         tangent.y = 0.0f;
         tangent = lengthSq(tangent) > 1e-8f ? normalize(tangent) : Vec3{1.0f, 0.0f, 0.0f};
         BodyDesc d;
@@ -1060,13 +1060,13 @@ void PhysicsDemo::syncEntities() {
         }
         const RigidBody& ball = physics_.body(ballId);
         const Vec3 top = ball.position + rotateVector(ball.orientation, {0.0f, 0.5f, 0.0f});   // r = 0,5
-        Vec3 dir = subtract(top, anchor);
+        Vec3 dir = top - anchor;
         const float len = length(dir);
         if (len < 1e-4f) {
             rope->setActive(false);
             return;
         }
-        dir = multiply(dir, 1.0f / len);
+        dir = dir * (1.0f / len);
         const Vec3 up{0.0f, 1.0f, 0.0f};
         const float c = std::clamp(dot(up, dir), -1.0f, 1.0f);
         const Vec3 axis = cross(up, dir);

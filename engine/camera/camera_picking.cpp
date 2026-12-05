@@ -19,7 +19,7 @@ struct CameraBasis {
 CameraBasis cameraBasis(const CameraComponent& camera) {
     CameraBasis b{};
     b.eye = camera.getOwner()->transform().position;
-    b.forward = normalize(subtract(camera.target, b.eye));
+    b.forward = normalize(camera.target - b.eye);
     b.right = normalize(cross(b.forward, camera.up));
     b.up = cross(b.right, b.forward);
     return b;
@@ -41,8 +41,8 @@ Ray screenPointToRay(const CameraComponent& camera, float pixelX, float pixelY,
     const float aspect = camera.aspectRatio > 0.0001f ? camera.aspectRatio : 4.0f / 3.0f;
 
     Vec3 dir = b.forward;
-    dir = add(dir, multiply(b.right, ndcX * tanHalfFov * aspect));
-    dir = add(dir, multiply(b.up, ndcY * tanHalfFov));
+    dir = dir + b.right * (ndcX * tanHalfFov * aspect);
+    dir = dir + b.up * (ndcY * tanHalfFov);
 
     Ray ray;
     ray.origin = b.eye;
@@ -53,7 +53,7 @@ Ray screenPointToRay(const CameraComponent& camera, float pixelX, float pixelY,
 bool worldToScreen(const CameraComponent& camera, const Vec3& worldPoint,
                    float screenWidth, float screenHeight, float& outX, float& outY) {
     const CameraBasis b = cameraBasis(camera);
-    const Vec3 rel = subtract(worldPoint, b.eye);
+    const Vec3 rel = worldPoint - b.eye;
     const float depth = dot(rel, b.forward);
     if (depth <= 0.001f) {
         return false;
@@ -82,7 +82,7 @@ bool rayPlaneY(const Ray& ray, float planeY, Vec3& outHit) {
 }
 
 bool raySphere(const Ray& ray, const Vec3& center, float radius, float& outT) {
-    const Vec3 oc = subtract(ray.origin, center);
+    const Vec3 oc = ray.origin - center;
     const float b = dot(oc, ray.direction);
     const float c = dot(oc, oc) - radius * radius;
     const float disc = b * b - c;

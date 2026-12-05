@@ -17,19 +17,7 @@ struct TransformComponent : public Component {
 
     // Zwraca macierz lokalna (TRS) dla encji.
     Matrix4 getLocalMatrix() const {
-        return multiply(
-            translation(position.x, position.y, position.z),
-            multiply(
-                rotationZ(rotation.z),
-                multiply(
-                    rotationY(rotation.y),
-                    multiply(
-                        rotationX(rotation.x),
-                        engine3d::scale(scale.x, scale.y, scale.z)
-                    )
-                )
-            )
-        );
+        return composeTransform(position, rotation, scale);
     }
 
     // Ustawia macierz swiatowa wyliczona przez system transformacji.

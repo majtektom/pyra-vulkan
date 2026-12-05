@@ -236,7 +236,7 @@ void World::placeDepot() {
 void World::placeTrees() {
     const Vec3 along{camp.x - village.x, 0.0f, camp.z - village.z};
     const float len = std::sqrt(along.x * along.x + along.z * along.z);
-    const Vec3 dir = multiply(along, 1.0f / std::max(1.0f, len));
+    const Vec3 dir = along * (1.0f / std::max(1.0f, len));
     const Vec3 side{dir.z, 0.0f, -dir.x};
     int placed = 0;
     for (int attempt = 0; attempt < 900 && placed < 170; ++attempt) {
@@ -367,7 +367,7 @@ void World::updateHero(float dt, const HeroCommand& cmd) {
         float target = 0.0f;
         h.sprinting = false;
         if (len > 0.1f) {
-            dir = multiply(dir, 1.0f / len);
+            dir = dir * (1.0f / len);
             target = cmd.sprint ? kHeroSprintSpeed : (cmd.run ? kHeroJogSpeed : kHeroWalkSpeed);
             target *= std::min(1.0f, len);
             h.sprinting = cmd.sprint;

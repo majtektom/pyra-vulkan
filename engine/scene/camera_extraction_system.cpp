@@ -19,7 +19,7 @@ void CameraExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
 
     // Wyliczamy bazę kamery dla feature'ow renderingu zaleznych od orientacji.
     const Vec3 camPos = camera->getOwner()->transform().position;
-    const Vec3 forward = normalize(subtract(camera->target, camPos));
+    const Vec3 forward = normalize(camera->target - camPos);
     view.cameraRight = normalize(cross(forward, camera->up));
     view.cameraUp = normalize(cross(view.cameraRight, forward));
 

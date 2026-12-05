@@ -150,13 +150,13 @@ void World::settlerIdle(Unit& u, float dt) {
 }
 // Punkt ucieczki w pole: przeciwnie do wroga, z próbami obrotu (żeby nie wpaść w wodę / skałę).
 void World::runFromThreat(Unit& u, const Vec3& threatPos) {
-    Vec3 dir = subtract(u.pos, threatPos);
+    Vec3 dir = u.pos - threatPos;
     dir.y = 0.0f;
     if (dot(dir, dir) < 0.01f) dir = {1.0f, 0.0f, 0.0f};
     dir = normalize(dir);
     for (int k = 0; k < 5; ++k) {
         const float a = (k % 2 == 0 ? 1.0f : -1.0f) * static_cast<float>((k + 1) / 2) * 0.6f;
-        setPath(u, add(u.pos, multiply(rotateY(dir, a), 90.0f)));
+        setPath(u, u.pos + rotateY(dir, a) * 90.0f);
         if (!u.path.empty()) return;
     }
     u.path.clear();   // nie ma gdzie uciec - zostaje na miejscu
@@ -359,11 +359,11 @@ void World::settlerGoBuild(Unit& u, float dt) {
             return;
         }
         // Celem jest punkt przy ścianie budynku od strony osadnika.
-        Vec3 dir = subtract(u.pos, b->pos);
+        Vec3 dir = u.pos - b->pos;
         dir.y = 0.0f;
         dir = normalize(dir);
         if (dot(dir, dir) < 0.5f) dir = {0.0f, 0.0f, 1.0f};
-        setPath(u, add(b->pos, multiply(dir, buildingDef(b->type).halfSize + 1.5f)));
+        setPath(u, b->pos + dir * (buildingDef(b->type).halfSize + 1.5f));
     }
     followPath(u, dt, 0.3f);
 }
@@ -574,7 +574,7 @@ void World::settlerWorkWait(Unit& u, int id, float dt) {
     }
     case WorkKind::Farm:
         // Rolnik: losowe miejsce na polu (pole jest częścią modelu farmy, przed zagrodą).
-        u.workSpot = add(b->pos, rotateY({randf(-9.0f, 9.0f), 0.0f, randf(-1.0f, 9.5f)}, b->rotY));
+        u.workSpot = b->pos + rotateY({randf(-9.0f, 9.0f), 0.0f, randf(-1.0f, 9.5f)}, b->rotY);
         u.state = UnitState::GoGather;
         u.resourceNode = -1;
         u.path.clear();
@@ -731,7 +731,7 @@ void World::settlerGather(Unit& u, int id, float dt) {
             // Posadzona sadzonka to drzewo z growth ~0 - rośnie w updateNodes, drwal zetnie je po wyrośnięciu.
             const int tree = addNode(NodeKind::Tree, u.workSpot, static_cast<int>(randf(0.0f, 3.99f)), randf(0.85f, 1.2f));
             nodes[tree].growth = 0.02f;
-            nodes[tree].entity->transform().scale = multiply(Vec3{1, 1, 1}, nodes[tree].baseScale * 0.15f);
+            nodes[tree].entity->transform().scale = Vec3{1, 1, 1} * (nodes[tree].baseScale * 0.15f);
             u.carry = CarryType::None;
             u.state = UnitState::ReturnHome;   // powrót do chaty (deliverCarriedResource liczy posadzone drzewa)
             u.path.clear();
@@ -776,7 +776,7 @@ void World::settlerReturnHome(Unit& u, int id, float dt) {
     }
     const bool farm = productionDef(b->type).kind == WorkKind::Farm;
     const Vec3 door = b->door();
-    const Vec3 target = farm ? add(b->pos, rotateY({0.0f, 0.0f, -2.5f}, b->rotY)) : door;
+    const Vec3 target = farm ? b->pos + rotateY({0.0f, 0.0f, -2.5f}, b->rotY) : door;
 
     if (distanceXZ(u.pos, target) < 2.5f) {
         if (u.faction == kPlayer) emitSound("deliver", u.pos, 0.3f);

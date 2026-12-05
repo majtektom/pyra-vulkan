@@ -472,30 +472,28 @@ private:
 
         Vec3 center{0.0f, 0.0f, 0.0f};
         for (const Vec3& corner : cascadeCorners) {
-            center = add(center, corner);
+            center = center + corner;
         }
-        center = multiply(center, 1.0f / static_cast<float>(cascadeCorners.size()));
+        center = center * (1.0f / static_cast<float>(cascadeCorners.size()));
 
         float radius = 0.0f;
         for (const Vec3& corner : cascadeCorners) {
-            const Vec3 delta = subtract(corner, center);
+            const Vec3 delta = corner - center;
             radius = std::max(radius, std::sqrt(dot(delta, delta)));
         }
         radius = std::max(radius, 8.0f);
         radius = std::ceil(radius * 16.0f) / 16.0f;
 
         Vec3 up = std::abs(lightDirection.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
-        const Vec3 lightForward = normalize(multiply(lightDirection, -1.0f));
+        const Vec3 lightForward = normalize(lightDirection * -1.0f);
         const Vec3 lightRight = normalize(cross(lightForward, up));
         const Vec3 lightUp = cross(lightRight, lightForward);
         const float texelSize = (radius * 2.0f) / static_cast<float>(kShadowMapSize);
         const float snappedX = std::round(dot(center, lightRight) / texelSize) * texelSize;
         const float snappedY = std::round(dot(center, lightUp) / texelSize) * texelSize;
-        center = add(center,
-                     add(multiply(lightRight, snappedX - dot(center, lightRight)),
-                         multiply(lightUp, snappedY - dot(center, lightUp))));
+        center = center + (lightRight * (snappedX - dot(center, lightRight)) + lightUp * (snappedY - dot(center, lightUp)));
 
-        const Vec3 lightPosition = add(center, multiply(lightDirection, radius * 2.0f));
+        const Vec3 lightPosition = center + lightDirection * (radius * 2.0f);
         const Matrix4 lightView = lookAt(lightPosition, center, up);
 
         float minZ = std::numeric_limits<float>::max();

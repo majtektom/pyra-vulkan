@@ -27,7 +27,7 @@ HeroCommand RpgApp::readHeroCommand(const InputSnapshot& in) {
     if (engine_.actionDown("move.left")) ax -= 1.0f;
     Vec3 dir{f.x * az + r.x * ax, 0.0f, f.z * az + r.z * ax};
     const float len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
-    if (len > 0.01f) dir = multiply(dir, 1.0f / len);
+    if (len > 0.01f) dir = dir * (1.0f / len);
     cmd.moveDir = dir;
     cmd.run = engine_.actionDown("move.run");
     cmd.sprint = engine_.actionDown("move.sprint");
@@ -55,12 +55,12 @@ void RpgApp::updateCamera(const InputSnapshot& in, float dt) {
     // Kamera nie wchodzi w budynki, namioty, drzewa ani wzgórza: rzut kuli (promień ~ bliska płaszczyzna
     // kamery z zapasem) w świecie fizyki od głowy bohatera do kamery - przy trafieniu kamera staje tuż przed
     // przeszkodą. Ruchome przedmioty i postacie nie zasłaniają (nie przyciągają kamery).
-    const Vec3 toCam = subtract(pos, target);
+    const Vec3 toCam = pos - target;
     const auto hit = world_.physics.sphereCast(target, kCamCollisionRadius, toCam, layer::kStatic, true);
     if (hit.hit) {
-        const float len = std::max(0.001f, physics::length(toCam));
+        const float len = std::max(0.001f, length(toCam));
         const float keep = std::max(kCamMinDistance * 0.4f, hit.distance - 0.3f);
-        pos = add(target, multiply(toCam, std::min(1.0f, keep / len)));
+        pos = target + toCam * std::min(1.0f, keep / len);
     }
     const float ground = world_.heightAt(pos.x, pos.z) + 2.5f;
     if (pos.y < ground) pos.y = ground;

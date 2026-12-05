@@ -1068,8 +1068,8 @@ void Model3ds::applyTrackHierarchy() {
             continue;
 
         for (int k = 0; k < pObject->numOfVerts; k++) {
-            Vec3 offset = add(pObject->vPosition[0], pObject->vPivot);
-            pObject->pVerts[k] = subtract(pObject->pVerts[k], offset);
+            Vec3 offset = pObject->vPosition[0] + pObject->vPivot;
+            pObject->pVerts[k] = pObject->pVerts[k] - offset;
         }
     }
 }
@@ -1152,8 +1152,8 @@ void Model3ds::computeNormals(t3DObject* object) {
         vPoly[1] = object->pVerts[object->pFaces[i].vertIndex[1]];
         vPoly[2] = object->pVerts[object->pFaces[i].vertIndex[2]];
 
-        Vec3 vVector1 = subtract(vPoly[0], vPoly[2]);
-        Vec3 vVector2 = subtract(vPoly[2], vPoly[1]);
+        Vec3 vVector1 = vPoly[0] - vPoly[2];
+        Vec3 vVector2 = vPoly[2] - vPoly[1];
         Vec3 vNormal = cross(vVector1, vVector2);
         pTempNormals[i] = vNormal;
     }
@@ -1166,14 +1166,14 @@ void Model3ds::computeNormals(t3DObject* object) {
             if (object->pFaces[j].vertIndex[0] == i ||
                 object->pFaces[j].vertIndex[1] == i ||
                 object->pFaces[j].vertIndex[2] == i) {
-                vSum = add(vSum, pTempNormals[j]);
+                vSum = vSum + pTempNormals[j];
                 shared++;
             }
         }
 
         if (shared > 0) {
             float inv = -1.0f / shared;
-            object->pNormals[i] = multiply(vSum, inv);
+            object->pNormals[i] = vSum * inv;
             object->pNormals[i] = normalize(object->pNormals[i]);
         }
     }

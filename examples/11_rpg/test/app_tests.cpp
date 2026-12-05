@@ -77,7 +77,7 @@ void placeHeroAt(World& w, const Vec3& target, float distance) {
     const Vec3 from = w.hero.pos;
     Vec3 d{from.x - target.x, 0.0f, from.z - target.z};
     const float len = std::sqrt(d.x * d.x + d.z * d.z);
-    d = len > 0.01f ? multiply(d, 1.0f / len) : Vec3{1.0f, 0.0f, 0.0f};
+    d = len > 0.01f ? d * (1.0f / len) : Vec3{1.0f, 0.0f, 0.0f};
     w.hero.pos = {target.x + d.x * distance, 0.0f, target.z + d.z * distance};
     w.hero.pos.y = w.heightAt(w.hero.pos.x, w.hero.pos.z);
     w.hero.yaw = std::atan2(target.x - w.hero.pos.x, target.z - w.hero.pos.z);
@@ -288,7 +288,7 @@ void RpgApp::runUiTest(float dt) {
     } else if (f == 70) {
         pushKey(SDL_SCANCODE_D, false);
     } else if (f == 80) {
-        const Vec3 moved = subtract(world_.hero.pos, startPos);
+        const Vec3 moved = world_.hero.pos - startPos;
         const float along = moved.x * screenRight.x + moved.z * screenRight.z;
         // Bohater obraca się w prawo ekranu i rusza (dalej może go zatrzymać dom stojący obok - to nie błąd sterowania).
         const Vec3 facing{std::sin(world_.hero.yaw), 0.0f, std::cos(world_.hero.yaw)};
@@ -744,7 +744,7 @@ HeroCommand RpgApp::autoplayCommand() {
                     cmd.heavyAttack = true;
                     fleeUntil = w.time + 5.0f;
                 } else {
-                    cmd.moveDir = multiply(toBarrel, 0.2f);   // tylko obrót w stronę beczki (wolny krok)
+                    cmd.moveDir = toBarrel * 0.2f;   // tylko obrót w stronę beczki (wolny krok)
                 }
                 return cmd;
             }

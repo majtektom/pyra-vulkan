@@ -24,7 +24,7 @@ void MeshBuilder::addTriangleFacing(const Vec3& a, const Vec3& b, const Vec3& c,
     Vec3 pa = a, pb = b, pc = c;
     const Vec3 n = normalize(normal);
     // Konwencja silnika: cross(b - a, c - a) wskazuje na zewnątrz (strona widoczna).
-    const Vec3 geo = cross(subtract(pb, pa), subtract(pc, pa));
+    const Vec3 geo = cross(pb - pa, pc - pa);
     if (dot(geo, n) < 0.0f) {
         std::swap(pb, pc);
     }
@@ -39,10 +39,10 @@ void MeshBuilder::addTriangleFacing(const Vec3& a, const Vec3& b, const Vec3& c,
 
 void MeshBuilder::addTriangle(const Vec3& a, const Vec3& b, const Vec3& c,
                               const Vec3& insidePoint, const Vec3& color) {
-    Vec3 n = normalize(cross(subtract(b, a), subtract(c, a)));
-    const Vec3 centroid = multiply(add(add(a, b), c), 1.0f / 3.0f);
-    if (dot(n, subtract(centroid, insidePoint)) < 0.0f) {
-        n = multiply(n, -1.0f);
+    Vec3 n = normalize(cross(b - a, c - a));
+    const Vec3 centroid = (a + b + c) * (1.0f / 3.0f);
+    if (dot(n, centroid - insidePoint) < 0.0f) {
+        n = n * -1.0f;
     }
     addTriangleFacing(a, b, c, n, color);
 }
@@ -138,7 +138,7 @@ MeshBuilder& MeshBuilder::gableRoof(const Vec3& baseCenter, float width, float d
     addTriangle(d, c, r1, inside, color);
     addTriangle(d, r1, r0, inside, color);
     // Szczyty (trójkątne ściany) - lekko ciemniejsze
-    const Vec3 gable = multiply(color, 0.85f);
+    const Vec3 gable = color * 0.85f;
     addTriangle(a, d, r0, inside, gable);
     addTriangle(b, c, r1, inside, gable);
     return *this;
