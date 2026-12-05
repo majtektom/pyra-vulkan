@@ -1,6 +1,7 @@
 #include "core/engine.h"
 #include "render/backend/validation_config.h"
 #include "core/crash_handler.h"
+#include "core/cpu_features.h"
 #include "feature/audio/audio_system.h"
 #include "render/renderer.h"
 #include "feature/font/font_manager.h"
@@ -100,7 +101,8 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         }
 
         initialized = true;
-        LOG_INFO("Silnik gotowy");
+        // Instrukcje wektorowe tego procesora - z nich wybierają warianty kodu (np. solver kontaktów AVX2/SSE).
+        LOG_INFO("Silnik gotowy (procesor: {})", cpuFeatures().describe());
         return true;
     } catch (const std::exception& e) {
         LOG_CRITICAL("Engine initialization failed: {}", e.what());

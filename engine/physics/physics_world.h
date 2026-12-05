@@ -30,7 +30,6 @@
  * zdarzenia zderzeń odczytuje się po kroku (contactEvents).
  */
 #include <functional>
-#include <unordered_map>
 #include <vector>
 
 #include "threading/task_system.h"
@@ -210,9 +209,14 @@ public:
     //   Auto     - kolorowanie, gdy największa wyspa ma ponad połowę kontaktów, inaczej wyspy.
     enum class ParallelSolver { Auto, Islands, Coloring };
     ParallelSolver parallelSolver = ParallelSolver::Auto;
-    // Solver kontaktów SIMD (contact_solver_wide.cpp): kontakty kolorowane i liczone po 4 naraz instrukcjami SSE, na jednym
-    // i na wielu wątkach. Włączany przy co najmniej 64 kontaktach; false - zwykły solver (porównania, 12_physics: PHYS_SIMD=0).
+    // Solver kontaktów SIMD (contact_solver_wide.cpp): kontakty kolorowane i liczone paczkami po 8, na jednym i na wielu
+    // wątkach. Włączany przy co najmniej 64 kontaktach; false - zwykły solver (porównania, 12_physics: PHYS_SIMD=0).
     bool simdSolver = true;
+    // Szerokość SIMD solvera: 0 - wybór wg procesora w czasie działania (AVX2: 8 kontaktów jedną instrukcją, inaczej
+    // SSE: dwie połówki po 4; core/cpu_features.h, ENGINE_SIMD=sse), 4 - zawsze SSE, 8 - AVX2, jeśli procesor go ma.
+    // Wynik jest ten sam we wszystkich wariantach (te same działania w tej samej kolejności, bez FMA).
+    int simdLanes = 0;
+    [[nodiscard]] int wideLanes() const;   // szerokość, której solver faktycznie używa (4 albo 8)
     float maxAngularSpeed = 60.0f;     // bezpiecznik: szybciej (rad/s) nic w grze się nie kręci
     float warmStartFactor = 1.0f;      // jaka część zeszłego impulsu jest punktem wyjścia (1 = cały)
     // Limit impulsu startowego (jako zmiana prędkości punktu, m/s): ciało zgniatane między dwiema nieruchomymi
@@ -329,7 +333,7 @@ private:
     void prepareContacts(float h);
     // Jeden kontakt: ramiona, masy efektywne, bias, dopasowanie ciepłego startu. Nie zmienia ciał - można liczyć równolegle.
     // Zwraca liczbę dopasowanych punktów, w approach - najszybsze zbliżanie (do zdarzeń zderzeń).
-    int prepareContact(SolverContact& c, float h, float& approach) const;
+    int prepareContact(SolverContact& c, int previousFirst, float h, float& approach) const;
     void integratePositions(float h);
     void applyPseudoImpulse(SolverContact& c, const SolverPoint& p, float impulse);
     void continuousCollisionPass(float h);
@@ -382,9 +386,11 @@ private:
     GravityField gravityField_;
     float accumulator_ = 0.0f;
     float eventThreshold_ = 1.0f;
-    // Ciepły start: kontakty z poprzedniego kroku, klucz = para ciał.
+    // Ciepły start: kontakty z poprzedniego kroku. Lista kontaktów jest zawsze posortowana kluczem pary (contactKey -
+    // detectContacts wplata kontakty z terenem między pary), więc kontakty tej samej pary z obu kroków znajduje jedno
+    // wspólne przejście obu list (prepareContacts), bez mapy.
     std::vector<SolverContact> previousContacts_;
-    std::unordered_map<uint64_t, int> previousByPair_;
+    std::vector<int> contactPrevious_;   // prepareContacts: pierwszy kontakt tej pary w previousContacts_ (-1 - brak)
     std::vector<Vec3> prevPositions_;   // CCD: położenia przed całkowaniem
     std::vector<WaterVolume> waters_;
     std::vector<std::pair<BodyId, BodyId>> triggerPairs_, newTriggerPairs_;   // (wyzwalacz, ciało), posortowane
@@ -419,25 +425,37 @@ private:
     std::vector<std::vector<int>> islandContacts_;
     std::vector<int> islandList_;
     // Kolorowanie kontaktów (ParallelSolver::Coloring): kolory po kolei, kontakty koloru równolegle.
-    // Paczka 4 kontaktów jednego koloru dla solvera SIMD, układ SoA (struktura tablic): każde pole to 4 liczby, po jednej
-    // na kontakt ("tor" SIMD). Kontakty w paczce nie mają wspólnych ciał dynamicznych, więc 4 tory liczą się niezależnie.
-    // Puste miejsca (kontakt z mniej niż 4 punktami, paczka niepełna) mają zerowe masy - ich impuls wychodzi zero.
-    struct alignas(16) WidePoint {
-        float rAx[4], rAy[4], rAz[4], rBx[4], rBy[4], rBz[4];
-        float t0x[4], t0y[4], t0z[4], t1x[4], t1y[4], t1z[4];
-        float normalMass[4], tangentMass0[4], tangentMass1[4], bias[4];
-        float normalImpulse[4], tangentImpulse0[4], tangentImpulse1[4];
+    // Paczka 8 kontaktów jednego koloru dla solvera SIMD, układ SoA (struktura tablic): każde pole to 8 liczb, po jednej
+    // na kontakt ("tor" SIMD). AVX2 liczy całą paczkę jedną instrukcją (8 x float), SSE - dwie połówki po 4.
+    // Kontakty w paczce nie mają wspólnych ciał dynamicznych, więc tory liczą się niezależnie. Puste miejsca (kontakt
+    // z mniej niż 4 punktami, paczka niepełna) mają zerowe masy - ich impuls wychodzi zero.
+    static constexpr int kWideLanes = 8;
+    struct alignas(32) WidePoint {
+        float rAx[kWideLanes], rAy[kWideLanes], rAz[kWideLanes], rBx[kWideLanes], rBy[kWideLanes], rBz[kWideLanes];
+        float t0x[kWideLanes], t0y[kWideLanes], t0z[kWideLanes], t1x[kWideLanes], t1y[kWideLanes], t1z[kWideLanes];
+        float normalMass[kWideLanes], tangentMass0[kWideLanes], tangentMass1[kWideLanes], bias[kWideLanes];
+        float normalImpulse[kWideLanes], tangentImpulse0[kWideLanes], tangentImpulse1[kWideLanes];
     };
-    struct alignas(16) WideBatch {
-        float nx[4], ny[4], nz[4], friction[4];
+    struct alignas(32) WideBatch {
+        float nx[kWideLanes], ny[kWideLanes], nz[kWideLanes], friction[kWideLanes];
         WidePoint points[4];
-        int contact[4];          // indeks w contacts_ (-1 = puste miejsce)
-        int bodyA[4], bodyB[4];  // -1 = brak ciała (teren, puste miejsce) - prędkość zero
-        bool writeA[4], writeB[4];   // zapis prędkości tylko ciałom dynamicznym (statyczne/kinematyczne tylko czytamy)
-        int pointCount = 0;      // najwięcej punktów w torach paczki
+        int contact[kWideLanes];                 // indeks w contacts_ (-1 = puste miejsce)
+        int bodyA[kWideLanes], bodyB[kWideLanes];   // wiersz w wideBodies_; brak ciała (teren, puste miejsce) - wiersz zer na końcu
+        bool writeA[kWideLanes], writeB[kWideLanes];   // zapis prędkości tylko ciałom dynamicznym (statyczne/kinematyczne tylko czytamy)
+        int pointCount = 0;                      // najwięcej punktów w torach paczki
     };
+    // Wiersz ciała dla solvera SIMD - jedna linia pamięci podręcznej (64 B): prędkość liniowa, 1/masa, prędkość kątowa,
+    // tensor I^-1 w świecie (kolumnami). Paczka wczytuje wiersze swoich ciał całymi rejestrami i transponuje je (8 x 8
+    // w AVX2, 4 x 4 w SSE) - zamiast 16 pojedynczych odczytów na ciało z dużej struktury RigidBody.
+    static constexpr int kWideBodyFloats = 16;
+    struct alignas(64) WideBodyRow {
+        float f[kWideBodyFloats];   // 0-2 v, 3 invMass, 4-6 w, 7-15 invInertiaWorld (col0.xyz, col1.xyz, col2.xyz)
+    };
+    std::vector<WideBodyRow> wideBodies_;    // indeks = BodyId; ostatni wiersz - same zera (brak ciała)
+    void loadWideVelocities();               // prędkości ciał dynamicznych: bodies_ -> wideBodies_
+    void storeWideVelocities();              // i z powrotem (przeguby i kontakty bez koloru liczą na bodies_)
     void buildWideBatches();                 // po buildContactColors: paczki z kontaktów każdego koloru
-    void solveWideBatch(WideBatch& wb, int iteration);
+    void solveWideBatch(WideBatch& wb, int iteration, int lanes);   // lanes: 8 = AVX2, 4 = SSE (dwie połówki)
     void solveWide(int iteration);           // jedna iteracja: kolory po kolei, paczki koloru równolegle
     void storeWideImpulses();                // sumy impulsów z paczek z powrotem do contacts_ (ciepły start, split)
     std::vector<WideBatch> wideBatches_;

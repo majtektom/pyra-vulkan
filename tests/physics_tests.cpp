@@ -11,6 +11,7 @@
 #include <cstdio>
 
 #include "core/math.h"
+#include "core/cpu_features.h"
 #include "physics/physics_world.h"
 #include "physics/aabb_tree.h"
 #include "physics/character_controller.h"
@@ -2064,25 +2065,83 @@ void wideSolver() {
         k.position = {-5.0f, 2.0f, 0.0f};
         k.linearVelocity = {0.8f, 0.0f, 0.0f};   // spychacz wjeżdża w stos
         w.createBody(k);
+        // Łańcuch na przegubach kulowych spada na stos: przeguby liczą na bodies_ przed kontaktami w każdej iteracji,
+        // więc solver SIMD musi wczytywać od nowa prędkości swoich wierszy ciał (loadWideVelocities).
+        BodyId prev = -1;
+        for (int i = 0; i < 6; ++i) {
+            BodyDesc d;
+            d.shape = Shape::box({0.2f, 0.2f, 0.2f});
+            d.position = {-1.0f + 0.45f * static_cast<float>(i), 17.0f, 0.1f};
+            const BodyId id = w.createBody(d);
+            if (prev >= 0) {
+                JointDesc j;
+                j.type = JointType::Ball;
+                j.a = prev;
+                j.b = id;
+                j.anchor = d.position - Vec3{0.225f, 0.0f, 0.0f};
+                w.createJoint(j);
+            }
+            prev = id;
+        }
     };
+    // Trzy światy: AVX2 (8 kontaktów jedną instrukcją, jeśli procesor go ma), SSE (dwie połówki po 4) i zwykły solver.
+    // Wszystkie muszą dać bit w bit ten sam wynik - warianty różnią się tylko szerokością rejestru.
     TestTasks tasks(4);
-    PhysicsWorld wide, scalar;
+    PhysicsWorld wide, sse, scalar;
     build(wide);
+    build(sse);
     build(scalar);
-    wide.setTaskSystem(&tasks);
-    scalar.setTaskSystem(&tasks);
-    wide.parallelSolver = scalar.parallelSolver = PhysicsWorld::ParallelSolver::Coloring;
+    for (PhysicsWorld* w : {&wide, &sse, &scalar}) {
+        w->setTaskSystem(&tasks);
+        w->parallelSolver = PhysicsWorld::ParallelSolver::Coloring;
+    }
+    sse.simdLanes = 4;
     scalar.simdSolver = false;
     for (int i = 0; i < 240; ++i) {   // 4 s
         wide.step(1.0f / 60.0f);
+        sse.step(1.0f / 60.0f);
         scalar.step(1.0f / 60.0f);
     }
-    float maxDiff = 0.0f;
+    float maxDiff = 0.0f, sseDiff = 0.0f;
     for (size_t i = 0; i < wide.bodies().size(); ++i) {
         maxDiff = std::max(maxDiff, length(wide.bodies()[i].position - scalar.bodies()[i].position));
+        sseDiff = std::max(sseDiff, length(sse.bodies()[i].position - scalar.bodies()[i].position));
     }
-    std::printf("       solver SIMD vs zwykły (kolorowanie): różnica położeń %.8f, kolorów %d\n", maxDiff, wide.contactColorCount());
-    check(maxDiff == 0.0f, "solver SIMD: ten sam wynik co zwykły solver z kolorowaniem");
+    std::printf("       solver SIMD (%d torów, procesor: %s) vs zwykły: różnica %.8f, SSE vs zwykły: %.8f, kolorów %d\n",
+                wide.wideLanes(), engine3d::cpuFeatures().describe().c_str(), maxDiff, sseDiff, wide.contactColorCount());
+    check(maxDiff == 0.0f, "solver SIMD (szerokość wg procesora): ten sam wynik co zwykły solver z kolorowaniem");
+    check(sseDiff == 0.0f, "solver SIMD SSE (2 x 4 tory): ten sam wynik co zwykły solver z kolorowaniem");
+}
+
+// Ciepły start na terenie: kontakty z terenem są wplecione między pary ciał (lista posortowana kluczem pary), a kontakty
+// z poprzedniego kroku znajduje jedno przejście obu list. Rząd stykających się skrzyń na terenie plus piramidka - leżące
+// spokojnie ciała muszą dopasować (prawie) każdy punkt kontaktu, i z terenem, i między sobą.
+void warmStartTerrain() {
+    PhysicsWorld w;
+    w.setTerrain([](float, float) { return 0.0f; });
+    for (int i = 0; i < 12; ++i) {
+        BodyDesc d;
+        d.canSleep = false;
+        d.shape = Shape::box({0.5f, 0.5f, 0.5f});
+        d.position = {static_cast<float>(i) * 1.0f - 6.0f, 0.5f, 0.0f};   // ściany sąsiadów stykają się
+        w.createBody(d);
+    }
+    for (int i = 0; i < 4; ++i) {   // druga warstwa na rzędzie: pary z teren-kontaktami i bez
+        BodyDesc d;
+        d.canSleep = false;
+        d.shape = i % 2 == 0 ? Shape::box({0.45f, 0.45f, 0.45f}) : Shape::sphere(0.45f);
+        d.position = {static_cast<float>(i) * 2.0f - 5.5f, 1.46f, 0.0f};
+        w.createBody(d);
+    }
+    simulate(w, 2.0f);
+    int points = 0, terrainPoints = 0;
+    for (const ContactInfo& c : w.contactInfos()) {
+        ++points;
+        if (c.b == kTerrainBody) ++terrainPoints;
+    }
+    std::printf("       ciepły start na terenie: dopasowane %d z %d punktów (z terenem %d)\n", w.warmStartedPoints(), points, terrainPoints);
+    check(terrainPoints > 0 && points > terrainPoints, "ciepły start: są kontakty z terenem i między ciałami");
+    check(w.warmStartedPoints() * 10 >= points * 9, "ciepły start: leżące ciała dopasowują punkty z poprzedniego kroku (też z terenem)");
 }
 
 // Trwała lista par fazy szerokiej: pary muszą powstać po każdej zmianie grubego AABB - nowe ciało w slocie
@@ -2190,6 +2249,7 @@ int main() {
     coloredSolver();
     wideSolver();
     broadphasePairs();
+    warmStartTerrain();
     originShift();
     gravityField();
     airDrag();

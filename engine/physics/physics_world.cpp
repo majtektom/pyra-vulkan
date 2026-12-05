@@ -26,6 +26,12 @@ bool isMoving(const RigidBody& b) {
     return b.type == BodyType::Kinematic && (lengthSq(b.linearVelocity) > 1e-6f || lengthSq(b.angularVelocity) > 1e-6f);
 }
 
+// Klucz pary kontaktu: (a, b) jako jedna liczba - porządek list kontaktów (b = kTerrainBody daje największy klucz dla a).
+template <class Contact>   // PhysicsWorld::SolverContact (typ prywatny - wywnioskowany z argumentu)
+uint64_t contactKey(const Contact& c) {
+    return (static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) | static_cast<uint32_t>(c.b);
+}
+
 // Dwa wektory prostopadłe do n (kierunki tarcia).
 void tangentBasis(const Vec3& n, Vec3& t1, Vec3& t2) {
     t1 = std::abs(n.x) > 0.57f ? Vec3{n.y, -n.x, 0.0f} : Vec3{0.0f, n.z, -n.y};
@@ -607,12 +613,12 @@ void PhysicsWorld::detectContacts() {
     for (int c = 0; c < chunks; ++c) {
         for (BodyId id : pairBuckets_[c].wake) wake(id);
         for (const auto& pair : pairBuckets_[c].triggers) newTriggerPairs_.push_back(pair);
-        for (const Manifold& m : pairBuckets_[c].manifolds) addContact(m);
     }
 
-    // Teren: każde ruchome ciało dynamiczne osobno (worek na ciało, scalany po kolei).
-    if (!terrain_) return;
-    if (terrainBuckets_.size() < n) terrainBuckets_.resize(n);
+    // Teren: każde ruchome ciało dynamiczne osobno (worek na ciało). Kontakt z terenem ma klucz (ciało, kTerrainBody),
+    // większy od każdej pary (ciało, inne ciało) - wplatamy go za ostatnią parą tego ciała, żeby cała lista kontaktów
+    // była posortowana kluczem (ciepły start szuka kontaktów z poprzedniego kroku jednym przejściem obu list).
+    if (terrain_ && terrainBuckets_.size() < n) terrainBuckets_.resize(n);
     const auto terrainPhase = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             std::vector<Manifold>& out = terrainBuckets_[i];
@@ -628,11 +634,24 @@ void PhysicsWorld::detectContacts() {
             }
         }
     };
-    if (taskSystem_ != nullptr && n >= 64) runParallel(static_cast<int>(n), 8, terrainPhase);
-    else terrainPhase(0, static_cast<int>(n));
-    for (size_t i = 0; i < n; ++i) {
-        for (const Manifold& m : terrainBuckets_[i]) addContact(m);
+    if (terrain_) {
+        if (taskSystem_ != nullptr && n >= 64) runParallel(static_cast<int>(n), 8, terrainPhase);
+        else terrainPhase(0, static_cast<int>(n));
     }
+    size_t nextTerrain = 0;   // ciała o mniejszym indeksie mają już dopisane kontakty z terenem
+    const auto addTerrainBefore = [&](size_t body) {
+        if (!terrain_) return;
+        for (; nextTerrain < body; ++nextTerrain) {
+            for (const Manifold& m : terrainBuckets_[nextTerrain]) addContact(m);
+        }
+    };
+    for (int c = 0; c < chunks; ++c) {
+        for (const Manifold& m : pairBuckets_[c].manifolds) {
+            addTerrainBefore(static_cast<size_t>(m.a));   // kontakty z terenem ciał przed m.a (i nie samego m.a)
+            addContact(m);
+        }
+    }
+    addTerrainBefore(n);
 }
 
 void PhysicsWorld::addContact(const Manifold& m) {
@@ -670,9 +689,25 @@ void PhysicsWorld::prepareContacts(float h) {
     const int n = static_cast<int>(contacts_.size());
     contactApproach_.resize(contacts_.size());
     contactWarm_.resize(contacts_.size());
+    // Część 0 (jeden wątek, bardzo tania): kontakty tej samej pary z poprzedniego kroku. Obie listy są posortowane
+    // kluczem pary (detectContacts), więc wystarczy jedno wspólne przejście - jak scalanie dwóch posortowanych list.
+    contactPrevious_.assign(contacts_.size(), -1);
+    if (warmStarting) {
+        const size_t m = previousContacts_.size();
+        size_t j = 0;
+        for (size_t k = 0; k < contacts_.size(); ++k) {
+            const uint64_t key = contactKey(contacts_[k]);
+            if (k > 0 && contacts_[k - 1].a == contacts_[k].a && contacts_[k - 1].b == contacts_[k].b) {
+                contactPrevious_[k] = contactPrevious_[k - 1];   // kolejny kontakt tej samej pary
+                continue;
+            }
+            while (j < m && contactKey(previousContacts_[j]) < key) ++j;
+            if (j < m && contactKey(previousContacts_[j]) == key) contactPrevious_[k] = static_cast<int>(j);
+        }
+    }
     auto prepareRange = [&](int begin, int end) {
         for (int k = begin; k < end; ++k) {
-            contactWarm_[k] = prepareContact(contacts_[k], h, contactApproach_[k]);
+            contactWarm_[k] = prepareContact(contacts_[k], contactPrevious_[k], h, contactApproach_[k]);
         }
     };
     if (taskSystem_ != nullptr && n >= 64) runParallel(n, 32, prepareRange);
@@ -697,7 +732,7 @@ void PhysicsWorld::prepareContacts(float h) {
     }
 }
 
-int PhysicsWorld::prepareContact(SolverContact& c, float h, float& approach) const {
+int PhysicsWorld::prepareContact(SolverContact& c, int previousFirst, float h, float& approach) const {
     int warm = 0;
     const RigidBody& A = bodies_[c.a];
     const RigidBody* B = c.b >= 0 ? &bodies_[c.b] : nullptr;
@@ -708,37 +743,46 @@ int PhysicsWorld::prepareContact(SolverContact& c, float h, float& approach) con
     // Kontakt z ciałem kinematycznym: bez ciepłego startu - kinematyczne przesuwa kod gry (teleport, zmiana
     // kierunku), więc zeszły impuls nic nie mówi o obecnym, a przy zgniataniu narastałby bez końca.
     const bool kinematicPair = A.type == BodyType::Kinematic || (B && B->type == BodyType::Kinematic);
-    if (warmStarting && !kinematicPair) {
-        const auto it = previousByPair_.find((static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) |
-                                             static_cast<uint32_t>(c.b));
+    if (warmStarting && !kinematicPair && previousFirst >= 0) {
         // Kontakty jednej pary leżą w tablicy obok siebie.
-        if (it != previousByPair_.end()) {
-            for (size_t k = static_cast<size_t>(it->second);
-                 k < previousContacts_.size() && previousContacts_[k].a == c.a && previousContacts_[k].b == c.b && oldCount < 8; ++k) {
-                if (dot(previousContacts_[k].normal, c.normal) > 0.95f) olds[oldCount++] = &previousContacts_[k];
-            }
+        for (size_t k = static_cast<size_t>(previousFirst);
+             k < previousContacts_.size() && previousContacts_[k].a == c.a && previousContacts_[k].b == c.b && oldCount < 8; ++k) {
+            if (dot(previousContacts_[k].normal, c.normal) > 0.95f) olds[oldCount++] = &previousContacts_[k];
         }
     }
     // Punkt pasuje do kontaktu z zeszłego kroku tylko, gdy leży w tym samym miejscu OBU ciał. Toczące
     // się ciało (beczka) ma punkt styku w coraz innym miejscu swojej powierzchni - nie dopasowujemy go, bo
     // zeszły impuls trafiłby w złe miejsce i rozkręcałby ciało. Tolerancja z cieńszego z dwóch ciał.
-    const float thinner = B ? std::min(shapeThickness(A.shape), shapeThickness(B->shape)) : shapeThickness(A.shape);
-    const float matchDistance = std::clamp(0.3f * thinner, 0.02f, 0.3f);
+    float matchDistance = 0.0f;
+    if (oldCount > 0) {
+        const float thinner = B ? std::min(shapeThickness(A.shape), shapeThickness(B->shape)) : shapeThickness(A.shape);
+        matchDistance = std::clamp(0.3f * thinner, 0.02f, 0.3f);
+    }
     const Quaternion invA = conjugateQ(A.orientation);
     const Quaternion invB = B ? conjugateQ(B->orientation) : Quaternion{0, 0, 0, 1};
     const float invMassSum = A.invMass + (B ? B->invMass : 0.0f);
+    // Kierunki tarcia zależą tylko od normalnej - wspólne dla wszystkich punktów kontaktu.
+    Vec3 tangent0, tangent1;
+    tangentBasis(c.normal, tangent0, tangent1);
     approach = 0.0f;
     for (int i = 0; i < c.pointCount; ++i) {
         SolverPoint& p = c.points[i];
         p.rA = p.position - A.position;
         p.rB = B ? p.position - B->position : Vec3{};
+        // Udział obrotu w masie efektywnej: d . ((I^-1 (r x d)) x r). Z tożsamości iloczynu mieszanego
+        // a . (b x c) = b . (c x a) to samo co (r x d) . I^-1 (r x d) - o jeden iloczyn wektorowy mniej.
         auto effectiveMass = [&](const Vec3& dir) {
-            float k = invMassSum + dot(dir, cross(applyInvInertia(A, cross(p.rA, dir)), p.rA));
-            if (B) k += dot(dir, cross(applyInvInertia(*B, cross(p.rB, dir)), p.rB));
+            const Vec3 ua = cross(p.rA, dir);
+            float k = invMassSum + dot(ua, applyInvInertia(A, ua));
+            if (B) {
+                const Vec3 ub = cross(p.rB, dir);
+                k += dot(ub, applyInvInertia(*B, ub));
+            }
             return k > 1e-9f ? 1.0f / k : 0.0f;
         };
         p.normalMass = effectiveMass(c.normal);
-        tangentBasis(c.normal, p.tangent[0], p.tangent[1]);
+        p.tangent[0] = tangent0;
+        p.tangent[1] = tangent1;
         p.tangentMass[0] = effectiveMass(p.tangent[0]);
         p.tangentMass[1] = effectiveMass(p.tangent[1]);
         const Vec3 vrel = velocityAt(c.b, p.rB) - velocityAt(c.a, p.rA);
@@ -941,14 +985,7 @@ void PhysicsWorld::continuousCollisionPass(float h) {
 
 // Kontakty z tego kroku zapamiętane do ciepłego startu następnego (klucz = para ciał).
 void PhysicsWorld::rememberContacts() {
-    previousContacts_ = contacts_;
-    previousByPair_.clear();
-    for (size_t i = 0; i < previousContacts_.size(); ++i) {
-        const SolverContact& c = previousContacts_[i];
-        // Pierwszy kontakt pary (kolejne kontakty tej pary leżą zaraz za nim).
-        previousByPair_.try_emplace((static_cast<uint64_t>(static_cast<uint32_t>(c.a)) << 32) | static_cast<uint32_t>(c.b),
-                                    static_cast<int>(i));
-    }
+    previousContacts_ = contacts_;   // posortowane kluczem pary - prepareContacts przegląda obie listy naraz
 }
 
 // =====================================================================================
@@ -1030,6 +1067,10 @@ bool PhysicsWorld::useColoring() const {
 // nie ma jeszcze kontaktu. W tłumie albo stosie wychodzi zwykle kilka-kilkanaście kolorów. Ciała statyczne,
 // kinematyczne i teren nie blokują koloru - solver ich nie zmienia, tylko czyta. Kolejność kontaktów (i wynik)
 // nie zależy od liczby wątków.
+// Kontakty trafiają do kolorów w kolejności contacts_ (posortowanej kluczem pary), więc w każdym kolorze leżą rosnąco
+// wg ciała A - sąsiednie paczki solvera czytają sąsiednie wiersze ciał. Tego porządku nie psuć: przy ścianie 6000
+// skrzyń losowa kolejność w kolorze spowalniała solver o ok. 20% (dane nie mieszczą się w pamięci podręcznej L2),
+// a dodatkowe sortowanie (np. wg mniejszego z dwóch ciał) nic nie dawało.
 void PhysicsWorld::buildContactColors() {
     constexpr int kMaxColors = 64;
     bodyColorMask_.assign(bodies_.size(), 0u);

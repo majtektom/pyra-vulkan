@@ -473,6 +473,40 @@ o nie nie ścigają. Kontakt z mniej niż 4 punktami i niepełna paczka mają w 
 impuls = prędkość * 0, więc nie trzeba osobnych warunków. Działania idą w tej samej kolejności co w zwykłym solverze -
 wynik jest bit w bit ten sam (test `wideSolver`). Ściana 600 skrzyń: solver 7,2 -> 1,8 ms na jednym wątku.
 
+**Wybór instrukcji w czasie działania: AVX2 albo SSE (`core/cpu_features.h`).** Program kompilujemy dla wspólnego
+minimum x86-64 (SSE2), żeby działał na każdym komputerze. Nowsze procesory mają AVX2 - rejestr na 8 liczb float.
+Paczka solvera ma 8 torów; obliczenia są napisane raz (`contact_solver_wide_kernel.inl`, typ rejestru `F` i liczba
+torów `kLanes` podane z zewnątrz) i włączone dwa razy: w przestrzeni nazw `sse` (`__m128`, paczka liczona dwiema
+połówkami) i w `avx2` (`__m256`), otoczonej `#pragma GCC push_options` / `#pragma GCC target("avx2")`. Tylko funkcje
+między tymi liniami mogą zawierać instrukcje AVX2 - osobny plik .cpp z flagą `-mavx2` byłby groźny, bo wspólne funkcje
+inline (np. z `math.h`) skompilowane z AVX2 mogłyby zastąpić przy linkowaniu zwykłe wersje i wywrócić program na
+starym procesorze. `cpuFeatures()` pyta procesor raz (`__builtin_cpu_supports` - sprawdza też, czy system zapisuje
+szerokie rejestry), `PhysicsWorld::wideLanes()` wybiera wariant (`simdLanes = 4` albo `ENGINE_SIMD=sse` - zawsze SSE).
+FMA (mnożenie z dodawaniem w jednej instrukcji, jedno zaokrąglenie zamiast dwóch) celowo wyłączone - wynik AVX2, SSE
+i zwykłego solvera jest bit w bit ten sam (test `wideSolver` porównuje wszystkie trzy), więc gra zachowuje się tak samo
+na każdym komputerze. Ściana 600 skrzyń, jeden wątek: solver 1,89 -> 1,21 ms (krok 7,6 -> 6,95 ms); stos 1500 ciał:
+solver 2,09 -> 1,57 ms. Mniej niż 2x, bo część czasu to pobieranie i zapis ciał (gather/scatter) po jednym torze.
+
+**Wiersze ciał dla solvera SIMD (`wideBodies_`).** Paczka potrzebuje od każdego ciała 16 liczb: prędkość liniową
+i kątową, 1/masę i tensor I^-1. W `RigidBody` leżą one między innymi polami (kształt, położenie, flagi), więc dawniej
+każdy tor czytał je pojedynczo i układał na stosie. Teraz `buildWideBatches` kopiuje je raz na podkrok do tablicy
+wierszy po 16 floatów (64 B, wyrównane - jedna linia pamięci podręcznej). Paczka wczytuje wiersz dwoma (AVX2) albo
+czterema (SSE) odczytami rejestru i transponuje: z 8 wierszy "ciało = 16 liczb" robi 16 rejestrów "liczba k z 8 ciał"
+(`transpose8`: przeplot par, przeplot czwórek, zamiana połówek 128-bit; SSE: `_MM_TRANSPOSE4_PS`). Zapis to transpozycja
+odwrotna i zapis pierwszych 8 liczb wiersza, tylko ciałom dynamicznym. Przeguby i kontakty bez koloru liczą dalej na
+`bodies_`, więc prędkości wracają tam po każdej iteracji (`storeWideVelocities`) i są wczytywane od nowa, gdy świat ma
+przeguby (`loadWideVelocities`). Solver ściany: 1,33 -> 0,97 ms; AVX2 jest teraz 1,8x szybszy od SSE.
+
+**Przygotowanie kontaktów bez mapy.** Ciepły start potrzebuje kontaktów tej samej pary z poprzedniego kroku. Dawniej
+co podkrok budowaliśmy `unordered_map` (klucz pary -> pozycja), a każdy kontakt robił w niej wyszukanie - skok po
+pamięci na kontakt. Teraz lista kontaktów jest zawsze posortowana kluczem `(a << 32) | b`: pary z fazy szerokiej są
+posortowane, a kontakty z terenem (`b = kTerrainBody`, największy klucz dla danego `a`) `detectContacts` wplata za
+ostatnią parą ciała. Dwie posortowane listy (z tego i z poprzedniego kroku) łączy jedno wspólne przejście, jak przy
+scalaniu - kilkanaście mikrosekund na kilka tysięcy kontaktów. Do tego kierunki tarcia (`tangentBasis`, z
+pierwiastkiem) liczone raz na kontakt, a masa efektywna wzorem `k = 1/m_A + 1/m_B + (r_A x d) . I_A^-1 (r_A x d) + ...`
+- z tożsamości `d . (X x r) = X . (r x d)` to samo co dawny `d . ((I^-1 (r x d)) x r)`, o iloczyn wektorowy krótsze.
+Ściana 600 skrzyń: przygotowanie 2,58 -> 1,91 ms na jednym wątku.
+
 **Duże światy i siły zewnętrzne.**
 - `shiftOrigin(offset, velocityOffset)` - floating origin: float ma ok. 7 cyfr, więc przy współrzędnych 40 000 km
   krok to metry. Gra trzyma prawdziwy początek w double i przenosi go do gracza; silnik przesuwa ciała, drzewo AABB,

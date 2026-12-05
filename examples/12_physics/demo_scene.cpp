@@ -199,8 +199,12 @@ void PhysicsDemo::buildScene() {
     const char* solver = std::getenv("PHYS_SOLVER");
     physics_.parallelSolver = solver && std::string(solver) == "islands" ? PhysicsWorld::ParallelSolver::Islands
                                                                           : PhysicsWorld::ParallelSolver::Coloring;
-    // Solver kontaktów SIMD (4 kontakty naraz); PHYS_SIMD=0 - zwykły, do porównań (ENGINE_PROFILE=1: fizyka.solver.kontakty).
-    if (const char* simd = std::getenv("PHYS_SIMD")) physics_.simdSolver = std::string(simd) != "0";
+    // Solver kontaktów SIMD (8 kontaktów naraz z AVX2, inaczej 2 x 4 z SSE - wybór wg procesora); PHYS_SIMD=0 - zwykły,
+    // PHYS_SIMD=4 - zawsze SSE, do porównań (ENGINE_PROFILE=1: fizyka.solver.kontakty; ENGINE_SIMD=sse działa w całym silniku).
+    if (const char* simd = std::getenv("PHYS_SIMD")) {
+        physics_.simdSolver = std::string(simd) != "0";
+        if (std::string(simd) == "4") physics_.simdLanes = 4;
+    }
     syncEntities();
 }
 
