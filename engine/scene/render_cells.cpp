@@ -47,24 +47,32 @@ bool ViewFrustum::intersects(const Vec3& min, const Vec3& max) const {
 
 namespace {
 
-// Czy prostopadłościan może rzucić cień w kadr: trafia w kwadrat którejś kaskady słońca (z zapasem 10% - kaskady
-// są z poprzedniej klatki, kamera mogła się przesunąć) albo w zasięg światła lokalnego z cieniem.
-bool castsIntoShadowVolumes(const Vec3& min, const Vec3& max, const ShadowCullVolumes& v) {
+// Czy prostopadłościan może rzucić cień w kadr: trafia w kwadrat którejś kaskady słońca i w obszar jej odbiorców
+// (shadow_receivers.h) albo w zasięg światła lokalnego z cieniem. Dane są z poprzedniej klatki (kamera mogła się
+// przesunąć albo obrócić), więc zapas jest duży: 10% mapy w x/y i 10% szerokości kaskady w głębokości.
+bool castsIntoShadowVolumes(const Vec3& min, const Vec3& max, const ShadowCullVolumes& v, bool useReceivers) {
     if (!v.valid) return true;
     if (!v.shadowsEnabled) return false;
     constexpr float kLimit = 1.1f;
-    for (const Matrix4& m : v.sunCascades) {
+    constexpr float kReceiverMargin = 0.1f;
+    const Vec3 center = (min + max) * 0.5f, extent = (max - min) * 0.5f;
+    for (size_t c = 0; c < v.sunCascades.size(); ++c) {
+        const Matrix4& m = v.sunCascades[c];
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
         for (int i = 0; i < 8; ++i) {
-            const Vec3 c{(i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z};
-            const float x = m.values[0] * c.x + m.values[4] * c.y + m.values[8] * c.z + m.values[12];
-            const float y = m.values[1] * c.x + m.values[5] * c.y + m.values[9] * c.z + m.values[13];
+            const Vec3 p{(i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z};
+            const float x = m.values[0] * p.x + m.values[4] * p.y + m.values[8] * p.z + m.values[12];
+            const float y = m.values[1] * p.x + m.values[5] * p.y + m.values[9] * p.z + m.values[13];
             x0 = std::min(x0, x);
             x1 = std::max(x1, x);
             y0 = std::min(y0, y);
             y1 = std::max(y1, y);
         }
-        if (x1 >= -kLimit && x0 <= kLimit && y1 >= -kLimit && y0 <= kLimit) return true;
+        if (x1 < -kLimit || x0 > kLimit || y1 < -kLimit || y0 > kLimit) continue;   // poza kwadratem kaskady
+        if (!useReceivers || c >= v.sunReceivers.size()) return true;
+        // Szerokość kaskady w świecie: wiersz x macierzy ortho to kierunek "w prawo" światła razy 2/szerokość.
+        const float width = 2.0f / std::max(length(Vec3{m.values[0], m.values[4], m.values[8]}), 1e-6f);
+        if (shadowReachesReceivers(center, extent, m, v.sunReceivers[c], kReceiverMargin, 0.1f * width)) return true;
     }
     for (const auto& [pos, reach] : v.localLights) {
         const Vec3 nearest{std::clamp(pos.x, min.x, max.x), std::clamp(pos.y, min.y, max.y), std::clamp(pos.z, min.z, max.z)};
@@ -155,10 +163,11 @@ void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
 }
 
 void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frustum, const Vec3& camera,
-                         const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled) {
+                         const Matrix4* view, const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled) {
     out.clear();
     for (Entity* e : dynamic_) out.push_back({e, false});
     stats_.cameraCells = stats_.shadowCells = 0;
+    const bool useReceivers = view && shadows.receiversUsable(*view);
     for (const Cell& cell : cells_) {
         if (frustum) {
             // Odległość od kamery do najbliższego punktu komórki - dalej niż najdalszy poziom LOD: nic do rysowania.
@@ -169,7 +178,7 @@ void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frust
                 if (lengthSq(nearest - camera) > reach * reach) continue;
             }
             if (!frustum->intersects(cell.min, cell.max)) {
-                if (!cell.anyShadows || !castsIntoShadowVolumes(cell.min, cell.max, shadows)) continue;
+                if (!cell.anyShadows || !castsIntoShadowVolumes(cell.min, cell.max, shadows, useReceivers)) continue;
                 ++stats_.shadowCells;
                 for (Entity* e : cell.entities) out.push_back({e, true});
                 continue;

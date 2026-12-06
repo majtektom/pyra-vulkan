@@ -303,8 +303,9 @@ nie woła `vkCmdBind*` ponownie. To ważne przy tysiącach obiektów.
 encji: nieruchome modele (`MeshComponent::stationary`, `spawnStaticModel`) leżą
 w komórkach 80 x 80 j. (`scene/render_cells.h`) z granicami obiektów. Komórka w
 kadrze - normalnie; poza kadrem, ale w kwadracie kaskady słońca lub zasięgu
-światła z cieniem (`Renderer::shadowCullVolumes`, poprzednia klatka) - jej
-paczki są `shadowOnly`; dalej niż najdalszy poziom LOD albo poza wszystkim -
+światła z cieniem (`Renderer::shadowCullVolumes`, poprzednia klatka) i w
+obszarze odbiorców tej kaskady (`render/shadow_receivers.h`; po szybkim ruchu
+kamery - `receiversUsable` - same kwadraty) - jej paczki są `shadowOnly`; dalej niż najdalszy poziom LOD albo poza wszystkim -
 pomijana. Przesunięty obiekt (`TransformSystem` -> `Scene::markRenderCellsMoved`)
 wraca do zwykłej ścieżki, komórki przebudowuje zmiana `Scene::structureVersion`.
 Każda paczka z granicami spoza stożka widoku kamery staje się `shadowOnly`
@@ -331,6 +332,26 @@ G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/lod_fade.hlsl`): ten sam
 szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nich.
 Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
 przeskok.
+
+**Impostory** (`object/impostor.h`). Ostatni poziom LOD drzewa może być impostorem:
+7 prostokątów (3 pionowe płaszczyzny co 60°, każda strona osobno, plus poziomy
+na 0,6 wysokości) z obrazem modelu z tego kierunku. `addStaticModelImpostor`
+wypieka atlas 4 x 2 klatek: `Renderer::bakeImpostor` (`renderer_impostor_bake.cpp`,
+shader `impostor_bake`) rysuje model rzutem prostokątnym do każdej klatki - kolor
+z alfą i normalną w układzie klatki (x w prawo, y w górę, z do patrzącego; tak
+samo czyta ją `perturbNormal` płaskiego prostokąta). CPU uśrednia podwójną
+rozdzielczość, rozlewa kolor poza obrys i liczy mipmapy z zachowaniem pokrycia
+(`impostorMips`: alfa każdego poziomu przeskalowana tak, żeby próg przechodziło
+tyle pikseli co na poziomie 0 - inaczej korona z daleka chudnie);
+`loadTextureFromRgba8Mips` wgrywa gotowy łańcuch. Poziom LOD może mieć własny
+materiał (`MeshLod::material`) - impostor to zwykły materiał G-Buffera
+(dwustronny, próg alfy, mapa normalnych), więc działają instancing, cienie,
+dithering przejścia i oświetlenie deferred. `ENGINE_IMPOSTOR_DUMP=<katalog>` -
+atlasy do PNG. Bufory odczytu GPU -> CPU: `VulkanBuffer` z `HOST_CACHED`
+(pamięć write-combined czytała się 650 ms na 8 MB).
+
+Cienie materiałów dwustronnych (liście, impostory) mają próg alfy jak G-Buffer
+(`shadowAlphaCutoff`), nie tylko przezroczyste.
 
 Push constants materiału: `push_constants.h` (`MaterialPushConstants`, 256 B).
 Układ **musi** się zgadzać z `assets/shaders/shared/material_push.hlsl` —

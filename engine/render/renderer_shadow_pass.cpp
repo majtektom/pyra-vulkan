@@ -194,42 +194,6 @@ bool shadowBoundsVisible(const RenderPacket& packet, const Vec3& center, const V
 // mapę cieni trochę obok rzutu samego punktu.
 constexpr float kReceiverMarginTexels = 16.0f;
 
-// Czy cień castera może trafić w obszar odbiorców kaskady: (1) prostokąt castera w x/y przestrzeni światła przecina
-// otoczkę wycinka (test osi rozdzielających: osie x, y i normalne krawędzi otoczki), (2) caster nie leży w całości
-// dalej od słońca niż najdalszy odbiorca (cień pada od słońca, nie w jego stronę).
-bool shadowReachesReceivers(const RenderPacket& packet, const Vec3& center, const Vec3& extent, const Matrix4& lightViewProj,
-                            const CascadeReceivers& r, float margin) {
-    if (r.count < 3 || !packet.hasBounds) return true;
-    const Vec3& L = r.towardLight;
-    const float reach = std::abs(L.x) * extent.x + std::abs(L.y) * extent.y + std::abs(L.z) * extent.z;
-    if (dot(center, L) + reach < r.minLightDistance) return false;   // caster cały "pod" najgłębszym odbiorcą
-    const auto& m = lightViewProj.values;
-    const float x = m[0] * center.x + m[4] * center.y + m[8] * center.z + m[12];
-    const float y = m[1] * center.x + m[5] * center.y + m[9] * center.z + m[13];
-    const float ex = std::abs(m[0]) * extent.x + std::abs(m[4]) * extent.y + std::abs(m[8]) * extent.z + margin;
-    const float ey = std::abs(m[1]) * extent.x + std::abs(m[5]) * extent.y + std::abs(m[9]) * extent.z + margin;
-    // Osie x i y: prostokąt otoczki.
-    float hx0 = r.hull[0], hx1 = r.hull[0], hy0 = r.hull[1], hy1 = r.hull[1];
-    for (int k = 1; k < r.count; ++k) {
-        hx0 = std::min(hx0, r.hull[2 * k]);
-        hx1 = std::max(hx1, r.hull[2 * k]);
-        hy0 = std::min(hy0, r.hull[2 * k + 1]);
-        hy1 = std::max(hy1, r.hull[2 * k + 1]);
-    }
-    if (x - ex > hx1 || x + ex < hx0 || y - ey > hy1 || y + ey < hy0) return false;
-    // Normalne krawędzi otoczki (przeciwnie do wskazówek zegara - wnętrze po lewej, normalna zewnętrzna (dy, -dx)):
-    // prostokąt w całości po zewnętrznej stronie którejś krawędzi = rozdzielone.
-    for (int k = 0; k < r.count; ++k) {
-        const int n = (k + 1) % r.count;
-        const float ax = r.hull[2 * k], ay = r.hull[2 * k + 1];
-        const float nx = r.hull[2 * n + 1] - ay, ny = -(r.hull[2 * n] - ax);
-        // Najbliższy krawędzi punkt prostokąta (najmniejsza wartość rzutu na normalną).
-        const float nearest = nx * (x - ax) + ny * (y - ay) - std::abs(nx) * ex - std::abs(ny) * ey;
-        if (nearest > 0.0f) return false;
-    }
-    return true;
-}
-
 } // namespace
 
 // Obszar odbiorców kaskady: 8 narożników wycinka widoku [tNear, tFar] (narożniki bliskiej i dalekiej płaszczyzny
@@ -286,7 +250,7 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
             if (dot(d, d) > cullR2) continue;
         }
         if (!shadowBoundsVisible(packet, draw.center, draw.extent, *task.lightViewProj)) continue;
-        if (task.receivers && !shadowReachesReceivers(packet, draw.center, draw.extent, *task.lightViewProj, *task.receivers,
+        if (task.receivers && packet.hasBounds && !shadowReachesReceivers(draw.center, draw.extent, *task.lightViewProj, *task.receivers,
                                                       receiverMargin)) {
             continue;
         }
@@ -295,14 +259,23 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
 }
 
 // Rysuje gotową listę casterów do bieżącej warstwy. Bindowanie jest cache'owane w obrębie listy.
+namespace {
+// Próg alfy w mapie cieni: przezroczyste materiały i dwustronne (liście, impostory drzew - G-Buffer odrzuca ich
+// piksele poniżej Material::alphaCutoff) nie rzucają cienia tam, gdzie tekstura jest przezroczysta. Reszta bez
+// odczytu tekstury (0 - shader cieni pomija próbkowanie).
+float shadowAlphaCutoff(const RenderPacket& p) {
+    if (!p.material) return 0.0f;
+    if (p.material->isTransparent()) return 0.5f;
+    return p.doubleSided ? p.material->getAlphaCutoff() : 0.0f;
+}
+} // namespace
+
 void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task) {
     if (!task.lightViewProj) return;
     DrawBindCache bound;
     // Instancing: kolejne zwykłe siatki z tymi samymi buforami i tą samą teksturą albedo (lista jest posortowana
     // po siatce - sortShadowDraws) rysujemy jednym poleceniem, macierze idą do bufora instancji klatki.
-    auto alphaCutoff = [](const RenderPacket& p) {
-        return p.material && p.material->isTransparent() ? 0.5f : 0.0f;
-    };
+    auto alphaCutoff = [](const RenderPacket& p) { return shadowAlphaCutoff(p); };
     const auto& draws = task.draws;
     for (size_t i = 0; i < draws.size();) {
         const RenderPacket& a = *draws[i]->packet;
@@ -375,8 +348,7 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
     ShadowPushConstants push{};
     push.model = packet.transform;
     push.lightViewProj = lightViewProj;
-    // Przezroczyste materiały (liście): piksele z małą alfą nie rzucają cienia.
-    push.alphaCutoff = packet.material && packet.material->isTransparent() ? 0.5f : 0.0f;
+    push.alphaCutoff = shadowAlphaCutoff(packet);
     push.baseColorTextureSet = packet.diffuseTextureIndex;
     push.instanceBase = instanceBase;
     push.useInstances = instanceCount > 0 ? 1u : 0u;

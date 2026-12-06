@@ -11,6 +11,7 @@
 #include "render/render_pass.h"
 #include "render/gpu_profile.h"
 #include "render/shadow_quality.h"
+#include "render/shadow_receivers.h"
 
 namespace engine3d {
 
@@ -23,6 +24,8 @@ class VulkanContext;
 class IRenderFeature;
 class AssetRegistry;
 class JobSystem;
+struct ImpostorBakeRequest;
+struct ImpostorBakeResult;
 
 /**
  * @brief Główny interfejs niskopoziomowego systemu renderowania (Renderer).
@@ -46,7 +49,30 @@ struct ShadowCullVolumes {
     bool valid = false;
     bool shadowsEnabled = true;
     std::vector<Matrix4> sunCascades;                 // widok-projekcja kaskad słońca (ortho, x/y w [-1, 1])
+    std::vector<CascadeReceivers> sunReceivers;       // obszar odbiorców każdej kaskady (shadow_receivers.h)
     std::vector<std::pair<Vec3, float>> localLights;  // światła lokalne z cieniem: pozycja i zasięg mapy cieni
+    // Kamera, dla której policzono odbiorców - po dużym ruchu (szybki obrót myszą) obszar odbiorców jest
+    // nieaktualny i ekstrakcja testuje wtedy same kwadraty kaskad (receiversUsable).
+    Matrix4 cameraView{};
+
+    // Czy obszar odbiorców z poprzedniej klatki pasuje do bieżącej kamery: obrót o najwyżej ok. 3 stopnie
+    // i przesunięcie o najwyżej 2% szerokości najmniejszej kaskady.
+    [[nodiscard]] bool receiversUsable(const Matrix4& currentView) const {
+        if (!valid || sunCascades.empty()) return false;
+        const auto& a = cameraView.values;
+        const auto& b = currentView.values;
+        // Kolumna 2 macierzy widoku (wiersz "do tyłu" kamery w świecie) - kosinus kąta między kierunkami patrzenia.
+        const float cosAngle = a[2] * b[2] + a[6] * b[6] + a[10] * b[10];
+        if (cosAngle < 0.9986f) return false;   // cos(3 stopnie)
+        // Pozycja kamery: -R^T * t z macierzy widoku.
+        auto position = [](const std::array<float, 16>& m) {
+            return Vec3{-(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]), -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]),
+                        -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14])};
+        };
+        const auto& c0 = sunCascades[0].values;
+        const float width0 = 2.0f / std::max(std::sqrt(c0[0] * c0[0] + c0[4] * c0[4] + c0[8] * c0[8]), 1e-6f);
+        return length(position(a) - position(b)) <= 0.02f * width0;
+    }
 };
 
 class Renderer {
@@ -114,6 +140,12 @@ public:
     // Tekstura z gotowych pikseli RGBA8 (np. obraz osadzony w pliku glTF) - bez pliku pośredniego.
     TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
                                        uint32_t width, uint32_t height, bool mirroredRepeat = false);
+    // Tekstura z gotowym łańcuchem mipmap (levels[0] = width x height, każdy kolejny o połowę mniejszy) - gdy
+    // zwykłe uśrednianie nie wystarcza (np. impostor: alfa liści przeskalowana tak, żeby korona nie chudła z odległością).
+    TextureHandle loadTextureFromRgba8Mips(const std::string& name, const std::vector<std::vector<uint8_t>>& levels,
+                                           uint32_t width, uint32_t height);
+    // Wypieka widoki impostora (render/impostor_bake.h) - synchronicznie, przy wczytywaniu, nie w trakcie klatki.
+    bool bakeImpostor(const ImpostorBakeRequest& request, ImpostorBakeResult& result);
     
     // Konfiguracja koloru tła (czyszczenia ekranu).
     void setClearColor(float r, float g, float b, float a);

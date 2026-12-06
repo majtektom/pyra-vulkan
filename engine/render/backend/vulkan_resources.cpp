@@ -21,7 +21,14 @@ VulkanBuffer::VulkanBuffer(std::shared_ptr<VulkanContext> context,
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VmaAllocationCreateInfo allocInfo{};
-    if (hostVisible_) {
+    if (hostVisible_ && (properties & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+        // Odczyt wyników GPU przez CPU (zrzut ekranu, wypiekanie impostorów): pamięć z cache procesora. Zwykła
+        // pamięć "do zapisu" (write-combined) czyta się bardzo wolno - 8 MB trwało 650 ms.
+        allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+        allocInfo.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        allocInfo.preferredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    } else if (hostVisible_) {
         // Pamięć zapisywana przez CPU i czytana przez GPU (bufory dynamiczne, bufory pośrednie - staging).
         allocInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
         allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;

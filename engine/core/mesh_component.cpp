@@ -34,7 +34,7 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
                                          const Vec3* viewPoint, float lodScale, bool lodFade) {
     if (!isActive() || !owner) return;
     if (!viewPoint || lods.empty()) {
-        emitPacket(packets, meshManager, meshName, 0.0f, castShadows);
+        emitPacket(packets, meshManager, 0, 0.0f, castShadows);
         return;
     }
     // LOD: odległość od początku układu obiektu (np. podstawy drzewa) - ten sam poziom dostaje ekran i mapy cieni.
@@ -48,17 +48,18 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
         lod = {lod.from + 1, 0.0f};
     }
     if (lod.fade <= 0.0f) {
-        emitPacket(packets, meshManager, lodMeshName(lod.from), 0.0f, castShadows);
+        emitPacket(packets, meshManager, lod.from, 0.0f, castShadows);
         return;
     }
     // Strefa przejścia: oba poziomy, dopełniające się wzory ditheringu (shared/lod_fade.hlsl). Cień rzuca tylko
     // jeden z nich (przełączenie w połowie) - dithering w mapie cieni dałby migoczący, dziurawy cień.
-    emitPacket(packets, meshManager, lodMeshName(lod.from), -lod.fade, castShadows && lod.fade < 0.5f);
-    emitPacket(packets, meshManager, lodMeshName(lod.from + 1), lod.fade, castShadows && lod.fade >= 0.5f);
+    emitPacket(packets, meshManager, lod.from, -lod.fade, castShadows && lod.fade < 0.5f);
+    emitPacket(packets, meshManager, lod.from + 1, lod.fade, castShadows && lod.fade >= 0.5f);
 }
 
-void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& meshManager, const std::string& name,
+void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& meshManager, size_t level,
                                float lodFade, bool shadows) {
+    const std::string& name = lodMeshName(level);
     if (name.empty()) return;   // poziom "nie rysuj" (obiekt za granicą widoczności)
     auto gpuMesh = meshManager.getMesh(name);
     if (!gpuMesh) return;
@@ -81,16 +82,20 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
         packet.hasBounds = true;
         transformBounds(packet.transform, gpuMesh->boundsMin, gpuMesh->boundsMax, packet.boundsMin, packet.boundsMax);
     }
-    packet.materialHandle = materialHandle;
+    // Poziom z własnym materiałem (impostor) - jego materiał, inaczej materiał komponentu.
+    const MeshLod* lod = level > 0 ? &lods[level - 1] : nullptr;
+    const bool ownMaterial = lod && lod->material.isValid();
+    packet.materialHandle = ownMaterial ? lod->material : materialHandle;
+    const std::shared_ptr<MaterialInstance>& instance = ownMaterial ? lod->materialInstance : materialInstance;
 
-    if (materialInstance) {
-        packet.material = materialInstance;
-        packet.bumpIntensity = materialInstance->getBumpIntensity();
-        packet.materialColor = materialInstance->getColor();
-        packet.renderPriority = materialInstance->getRenderPriority();
-        packet.metallicFactor = materialInstance->getMetallicFactor();
-        packet.roughnessFactor = materialInstance->getRoughnessFactor();
-        packet.doubleSided = materialInstance->isDoubleSided();
+    if (instance) {
+        packet.material = instance;
+        packet.bumpIntensity = instance->getBumpIntensity();
+        packet.materialColor = instance->getColor();
+        packet.renderPriority = instance->getRenderPriority();
+        packet.metallicFactor = instance->getMetallicFactor();
+        packet.roughnessFactor = instance->getRoughnessFactor();
+        packet.doubleSided = instance->isDoubleSided();
     }
     packet.skinVertexBuffer = skinVertexBuffer;
     packet.boneBuffer = boneBuffer;

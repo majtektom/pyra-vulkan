@@ -92,12 +92,7 @@ struct LightData {
 // światła (clip) - oraz najdalsza od słońca odległość odbiorcy. Kwadrat kaskady jest opisany na kuli wokół
 // wycinka, więc jego rogi (i część za kamerą) nie oświetlają niczego widocznego; caster, którego cień nie może
 // trafić w wycinek, nie musi być rysowany. Liczone w updateUniformBuffer, używane w cullShadowCasters.
-struct CascadeReceivers {
-    std::array<float, 16> hull{};   // x0,y0,x1,y1,... (przeciwnie do wskazówek zegara), clip [-1,1]
-    int count = 0;                  // 0 = brak (odrzucanie tylko kwadratem kaskady)
-    Vec3 towardLight{};             // kierunek do słońca (jednostkowy)
-    float minLightDistance = 0.0f;  // najmniejsze dot(odbiorca, towardLight) - "najgłębszy" odbiorca
-};
+// Struktura CascadeReceivers i test shadowReachesReceivers: render/shadow_receivers.h.
 
 struct ShadowCaster {
     uint32_t lightIndex;
@@ -259,6 +254,9 @@ public:
 
     TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
                                        uint32_t width, uint32_t height, bool mirroredRepeat);
+    TextureHandle loadTextureFromRgba8Mips(const std::string& name, const std::vector<std::vector<uint8_t>>& levels,
+                                           uint32_t width, uint32_t height);
+    bool bakeImpostor(const ImpostorBakeRequest& request, ImpostorBakeResult& result);   // renderer_impostor_bake.cpp
 
     TextureHandle uploadTexture(const std::string& name, TextureUploadData& uploadData, bool mirroredRepeat,
 

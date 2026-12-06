@@ -58,6 +58,31 @@ TextureHandle Renderer::RendererImpl::loadTextureFromRgba8(const std::string& na
     return uploadTexture(name, uploadData, mirroredRepeat, false);
 }
 
+// Tekstura z gotowymi mipmapami (np. impostor - alfa poziomów dobrana na CPU): poziomy jeden za drugim w buforze
+// pośrednim, każdy kopiowany do swojego poziomu obrazu; GPU niczego nie uśrednia.
+TextureHandle Renderer::RendererImpl::loadTextureFromRgba8Mips(const std::string& name,
+                                                              const std::vector<std::vector<uint8_t>>& levels,
+                                                              uint32_t width, uint32_t height) {
+    TextureUploadData data;
+    data.width = width;
+    data.height = height;
+    data.format = VK_FORMAT_R8G8B8A8_UNORM;
+    data.generateMipmaps = false;
+    data.mipLevels = static_cast<uint32_t>(levels.size());
+    uint32_t w = width, h = height;
+    for (uint32_t level = 0; level < data.mipLevels; ++level) {
+        VkBufferImageCopy region{};
+        region.bufferOffset = data.pixelBytes.size();
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        region.imageExtent = {w, h, 1};
+        data.copyRegions.push_back(region);
+        data.pixelBytes.insert(data.pixelBytes.end(), levels[level].begin(), levels[level].end());
+        w = std::max(1u, w / 2);
+        h = std::max(1u, h / 2);
+    }
+    return uploadTexture(name, data, false, false);
+}
+
 // Wspólna część wczytywania tekstur (z pliku i z pamięci): obraz GPU, wgranie pikseli przez bufor pośredni,
 // mipmapy (gotowe z pliku DDS albo generowane blitami), widok, sampler i miejsce w tablicy bindless.
 TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, TextureUploadData& uploadData,

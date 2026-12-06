@@ -1,0 +1,68 @@
+// Wypiekanie impostora (object/impostor.h): model rysowany rzutem prostokątnym (ortogonalnym) z jednego kierunku
+// do jednej klatki atlasu. Dwa wyjścia: kolor powierzchni (albedo, alfa = pokrycie) i normalna zapisana w układzie
+// klatki - x w prawo, y w górę, z do patrzącego. Taki układ odczyta potem zwykły shader G-Buffera jako mapę normalnych
+// płaskiego prostokąta impostora (perturbNormal: styczna = kierunek rosnącego u, czyli "w prawo").
+
+[[vk::binding(0, 0)]] Texture2D<float4> baseColorTexture;   // tekstura części modelu (push descriptor)
+[[vk::binding(0, 0)]] SamplerState baseColorSampler;
+
+[[vk::push_constant]]
+cbuffer BakePush
+{
+    float4 origin;      // środek klatki w układzie modelu
+    float4 right;       // xyz - kierunek "w prawo" klatki, w - 1 / połowa szerokości
+    float4 up;          // xyz - "w górę", w - 1 / połowa wysokości
+    float4 toViewer;    // xyz - kierunek do patrzącego, w - 1 / połowa głębokości
+    float4 colorFactor; // kolor materiału części
+    float alphaCutoff;  // piksele o mniejszej alfie są odrzucane (jak w G-Bufferze)
+};
+
+struct VertexInput
+{
+    [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float3 color : COLOR;
+    [[vk::location(3)]] float2 texCoord : TEXCOORD0;
+};
+
+struct VertexOutput
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float3 color : COLOR;
+    [[vk::location(1)]] float2 texCoord : TEXCOORD0;
+    [[vk::location(2)]] float3 frameNormal : TEXCOORD1;   // normalna w układzie klatki (prawo, góra, do patrzącego)
+};
+
+struct BakeOutput
+{
+    float4 albedo : SV_Target0;
+    float4 normal : SV_Target1;
+};
+
+VertexOutput vertexMain(VertexInput input)
+{
+    const float3 p = input.position - origin.xyz;
+    VertexOutput output;
+    // Rzut prostokątny: współrzędne ekranu wprost z odległości wzdłuż osi klatki. Y w Vulkanie rośnie w dół,
+    // więc "góra" klatki to -y; bliżej patrzącego = mniejsza głębokość.
+    output.position = float4(dot(p, right.xyz) * right.w, -dot(p, up.xyz) * up.w,
+                             0.5 - 0.5 * dot(p, toViewer.xyz) * toViewer.w, 1.0);
+    output.color = input.color;
+    output.texCoord = input.texCoord;
+    output.frameNormal = float3(dot(input.normal, right.xyz), dot(input.normal, up.xyz), dot(input.normal, toViewer.xyz));
+    return output;
+}
+
+BakeOutput fragmentMain(VertexOutput input)
+{
+    const float4 base = baseColorTexture.Sample(baseColorSampler, input.texCoord) * float4(input.color, 1.0) * colorFactor;
+    if (base.a < alphaCutoff) discard;
+    // Liście są dwustronne: widoczna strona ma normalną zwróconą do patrzącego (jak odwracanie tylnej strony
+    // w shadeGBuffer), niezależnie od kolejności wierzchołków w pliku modelu.
+    float3 n = normalize(input.frameNormal);
+    if (n.z < 0.0) n = -n;
+    BakeOutput output;
+    output.albedo = float4(base.rgb, 1.0);
+    output.normal = float4(n * 0.5 + 0.5, 1.0);
+    return output;
+}

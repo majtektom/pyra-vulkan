@@ -66,7 +66,8 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
         PROFILE_SCOPE("ekstrakcja.komórki");
         if (cellsEnabled) {
             cells_.update(scene, meshManager_);
-            cells_.gather(visits_, cullFrustum, viewPoint, renderer_.shadowCullVolumes(), lodScale, lodEnabled);
+            cells_.gather(visits_, cullFrustum, viewPoint, hasView ? &scene.frameView().view : nullptr,
+                          renderer_.shadowCullVolumes(), lodScale, lodEnabled);
             const RenderCellStats& st = cells_.stats();
             Profiler::get().count("komórki w kadrze", st.cameraCells);
             Profiler::get().count("komórki tylko cieni", st.shadowCells);
@@ -91,6 +92,11 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
             if (!entity->isActive()) continue;
             if (auto* mc = entity->getComponent<MeshComponent>()) {
                 resolveMaterialIfNeeded(*mc);
+                // Poziomy LOD z własnym materiałem (impostor).
+                for (MeshLod& lod : mc->lods)
+                    if (lod.material.isValid() && !lod.materialInstance)
+                        if (const Material* m = materialManager_.get(lod.material))
+                            lod.materialInstance = materialSystem_.getOrCreateMaterialInstance(*m);
             }
             if (auto* tc = entity->getComponent<TerrainComponent>()) {
                 resolveMaterialIfNeeded(*tc);
@@ -150,8 +156,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
                             (cullFrustum && packet.hasBounds && !cullFrustum->intersects(packet.boundsMin, packet.boundsMax))) {
                             packet.shadowOnly = true;
                         }
-                        packet.materialHandle = mc->materialHandle;
-                        resolvePacketAssetHandles(packet);
+                        resolvePacketAssetHandles(packet);   // materialHandle ustawia już paczka (poziom LOD)
                         renderer_.prepareRenderPacket(packet);
                     }
                 }

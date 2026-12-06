@@ -12,9 +12,12 @@ namespace engine3d {
 
 // Poziom szczegółów siatki (LOD): od odległości fromDistance od kamery rysujemy meshName zamiast siatki głównej.
 // Pusta nazwa = od tej odległości obiektu nie rysujemy wcale (np. trawa w oddali).
+// material - własny materiał poziomu (impostor: atlas zamiast tekstur modelu); pusty = materiał komponentu.
 struct MeshLod {
     std::string meshName;
     float fromDistance = 0.0f;
+    MaterialHandle material{};
+    std::shared_ptr<MaterialInstance> materialInstance;   // ustawia ekstrakcja z `material` (jak w komponencie)
 };
 
 class MeshComponent : public Component {
@@ -66,9 +69,9 @@ public:
     VkDeviceSize boneRange = 0;
 
 private:
-    // Jedna paczka siatki `name` (lodFade, shadows - jak w RenderPacket).
-    void emitPacket(std::vector<RenderPacket>& packets, MeshManager& meshManager, const std::string& name,
-                    float lodFade, bool shadows);
+    // Jedna paczka poziomu `level` (0 - siatka główna; lodFade, shadows - jak w RenderPacket).
+    void emitPacket(std::vector<RenderPacket>& packets, MeshManager& meshManager, size_t level, float lodFade,
+                    bool shadows);
 
     std::shared_ptr<TerrainSurface> surface_;   // warstwy tekstur dla paczek (gdy layerBlendEnabled)
 };

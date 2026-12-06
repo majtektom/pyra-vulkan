@@ -88,3 +88,7 @@ add_test(NAME space_tests COMMAND space_tests)
 add_executable(mesh_lod_tests mesh_lod_tests.cpp)
 target_link_libraries(mesh_lod_tests PRIVATE engine3d)
 add_test(NAME mesh_lod_tests COMMAND mesh_lod_tests)
+
+add_executable(impostor_tests impostor_tests.cpp)
+target_link_libraries(impostor_tests PRIVATE engine3d)
+add_test(NAME impostor_tests COMMAND impostor_tests)

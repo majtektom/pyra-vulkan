@@ -54,6 +54,15 @@ StaticModel loadStaticModel3ds(Engine& engine, const std::string& path, const st
         Material material = Convert3dsMaterialToEngineMaterial(src);
         material.name = "static_3ds_mat_" + std::to_string(i) + "_" + path;
         if (disableAlpha) makeOpaque(material);
+        // Tekstura z alfą (liście, kępy trawy) przy nieprzezroczystym materiale: odcięcie alfy w G-Bufferze zamiast
+        // mieszania - jak liście glTF. Liście dostają wtedy to samo oświetlenie deferred co reszta sceny (odwrócona
+        // normalna tylnej strony, mgła wolumetryczna, cienie) i instancing; mieszane szły osobnym przebiegiem
+        // przezroczystych i wychodziły jaśniejsze od otoczenia (i od impostorów, object/impostor.h).
+        else if (material.blendMode == BlendMode::Alpha && src.transparency >= 0.99f) {
+            material.blendMode = BlendMode::Disabled;
+            material.depthWrite = true;
+            material.cullMode = CullMode::Disabled;
+        }
         const std::string texturePath = src.texturePath.empty() ? fallbackTexture : src.texturePath;
         if (!texturePath.empty()) material.textureHandle = renderer->loadTexture(material.name + "_tex", texturePath, false, disableAlpha);
         handles.push_back(materials->add(material));

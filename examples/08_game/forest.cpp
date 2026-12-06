@@ -11,6 +11,7 @@
 #include "core/logger.h"
 #include "core/math.h"
 #include "core/noise.h"
+#include "object/impostor.h"
 #include "object/static_model.h"
 #include "object/terrain/terrain.h"
 #include "scene/scene.h"
@@ -59,6 +60,13 @@ std::vector<StaticModelLodLevel> bushLods() {
 // Trawa: 18 trójkątów, więc tylko granica widoczności - dalej kępy i tak mają poniżej piksela.
 std::vector<StaticModelLodLevel> grassLods() { return {{.distance = 500.0f, .hide = true}}; }
 
+// Impostory drzew (object/impostor.h): od tej odległości drzewo to 7 prostokątów z wypieczonym obrazem modelu
+// zamiast setek kartek liści. GAME08_IMPOSTOR=<odległość> - inna granica, 0 - bez impostorów (porównania).
+float impostorDistance() {
+    const char* v = std::getenv("GAME08_IMPOSTOR");
+    return v ? static_cast<float>(std::atof(v)) : 300.0f;
+}
+
 // Drzewa jak w 11_rpg (dąb glTF i drzewka 3DS), trochę wyższe - na tej mapie postacie są większe.
 std::vector<Plant> loadTrees(Engine& engine) {
     std::vector<Plant> trees;
@@ -67,8 +75,13 @@ std::vector<Plant> loadTrees(Engine& engine) {
     trees.push_back(plant(engine, "assets/models/3ds/drzewko1.3DS", 29.0f));
     trees.push_back(plant(engine, "assets/models/3ds/drzewko2.3DS", 23.0f));
     trees.push_back(plant(engine, "assets/models/3ds/drzewko5.3DS", 25.0f));
-    if (lodsEnabled())
-        for (Plant& t : trees) addStaticModelLods(engine, t.model, treeLods());
+    if (lodsEnabled()) {
+        const float impostorFrom = impostorDistance();
+        for (Plant& t : trees) {
+            addStaticModelLods(engine, t.model, treeLods());
+            if (impostorFrom > 0.0f) addStaticModelImpostor(engine, t.model, {.distance = impostorFrom});
+        }
+    }
     return trees;
 }
 

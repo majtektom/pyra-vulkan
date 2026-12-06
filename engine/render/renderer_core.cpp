@@ -370,7 +370,8 @@ void Renderer::RendererImpl::recordScreenshotCopy(VkCommandBuffer cmd, uint32_t 
     const VkExtent2D ext = swapchain_->extent();
     screenshotBuffer_ = std::make_unique<VulkanBuffer>(vulkanContext_, VkDeviceSize{ext.width} * ext.height * 4,
                                                        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
     const VkImage image = swapchain_->images()[imageIndex];
     vk::imageBarrier(cmd, {.image = image,
                            .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -547,12 +548,23 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     // cienia w kadr (ShadowCullVolumes).
     shadowCullVolumes_.valid = true;
     shadowCullVolumes_.shadowsEnabled = shadowsEnabled();
+    shadowCullVolumes_.cameraView = view.view;
     shadowCullVolumes_.sunCascades.clear();
+    shadowCullVolumes_.sunReceivers.clear();
     shadowCullVolumes_.localLights.clear();
     for (const ShadowCaster& caster : shadowCasters_) {
         const LightData& l = storedLights_[caster.lightIndex];
         if (caster.atlasSlot < 0) {
-            for (uint32_t c = 0; c < caster.cascadeCount; ++c) shadowCullVolumes_.sunCascades.push_back(l.lightViewProj[c]);
+            for (uint32_t c = 0; c < caster.cascadeCount; ++c) {
+                shadowCullVolumes_.sunCascades.push_back(l.lightViewProj[c]);
+                // ENGINE_SHADOW_RECEIVER_CULL=0 (renderer_shadow_pass.cpp) - bez odbiorców także w komórkach.
+                static const bool receiverCull = [] {
+                    const char* v = std::getenv("ENGINE_SHADOW_RECEIVER_CULL");
+                    return !(v && v[0] == '0');
+                }();
+                shadowCullVolumes_.sunReceivers.push_back(receiverCull ? cascadeReceivers_[caster.lightIndex][c]
+                                                                       : CascadeReceivers{});
+            }
         } else {
             shadowCullVolumes_.localLights.push_back({{l.position[0], l.position[1], l.position[2]}, l.params[2] * kLightReachFactor});
         }
@@ -721,6 +733,10 @@ VkFormat Renderer::depthFormat() const { return impl_->depthFormat(); }
 TextureHandle Renderer::loadTexture(const std::string& n, const std::string& p, bool m, bool disableAlpha) { return impl_->loadTexture(n, p, m, disableAlpha); }
 TextureHandle Renderer::loadTextureFromMemory(const std::string& n, const std::vector<float>& d, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromMemory(n, d, w, h, m); }
 TextureHandle Renderer::loadTextureFromRgba8(const std::string& n, std::vector<uint8_t> pixels, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromRgba8(n, std::move(pixels), w, h, m); }
+TextureHandle Renderer::loadTextureFromRgba8Mips(const std::string& n, const std::vector<std::vector<uint8_t>>& levels, uint32_t w, uint32_t h) {
+    return impl_->loadTextureFromRgba8Mips(n, levels, w, h);
+}
+bool Renderer::bakeImpostor(const ImpostorBakeRequest& request, ImpostorBakeResult& result) { return impl_->bakeImpostor(request, result); }
 uint32_t Renderer::getTextureIndex(TextureHandle handle) const {
     return impl_->getTextureIndex(handle);
 }

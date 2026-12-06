@@ -61,7 +61,8 @@ public:
     // Buduje komórki od nowa, gdy zmieniła się lista encji albo coś się przesunęło (wołać co klatkę).
     void update(Scene& scene, MeshManager& meshes);
     // Lista obiektów do odwiedzenia w tej klatce. frustum = nullptr: bez odrzucania (wszystko normalnie).
-    void gather(std::vector<RenderVisit>& out, const ViewFrustum* frustum, const Vec3& camera,
+    // view - macierz widoku kamery tej klatki (czy obszar odbiorców cieni z poprzedniej jeszcze pasuje).
+    void gather(std::vector<RenderVisit>& out, const ViewFrustum* frustum, const Vec3& camera, const Matrix4* view,
                 const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled);
     [[nodiscard]] const RenderCellStats& stats() const { return stats_; }
 

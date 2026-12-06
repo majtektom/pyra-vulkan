@@ -62,6 +62,7 @@ add_library(engine3d SHARED
     render/renderer_scene_copy.cpp
     render/renderer_overlay_pass.cpp
     render/renderer_textures.cpp
+    render/renderer_impostor_bake.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
@@ -85,6 +86,7 @@ add_library(engine3d SHARED
     object/gltf/gltf_animator.cpp
     object/gltf/gltf_ragdoll.cpp
     object/static_model.cpp
+    object/impostor.cpp
     object/grid_renderer.cpp
     object/skybox_renderer.cpp
     object/skydome_renderer.cpp
@@ -166,6 +168,12 @@ add_shader_bundle(
     terrain.tesc.hlsl=terrain.hlsl@hullMain
     terrain.tese.hlsl=terrain.hlsl@domainMain
     terrain_no_tess.vert.hlsl=terrain.hlsl@vertexMainNoTess
+)
+
+add_shader_bundle(
+    impostor_bake
+    impostor_bake.vert.hlsl=impostor_bake.hlsl@vertexMain
+    impostor_bake.frag.hlsl=impostor_bake.hlsl@fragmentMain
 )
 
 add_shader_bundle(
