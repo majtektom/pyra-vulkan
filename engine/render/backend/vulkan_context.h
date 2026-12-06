@@ -4,6 +4,7 @@
 #include "vk_mem_alloc.h"
 #include "queue_timeline.h"
 #include "validation_diagnostics.h"
+#include "pipeline_cache.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -69,6 +70,8 @@ public:
     bool isTessellationSupported() const { return tessellationSupported_; }
     // depthClamp: geometria przed bliską płaszczyzną jest "spłaszczana" zamiast obcinana (mapy cieni).
     bool isDepthClampSupported() const { return depthClampSupported_; }
+    // Trwała pamięć potoków (plik w cache/) - ta sama, którą zwraca vk::pipelineCache().
+    VkPipelineCache pipelineCache() const { return pipelineCache_.handle(); }
 
 private:
     // Wewnętrzne kroki inicjalizacji Vulkana:
@@ -101,6 +104,8 @@ private:
     std::shared_ptr<vk::ValidationDiagnostics> validationDiagnostics_ = std::make_shared<vk::ValidationDiagnostics>();
     bool tessellationSupported_ = false;
     bool depthClampSupported_ = false;
+    std::string appName_;                                  // nazwa pliku pamięci potoków
+    vk::PipelineCacheFile pipelineCache_;
     uint32_t instanceApiVersion_ = VK_API_VERSION_1_4;   // co obsługuje loader (vkEnumerateInstanceVersion)
 };
 

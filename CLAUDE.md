@@ -52,8 +52,11 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   depth LESS z zapisem, bez mieszania, viewport/scissor dynamiczne). Nie pisać ręcznie `VkGraphicsPipelineCreateInfo`.
   Mieszanie: `vk::BlendMode` (Opaque/Alpha/Premultiplied/Additive), inne przez `customBlend`.
   Instancing G-Buffera i cieni robi renderer sam (serie po sortowaniu: ta sama siatka i push constants materiału poza
-  macierzą); nowy shader wierzchołków zwykłych siatek bierze macierz przez `objectModel(SV_InstanceID)`
-  (`shared/instancing.hlsl`), nie wprost `model`. `ENGINE_INSTANCING=0` - rysowanie pojedynczo. Jednorazowe polecenia
+  macierzą i `lodFade`); nowy shader wierzchołków zwykłych siatek bierze macierz przez `objectModel(SV_InstanceID)`
+  (`shared/instancing.hlsl`), nie wprost `model`, a przejście LOD przez `objectLodFade` (`shared/lod_fade.hlsl`, do
+  piksela jako `nointerpolation`). Dane różne w obrębie serii = pole `GpuInstanceData` (`push_constants.h`) i
+  `InstanceData` w `globals.hlsl`, nie push constants; nowe pole materiału w push constants = też w `materialBatchHash`.
+  `ENGINE_INSTANCING=0` - rysowanie pojedynczo. Jednorazowe polecenia
   GPU przy tworzeniu zasobów: `vk::beginOneTimeCommands/endOneTimeCommands`. Sampler: `vk::createSampler` /
   `vk::createClampSampler(device, filtr)`. Dane kości animacji (binding 1): `SkinVertex` (core/types.h).
 - Przykłady: kamera swobodna `FlyCamera::bindDefaultKeys` + `FlyCamera::update(engine, dt, prędkość)`
@@ -63,6 +66,16 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO. Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
+- Potoki tworzyć z `vk::pipelineCache()` (robią to `GraphicsPipelineBuilder::build` i `vk::createComputePipeline`) -
+  trwała pamięć potoków `cache/pipelines_<gra>.bin` (`render/backend/pipeline_cache.*`, kontrola nagłówka karty;
+  `ENGINE_PIPELINE_CACHE=0|<ścieżka>`). Na NVIDII sterownik ma własną (`__GL_SHADER_DISK_CACHE=0` - pomiar bez niej).
+- HDR: scena (oświetlenie, niebo, ocean, mgła, przezroczyste) rysuje do `hdrColorImages_` (R16G16B16A16_SFLOAT),
+  `recordTonemapPass` przenosi ją na swapchain, po nim tylko nakładki. Potok dodatku rysującego w scenie:
+  `renderer->colorFormat()` (HDR), nakładki `Stage::Overlay` (GUI, tekst): `renderer->overlayColorFormat()` (swapchain).
+  `Renderer::setToneMapping(None|Aces|AgX, ekspozycja)` - domyślnie None (jak przed HDR); `ENGINE_TONEMAP=none|aces|agx`,
+  `ENGINE_EXPOSURE` wygrywają z grą. Kolor sceny dla oceanu (`ocean_scene_color`) też jest HDR.
+- Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
+  ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
   zwykłą walidację razem z `validate_sync`. Po zmianach w renderze uruchomić z `ENGINE_VALIDATION=1` (albo w Release
   z `ENGINE_SYNC_VALIDATION=1`) i sprawdzić log pod kątem `Validation`. Raport: `Engine::validationDiagnostics()`.

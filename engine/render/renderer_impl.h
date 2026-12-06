@@ -264,12 +264,12 @@ public:
     // Koniec serii paczek od `begin`, które można narysować razem (ta sama siatka, potok i materiał).
     size_t gbufferBatchEnd(size_t begin) const;
 
-    // Część 1 na obrazie swapchaina: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
+    // Część 1 na obrazie HDR sceny: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
     void recordLightingPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
 
     // Kopia koloru i głębokości sceny do tekstur (ocean czyta je do odbić/załamań), przejście głębokości w tryb odczytu.
     void copySceneColor(VkCommandBuffer cmd, uint32_t imageIndex);
-    void copySceneColorImage(VkCommandBuffer cmd, uint32_t imageIndex);
+    void copySceneColorImage(VkCommandBuffer cmd);
     void transitionDepthForSampling(VkCommandBuffer cmd, uint32_t imageIndex);
 
     // Test zasłonięcia (renderer_occlusion.cpp, hiz_occlusion.h): po G-Bufferze compute shader zapisuje najdalszą
@@ -354,7 +354,11 @@ public:
 
     VkDevice device() const { return vulkanContext_->device(); }
     VkPhysicalDevice physicalDevice() const { return vulkanContext_->physicalDevice(); }
-    VkFormat colorFormat() const { return swapchain_ ? swapchain_->imageFormat() : VK_FORMAT_UNDEFINED; }
+    // Kolor sceny: HDR (cel hdrColorImages_), nakładki: swapchain (po tonemapowaniu).
+    VkFormat colorFormat() const { return kHdrColorFormat; }
+    VkFormat overlayColorFormat() const { return swapchain_ ? swapchain_->imageFormat() : VK_FORMAT_UNDEFINED; }
+    void setToneMapping(ToneMapping mode, float exposure);    // renderer_tonemap.cpp
+    [[nodiscard]] ToneMapping toneMapping() const { return toneMapping_; }
     VkFormat depthFormat() const { return swapchain_ ? swapchain_->depthFormat() : VK_FORMAT_UNDEFINED; }
 
     VkDescriptorSetLayout descriptorSetLayout() const { return descriptorSetLayout_; }
@@ -680,6 +684,16 @@ private:
 
     void destroySceneColorResources();
 
+    // HDR i tonemapowanie (renderer_tonemap.cpp): scena (oświetlenie, niebo, przezroczyste) rysuje do obrazu
+    // R16G16B16A16_SFLOAT tej klatki - jasność może przekraczać 1. Przed nakładkami przebieg tonemapowania
+    // zamienia go na kolor ekranu (swapchain sRGB). GUI i tekst rysują już na swapchainie, bez krzywej.
+    static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    void createHdrTargets();          // zależne od rozdzielczości - przy starcie i zmianie okna
+    void destroyHdrTargets();
+    void createTonemapPipeline();     // raz przy starcie
+    void destroyTonemapPipeline();
+    void recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex);
+
     void registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex);
 
     void registerGBufferWorldPosForFrame(uint32_t frameIndex);
@@ -728,8 +742,8 @@ private:
     uint32_t instancesUsed_ = 0;
     uint32_t shadowDrawCalls_ = 0;             // polecenia rysowania cieni w tej klatce (profiler)                // ile macierzy zapisano w buforze bieżącej klatki
     bool instancingEnabled_ = true;             // ENGINE_INSTANCING=0 - każda paczka osobno (porównania)
-    // Rezerwuje miejsce na `count` macierzy w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
-    Matrix4* allocateInstances(uint32_t count, uint32_t& base);
+    // Rezerwuje miejsce na `count` instancji w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
+    GpuInstanceData* allocateInstances(uint32_t count, uint32_t& base);
 
     SolidTexture defaultTex_;
     SolidTexture defaultNormalTex_;
@@ -829,13 +843,27 @@ private:
     // GBuffer pipeline
     VkPipelineLayout gbufferPipelineLayout_ = VK_NULL_HANDLE;
     // Kolejność rysowania (pamięć wektorów między klatkami - bez alokacji co klatkę).
+    // Pola potrzebne do sortowania są KOPIOWANE z paczki: porównanie w std::sort czyta wtedy tylko ten mały
+    // element tablicy, a nie skacze po paczkach (~400 B każda, rozrzucone w pamięci) - mniej chybień cache.
     struct GBufferDraw {
-        const RenderPacket* packet = nullptr;
+        uint64_t key = 0;                       // grupa (4 bity) | numer potoku w klatce (12) | pierścień (48)
+        VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka - drugi klucz (grupowanie tych samych modeli)
+        uint64_t materialHash = 0;              // skrót push constants materiału bez macierzy (serie do instancingu)
+        float distance = 0.0f;                  // kwadrat odległości od kamery - ostatni klucz (od przodu)
         int group = 0;                          // 0 zwykłe, 1 animowane, 2 własny materiał (teren)
-        VkPipeline pipeline = VK_NULL_HANDLE;   // potok materiału dla grupy 2
-        int ring = 0;                           // pierścień odległości od kamery
+        VkPipeline pipeline = VK_NULL_HANDLE;   // potok materiału dla grupy 2 / dwustronny dla grupy 0
+        const RenderPacket* packet = nullptr;
     };
     std::vector<GBufferDraw> gbufferOrder_;
+    std::vector<GBufferDraw> gbufferUnsorted_;        // paczki przed sortowaniem (sortujemy same klucze)
+    // Klucz sortowania 2 x 64 bity + numer paczki (24 B) - std::sort przestawia małe elementy, nie 56-bajtowe.
+    struct GBufferSortKey {
+        uint64_t primary = 0;      // GBufferDraw::key (grupa, potok, pierścień)
+        uint64_t secondary = 0;    // 32 bity skrótu (siatka, materiał) | 32 bity odległości
+        uint32_t index = 0;        // pozycja w gbufferUnsorted_
+    };
+    std::vector<GBufferSortKey> gbufferSortKeys_;
+    std::vector<VkPipeline> gbufferPipelineSlots_;   // potoki tej klatki -> mały numer do klucza sortowania
 
     // GTAO: surowe (zasłonięcie, odległość) i rozmyte - osobne obrazy dla każdej klatki w locie, układ GENERAL.
     VulkanImage aoRawImage_[kMaxFrames];
@@ -882,6 +910,14 @@ private:
     VkPipelineLayout deferredPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline deferredPipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout deferredDescriptorSetLayout_ = VK_NULL_HANDLE;
+
+    VulkanImage hdrColorImages_[kMaxFrames];          // kolor sceny HDR (jeden na klatkę w locie)
+    VkImageView hdrColorViews_[kMaxFrames] = {};
+    VkDescriptorSetLayout tonemapSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout tonemapLayout_ = VK_NULL_HANDLE;
+    VkPipeline tonemapPipeline_ = VK_NULL_HANDLE;
+    ToneMapping toneMapping_ = ToneMapping::None;
+    float exposure_ = 1.0f;
 
     // Ocean scene color (captured scene before ocean renders)
     VulkanImage sceneColorImages_[kMaxFrames];

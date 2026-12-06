@@ -280,7 +280,7 @@ end note
 note right
   cienie -> G-Buffer -> deferred
   -> kopia sceny -> przezroczyste
-  -> mgła -> nakładka GUI
+  -> mgła -> tonemapowanie HDR -> nakładka GUI
 end note
 :submit + present;
 stop

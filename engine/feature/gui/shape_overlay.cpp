@@ -32,7 +32,7 @@ void ShapeOverlay::init(Renderer* renderer) {
         .vertexInput(OverlayVertex::bindingDescription(), OverlayVertex::attributeDescriptions())
         .cull(VK_CULL_MODE_NONE)
         .depth(false, false)
-        .colorFormat(renderer->colorFormat(), vk::BlendMode::Alpha)
+        .colorFormat(renderer->overlayColorFormat(), vk::BlendMode::Alpha)   // nakładka - po tonemapowaniu
         .depthFormat(renderer->depthFormat())
         .build(device, layout_, "shape_overlay");
 }

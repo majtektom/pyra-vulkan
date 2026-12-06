@@ -75,6 +75,7 @@ R -> G : recordGBufferPass
 R -> G : recordLightingPass (deferred + forward opaque)
 R -> G : copySceneColor (jeśli feature potrzebuje)
 R -> G : recordTransparentPass (ocean, przezroczyste, sprite, mgła wolumetryczna)
+R -> G : recordTonemapPass (obraz HDR -> swapchain)
 R -> G : recordOverlayPass (GUI, tekst, kursor)
 R -> S : submit + present
 @enduml
@@ -85,7 +86,19 @@ Dlaczego tak:
 1. **Cienie przed G-Bufferem** — deferred próbkuje mapy cieni.
 2. **G-Buffer przed deferred** — deferred czyta 4 tekstury.
 3. **Kopia sceny po deferred, przed oceanem** — ocean czyta kolor i głębię.
-4. **Nakładka na końcu** — GUI ma własny wyczyszczony depth i ma być na wierzchu.
+4. **Tonemapowanie po scenie, przed nakładką** — oświetlenie, niebo, ocean i przezroczyste rysują do
+   obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Dopiero
+   `recordTonemapPass` (`renderer_tonemap.cpp`, `post/tonemap.hlsl`) zamienia ją na kolor ekranu.
+   Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
+5. **Nakładka na końcu** — GUI ma własny wyczyszczony depth i ma być na wierzchu; rysuje już na
+   swapchainie, więc kolory GUI nie przechodzą przez krzywą tonemapowania.
+
+Format celu koloru zależy od etapu dodatku: rysujący w scenie bierze `Renderer::colorFormat()`
+(HDR), nakładka (`Stage::Overlay`) - `Renderer::overlayColorFormat()` (swapchain sRGB).
+
+Potoki (grafika i compute) powstają z trwałą pamięcią potoków `vk::pipelineCache()`
+(`render/backend/pipeline_cache.h`): skompilowany przez sterownik kod karty jest zapisywany do
+`cache/pipelines_<gra>.bin` i przy następnym starcie tylko wczytywany.
 
 ---
 

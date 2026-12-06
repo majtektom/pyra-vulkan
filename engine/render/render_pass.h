@@ -7,7 +7,8 @@
 namespace engine3d {
 
 /**
- * Paczki geometrii jednej klatki, podzielone na listy przebiegów.
+ * Paczki geometrii jednej klatki, podzielone na listy przebiegów. Wypełnia ją RenderExtractionSystem (scalanie
+ * buforów wątków wpisuje paczki od razu na właściwe listy), trzyma Scene (Scene::frameRenderScene), czyta renderer.
  * Cienie: zamiast kopiować każdą rzucającą cień paczkę do osobnej listy (kopia RenderPacket = ~400 B
  * i licznik shared_ptr materiału), zapamiętujemy, gdzie leży (lista + indeks). Gdy cienie są wyłączone
  * (setCollectShadows(false)), lista cieni w ogóle nie powstaje.
@@ -23,9 +24,16 @@ public:
 
     void setCollectShadows(bool collect) { collectShadows = collect; }
 
+    // Rezerwacja pamięci przed dodaniem `total` paczek (zwykle prawie wszystkie są nieprzezroczyste).
+    void reserve(size_t total) {
+        opaquePackets.reserve(total);
+        if (collectShadows) shadowRefs.reserve(total);
+    }
+
     // Rozdziela paczkę na listę: "tylko cień" (poza kadrem), przezroczyste albo nieprzezroczyste. Rzucających cień
     // zapisujemy jako odwołanie (lista + indeks), nie kopię - przebieg cieni zbierze je potem gatherShadowPackets.
-    void addPacket(RenderPacket packet) {
+    // Parametr && (a nie przez wartość): paczka (~400 B) jest przenoszona raz, prosto na listę.
+    void addPacket(RenderPacket&& packet) {
         const bool castShadows = collectShadows && packet.castShadows && packet.vertexBuffer != VK_NULL_HANDLE;
         if (packet.shadowOnly) {
             if (castShadows) {
@@ -53,6 +61,17 @@ public:
         for (const auto& p : transparentPackets) fn(p);
         for (const auto& p : shadowOnlyPackets) fn(p);
     }
+
+    // To samo z prawem zmiany paczek (np. odległość od kamery w RenderFramePrepSystem) - fn dostaje całe listy,
+    // więc może je dzielić między wątki. Nie zmieniać przynależności do list (castShadows, shadowOnly, materiał).
+    template <typename F>
+    void forEachList(F&& fn) {
+        fn(opaquePackets);
+        fn(transparentPackets);
+        fn(shadowOnlyPackets);
+    }
+
+    size_t packetCount() const { return opaquePackets.size() + transparentPackets.size() + shadowOnlyPackets.size(); }
 
     // Paczki rzucające cień - wskaźniki ważne do następnego clear()/addPacket (wołać po zebraniu paczek).
     size_t shadowPacketCount() const { return shadowRefs.size(); }

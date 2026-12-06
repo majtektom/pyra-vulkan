@@ -61,6 +61,7 @@ add_library(engine3d SHARED
     render/renderer_shadow_pass.cpp
     render/renderer_gbuffer_pass.cpp
     render/renderer_deferred_pass.cpp
+    render/renderer_tonemap.cpp
     render/renderer_scene_copy.cpp
     render/renderer_overlay_pass.cpp
     render/renderer_textures.cpp
@@ -80,6 +81,7 @@ add_library(engine3d SHARED
     render/material_system.cpp
     render/shader_hot_reload.cpp
     render/backend/gpu_profiler.cpp
+    render/backend/pipeline_cache.cpp
     render/backend/vulkan_context.cpp
     render/backend/vulkan_image.cpp
     render/backend/vulkan_resources.cpp
@@ -244,6 +246,12 @@ add_shader_bundle(
 )
 
 add_shader_bundle(
+    post
+    tonemap.vert.hlsl=tonemap.hlsl@vertexMain
+    tonemap.frag.hlsl=tonemap.hlsl@fragmentMain
+)
+
+add_shader_bundle(
     vegetation
     vegetation.vert.hlsl=vegetation.hlsl@vertexMain
     vegetation.frag.hlsl=vegetation.hlsl@fragmentMain
@@ -323,4 +331,4 @@ target_link_libraries(engine3d
 )
 
 
-add_dependencies(engine3d text_overlay_shaders grid_shaders skybox_shaders default_shaders terrain_shaders particle_shaders sprite_shaders skydome_shaders ocean_shaders shadow_depth_shaders shadow_depth_skinned_shaders gbuffer_shaders deferred_shaders gbuffer_skinned_shaders vegetation_shaders fog_shaders)
+add_dependencies(engine3d text_overlay_shaders grid_shaders skybox_shaders default_shaders terrain_shaders particle_shaders sprite_shaders skydome_shaders ocean_shaders shadow_depth_shaders shadow_depth_skinned_shaders gbuffer_shaders deferred_shaders post_shaders gbuffer_skinned_shaders vegetation_shaders fog_shaders)

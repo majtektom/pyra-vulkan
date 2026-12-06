@@ -58,11 +58,13 @@ Texture2D textures[] : register(t1, space0);
 [[vk::binding(2, 0)]] Texture2DArray<float> globalShadowMap;
 [[vk::binding(2, 0)]] SamplerComparisonState globalShadowSampler;
 
-// Macierze obiektów rysowanych instancjami (jedno polecenie rysowania na wiele kopii tej samej siatki - las, trawa).
-// Wypełnia renderer co klatkę (osobny bufor na każdą klatkę w locie); czyta shared/instancing.hlsl.
+// Dane obiektów rysowanych instancjami (jedno polecenie rysowania na wiele kopii tej samej siatki - las, trawa).
+// Wypełnia renderer co klatkę (osobny bufor na każdą klatkę w locie); czyta shared/instancing.hlsl i lod_fade.hlsl.
+// Układ = GpuInstanceData w render/push_constants.h (80 B).
 struct InstanceData
 {
     column_major float4x4 model;
+    float4 extra;               // x - lodFade obiektu (przejście poziomów szczegółów), yzw - wolne
 };
 [[vk::binding(3, 0)]] StructuredBuffer<InstanceData> instanceData;
 

@@ -104,8 +104,10 @@ Zbocze odwrócone od słońca (N·L ≤ 0) dostaje tylko otoczenie. Przy jednym,
 kolorze robi się płasko ciemne i łatwo je wziąć za rzucony cień, także przy
 wyłączonych cieniach. Dopóki gra nie poda koloru ziemi, ziemia ma kolor nieba,
 czyli zachowanie jest takie jak przy dawnym jednolitym otoczeniu. To przybliżenie lokalnego oświetlenia, nie śledzenie
-wielokrotnych odbić. Aktualne `shadeSurface` ogranicza wynik przez `saturate`;
-nie jest pełnym torem HDR z tonemappingiem.
+wielokrotnych odbić. `shadeSurface` nie obcina wyniku do 1: scena jest liczona
+w HDR (`R16G16B16A16_SFLOAT`), a jasność na kolor ekranu zamienia dopiero
+tonemapowanie (`post/tonemap.hlsl`, `Renderer::setToneMapping`: None - samo
+obcięcie, ACES, AgX).
 
 Normal mapping zmienia normalną używaną w oświetleniu bez dodawania geometrii.
 Próbka RGB mapy normalnych jest zamieniana z [0,1] do [-1,1], a następnie

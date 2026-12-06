@@ -173,6 +173,8 @@ VulkanContext::~VulkanContext() {
         vmaDestroyAllocator(allocator_); 
         allocator_ = VK_NULL_HANDLE; 
     }
+    // Pamięć potoków zapisujemy na dysk, póki urządzenie jeszcze istnieje.
+    pipelineCache_.saveAndDestroy();
     if (device_) {
         if (transferCommandPool_) vkDestroyCommandPool(device_, transferCommandPool_, nullptr);
         if (commandPool_) vkDestroyCommandPool(device_, commandPool_, nullptr);
@@ -188,6 +190,7 @@ VulkanContext::~VulkanContext() {
 
 bool VulkanContext::initialize(const std::string& appName, bool enableValidationLayers, bool enableSynchronizationValidation) {
     try {
+        appName_ = appName;
         validationLayersEnabled_ = enableValidationLayers;
         synchronizationValidationEnabled_ = enableValidationLayers && enableSynchronizationValidation;
         
@@ -225,6 +228,9 @@ void VulkanContext::createSurface(SDL_Window* window) {
     // Krok 6: Tworzenie pul komend (Command Pools) do rejestrowania instrukcji przesyłanych na GPU.
     createCommandPool();
     if (dedicatedTransferQueue_) createTransferCommandPool();
+
+    // Krok 6a: Pamięć skompilowanych potoków z poprzedniego uruchomienia (szybszy start).
+    pipelineCache_.create(physicalDevice_, device_, appName_);
 
     // Krok 7: Inicjalizacja alokatora pamięci GPU (Vulkan Memory Allocator).
     // VMA automatycznie grupuje małe alokacje w większe bloki pamięci GPU, co drastycznie zwiększa wydajność.

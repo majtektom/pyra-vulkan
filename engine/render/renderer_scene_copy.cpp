@@ -9,24 +9,24 @@ void Renderer::RendererImpl::copySceneColor(VkCommandBuffer cmd, uint32_t imageI
     if (!sceneColorNeeded) {
         // Nikt nie czyta kopii koloru (brak oceanu) - bez kopii. Część 2 wczytuje obraz (loadOp = LOAD),
         // więc zapisy części 1 muszą być dla niej widoczne.
-        vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
+        vk::imageBarrier(cmd, {.image = hdrColorImages_[currentFrame_].handle(),
                                .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                                .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                                .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
     } else {
-        copySceneColorImage(cmd, imageIndex);
+        copySceneColorImage(cmd);
     }
     transitionDepthForSampling(cmd, imageIndex);
 }
 
-// Kopia obrazu ekranu do tekstury koloru sceny (ocean: odbicia i załamanie).
-void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd, uint32_t imageIndex) {
-    // Przed kopią: obraz ekranu (po rysowaniu) -> źródło kopii, kopia koloru sceny (czytana w poprzedniej klatce przez
+// Kopia obrazu HDR sceny do tekstury koloru sceny (ocean: odbicia i załamanie).
+void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd) {
+    // Przed kopią: obraz HDR sceny (po rysowaniu) -> źródło kopii, kopia koloru sceny (czytana w poprzedniej klatce przez
     // ocean) -> cel kopii.
     const vk::ImageBarrier beforeCopy[2] = {
-        {.image = swapchain_->images()[imageIndex],
+        {.image = hdrColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
          .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT},
@@ -37,7 +37,7 @@ void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd, uint32_t i
     };
     vk::imageBarriers(cmd, beforeCopy, 2);
 
-    // Copy swapchain → scene color
+    // Kopia: obraz HDR -> kopia koloru sceny (ten sam format, więc zwykłe vkCmdCopyImage)
     VkImageCopy copyRegion{};
     copyRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     copyRegion.srcSubresource.layerCount = 1;
@@ -45,18 +45,18 @@ void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd, uint32_t i
     copyRegion.dstSubresource.layerCount = 1;
     copyRegion.extent = {swapchain_->extent().width, swapchain_->extent().height, 1};
     vkCmdCopyImage(cmd,
-        swapchain_->images()[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        hdrColorImages_[currentFrame_].handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         sceneColorImages_[currentFrame_].handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         1, &copyRegion);
 
-    // Po kopii: kopia koloru -> odczyt w shaderze (ocean), obraz ekranu -> znowu cel rysowania (część 2 wczytuje go
+    // Po kopii: kopia koloru -> odczyt w shaderze (ocean), obraz HDR -> znowu cel rysowania (część 2 wczytuje go
     // przez loadOp = LOAD i blenduje, więc potrzebny jest też odczyt).
     const vk::ImageBarrier afterCopy[2] = {
         {.image = sceneColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
          .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
-        {.image = swapchain_->images()[imageIndex],
+        {.image = hdrColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -91,7 +91,7 @@ void Renderer::RendererImpl::createSceneColorResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice pd = vulkanContext_->physicalDevice();
     VkExtent2D ext = swapchain_->extent();
-    VkFormat colorFmt = swapchain_->imageFormat();
+    const VkFormat colorFmt = kHdrColorFormat;   // kopia obrazu HDR sceny - ocean dostaje jasność sprzed tonemapowania
 
     sceneColorSampler_ = VulkanSampler(vulkanContext_, vk::createSampler(device, pd, 1, TextureFilter::Linear, AddressMode::ClampToEdge));
 

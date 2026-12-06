@@ -56,7 +56,10 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
     // nieba z odcieniem i nie wygląda jak płaska, czarna plama (którą łatwo wziąć za rzucony cień).
     float3 hemisphere = lerp(ambientGroundColor.rgb, ambientColor.rgb, N.y * 0.5 + 0.5);
     float3 ambient = s.albedo * ambientStrength * hemisphere * s.ao;
-    return saturate(ambient + Lo + s.emissive);
+    // Bez obcinania do 1: scena jest w HDR (R16G16B16A16_SFLOAT), jasne miejsca (słońce w metalu, ogień)
+    // zachowują jasność do mgły, mieszania przezroczystych i tonemapowania (post/tonemap.hlsl) - dopiero ono
+    // zamienia ją na kolor ekranu. max(0) - bez ujemnych wartości z przybliżeń BRDF.
+    return max(ambient + Lo + s.emissive, 0.0);
 }
 
 // To, co leży między kamerą a powierzchnią: mgła odległości i mgła wojny (nieodkryty teren).

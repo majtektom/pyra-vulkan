@@ -147,21 +147,11 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
         throw std::runtime_error("nie udało się utworzyć układu deskryptorów obliczeń mgły");
     }
 
-    const vk::ShaderModule comp(device, shaderDir_ + "/fog_volume.comp.spv");
     // Set 0 = dane klatki (UBO ze światłami i kaskadami, mapa cieni), set 1 = wolumen i lokalne wolumeny mgły.
     computePipelineLayout_ = vk::createPipelineLayout(device, {renderer_->descriptorSetLayout(), computeDescriptorSetLayout_}, 128,
                                                       VK_SHADER_STAGE_COMPUTE_BIT, "fog_volume");
 
-    VkComputePipelineCreateInfo pipelineInfo{};
-    pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    pipelineInfo.stage.module = comp;
-    pipelineInfo.stage.pName = "main";
-    pipelineInfo.layout = computePipelineLayout_;
-    if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &computePipeline_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć potoku obliczeń mgły");
-    }
+    computePipeline_ = vk::createComputePipeline(device, computePipelineLayout_, shaderDir_ + "/fog_volume.comp.spv");
 }
 
 // Potok nakładający mgłę: trójkąt na cały ekran, dla piksela czyta froxel na głębokości sceny i miesza

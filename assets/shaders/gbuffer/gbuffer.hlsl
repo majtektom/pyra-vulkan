@@ -26,6 +26,7 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
+    output.lodFade = objectLodFade(instanceId);
     return output;
 }
 
@@ -37,6 +38,6 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
  */
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    applyLodFade(input.position.xy);
+    applyLodFade(input.position.xy, input.lodFade);
     return shadeGBuffer(input, frontFace);
 }

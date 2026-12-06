@@ -207,6 +207,7 @@ if (jakikolwiek feature potrzebuje koloru sceny?) then (tak)
   :copySceneColor\nkopia koloru + głębi do tekstur;
 endif
 :recordTransparentPass\nprzezroczyste, ocean, sprite'y, mgła wolumetryczna;
+:recordTonemapPass\nobraz HDR sceny -> swapchain (krzywa None/ACES/AgX);
 :recordOverlayPass\nGUI, tekst, kursor;
 :submit;
 :present;

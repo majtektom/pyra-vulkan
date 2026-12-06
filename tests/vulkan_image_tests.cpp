@@ -19,6 +19,8 @@ VulkanContext::VulkanContext() {
     allocator_ = reinterpret_cast<VmaAllocator>(1);
 }
 VulkanContext::~VulkanContext() { ++contextsDestroyed; }
+// Atrapa pamięci potoków (pole VulkanContext) - test nie tworzy potoków, więc nie ma czego zapisywać.
+vk::PipelineCacheFile::~PipelineCacheFile() {}
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks*) {}
 // Atrapa VMA: sprawdza parametry obrazu, liczy żywe obrazy; imageResult pozwala zasymulować błąd alokacji.

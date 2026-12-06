@@ -17,7 +17,7 @@ TextOverlayRenderer::~TextOverlayRenderer() { cleanup(); }
 void TextOverlayRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     VkDevice device = renderer_->device();
-    VkFormat colorFormat = renderer_->colorFormat();
+    VkFormat colorFormat = renderer_->overlayColorFormat();   // nakładka - po tonemapowaniu
     VkFormat depthFormat = renderer_->depthFormat();
 
     device_ = device;

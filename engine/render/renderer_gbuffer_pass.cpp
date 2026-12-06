@@ -1,5 +1,7 @@
 #include "render/renderer_impl.h"
 
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <algorithm>
 #include <functional>
@@ -107,12 +109,23 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
 //     obiektów, zanim policzy się ich shader. Teren rysujemy na końcu: domy i drzewa zasłaniają spory jego
 //     kawałek, a jego shader (teselacja, warstwy tekstur) jest najdroższy.
 // Kompromis 1 i 2: odległość dzielimy na pierścienie po kGBufferRing jednostek; w pierścieniu paczki są
-// pogrupowane po siatce (np. wszystkie drzewa jednego rodzaju), dalej - po odległości.
+// pogrupowane po siatce (np. wszystkie drzewa jednego rodzaju) i materiale, dalej - po odległości.
+// Grupa, potok i pierścień są spakowane w jedną liczbę `key` (jedno porównanie zamiast trzech).
 void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
+    PROFILE_SCOPE("gbuffer.sortowanie");
     constexpr float kGBufferRing = 40.0f;
     const auto& packets = scene.getOpaquePackets();
-    gbufferOrder_.clear();
-    gbufferOrder_.reserve(packets.size());
+    gbufferUnsorted_.clear();
+    gbufferUnsorted_.reserve(packets.size());
+    gbufferPipelineSlots_.clear();
+    // Uchwyt potoku -> mały numer (kolejność pierwszego wystąpienia). Potoków jest kilka-kilkanaście,
+    // więc wyszukiwanie liniowe jest szybsze niż mapa. Numer służy tylko do grupowania, nie do kolejności.
+    auto pipelineSlot = [this](VkPipeline pipeline) -> uint64_t {
+        for (size_t i = 0; i < gbufferPipelineSlots_.size(); ++i)
+            if (gbufferPipelineSlots_[i] == pipeline) return i;
+        gbufferPipelineSlots_.push_back(pipeline);
+        return gbufferPipelineSlots_.size() - 1;
+    };
     uint32_t occluded = 0;
     for (const auto& packet : packets) {
         if (packet.vertexBuffer == VK_NULL_HANDLE || packet.forwardOpaquePass) continue;
@@ -124,48 +137,57 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
         d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline
                      : packet.doubleSided && packet.boneBuffer == VK_NULL_HANDLE ? gbufferDoubleSidedPipeline_ : VK_NULL_HANDLE;
-        // distanceToCamera to kwadrat odległości.
-        d.ring = static_cast<int>(std::sqrt(std::max(packet.distanceToCamera, 0.0f)) / kGBufferRing);
-        gbufferOrder_.push_back(d);
+        d.vertexBuffer = packet.vertexBuffer;
+        d.distance = packet.distanceToCamera;
+        // distanceToCamera to kwadrat odległości; pierścień mieści się w 48 bitach nawet w kosmicznej skali.
+        const double ring = std::sqrt(std::max(static_cast<double>(packet.distanceToCamera), 0.0)) / kGBufferRing;
+        const uint64_t ringBits = static_cast<uint64_t>(std::min(ring, static_cast<double>((1ull << 48) - 1)));
+        d.key = (static_cast<uint64_t>(d.group) << 60) | (std::min<uint64_t>(pipelineSlot(d.pipeline), 0xFFF) << 48) | ringBits;
+        // Skrót materiału tylko dla grupy 0 - tylko ją łączymy w serie instancji (gbufferBatchEnd).
+        if (d.group == 0) d.materialHash = materialBatchHash(packet);
+        gbufferUnsorted_.push_back(d);
     }
     Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
-    std::sort(gbufferOrder_.begin(), gbufferOrder_.end(), [](const GBufferDraw& a, const GBufferDraw& b) {
-        if (a.group != b.group) return a.group < b.group;
-        // Uchwyty Vulkana to wskaźniki - "<" na niezwiązanych wskaźnikach nie ma w C++ gwarantowanego porządku,
-        // std::less ma (ścisły porządek całkowity). Potrzebne jest tylko grupowanie równych, a sort wymaga spójnego porządku.
-        if (a.pipeline != b.pipeline) return std::less<>{}(a.pipeline, b.pipeline);
-        if (a.ring != b.ring) return a.ring < b.ring;
-        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return std::less<>{}(a.packet->vertexBuffer, b.packet->vertexBuffer);
-        return a.packet->distanceToCamera < b.packet->distanceToCamera;
+
+    // Drugi klucz: górne 32 bity - skrót pary (siatka, materiał), czyli grupowanie tych samych modeli z tym samym
+    // materiałem (kolejność grup jest dowolna, liczy się, że równe stoją obok siebie); dolne 32 bity - odległość.
+    // Bity dodatniego floata porównywane jako liczba całkowita dają ten sam porządek co sam float - to pozwala
+    // porównać wszystko dwoma porównaniami liczb. Zbieżność skrótów dwóch różnych par tylko przeplata ich
+    // paczki (gbufferBatchEnd i tak sprawdza siatkę i pełny skrót materiału) - nie psuje obrazu.
+    gbufferSortKeys_.resize(gbufferUnsorted_.size());
+    for (uint32_t i = 0; i < gbufferUnsorted_.size(); ++i) {
+        const GBufferDraw& d = gbufferUnsorted_[i];
+        uint64_t group = reinterpret_cast<uintptr_t>(d.vertexBuffer) * 0x9E3779B97F4A7C15ull ^ d.materialHash;
+        group ^= group >> 32;
+        uint32_t distBits;
+        const float dist = std::max(d.distance, 0.0f);
+        std::memcpy(&distBits, &dist, sizeof(distBits));
+        gbufferSortKeys_[i] = {d.key, (group << 32) | distBits, i};
+    }
+    std::sort(gbufferSortKeys_.begin(), gbufferSortKeys_.end(), [](const GBufferSortKey& a, const GBufferSortKey& b) {
+        if (a.primary != b.primary) return a.primary < b.primary;
+        return a.secondary < b.secondary;
     });
+    gbufferOrder_.clear();
+    gbufferOrder_.reserve(gbufferSortKeys_.size());
+    for (const GBufferSortKey& k : gbufferSortKeys_) gbufferOrder_.push_back(gbufferUnsorted_[k.index]);
 }
-
-namespace {
-
-// Czy dwie paczki dają te same push constants materiału poza macierzą obiektu (kolor, tekstury, parametry).
-bool sameMaterialPush(const MaterialPushConstants& a, const MaterialPushConstants& b) {
-    constexpr size_t kAfterModel = offsetof(MaterialPushConstants, baseColorFactor);
-    return std::memcmp(reinterpret_cast<const char*>(&a) + kAfterModel, reinterpret_cast<const char*>(&b) + kAfterModel,
-                       sizeof(MaterialPushConstants) - kAfterModel) == 0;
-}
-
-} // namespace
 
 // Seria do instancingu: zwykłe (nie animowane, bez własnego potoku materiału) paczki z tym samym potokiem,
-// tymi samymi buforami siatki i identycznym materiałem. Sortowanie (sortGBufferDraws) układa je obok siebie.
+// tymi samymi buforami siatki i identycznym materiałem (ten sam materialBatchHash, push_constants.h). Sortowanie
+// (sortGBufferDraws) układa je obok siebie.
 size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
     const GBufferDraw& first = gbufferOrder_[begin];
     const RenderPacket& a = *first.packet;
-    if (!instancingEnabled_ || first.group != 0 || a.indexBuffer == VK_NULL_HANDLE || a.boneBuffer != VK_NULL_HANDLE)
-        return begin + 1;
-    const MaterialPushConstants pushA = makeMaterialPush(a);
+    if (!instancingEnabled_ || first.group != 0 || a.indexBuffer == VK_NULL_HANDLE) return begin + 1;
     size_t end = begin + 1;
     for (; end < gbufferOrder_.size(); ++end) {
         const GBufferDraw& d = gbufferOrder_[end];
+        // Najpierw tanie pola z tablicy (bez sięgania do paczki), potem bufor indeksów z paczki.
+        if (d.group != 0 || d.pipeline != first.pipeline || d.vertexBuffer != first.vertexBuffer ||
+            d.materialHash != first.materialHash) break;
         const RenderPacket& b = *d.packet;
-        if (d.group != 0 || d.pipeline != first.pipeline || b.vertexBuffer != a.vertexBuffer ||
-            b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount || b.doubleSided != a.doubleSided ||
-            b.boneBuffer != VK_NULL_HANDLE || !sameMaterialPush(pushA, makeMaterialPush(b))) break;
+        if (b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount) break;
     }
     return end;
 }
@@ -175,12 +197,17 @@ size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
 void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindCache& bound, size_t begin, size_t end) {
     const uint32_t count = static_cast<uint32_t>(end - begin);
     uint32_t base = 0;
-    Matrix4* out = allocateInstances(count, base);
+    GpuInstanceData* out = allocateInstances(count, base);
     if (!out) {
         for (size_t i = begin; i < end; ++i) drawGBufferPacket(cmd, bound, *gbufferOrder_[i].packet);
         return;
     }
-    for (size_t i = begin; i < end; ++i) *out++ = gbufferOrder_[i].packet->transform;
+    // Macierz i przejście LOD każdego obiektu osobno - dzięki temu obiekty w trakcie przejścia (różne lodFade)
+    // też łączą się w serię.
+    for (size_t i = begin; i < end; ++i) {
+        const RenderPacket& p = *gbufferOrder_[i].packet;
+        *out++ = GpuInstanceData{p.transform, p.lodFade};
+    }
 
     const RenderPacket& packet = *gbufferOrder_[begin].packet;
     bound.bindGlobalSet(cmd, gbufferPipelineLayout_, descriptorSets_[currentFrame_]);

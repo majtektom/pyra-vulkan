@@ -6,11 +6,10 @@ namespace engine3d {
 void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex) {
     const VkViewport viewport = swapchainViewport();
     const VkRect2D scissor = swapchainScissor();
-    // PART 2: Continue rendering on swapchain — ocean + transparent + overlay
-    // =====================================================================
+    // Część 2: dalej na obrazie HDR sceny - ocean, przezroczyste, mgła wolumetryczna.
     VkRenderingAttachmentInfo swColorAttachment2{};
     swColorAttachment2.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    swColorAttachment2.imageView = swapchain_->imageView(imageIndex);
+    swColorAttachment2.imageView = hdrColorViews_[currentFrame_];
     swColorAttachment2.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     swColorAttachment2.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     swColorAttachment2.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -52,7 +51,7 @@ void Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const Render
     // Część 2 ma depth w layoucie READ_ONLY (próbkowany przez ocean), więc nie wolno w niej
     // ani czyścić depth, ani do niego pisać.
     if (hasActiveFeature(IRenderFeature::Stage::Overlay)) {
-        // Kolor: zapisy części 2 widoczne dla loadOp = LOAD części 3. Głębia: z "tylko do odczytu" (próbkował ją ocean)
+        // Kolor: zapisy tonemapowania (pierwszy zapis swapchaina w tej klatce) widoczne dla loadOp = LOAD części 3. Głębia: z "tylko do odczytu" (próbkował ją ocean)
         // znowu zapisywalna - nakładka czyści ją i rysuje GUI z testem głębokości.
         const vk::ImageBarrier toOverlay[2] = {
             {.image = swapchain_->images()[imageIndex],

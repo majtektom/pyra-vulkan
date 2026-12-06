@@ -32,9 +32,11 @@ RenderExtractionSystem::RenderExtractionSystem(
 // Ekstrakcja: zamienia encje sceny na listę paczek renderowania (RenderPacket - siatka, materiał, macierz, flagi),
 // z której renderer rysuje klatkę, nie dotykając encji. Kroki opisane niżej: 0 - które encje w ogóle odwiedzić
 // (komórki, kadr, zasłonięcie), 1 - paczki na wielu wątkach, 2 - encje bez materiału na jednym wątku, 3 - scalenie
-// buforów wątków w jedną listę sceny.
+// buforów wątków na listy przebiegów (Scene::frameRenderScene).
 void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
-    scene.clearRenderPackets();
+    RenderScene& renderScene = scene.frameRenderScene();
+    renderScene.clear();
+    renderScene.setCollectShadows(renderer_.shadowsEnabled());   // cienie wyłączone - bez listy cieni
     if (scene.getEntities().empty()) return;
 
     // Poziomy szczegółów (MeshComponent::lods) wg odległości od kamery tej klatki (CameraExtractionSystem jest
@@ -206,15 +208,16 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     }
 
     // ------------------------------------------------------------------
-    // Krok 3 (jeden wątek): Scalanie lokalnych buforów wątków.
+    // Krok 3 (jeden wątek): Scalanie lokalnych buforów wątków - od razu na listy przebiegów RenderScene
+    // (nieprzezroczyste / przezroczyste / tylko cień). Paczka jest przenoszona raz; dawniej szła najpierw do
+    // jednej listy sceny, a w Engine::renderFrame drugi raz do RenderScene.
     // ------------------------------------------------------------------
     PROFILE_SCOPE("ekstrakcja.scalanie");
-    auto& packets = scene.mutableRenderPackets();
     size_t total = 0;
     for (const auto& buf : localBuffers) total += buf.size();
-    packets.reserve(total);
+    renderScene.reserve(total);
     for (auto& buf : localBuffers) {
-        for (auto& p : buf) packets.push_back(std::move(p));
+        for (auto& p : buf) renderScene.addPacket(std::move(p));
     }
 }
 

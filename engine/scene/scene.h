@@ -11,6 +11,7 @@
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "render/render_types.h"
+#include "render/render_pass.h"
 #include "scene/render_cells.h"
 
 namespace engine3d {
@@ -140,11 +141,10 @@ public:
     // Wywołuje metodę update na wszystkich komponentach wszystkich encji.
     void updateEntities(TimeDelta deltaTime);
 
-    // Dostęp mutowalny dla systemow renderowania w celu zapisu paczek.
-    std::vector<RenderPacket>& mutableRenderPackets() { return renderPackets_; }
-
-    // Czyści listę paczek przed rozpoczęciem generowania nowej klatki.
-    void clearRenderPackets() { renderPackets_.clear(); }
+    // Paczki renderowania tej klatki, już rozdzielone na listy przebiegów. Zapisują je systemy renderowania
+    // (RenderExtractionSystem - zbiera, RenderFramePrepSystem - odległości), Engine::renderFrame podaje rendererowi.
+    RenderScene& frameRenderScene() { return renderScene_; }
+    const RenderScene& frameRenderScene() const { return renderScene_; }
 
     // Zwraca wyekstrahowaną listę źródeł światła dla aktualnej klatki.
     const std::vector<SceneLight>& frameLights() const { return frameLights_; }
@@ -226,7 +226,7 @@ private:
     std::unordered_map<EntityId, Entity*> entityIdMap_;           // Szybkie wyszukiwanie: ID -> wskaźnik.
     std::unordered_map<std::string, Entity*> entityMap_;          // Szybkie wyszukiwanie: nazwa -> wskaźnik.
     std::vector<std::unique_ptr<ISceneSystem>> systems_;          // Systemy ECS przypisane do sceny.
-    std::vector<RenderPacket> renderPackets_;                     // Dane geometrii wyekstrahowane do rysowania.
+    RenderScene renderScene_;                                     // Dane geometrii wyekstrahowane do rysowania.
     std::vector<SceneLight> frameLights_;                         // Dane oświetlenia wyekstrahowane do rysowania.
     CameraComponent* activeCamera_ = nullptr;                     // Wskaźnik na aktywną kamerę.
     RenderView frameView_{};                                      // Wyekstrahowany widok kamery dla renderera.

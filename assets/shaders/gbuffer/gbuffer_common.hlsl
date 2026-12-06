@@ -18,6 +18,8 @@ struct VertexOutput
     [[vk::location(1)]] float2 texCoord : TEXCOORD0;
     [[vk::location(2)]] float3 worldNormal : TEXCOORD3;
     [[vk::location(3)]] float3 worldPos : TEXCOORD4;
+    // Przejście poziomów LOD (shared/lod_fade.hlsl) - stałe dla całego obiektu, więc bez interpolacji.
+    [[vk::location(4)]] nointerpolation float lodFade : LODFADE;
 };
 
 #include "shared/gbuffer_output.hlsl"   // GBufferOutput i packGBuffer (wspólne z terenem)

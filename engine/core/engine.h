@@ -206,7 +206,7 @@ private:
     std::unique_ptr<FontManager> fontManager;
     MaterialManager materialManager;
     SceneManager sceneManager;
-    RenderScene renderScene;
+    RenderScene emptyRenderScene_;   // gdy nie ma aktywnej sceny (paczki klatki trzyma Scene::frameRenderScene)
 
     bool initialized = false;
     bool running = false;

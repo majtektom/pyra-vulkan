@@ -1,4 +1,5 @@
 #include "render/pipeline_builder.h"
+#include "render/backend/pipeline_cache.h"
 
 #include <stdexcept>
 
@@ -227,7 +228,7 @@ VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layo
     info.layout = layout;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(device, pipelineCache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć potoku graficznego: " + name);
     }
     return pipeline;
@@ -248,6 +249,23 @@ VkPipelineLayout createPipelineLayout(VkDevice device, const std::vector<VkDescr
         throw std::runtime_error("nie udało się utworzyć układu potoku: " + name);
     }
     return layout;
+}
+
+// Moduł shadera żyje tylko na czas tworzenia potoku (sterownik kompiluje go do kodu karty w vkCreateComputePipelines).
+VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const std::string& spvPath, const char* entry) {
+    const ShaderModule comp(device, spvPath);
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = comp;
+    info.stage.pName = entry;   // nazwa funkcji z pliku .hlsl (add_shader_bundle: plik@funkcja)
+    info.layout = layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (vkCreateComputePipelines(device, pipelineCache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się utworzyć potoku obliczeniowego: " + spvPath);
+    }
+    return pipeline;
 }
 
 } // namespace engine3d::vk

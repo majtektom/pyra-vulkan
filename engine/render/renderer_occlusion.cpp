@@ -29,17 +29,7 @@ void Renderer::RendererImpl::createOcclusionResources() {
     depthTilesSetLayout_ = createDepthTilesSetLayout(device);
     depthTilesLayout_ = vk::createPipelineLayout(device, {depthTilesSetLayout_}, sizeof(DepthTilesPush),
                                                  VK_SHADER_STAGE_COMPUTE_BIT, "depth_tiles");
-    const vk::ShaderModule comp(device, "bin/assets/shaders/occlusion/depth_tiles.comp.spv");
-    VkComputePipelineCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    info.stage.module = comp;
-    info.stage.pName = "main";
-    info.layout = depthTilesLayout_;
-    if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &depthTilesPipeline_) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć potoku kafli głębokości");
-    }
+    depthTilesPipeline_ = vk::createComputePipeline(device, depthTilesLayout_, "bin/assets/shaders/occlusion/depth_tiles.comp.spv");
 }
 
 // Niszczy bufory kafli i potok testu zasłonięcia.

@@ -116,6 +116,7 @@ Legenda:
 | `MaterialSystem` | Cache instancji materiałów | `getOrCreateMaterialInstance`, unieważnianie potoków przy hot reload | `render/material_system.h` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline`; tworzy potoki przez builder | `render/material_compiler.h` |
 | GTAO (`renderer_ao.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.hlsl` |
+| HDR i tonemapowanie (`renderer_tonemap.cpp`) | Scena liczona w R16G16B16A16_SFLOAT (jasność > 1), na końcu krzywa zamienia ją na kolor ekranu 0..1 | `Renderer::setToneMapping(None/Aces/AgX)`; nakładki GUI rysują po niej (`overlayColorFormat`) | `render/renderer_tonemap.cpp`, `post/tonemap.hlsl` |
 | `PipelineKey` (wewnętrzna) | Klucz cache potoku | Shader + blend + depth test/write + cull + colorWrite | `render/material_compiler.h` |
 
 ### Czym jest `GraphicsPipelineBuilder`?
@@ -172,6 +173,7 @@ klasy, które je realizują.
 | `VulkanImage` / `VulkanImageView` | RAII na `VkImage`, alokację VMA i widoki | Posiada obraz i zwalnia widoki przed obrazem; swapchain pożycza obrazy | `render/backend/vulkan_image.h` |
 | `VulkanSampler` | RAII na `VkSampler` | Właściciel samplera tekstury; stara generacja czeka na timeline | `render/backend/vulkan_image.h` |
 | `QueueTimeline` | Rosnący licznik zgłoszeń kolejki | Wartości zgłoszeń i oczekiwanie CPU bez fences; osobna oś dla transferu | `render/backend/queue_timeline.h` |
+| `PipelineCacheFile` / `vk::pipelineCache()` | Trwała pamięć skompilowanych potoków (`VkPipelineCache`) | Wczytywana z `cache/pipelines_<gra>.bin` po kontroli nagłówka karty, zapisywana przy zamknięciu; podawana przy każdym tworzeniu potoku | `render/backend/pipeline_cache.h` |
 | `ImageBarrier` | Opis bariery w stylu synchronization2 | Jedno miejsce na `oldLayout/newLayout/srcStage/srcAccess/dst...` | `render/vulkan_util.h` |
 | `TextureUploadData` | Zdekodowane piksele + format + regiony kopiowania | Wynik `TextureAssetLoader`; wejście `uploadTexture` | `render/texture_asset_loader.h` |
 | `TextureResources` (wewnętrzna) | Obraz, pamięć, view, sampler, mipmapy | Wpis w mapie tekstur renderera | `render/renderer_impl.h` |

@@ -55,7 +55,9 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createTerrainShadowPipeline();
         createFogOfWarResources();
         createGBufferResources();
+        createHdrTargets();
         createSceneColorResources();
+        createTonemapPipeline();
         createOcclusionResources();
         LOG_INFO("Renderer deferred PBR gotowy");
         return true;
@@ -172,6 +174,11 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             recordTransparentPass(cmd, scene, view, imageIndex);
         }
         {
+            // HDR -> kolor ekranu (swapchain); dalej rysują tylko nakładki.
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "tonemapowanie");
+            recordTonemapPass(cmd, imageIndex);
+        }
+        {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "nakładki");
             recordOverlayPass(cmd, view, imageIndex);
         }
@@ -226,6 +233,8 @@ void Renderer::RendererImpl::cleanup() {
     transparentPass_.reset();
 
     destroySceneColorResources();
+    destroyTonemapPipeline();
+    destroyHdrTargets();
     destroyOcclusionResources();
     cleanupGBuffer();
     destroyFogOfWarResources();
@@ -386,9 +395,9 @@ void Renderer::RendererImpl::createUniformBuffers() {
         uniformBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        // Macierze instancji: 64 B na obiekt, 4 MB na klatkę. Pamięć widoczna dla CPU - zapis wprost, bez kopii.
+        // Dane instancji (GpuInstanceData): 80 B na obiekt, 5 MB na klatkę. Pamięć widoczna dla CPU - zapis wprost, bez kopii.
         instanceBuffers_[i] = std::make_unique<VulkanBuffer>(
-            vulkanContext_, VkDeviceSize{kMaxInstancesPerFrame} * sizeof(Matrix4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            vulkanContext_, VkDeviceSize{kMaxInstancesPerFrame} * sizeof(GpuInstanceData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     const char* inst = std::getenv("ENGINE_INSTANCING");
@@ -454,9 +463,9 @@ void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
 
 // Miejsce na `count` macierzy w buforze instancji tej klatki; `base` - numer pierwszej (shader czyta
 // instances[base + SV_InstanceID]). nullptr - bufor pełny, paczki rysuje się wtedy pojedynczo.
-Matrix4* Renderer::RendererImpl::allocateInstances(uint32_t count, uint32_t& base) {
+GpuInstanceData* Renderer::RendererImpl::allocateInstances(uint32_t count, uint32_t& base) {
     if (count > kMaxInstancesPerFrame - instancesUsed_) return nullptr;
-    auto* mapped = static_cast<Matrix4*>(instanceBuffers_[currentFrame_]->map());
+    auto* mapped = static_cast<GpuInstanceData*>(instanceBuffers_[currentFrame_]->map());
     if (!mapped) return nullptr;
     base = instancesUsed_;
     instancesUsed_ += count;
@@ -742,17 +751,19 @@ void Renderer::RendererImpl::createDescriptorResources() {
     }
 }
 
-// Nowy rozmiar okna / tryb prezentacji: czekamy na GPU, niszczymy zasoby zależne od rozdzielczości (G-Buffer, kopia
-// sceny), odtwarzamy swapchain i tworzymy je od nowa w nowym rozmiarze.
+// Nowy rozmiar okna / tryb prezentacji: czekamy na GPU, niszczymy zasoby zależne od rozdzielczości (G-Buffer, obraz
+// HDR, kopia sceny), odtwarzamy swapchain i tworzymy je od nowa w nowym rozmiarze.
 void Renderer::RendererImpl::recreateSwapChain() {
     VkDevice device = vulkanContext_->device();
     vkDeviceWaitIdle(device);
     destroySceneColorResources();
+    destroyHdrTargets();
     cleanupGBuffer();
     swapchain_->recreate(platform_->width(), platform_->height());
     destroyPresentSemaphores();
     createPresentSemaphores();
     createGBufferResources();
+    createHdrTargets();
     createSceneColorResources();
 }
 

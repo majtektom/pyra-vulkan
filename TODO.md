@@ -46,11 +46,15 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ## 2. Wydajność
 
-- [ ] Roślinność: jedna encja = jedno źdźbło = osobny draw call (+4 kaskady
-  cieni). Instancing: jeden draw na gatunek i chunk świata; shadery
-  `default`/`gbuffer` muszą czytać macierz z `VK_VERTEX_INPUT_RATE_INSTANCE`.
+- [ ] Roślinność: jedna encja = jedna paczka w ekstrakcji. Rysowania są już
+  łączone automatycznie (serie instancji w G-Bufferze i cieniach, `lodFade` per
+  instancja w `GpuInstanceData`): las 08_game 3 420 paczek -> ok. 930 rysowań,
+  z czego 531 to węzły terenu (każdy z własnym buforem). Zostaje koszt CPU
+  ekstrakcji (0,35-0,4 ms na 11 tys. encji) - "chunk" z listą macierzy jako jedna
+  paczka zmniejszyłby go, ale wymaga LOD, przejść i odrzucania per instancja.
 - [ ] Frustum culling dla siatek (jest tylko dla terenu).
-- [ ] Dalsze sortowanie paczek po pipeline/materiale — mniej rebindów.
+- [x] Sortowanie paczek G-Buffera po potoku/siatce/materiale - klucz 2 x 64 bity
+  + skrót push constants (`materialBatchHash`), `gbuffer.sortowanie` w profilu.
 - [ ] Nagrywanie komend z wielu wątków (secondary command buffers, osobna pula
   komend na wątek).
 - [ ] Fizyka: równoległe rozwiązywanie niezależnych wysp (kontakty i przeguby
@@ -63,8 +67,9 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ## 3. Architektura
 
-- [ ] HDR i tonemapping — render do `R16G16B16A16_SFLOAT`, ACES/AgX, na końcu
-  kopia do swapchaina.
+- [x] HDR i tonemapping — scena w `R16G16B16A16_SFLOAT`, `Renderer::setToneMapping`
+  (None/ACES/AgX, `renderer_tonemap.cpp`); domyślnie None (wygląd jak dawniej).
+  Zostaje: bloom, automatyczna ekspozycja.
 - [ ] Render graph — automatyczne bariery i kolejność przebiegów.
 - [ ] Push constants → SSBO z indeksem, gdy scena urośnie (materiały, dane
   obiektów).
@@ -101,12 +106,13 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ## 6. Pomysły
 
-- Mesh shaders, render graph, HDR, data-oriented ECS.
+- Mesh shaders, render graph, data-oriented ECS.
 - Lepsze cienie lokalne (cube mapy), global illumination w przyszłości.
 - Edytor sceny oparty o GUI silnika (hierarchia, inspektor, gizmos).
 - Skryptowanie logiki gry bez rekompilacji.
-- Cache potoków graficznych.
-   W pipeline_builder.cpp (engine/render/pipeline_builder.cpp:219) tworzymy potoki bez VkPipelineCache. Warto dodać cache zapisywany między uruchomieniami i przygotowywanie potrzebnych wariantów podczas ładowania. Potencjalna korzyść: mniej przycięć związanych z tworzeniem potoków.
+- ~~Cache potoków graficznych~~ - zrobione: `render/backend/pipeline_cache.*`
+  (`cache/pipelines_<gra>.bin`, kontrola nagłówka). Zostaje: przygotowywanie
+  wariantów potoków materiałów podczas ładowania zamiast przy pierwszym użyciu.
 
 ---
 
@@ -140,8 +146,7 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   Wzorzec: `vulkan_exaample/.../base/benchmark.hpp`,
   `examples/validate_all.py`.
 
-Uwaga: persystentny `VkPipelineCache` jest już w sekcji 6, ale ma wysoki
-priorytet — to tanie, a bez niego każdy start kompiluje te same warianty.
+Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
 
 ### 7.2. Jakość obrazu
 
@@ -152,8 +157,9 @@ priorytet — to tanie, a bez niego każdy start kompiluje te same warianty.
   `examples/pbribl/pbribl.cpp` (generatory LUT 512, irradiance 64,
   prefilter 512 z mipmapami roughness).
 - [ ] Bloom jako uzupełnienie HDR z sekcji 3 (separowalny blur + próg
-  jasności, najlepiej downsample/upsample).
-  Dlaczego: bez HDR i bloomu jasne źródła i odbicia są obcinane do bieli.
+  jasności, najlepiej downsample/upsample) - na obrazie `hdrColorImages_`
+  przed `recordTonemapPass`.
+  Dlaczego: HDR już jest, ale jasne źródła i odbicia nie "świecą".
   Wzorzec: `examples/bloom/bloom.cpp` (jeden shader blur, dwa potoki przez
   specialization constant `blurdirection`) i `examples/hdr/hdr.cpp`.
 - [ ] SSAO na G-Bufferze (połowa rozdzielczości + blur).
@@ -219,10 +225,8 @@ gardłem.
   i `boundsMin/boundsMax` (`render/render_types.h`), które już wypełnia
   `MeshManager`; wzorzec: `base/frustum.hpp`,
   `simple_engine/renderer_rendering.cpp`.
-- HDR i tonemapping (sekcja 3) — przy okazji dodać bloom, spójną ekspozycję
-  i poprawną gamę (swapchain jest sRGB; nie korygować gammy dwa razy).
-- Cache potoków graficznych (sekcja 6) — przekazać cache do
-  `vkCreateGraphicsPipelines` (`pipeline_builder.cpp:219` obecnie
-  `VK_NULL_HANDLE`), zapisywać/odczytywać dane cache i weryfikować nagłówek.
+- HDR i tonemapping (sekcja 3) — zrobione; zostaje bloom i spójna ekspozycja
+  (swapchain jest sRGB - tonemap.hlsl zwraca kolor liniowy).
+- Cache potoków graficznych (sekcja 6) — zrobione (`vk::pipelineCache()`).
 - Culling per kaskada cienia (sekcja 1) — źródło `examples/shadowmappingcascade`
   ma czytelny `updateCascades`; porównać z naszym `renderer_shadow_pass.cpp`.

@@ -21,23 +21,6 @@ struct AoPush {
 };
 static_assert(sizeof(AoPush) == 112);
 
-// Potok compute z pliku .spv; `entry` - nazwa funkcji HLSL (jeden plik może mieć kilka punktów wejścia).
-VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const std::string& path, const char* entry) {
-    const vk::ShaderModule comp(device, path);
-    VkComputePipelineCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    info.stage.module = comp;
-    info.stage.pName = entry;   // nazwa funkcji z pliku .hlsl (add_shader_bundle: plik@funkcja)
-    info.layout = layout;
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
-        throw std::runtime_error("nie udało się utworzyć potoku " + path);
-    }
-    return pipeline;
-}
-
 // Opis jednego obrazu dla push descriptors (binding + typ: obraz do próbkowania albo do zapisu z compute).
 VkWriteDescriptorSet imageWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info) {
     VkWriteDescriptorSet w{};
@@ -72,8 +55,8 @@ void Renderer::RendererImpl::createAoResources() {
     aoSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_LINEAR));
     aoSetLayout_ = createAoSetLayout(device);
     aoLayout_ = vk::createPipelineLayout(device, {aoSetLayout_}, sizeof(AoPush), VK_SHADER_STAGE_COMPUTE_BIT, "gtao");
-    aoPipeline_ = createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao.comp.spv", "mainAo");
-    aoBlurPipeline_ = createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao_blur.comp.spv", "mainBlur");
+    aoPipeline_ = vk::createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao.comp.spv", "mainAo");
+    aoBlurPipeline_ = vk::createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao_blur.comp.spv", "mainBlur");
 }
 
 // Niszczy obrazy GTAO (surowy i rozmyty, po jednym na klatkę), sampler i potoki compute.

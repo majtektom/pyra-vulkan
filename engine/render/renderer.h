@@ -45,6 +45,11 @@ struct ImpostorBakeResult;
  * po ekstrakcji paczek). RenderExtractionSystem odrzuca nimi całe komórki obiektów poza kadrem.
  * valid = false (pierwsza klatka, zmiana sceny): nie wiadomo - wszystko może rzucać cień.
  */
+// Tonemapowanie (renderer_tonemap.cpp, assets/shaders/post/tonemap.hlsl): jak jasność sceny HDR zamienić na
+// kolor ekranu 0..1. None - samo obcięcie (wygląd jak przed wprowadzeniem HDR), Aces - filmowa krzywa ACES,
+// AgX - neutralniejsza krzywa z Blendera (jasne kolory blakną w stronę bieli).
+enum class ToneMapping : uint32_t { None = 0, Aces = 1, AgX = 2 };
+
 struct ShadowCullVolumes {
     bool valid = false;
     bool shadowsEnabled = true;
@@ -194,6 +199,10 @@ public:
     // ENGINE_AO=0 / ENGINE_AO_RADIUS / ENGINE_AO_STRENGTH nadpisują przy starcie.
     void setAmbientOcclusion(bool enabled, float radius = 0.0f, float strength = 0.0f);
     [[nodiscard]] bool ambientOcclusionEnabled() const;
+    // Scena jest liczona w HDR i na końcu tonemapowana (ToneMapping). exposure - mnożnik jasności przed krzywą.
+    // ENGINE_TONEMAP=none|aces|agx i ENGINE_EXPOSURE=<x> nadpisują wybór gry (porównania zrzutów).
+    void setToneMapping(ToneMapping mode, float exposure = 1.0f);
+    [[nodiscard]] ToneMapping toneMapping() const;
     void setAmbientColor(float r, float g, float b);
     // Ambient hemisferyczny: setAmbientColor = światło od nieba (powierzchnie ku górze),
     // setAmbientGroundColor = od ziemi (ku dołowi). Bez wywołania ziemia ma kolor nieba.
@@ -238,8 +247,11 @@ public:
     uint32_t width() const;
     uint32_t height() const;
 
-    // Zwraca formaty tekstur używane w łańcuchu wymiany.
+    // Formaty celów rysowania. colorFormat - kolor SCENY (HDR, R16G16B16A16_SFLOAT): potoki dodatków rysujących
+    // w scenie (niebo, ocean, mgła, cząsteczki). overlayColorFormat - swapchain: potoki nakładek
+    // (IRenderFeature::Stage::Overlay - GUI, tekst), które rysują już po tonemapowaniu.
     VkFormat colorFormat() const;
+    VkFormat overlayColorFormat() const;
     VkFormat depthFormat() const;
 
     // Niskopoziomowy dostęp do zasobów Vulkan na potrzeby sub-rendererów i rozszerzeń:

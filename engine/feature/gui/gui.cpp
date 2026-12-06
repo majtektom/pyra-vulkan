@@ -40,7 +40,7 @@ GuiMgr::~GuiMgr() {
 void GuiMgr::init(Renderer* renderer) {
     renderer_ = renderer;
     guiRenderer_.init(renderer_->context(),
-                      renderer_->colorFormat(), renderer_->depthFormat());
+                      renderer_->overlayColorFormat(), renderer_->depthFormat());   // nakładka - po tonemapowaniu
 }
 
 // Rysuje GUI zebrane w tej klatce: wierzchołki do bufora klatki, potem polecenia rysowania.

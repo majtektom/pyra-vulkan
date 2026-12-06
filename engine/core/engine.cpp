@@ -310,8 +310,8 @@ void Engine::update(TimeDelta deltaTime) {
 // Rysowanie klatki: ekstrakcja paczek aktywnej sceny (RenderScene), widok kamery, napisy HUD i przekazanie wszystkiego
 // rendererowi. Renderer nie czyta encji - tylko paczki z tej klatki.
 void Engine::renderFrame() {
-    renderScene.clear();
-    renderScene.setCollectShadows(renderer && renderer->shadowsEnabled());   // cienie wyłączone - bez listy cieni
+    // Bez aktywnej sceny renderer dostaje pustą listę (emptyRenderScene_ nigdy nie jest wypełniana).
+    const RenderScene* renderScene = &emptyRenderScene_;
     RenderView renderView{};
     bool hasRenderView = false;
 
@@ -339,11 +339,8 @@ void Engine::renderFrame() {
             renderView = scene->frameView();
         }
 
-        // Paczki zostały przygotowane równolegle w RenderExtractionSystem.
-        // Przenosimy je bez kopiowania do renderScene.
-        for (auto& packet : scene->mutableRenderPackets()) {
-            renderScene.addPacket(std::move(packet));
-        }
+        // Paczki przygotował równolegle RenderExtractionSystem - od razu na listach przebiegów, bez kopiowania.
+        renderScene = &scene->frameRenderScene();
     } else {
         // Gdy nie ma aktywnej sceny, przekazujemy pusta liste, aby uniknac
         // pozostawienia swiatel z poprzedniej klatki.
@@ -354,7 +351,7 @@ void Engine::renderFrame() {
     // Nowe siatki statyczne: kopie z buforów pośrednich do pamięci karty - przed renderem, na tej samej kolejce.
     if (meshManager) meshManager->flushUploads();
     // Wywołanie niskopoziomowych komend rysujących (Vulkan/DirectX/OpenGL).
-    renderer->render(renderScene, renderView);
+    renderer->render(*renderScene, renderView);
 }
 
 // Czas od poprzedniej klatki (zegar monotoniczny steady_clock - nie cofa się przy zmianie czasu systemu) i licznik

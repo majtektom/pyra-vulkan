@@ -188,11 +188,13 @@ Domyślnie używany jest `glslangValidator` (o ile nie ma `dxc`). Część atryb
 
 ### Rendering
 
-* **HDR + tonemapping** — render do `R16G16B16A16_SFLOAT`, ACES/AgX, kopia do
-  swapchaina. Upraszcza też kolor sceny dla oceanu.
+* **Bloom i automatyczna ekspozycja** — HDR (`R16G16B16A16_SFLOAT`) i krzywe
+  tonemapowania None/ACES/AgX już są (`renderer_tonemap.cpp`); brakuje
+  "świecenia" jasnych miejsc i dopasowania jasności do sceny.
 * **Render graph** — automatyczne bariery i kolejność przebiegów; obecnie
   kolejność jest ręczna w `render()`.
-* **Instancing roślinności i jednostek** — jeden draw na gatunek/chunk świata.
+* **Chunki roślinności** — rysowania są już łączone w serie instancji, ale każda
+  roślina to osobna encja i paczka w ekstrakcji (koszt CPU).
 * **Frustum culling siatek** i culling per kaskada cienia.
 * **Cienie punktowe** — cube mapy lub dual-paraboloid.
 * **Mesh shaders** — culling i generowanie geometrii na GPU.

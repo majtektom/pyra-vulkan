@@ -131,4 +131,11 @@ private:
                                                     uint32_t pushSize, VkShaderStageFlags pushStages,
                                                     const std::string& name);
 
+/**
+ * @brief Potok obliczeniowy (compute) z pliku .spv. `entry` - nazwa funkcji HLSL (jeden plik może mieć kilka
+ * punktów wejścia, np. "mainAo"/"mainBlur"; zwykle "main"). Używa wspólnej pamięci potoków (pipelineCache()).
+ */
+[[nodiscard]] VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const std::string& spvPath,
+                                               const char* entry = "main");
+
 } // namespace engine3d::vk

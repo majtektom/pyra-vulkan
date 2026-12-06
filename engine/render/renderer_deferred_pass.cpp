@@ -2,24 +2,24 @@
 
 namespace engine3d {
 
-// Część 1 na obrazie swapchaina: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
+// Część 1 na obrazie HDR sceny: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
 void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex) {
     const VkViewport viewport = swapchainViewport();
     const VkRect2D scissor = swapchainScissor();
-    // === SWAPCHAIN RENDERING ===
-    // Obraz swapchaina staje się celem rysowania. srcStage musi być COLOR_ATTACHMENT_OUTPUT (etap, na którym czeka
-    // semafor acquire), inaczej przejście układu może się wykonać, zanim silnik prezentacji zwolni obraz.
-    vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
+    // Obraz HDR tej klatki staje się celem rysowania (stara zawartość niepotrzebna - UNDEFINED, loadOp = CLEAR).
+    // Ostatnio czytało go tonemapowanie (shader fragmentów) poprzedniego użycia tego slotu klatki.
+    // Swapchaina tu nie dotykamy - pierwszy zapisze go tonemapowanie, więc oświetlenie nie czeka na acquire.
+    vk::imageBarrier(cmd, {.image = hdrColorImages_[currentFrame_].handle(),
                            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                            .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
                            .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
 
     // Przebieg G-Buffer zapisał głębokość (czyszczenie do 1.0, potem nieprzezroczyste obiekty < 1.0).
     // Bufor głębokości zostaje w układzie DEPTH_ATTACHMENT - bariera niepotrzebna.
     VkRenderingAttachmentInfo swColorAttachment{};
     swColorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    swColorAttachment.imageView = swapchain_->imageView(imageIndex);
+    swColorAttachment.imageView = hdrColorViews_[currentFrame_];
     swColorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     swColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     swColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -45,7 +45,7 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    // CZĘŚĆ 1: scena (bez oceanu) na obraz swapchaina
+    // CZĘŚĆ 1: scena (bez oceanu) na obraz HDR
     // ===================================================
     executeFeatures(cmd, view, IRenderFeature::Stage::BeforeOpaque);
 
@@ -74,7 +74,7 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
         if (feature->isActive()) feature->depthPrepass(cmd, currentFrame_, view);
     }
 
-    // Koniec części 1 - scena narysowana na swapchainie
+    // Koniec części 1 - scena narysowana na obrazie HDR
     vkCmdEndRendering(cmd);
 }
 
@@ -110,7 +110,7 @@ void Renderer::RendererImpl::createDeferredPipeline() {
         .shaders(vert, frag)
         .cull(VK_CULL_MODE_NONE)
         .depth(false, false)
-        .colorFormat(swapchain_->imageFormat())
+        .colorFormat(kHdrColorFormat)
         .depthFormat(swapchain_->depthFormat())
         .build(device, deferredPipelineLayout_, "deferred");
 }

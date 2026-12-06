@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include "render/renderer_impl.h"
 
+#include <functional>
+
 #include <filesystem>
 
 namespace engine3d {
@@ -157,8 +159,9 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
     }
     std::sort(shadowOrder_.begin(), shadowOrder_.end(), [](const ShadowDraw& a, const ShadowDraw& b) {
         if (a.kind != b.kind) return a.kind < b.kind;
-        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return a.packet->vertexBuffer < b.packet->vertexBuffer;
-        if (a.packet->indexBuffer != b.packet->indexBuffer) return a.packet->indexBuffer < b.packet->indexBuffer;
+        // std::less - ścisły porządek także dla niezwiązanych wskaźników (uchwyty Vulkana), jak w sortGBufferDraws.
+        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return std::less<>{}(a.packet->vertexBuffer, b.packet->vertexBuffer);
+        if (a.packet->indexBuffer != b.packet->indexBuffer) return std::less<>{}(a.packet->indexBuffer, b.packet->indexBuffer);
         return a.packet->diffuseTextureIndex < b.packet->diffuseTextureIndex;   // serie do instancingu
     });
 }
@@ -301,9 +304,10 @@ void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const Sha
             }
         }
         uint32_t base = 0;
-        Matrix4* out = end - i > 1 ? allocateInstances(static_cast<uint32_t>(end - i), base) : nullptr;
+        GpuInstanceData* out = end - i > 1 ? allocateInstances(static_cast<uint32_t>(end - i), base) : nullptr;
         if (out) {
-            for (size_t k = i; k < end; ++k) *out++ = draws[k]->packet->transform;
+            // Mapa cieni nie robi przejścia LOD (lodFade = 0) - liczy się tylko macierz.
+            for (size_t k = i; k < end; ++k) *out++ = GpuInstanceData{draws[k]->packet->transform};
             drawShadowCaster(cmd, bound, *draws[i], *task.lightViewProj, task.sun, base, static_cast<uint32_t>(end - i));
         } else {
             for (size_t k = i; k < end; ++k) drawShadowCaster(cmd, bound, *draws[k], *task.lightViewProj, task.sun);
