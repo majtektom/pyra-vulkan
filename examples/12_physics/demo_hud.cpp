@@ -78,6 +78,8 @@ void PhysicsDemo::drawHud() {
     text(buf);
     std::snprintf(buf, sizeof(buf), "Domino: %d / %zu przewróconych", dominoFallen_, dominoBodies_.size());
     text(buf);
+    std::snprintf(buf, sizeof(buf), "Rozpad: rozbite bryły %d, odłamków %d, całych brył %zu", brokenBodies_, fragments_, breakables_.size());
+    text(buf);
     text("Lab fizyki: pocisk 45°, wahadło, sprężyna, 3 odbicia", kGrey);
     std::snprintf(buf, sizeof(buf), "Debuger [F3]: %s%s", debugModeName(debugMode_), hideModels_ ? "  (modele ukryte)" : "");
     text(buf, debugMode_ ? kGold : kGrey);
@@ -112,12 +114,14 @@ void PhysicsDemo::drawHelp() {
     static const std::pair<const char*, const char*> kControls[] = {
         {"WASD + mysz", "lot kamerą (Shift - szybciej, spacja / Ctrl - góra / dół)"},
         {"LPM", "wystrzel kulę (z trzymanym ciałem - rzuć nim); czerwony klocek domina startuje łańcuch"},
-        {"PPM (trzymaj)", "złap ciało pod celownikiem i nieś; kółko - odległość"},
+        {"PPM (trzymaj)", "złap ciało, tkaninę albo linę pod celownikiem (tkaninę naciągasz); kółko - odległość"},
         {"E", "wybuch w miejscu celownika"},
         {"1 / 2 / 3", "postaw skrzynię / kulę / kapsułę"},
         {"4 / 5", "postaw ragdoll / wieżę 5 skrzyń"},
         {"C", "tryb postaci: chodzenie kapsułą (schody, zbocza, ruchoma platforma, skok - spacja)"},
         {"B", "wsiądź do auta / wysiądź: W/S gaz i wsteczny, A/D skręt, spacja hamulec, Shift ręczny"},
+        {"mur (z = -34)", "rozpad Voronoi: mur, kolumny i kryształ pękają od kuli, pocisku F i wybuchu E"},
+        {"za mostem", "liny i tkaniny XPBD: flaga, hamak, skrzynia na linie - strzel w nie albo złap PPM"},
         {"F3", "debuger fizyki: kształty -> + AABB -> wyspy"},
         {"PHYS_SINGLE_THREAD=1", "fizyka jednowątkowa - porównanie wydajności"},
         {"ENGINE_PROFILE=1", "profil silnika; sekcje fizyki jako fizyka.*"},

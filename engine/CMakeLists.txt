@@ -25,6 +25,8 @@ add_library(engine3d_physics SHARED
     physics/compound_shape.cpp
     physics/gjk.cpp
     physics/vehicle.cpp
+    physics/cloth.cpp
+    physics/fracture.cpp
 )
 set_target_properties(engine3d_physics PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(engine3d_physics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -64,6 +66,7 @@ add_library(engine3d SHARED
     render/renderer_textures.cpp
     render/renderer_impostor_bake.cpp
     render/renderer_occlusion.cpp
+    render/renderer_ao.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
@@ -258,6 +261,12 @@ add_shader_bundle(
     shape_overlay
     shape_overlay.vert.hlsl=shape_overlay.hlsl@vertexMain
     shape_overlay.frag.hlsl=shape_overlay.hlsl@fragmentMain
+)
+
+add_shader_bundle(
+    ao
+    gtao.comp.hlsl=ao/gtao.hlsl@mainAo
+    gtao_blur.comp.hlsl=ao/gtao.hlsl@mainBlur
 )
 
 add_shader_bundle(

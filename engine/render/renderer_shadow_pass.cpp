@@ -16,7 +16,8 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
                            .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .srcAccess = VK_ACCESS_2_NONE,
                            .dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                            .dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                            .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -119,13 +120,14 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     Profiler::get().count("rysowania cieni", static_cast<double>(shadowDrawCalls_));
     }
 
-    // Mapy cieni gotowe: zapisy głębokości widoczne dla odczytu w shaderze oświetlenia.
+    // Mapy cieni gotowe: zapisy głębokości widoczne dla odczytu w shaderze oświetlenia i w compute
+    // (promienie słońca w mgle wolumetrycznej - IRenderFeature::afterShadows).
     vk::imageBarrier(cmd, {.image = shadowMapImage_.handle(),
                            .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                            .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
                            .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
                            .layerCount = kShadowLayerCount});
 }

@@ -30,6 +30,7 @@
 #include "physics/physics_world.h"
 #include "sim/bodies.h"
 #include "sim/flight_record.h"
+#include "sim/heating.h"
 #include "sim/planet_terrain.h"
 #include "sim/trajectory.h"
 #include "sim/vessel.h"
@@ -174,6 +175,8 @@ public:
     [[nodiscard]] double currentThrust() const { return thrust_; }
     [[nodiscard]] double dynamicPressure() const { return dynamicPressure_; }
     [[nodiscard]] double gForce() const { return gForce_; }
+    // Nagrzewanie przy wejściu w atmosferę (heating.h): temperatura dna i dziobu, zapas osłony ablacyjnej.
+    [[nodiscard]] const HeatState& heat() const { return heat_; }
     [[nodiscard]] double pressure() const;
     [[nodiscard]] double landingTimeUniversal() const { return landTime_; }
     // Prędkość względem gruntu w chwili pierwszego dotknięcia (ostatnie lądowanie) [m/s].
@@ -292,6 +295,8 @@ private:
     void applyAttitude();
     [[nodiscard]] bool desiredDirection(DVec3& dir) const;
     void applyAerodynamics(double dt);
+    // Temperatura poszycia (heating.h) z gęstości, prędkości i ustawienia statku; rozpad po przekroczeniu granicy.
+    void updateHeating(double density, double speed, double hullRadius, double cosAngle, double dt);
 
     void event(FlightEventType t, const std::string& text, float strength = 0.0f);
     void event(FlightEventType t, const std::string& text, const Vec3& pos, float strength);
@@ -336,6 +341,8 @@ private:
     double touchSpeed_ = 0.0;
     bool touching_ = false;          // statek dotyka gruntu (od pierwszego kontaktu do oderwania się)
     double thrust_ = 0.0, dynamicPressure_ = 0.0, gForce_ = 0.0;
+    HeatState heat_{};
+    bool heatWarned_ = false, shieldWarned_ = false;   // ostrzeżenia raz (z histerezą), nie co krok
     bool nodeLocked_ = false;
     DVec3 nodeRemaining_{};
     // Pamięć nodeState(): dla jakiego węzła i ciała, i czy od tamtej pory nie działał napęd.

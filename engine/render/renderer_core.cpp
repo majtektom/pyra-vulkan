@@ -129,12 +129,23 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
             recordShadowPass(cmd, scene);
         }
+        {
+            // Obliczenia czytające mapy cieni tej klatki (mgła wolumetryczna) - jeden wpis profilu na wszystkie.
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "po cieniach (mgła)");
+            for (auto& feature : features_) {
+                if (feature->isActive()) feature->afterShadows(cmd, currentFrame_, view);
+            }
+        }
         Profiler::get().lap("render.cienie (nagrywanie)");
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "G-Buffer");
             recordGBufferPass(cmd, scene, imageIndex);
         }
         Profiler::get().lap("render.gbuffer (nagrywanie)");
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "GTAO");
+            recordAmbientOcclusion(cmd, view);
+        }
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "oświetlenie");
             recordLightingPass(cmd, scene, view, imageIndex);
@@ -445,6 +456,11 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.fowSize = fowSize_;
     ubo.fowExplored = fowExplored_;
     ubo.fowTextureIndex = fowBindless_[currentFrame_];
+    static const bool aoDebug = std::getenv("ENGINE_AO_DEBUG") != nullptr;   // podgląd samego AO
+    ubo.aoEnabled = aoActive() && lightingEnabled_ ? (aoDebug ? 2u : 1u) : 0u;
+    ubo.aoTextureIndex = aoActive() ? ensureBindlessIndex("gtao") : 0u;
+    ubo.aoTexelX = aoWidth_ ? 1.0f / static_cast<float>(aoWidth_) : 0.0f;
+    ubo.aoTexelY = aoHeight_ ? 1.0f / static_cast<float>(aoHeight_) : 0.0f;
     ubo.shadowsEnabled = shadowsEnabled() ? 1u : 0u;
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);

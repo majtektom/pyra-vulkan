@@ -35,6 +35,8 @@ public:
 
     void init(Renderer* renderer) override;
     void preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
+    // Obliczenie wolumenu po cieniach: froxele czytają mapę cieni słońca tej klatki (promienie słońca).
+    void afterShadows(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
@@ -52,6 +54,10 @@ public:
     void setFogColor(const Vec3& color) { fogColor_ = color; }
     // Kierunek promieni słońca (od słońca do sceny), jak SceneLight::direction światła kierunkowego.
     void setSunDirection(const Vec3& direction) { sunDirection_ = normalize(direction); }
+    // Promienie słońca: mgła w cieniu (drzew, gór) dostaje tylko światło nieba, oświetlona - też słońce.
+    // ENGINE_FOG_SHADOWS=0 wyłącza przy starcie (porównania).
+    void setSunShadows(bool enabled) { sunShadows_ = enabled; }
+    bool sunShadows() const { return sunShadows_; }
     void setLocalVolumes(std::vector<LocalFogVolume> volumes);
     const std::vector<LocalFogVolume>& localVolumes() const { return localVolumes_; }
     const Vec3& getSunDirection() const { return sunDirection_; }
@@ -91,6 +97,7 @@ private:
     float fogRadius_ = 1500.0f;
     float waterLevel_ = 0.0f;
     bool hasWater_ = false;
+    bool sunShadows_ = true;
     Vec3 fogColor_{0.575f, 0.68f, 0.88f};
     Vec3 sunDirection_ = normalize(Vec3{0.32f, -0.77f, 0.56f}); // ~50° nad horyzontem
     std::vector<LocalFogVolume> localVolumes_;

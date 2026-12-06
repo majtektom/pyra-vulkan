@@ -206,6 +206,19 @@ Pełnoekranowy trójkąt (bez bufora wierzchołków — pozycje z `SV_VertexID`)
 Mapa cieni jest w **secie 1** (push descriptors). Forward opaque (jeśli jest)
 rysuje się w tym samym przebiegu.
 
+**GTAO** (`renderer_ao.cpp`, `ao/gtao.hlsl`) - zasłonięcie światła otoczenia
+liczone z bufora głębokości między G-Bufferem a deferred: dwa przebiegi compute
+w połowie rozdzielczości - `mainAo` (2 kierunki x 6 kroków w promieniu `radius`
+jednostek świata, szum Bayera 4x4 obraca kierunki co piksel, kąty horyzontu
+wg Jimeneza) i `mainBlur` (rozmycie 4x4 z wagą zgodności głębokości). Wynik
+trafia do tablicy bindless pod nazwą "gtao"; deferred mnoży przez niego `s.ao`,
+czyli tylko światło otoczenia - bezpośrednie słońce i cienie zostają bez zmian
+(w pełnym słońcu efekt jest delikatny, mocny w cieniu i o świcie). Gra ustawia
+promień do swojej skali: `Renderer::setAmbientOcclusion(true, promień, siła)`
+(08_game: 8 j., domyślnie 3). `ENGINE_AO=0` wyłącza, `ENGINE_AO_RADIUS` /
+`ENGINE_AO_STRENGTH` nadpisują ustawienia gry, `ENGINE_AO_DEBUG=1` pokazuje samo
+AO w skali szarości. Koszt 08_game: ok. 0,12 ms GPU (1440x900).
+
 Oświetlenie widocznej powierzchni jest liczone w pełnoekranowym przebiegu,
 po wybraniu geometrii zapisanej w G-Bufferze. Shader nadal wykonuje pętlę
 po światłach (do 16), więc koszt rośnie z ich liczbą. Zysk deferred polega

@@ -19,7 +19,11 @@
  *   - domino z 42 klocków z dwoma łukami i kamiennymi arkadami nad prostymi odcinkami,
  *   - laboratorium: rzut ukośny 45° (tarcza w miejscu teoretycznego zasięgu), wahadło proste,
  *     sprężyna i trzy kule o różnych współczynnikach odbicia,
- *   - auto na promieniach (physics/vehicle.h): B - wsiądź, W/S gaz i wsteczny, A/D skręt, spacja hamulec, Shift ręczny.
+ *   - auto na promieniach (physics/vehicle.h): B - wsiądź, W/S gaz i wsteczny, A/D skręt, spacja hamulec, Shift ręczny,
+ *   - liny i tkaniny XPBD (physics/cloth.h, za kamerą startową): flaga na wietrze z porywami, hamak łapiący skrzynię,
+ *     lina ze skrzynią pod belką (strzał rozhuśta skrzynię; zaczep i kontakty działają w obie strony),
+ *   - rozpad brył Voronoi (physics/fracture.h, za tkaninami): mur z bloków, kolumny i kryształ pękają na odłamki od
+ *     kuli, pocisku albo wybuchu (energia uderzenia z contactEvents; przełomy jaśniejsze).
  * Narzędzia gracza (celownik na środku ekranu):
  *   LPM - wystrzel kulę, PPM (trzymaj) - złap ciało i nieś, LPM podczas trzymania - rzuć,
  *   kółko - odległość trzymanego ciała, F - pocisk 200 m/s, E - wybuch w miejscu celownika, 1-5 - postaw ciało.
@@ -32,6 +36,7 @@
  *   demo_tools.cpp  - strzał, chwytanie i rzut, wybuch, stawianie ciał, tryb postaci, krok fizyki
  *   demo_hud.cpp    - HUD (statystyki fizyki), pomoc, celownik, debuger (linie 3D na nakładce)
  *   demo_vehicle.cpp - auto na promieniach (B): wsiadanie, sterowanie, kamera za autem, modele kół
+ *   demo_cloth.cpp  - liny i tkaniny XPBD: flaga, hamak, lina ze skrzynią; siatki co klatkę (updateMesh)
  *   demo_tests.cpp  - PHYS_TEST=1: scenariusz testowy (kończy się linią "koniec, błędów: N";
  *                     test domina trwa ok. 16 s, dlatego cały scenariusz ~25 s)
  */
@@ -42,6 +47,8 @@
 #include "core/engine.h"
 #include "feature/gui/gui.h"
 #include "physics/character_controller.h"
+#include "physics/cloth.h"
+#include "physics/fracture.h"
 #include "physics/compound_shape.h"
 #include "physics/convex_hull.h"
 #include "physics/physics_debug.h"
@@ -62,6 +69,24 @@ using namespace engine3d::physics;
 struct BodyView {
     BodyId id = kInvalidBody;
     Entity* entity = nullptr;
+    std::string ownedMesh;   // własna siatka (odłamek) - usuwana razem z widokiem; pusta - siatka wspólna (meshFor)
+};
+
+// Bryła, która może pęknąć (demo_fracture.cpp) - kolor przekazywany odłamkom.
+struct Breakable {
+    BodyId id = kInvalidBody;
+    Vec3 color{};
+};
+
+// Lina albo tkanina (physics/cloth.h) i jej model - siatka budowana od nowa co klatkę (demo_cloth.cpp).
+struct ClothView {
+    enum class Pattern { Plain, Stripes, Flag };
+    Cloth cloth;
+    Entity* entity = nullptr;
+    std::string mesh;
+    Vec3 color{1, 1, 1};
+    Pattern pattern = Pattern::Plain;
+    [[nodiscard]] Vec3 colorAt(int i, int j, int columns, int rows) const;
 };
 
 class PhysicsDemo {
@@ -107,6 +132,7 @@ private:
     bool tryGrab();
     void updateGrab(float dt);
     void throwHeld();
+    void releaseCloth();
     void explode();
     void spawnInFront(int kind);
     void toggleCharacter();
@@ -118,6 +144,23 @@ private:
     // demo_experiments.cpp
     void updateExperiments(float dt);
     void updateExperimentVisuals();
+
+    // demo_cloth.cpp
+    void createClothZone();
+    void addClothView(Cloth cloth, const Vec3& color, ClothView::Pattern pattern);
+    void updateCloths(float dt);
+    void syncCloths();
+    void clearCloths();
+
+    // demo_fracture.cpp
+    void createFractureZone();
+    void addBreakable(const BodyDesc& desc, const Vec3& color);
+    void addFragmentView(BodyId id, const FracturePiece& piece, const Vec3& color);
+    bool breakBody(BodyId id, const Vec3& point, float energy);
+    void processFractures();
+    void breakInRadius(const Vec3& center, float radius);
+    void forgetBreakable(BodyId id);
+    [[nodiscard]] int wallBlocks() const;
 
     // demo_vehicle.cpp
     void createVehicle();
@@ -143,7 +186,17 @@ private:
     MaterialHandle material_{}, groundMaterial_{}, waterMaterial_{}, triggerMaterial_{};
     PhysicsWorld physics_;
     std::vector<BodyView> views_;
+    int heldCloth_ = -1;   // tkanina trzymana PPM (indeks w cloths_), -1 - żadna
     std::vector<std::string> builtMeshes_;
+    // Rozpad brył (demo_fracture.cpp)
+    std::vector<Breakable> breakables_;
+    std::shared_ptr<const ConvexHull> fractureCrystal_;
+    Vec3 fractureZone_{};
+    int fragments_ = 0;          // odłamki na scenie (limit kMaxFragments)
+    int fragmentCounter_ = 0;    // do unikalnych nazw siatek odłamków
+    int fractureSeed_ = 0;
+    int brokenBodies_ = 0;
+    BodyId crystalBody_ = kInvalidBody;
     RagdollTemplate ragdollTemplate_;
 
     // Stan sceny
@@ -251,6 +304,12 @@ private:
     std::vector<BodyId> dominoBodies_;
     BodyId dominoFirst_ = kInvalidBody;
     int dominoFallen_ = 0;
+
+    // Liny i tkaniny (demo_cloth.cpp): flaga, hamak, lina ze skrzynią.
+    std::vector<ClothView> cloths_;
+    Vec3 clothZone_{};
+    float clothTime_ = 0.0f;
+    BodyId hammockCrate_ = kInvalidBody, ropeBox_ = kInvalidBody;
 
     // Pojazd (B - wsiądź / wysiądź)
     Vehicle car_;

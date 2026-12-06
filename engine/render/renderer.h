@@ -189,6 +189,11 @@ public:
 
     // Sterowanie oświetleniem otoczenia (Ambient light).
     void setAmbientStrength(float strength);
+    // GTAO - zasłonięcie światła otoczenia z ekranu (renderer_ao.cpp). radius - promień szukania przeszkód
+    // w jednostkach świata (domyślnie 3), strength - wykładnik (domyślnie 1,5); <= 0 - bez zmiany.
+    // ENGINE_AO=0 / ENGINE_AO_RADIUS / ENGINE_AO_STRENGTH nadpisują przy starcie.
+    void setAmbientOcclusion(bool enabled, float radius = 0.0f, float strength = 0.0f);
+    [[nodiscard]] bool ambientOcclusionEnabled() const;
     void setAmbientColor(float r, float g, float b);
     // Ambient hemisferyczny: setAmbientColor = światło od nieba (powierzchnie ku górze),
     // setAmbientGroundColor = od ziemi (ku dołowi). Bez wywołania ziemia ma kolor nieba.

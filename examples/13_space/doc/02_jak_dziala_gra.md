@@ -157,6 +157,7 @@ tym, co widać. Kolidery powstają dopiero nisko (ok. 120 m + zapas zależny od 
 | Nad terenem | jak wyżej − `PlanetTerrain::height` − dół statku (z nogami); mierzone **pod środkiem** statku |
 | Przeciążenie | `gForce_` w `fixedStep`: przyspieszenie bez grawitacji |
 | q | `dynamicPressure_` w `applyAerodynamics` |
+| Poszycie, dno/dziób, Osłona dna | `HeatState` ([`heating.h`](../sim/heating.h)): `FlightSim::updateHeating` wołane z `applyAerodynamics` co krok; panel od 400 K |
 | Zapas zmiany prędkości | `Vessel::totalDeltaV` (w próżni) |
 | ciąg/ciężar | `availableThrust / (mass · g)`, g z miejsca statku |
 | Zapłon za | `nodeBurnStart` = czas węzła − pół czasu zapłonu |

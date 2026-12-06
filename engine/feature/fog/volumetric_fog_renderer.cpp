@@ -1,5 +1,6 @@
 #include <array>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -52,6 +53,7 @@ void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes)
 
 void VolumetricFogRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
+    if (const char* v = std::getenv("ENGINE_FOG_SHADOWS")) sunShadows_ = v[0] != '0';
     if (!enabled_) { ready_ = false; return; }
 
     VkDevice device = renderer_->device();
@@ -135,7 +137,8 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     }
 
     const vk::ShaderModule comp(device, shaderDir_ + "/fog_volume.comp.spv");
-    computePipelineLayout_ = vk::createPipelineLayout(device, {computeDescriptorSetLayout_}, 128,
+    // Set 0 = dane klatki (UBO ze światłami i kaskadami, mapa cieni), set 1 = wolumen i lokalne wolumeny mgły.
+    computePipelineLayout_ = vk::createPipelineLayout(device, {renderer_->descriptorSetLayout(), computeDescriptorSetLayout_}, 128,
                                                       VK_SHADER_STAGE_COMPUTE_BIT, "fog_volume");
 
     VkComputePipelineCreateInfo pipelineInfo{};
@@ -242,6 +245,10 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
         localVolumeBuffers_[frameIndex]->upload(gpuVolumes.data(), sizeof(gpuVolumes));
         localVolumesUploaded_[frameIndex] = localVolumesVersion_;
     }
+}
+
+void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
+    if (!ready_ || !enabled_) return;
 
     // Wolumen mgły: z odczytu w shaderze (poprzednia klatka) na zapis w compute shaderze.
     vk::imageBarrier(cmd, {.image = volumeImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -251,6 +258,8 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
                            .mipCount = 1, .layerCount = 1});
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
+    VkDescriptorSet frameSet = renderer_->getTextureDescriptorSet("", frameIndex);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &frameSet, 0, nullptr);
 
     VkDescriptorImageInfo storageInfo{};
     storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -269,7 +278,7 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
     computeWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     computeWrites[1].descriptorCount = 1;
     computeWrites[1].pBufferInfo = &localVolumeInfo;
-    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 2, computeWrites);
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 1, 2, computeWrites);
 
     struct FogPush {
         Matrix4 invViewProj;
@@ -284,7 +293,7 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
 
     push.invViewProj = inverse(multiply(view.projection, view.view));
     std::memcpy(push.cameraPos, &view.cameraPosition, sizeof(Vec3));
-    push.cameraPos[3] = 0.0f;
+    push.cameraPos[3] = sunShadows_ ? 1.0f : 0.0f;   // w shaderze fogCameraPos.w - promienie słońca
     push.fogColor[0] = fogColor_.x; push.fogColor[1] = fogColor_.y; push.fogColor[2] = fogColor_.z; push.fogColor[3] = 1.0f;
     push.lightDir[0] = sunDirection_.x;
     push.lightDir[1] = sunDirection_.y;

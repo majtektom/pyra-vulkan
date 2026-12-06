@@ -140,8 +140,10 @@ void PhysicsDemo::update(float dt) {
     if (!test_) {
         if (engine_.mousePressed(1)) tryGrab();
         if (!engine_.mouseDown(1) && held_ != kInvalidBody) held_ = kInvalidBody;   // puszczony PPM - ciało leci dalej
+        if (!engine_.mouseDown(1) && heldCloth_ >= 0) releaseCloth();
         if (engine_.mousePressed(0)) {
-            if (held_ != kInvalidBody) throwHeld();
+            if (heldCloth_ >= 0) releaseCloth();
+            else if (held_ != kInvalidBody) throwHeld();
             else shootBall(kBallSpeed);
         }
         if (engine_.keyPressed(SDL_SCANCODE_F)) shootBall(kBulletSpeed, kBulletRadius);
@@ -175,7 +177,9 @@ void PhysicsDemo::stepPhysics(float dt) {
     if (simDt <= 0.0f) return;
     const auto t0 = std::chrono::steady_clock::now();
     car_.update(physics_, simDt);   // siły zawieszenia i opon na ten krok
+    updateCloths(simDt);            // liny i tkaniny przed światem - ich impulsy zmieniają prędkości ciał
     physics_.step(simDt);
+    processFractures();             // mocne uderzenia rozbijają bryły (zdarzenia z tego kroku)
 }
 
 // Kula wystrzelona z kamery (szybka - CCD pilnuje, żeby nie przeleciała przez cienką ścianę).
@@ -190,8 +194,25 @@ void PhysicsDemo::shootBall(float speed, float radius) {
 }
 
 // Chwyt: promień z celownika; trafione ciało dynamiczne jest "niesione" przed kamerą (updateGrab).
+// Tkaniny i liny też: promień w ich trójkąty / odcinki - wygrywa bliższe trafienie (bryła albo tkanina).
 bool PhysicsDemo::tryGrab() {
     const RaycastHit hit = physics_.raycast(aimOrigin(), aimDirection(), 40.0f, ~0u, false);
+    const float bodyDist = hit.hit ? hit.distance : 40.0f;
+    int clothIndex = -1;
+    ClothRayHit clothHit;
+    for (size_t i = 0; i < cloths_.size(); ++i) {
+        const ClothRayHit h = cloths_[i].cloth.raycast(aimOrigin(), aimDirection(), clothHit.hit ? clothHit.distance : bodyDist);
+        if (h.hit) {
+            clothHit = h;
+            clothIndex = static_cast<int>(i);
+        }
+    }
+    if (clothIndex >= 0) {
+        heldCloth_ = clothIndex;
+        holdDistance_ = std::clamp(clothHit.distance, 1.5f, 15.0f);
+        cloths_[static_cast<size_t>(clothIndex)].cloth.grab(clothHit.particle, aimOrigin() + aimDirection() * holdDistance_);
+        return true;
+    }
     if (!hit.hit || hit.body < 0 || !physics_.body(hit.body).isDynamic() || hit.body == characterBody_) return false;
     held_ = hit.body;
     holdDistance_ = std::clamp(hit.distance, 2.5f, 15.0f);
@@ -203,6 +224,11 @@ bool PhysicsDemo::tryGrab() {
 // prędkości). Ciało dalej zderza się z innymi - można nim przepychać i burzyć stosy. Obrót wygaszany.
 void PhysicsDemo::updateGrab(float dt) {
     (void)dt;
+    if (heldCloth_ >= 0 && heldCloth_ < static_cast<int>(cloths_.size())) {
+        // Tkanina: punkt chwytu idzie za celownikiem, więz ciągnie do niego cząstkę (tkanina.step w stepPhysics).
+        cloths_[static_cast<size_t>(heldCloth_)].cloth.moveGrab(aimOrigin() + aimDirection() * holdDistance_);
+        return;
+    }
     if (held_ == kInvalidBody || !physics_.valid(held_)) {
         held_ = kInvalidBody;
         return;
@@ -218,6 +244,11 @@ void PhysicsDemo::updateGrab(float dt) {
     b.angularVelocity = b.angularVelocity * 0.9f;
 }
 
+void PhysicsDemo::releaseCloth() {
+    if (heldCloth_ >= 0 && heldCloth_ < static_cast<int>(cloths_.size())) cloths_[static_cast<size_t>(heldCloth_)].cloth.release();
+    heldCloth_ = -1;
+}
+
 void PhysicsDemo::throwHeld() {
     if (held_ == kInvalidBody) return;
     physics_.setVelocity(held_, aimDirection() * kThrowSpeed);
@@ -230,6 +261,7 @@ void PhysicsDemo::explode() {
     const RaycastHit hit = physics_.raycast(aimOrigin(), aimDirection(), 80.0f);
     if (!hit.hit) return;
     const Vec3 center = hit.point;
+    breakInRadius(center, 0.35f * kExplosionRadius);   // najpierw rozpad (bliżej niż 2,5 m) - odłamki dostaną impuls jak inne ciała
     for (BodyId id : physics_.overlapSphere(center, kExplosionRadius)) {
         const RigidBody& b = physics_.body(id);
         if (!b.isDynamic() || id == characterBody_) continue;
@@ -363,6 +395,11 @@ void PhysicsDemo::removeFallen() {
     for (auto it = views_.begin(); it != views_.end();) {
         if (physics_.valid(it->id) && (physics_.body(it->id).position.y < -30.0f || length(physics_.body(it->id).position) > 400.0f)) {
             physics_.destroyBody(it->id);
+            forgetBreakable(it->id);
+            if (!it->ownedMesh.empty()) {
+                engine_.getMeshManager()->removeMesh(it->ownedMesh);
+                --fragments_;
+            }
             scene_->removeEntity(it->entity);
             it = views_.erase(it);
         } else {

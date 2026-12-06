@@ -1,6 +1,7 @@
 // Zapis lotu na dysk: FlightSim -> FlightRecord -> JSON i z powrotem (opis w flight_record.h).
 #include "sim/flight_record.h"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 #include "sim/flight_sim.h"
@@ -40,6 +41,9 @@ std::string flightRecordToJson(const FlightRecord& r) {
         {"fuel", r.fuel},
         {"legs", r.legs},
         {"chute", r.chute},
+        {"heatBottom", r.heatBottom},
+        {"heatNose", r.heatNose},
+        {"heatShield", r.heatShield},
         {"throttle", r.throttle},
         {"sas", r.sas},
         {"relative", r.relative},
@@ -71,6 +75,9 @@ bool flightRecordFromJson(const std::string& text, FlightRecord& out) {
         r.fuel = j.at("fuel").get<std::vector<double>>();
         r.legs = j.at("legs").get<bool>();
         r.chute = j.at("chute").get<bool>();
+        r.heatBottom = j.value("heatBottom", 250.0);
+        r.heatNose = j.value("heatNose", 250.0);
+        r.heatShield = j.value("heatShield", 1.0);
         r.throttle = j.at("throttle").get<double>();
         r.sas = j.at("sas").get<int>();
         r.relative = j.at("relative").get<bool>();
@@ -108,6 +115,9 @@ FlightRecord FlightSim::record() const {
     for (int i = 0; i < kStageCount; ++i) r.fuel.push_back(vessel_.fuel(i));
     r.legs = vessel_.legsDeployed;
     r.chute = vessel_.chuteDeployed;
+    r.heatBottom = heat_.bottom;
+    r.heatNose = heat_.nose;
+    r.heatShield = heat_.shield;
     r.throttle = controls.throttle;
     r.sas = static_cast<int>(controls.sas);
     r.relative = controls.relative;
@@ -160,6 +170,9 @@ bool FlightSim::restore(const FlightRecord& r) {
         }
     }
     for (int i = 0; i < kStageCount; ++i) vessel_.setFuel(i, r.fuel[static_cast<size_t>(i)]);
+    heat_.bottom = r.heatBottom;
+    heat_.nose = r.heatNose;
+    heat_.shield = std::clamp(r.heatShield, 0.0, 1.0);
     updateMass();
     time_ = r.time;
     accumulator_ = r.pending;

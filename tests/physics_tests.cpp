@@ -5,6 +5,7 @@
 #include <functional>
 #include <thread>
 #include <vector>
+#include <random>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -22,6 +23,8 @@
 #include "physics/gjk.h"
 #include "physics/collision.h"
 #include "physics/vehicle.h"
+#include "physics/cloth.h"
+#include "physics/fracture.h"
 
 using namespace engine3d;
 using namespace engine3d::physics;
@@ -2293,6 +2296,242 @@ void broadphasePairs() {
     check(maxDiff == 0.0f, "pary: ten sam wynik na jednym wątku i na wielu");
 }
 
+// --- Liny i tkaniny XPBD (physics/cloth.h) ---
+
+// Krok tkanin i świata jak w grze: tkaniny przed światem.
+void simulateCloth(PhysicsWorld& w, std::vector<Cloth*> cloths, float seconds) {
+    const int steps = static_cast<int>(seconds / PhysicsWorld::kFixedStep + 0.5f);
+    for (int i = 0; i < steps; ++i) {
+        for (Cloth* c : cloths) c->step(PhysicsWorld::kFixedStep, w);
+        w.step(PhysicsWorld::kFixedStep);
+    }
+}
+
+// Rozpad Voronoi: odłamki wypełniają bryłę (objętość, każdy punkt w dokładnie jednym odłamku), drobne przy uderzeniu,
+// ten sam podział przy tym samym ziarnie; rozbite ciało zachowuje masę i pęd, odłamki leżą spokojnie na ziemi.
+void fractureTests() {
+    const Shape box = Shape::box({1.0f, 0.5f, 0.25f});
+    FractureSettings fs;
+    fs.pieces = 16;
+    fs.minVolumeFraction = 0.0f;
+    const Vec3 impact{0.9f, 0.4f, 0.25f};
+    const auto pieces = voronoiFracture(box, impact, fs);
+    float volume = 0.0f;
+    int outerFaces = 0, innerFaces = 0;
+    for (const auto& p : pieces) {
+        volume += p.volume;
+        for (bool o : p.outerFace) (o ? outerFaces : innerFaces)++;
+    }
+    // Rozłączność: losowe punkty bryły - w ilu odłamkach leży każdy.
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+    int wrong = 0;
+    const int samples = 4000;
+    for (int i = 0; i < samples; ++i) {
+        const Vec3 q{u(rng) * 0.98f, u(rng) * 0.49f, u(rng) * 0.24f};
+        int inside = 0;
+        for (const auto& p : pieces) inside += p.hull->contains(q - p.center) ? 1 : 0;
+        wrong += inside != 1 ? 1 : 0;
+    }
+    float nearVol = 0.0f, farVol = 0.0f;
+    int nearN = 0, farN = 0;
+    for (const auto& p : pieces) {
+        if (length(p.center - impact) < 0.6f) { nearVol += p.volume; ++nearN; }
+        else { farVol += p.volume; ++farN; }
+    }
+    std::printf("       rozpad: %zu odłamków, objętość %.4f / 1.0000, ściany zewn. %d, przełomu %d, punkty poza jednym odłamkiem %d/%d, "
+                "średnio przy uderzeniu %.4f (%d), dalej %.4f (%d)\n", pieces.size(), volume, outerFaces, innerFaces, wrong, samples,
+                nearN ? nearVol / nearN : 0.0f, nearN, farN ? farVol / farN : 0.0f, farN);
+    check(pieces.size() >= 12, "rozpad: co najmniej 12 odłamków z 16 zarodków");
+    check(std::abs(volume - 1.0f) < 0.01f, "rozpad: odłamki razem mają objętość bryły");
+    check(wrong <= samples / 200, "rozpad: odłamki się nie nakładają i nie zostawiają szczelin");
+    check(outerFaces > 0 && innerFaces > 0, "rozpad: ściany zewnętrzne i przełomy rozpoznane");
+    check(nearN > 0 && farN > 0 && nearVol / nearN < farVol / farN, "rozpad: przy uderzeniu odłamki są drobniejsze");
+    {   // Koszt: średnio z 50 podziałów na 14 odłamków (jak w 12_physics).
+        FractureSettings f14 = fs;
+        f14.pieces = 14;
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t made = 0;
+        for (int i = 0; i < 50; ++i) {
+            f14.seed = static_cast<uint32_t>(i + 1);
+            made += voronoiFracture(box, impact, f14).size();
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50.0;
+        std::printf("       rozpad: %.3f ms na podział (14 zarodków, średnio %.1f odłamków)\n", ms, static_cast<double>(made) / 50.0);
+    }
+    const auto again = voronoiFracture(box, impact, fs);
+    bool same = again.size() == pieces.size();
+    for (size_t i = 0; same && i < again.size(); ++i) same = length(again[i].center - pieces[i].center) < 1e-6f;
+    check(same, "rozpad: to samo ziarno daje ten sam podział");
+    // Otoczka wypukła jako źródło (kryształ - ośmiościan).
+    {
+        auto hull = ConvexHull::create({{1, 0, 0}, {-1, 0, 0}, {0, 1.5f, 0}, {0, -1.5f, 0}, {0, 0, 1}, {0, 0, -1}});
+        const auto hp = voronoiFracture(Shape::convex(hull), {0, 1.2f, 0}, fs);
+        float hv = 0.0f;
+        for (const auto& p : hp) hv += p.volume;
+        std::printf("       rozpad otoczki: %zu odłamków, objętość %.4f / %.4f\n", hp.size(), hv, hull->volume());
+        check(hp.size() >= 10 && std::abs(hv - hull->volume()) < 0.01f * hull->volume(), "rozpad: otoczka wypukła dzieli się bez strat");
+    }
+    // Ciało w świecie: masa i pęd zachowane (bez rozrzutu), odłamki spadają na ziemię i się uspokajają.
+    {
+        PhysicsWorld w;
+        addGroundBox(w);
+        BodyDesc d;
+        d.shape = box;
+        d.mass = 12.0f;
+        d.position = {0, 2, 0};
+        d.linearVelocity = {3, 0, 1};
+        const BodyId id = w.createBody(d);
+        FractureSettings f2 = fs;
+        f2.burstSpeed = 0.0f;
+        f2.minVolumeFraction = 0.002f;
+        const auto bodies = fractureBody(w, id, {0, 2.5f, 0}, f2);
+        float mass = 0.0f;
+        Vec3 momentum{};
+        for (const auto& b : bodies) {
+            const float m = 1.0f / w.body(b.body).invMass;
+            mass += m;
+            momentum += w.body(b.body).linearVelocity * m;
+        }
+        std::printf("       rozbite ciało: %zu odłamków, masa %.3f / 12, pęd (%.3f, %.3f, %.3f) / (36, 0, 12), stare ciało %s\n",
+                    bodies.size(), mass, momentum.x, momentum.y, momentum.z,
+                    w.bodyCount() == static_cast<int>(bodies.size()) + 1 ? "usunięte" : "jest");
+        // Slot usuniętego ciała może dostać pierwszy odłamek - liczymy ciała, nie sprawdzamy id.
+        check(w.bodyCount() == static_cast<int>(bodies.size()) + 1 && std::abs(mass - 12.0f) < 1e-3f && length(momentum - Vec3{36, 0, 12}) < 1e-2f,
+              "rozpad ciała: masa i pęd zachowane, stare ciało usunięte");
+        for (int i = 0; i < 300; ++i) w.step(PhysicsWorld::kFixedStep);
+        float minY = 1e9f, maxV = 0.0f;
+        for (const auto& b : bodies) {
+            const RigidBody& rb = w.body(b.body);
+            for (const Vec3& v : rb.shape.hull->vertices()) minY = std::min(minY, rb.position.y + rotateVector(rb.orientation, v).y);
+            maxV = std::max(maxV, length(rb.linearVelocity));
+        }
+        std::printf("       odłamki po 5 s: najniżej %.3f, największa prędkość %.3f\n", minY, maxV);
+        check(minY > -0.05f && maxV < 0.1f, "rozpad ciała: odłamki leżą spokojnie na ziemi");
+    }
+}
+
+// Chwyt tkaniny: promień trafia w środek, ciągnięcie w górę podnosi materiał, ale z zaczepów go nie wyrywa;
+// po puszczeniu tkanina opada. Lina: promień trafia w odcinek.
+void clothGrabTests() {
+    PhysicsWorld w;
+    Cloth sheet = Cloth::sheet({-1, 2, -1}, {2, 0, 0}, {0, 0, 2}, 11, 11, 1.0f);
+    for (const int k : {sheet.index(0, 0), sheet.index(10, 0), sheet.index(0, 10), sheet.index(10, 10)}) sheet.pin(k, sheet.position(k));
+    simulateCloth(w, {&sheet}, 3.0f);
+    const ClothRayHit hit = sheet.raycast({0.05f, 5, 0.05f}, {0, -1, 0}, 20.0f);
+    const float restY = hit.hit ? sheet.position(hit.particle).y : 0.0f;
+    sheet.grab(hit.particle, {0, 4, 0});
+    simulateCloth(w, {&sheet}, 2.0f);
+    const float pulledY = hit.hit ? sheet.position(hit.particle).y : 0.0f;
+    float cornerMove = 0.0f;
+    for (const int k : {sheet.index(0, 0), sheet.index(10, 10)}) cornerMove = std::max(cornerMove, std::abs(sheet.position(k).y - 2.0f));
+    sheet.release();
+    simulateCloth(w, {&sheet}, 3.0f);
+    const float releasedY = hit.hit ? sheet.position(hit.particle).y : 0.0f;
+    std::printf("       chwyt tkaniny: trafienie %d (cząstka %d, odl. %.2f), środek y %.2f -> ciągnięty %.2f -> puszczony %.2f, rogi %.3f\n",
+                hit.hit, hit.particle, hit.distance, restY, pulledY, releasedY, cornerMove);
+    check(hit.hit && hit.particle == sheet.index(5, 5), "chwyt: promień trafia cząstkę na środku tkaniny");
+    check(pulledY > restY + 0.5f && pulledY < 4.0f, "chwyt: tkanina naciąga się w stronę celownika");
+    check(cornerMove < 1e-3f, "chwyt: przypięte rogi zostają na miejscu");
+    check(std::abs(releasedY - restY) < 0.05f, "chwyt: puszczona tkanina wraca na miejsce");
+    Cloth rope = Cloth::rope({0, 5, 0}, {0, 2, 0}, 10, 1.0f);
+    const ClothRayHit rh = rope.raycast({-3, 3.5f, 0.03f}, {1, 0, 0}, 20.0f);
+    check(rh.hit && std::abs(rh.distance - 3.0f) < 0.1f && std::abs(rope.position(rh.particle).y - 3.5f) < 0.2f, "chwyt: promień trafia w linę");
+}
+
+void clothTests() {
+    // Lina przypięta za koniec opada i wisi pionowo, nie rozciąga się.
+    {
+        PhysicsWorld w;
+        Cloth rope = Cloth::rope({0, 10, 0}, {4, 10, 0}, 20, 2.0f);
+        rope.pin(0, {0, 10, 0});
+        simulateCloth(w, {&rope}, 20.0f);
+        const Vec3 end = rope.position(rope.particleCount() - 1);
+        std::printf("       lina: koniec (%.3f, %.3f, %.3f), długość %.3f / %.3f\n", end.x, end.y, end.z, rope.currentLength(), rope.restLength());
+        check(std::abs(end.x) < 0.05f && std::abs(end.y - 6.0f) < 0.1f, "lina: wisi pionowo pod zaczepem");
+        check(rope.currentLength() < rope.restLength() * 1.01f, "lina: nierozciągliwa (do 1%)");
+        check(length(rope.velocity(rope.particleCount() - 1)) < 0.05f, "lina: uspokaja się");
+    }
+    // Skrzynia 20 kg na linie 3 m: zaczep dwustronny - skrzynia wisi pod punktem, lina nie pęka.
+    {
+        PhysicsWorld w;
+        BodyDesc d;
+        d.mass = 20.0f;
+        d.shape = Shape::box({0.3f, 0.3f, 0.3f});
+        d.position = {1.0f, 7.0f, 0.0f};
+        const BodyId box = w.createBody(d);
+        Cloth rope = Cloth::rope({0, 10, 0}, {1.0f, 7.3f, 0}, 16, 0.5f);
+        rope.pin(0, {0, 10, 0});
+        rope.attach(rope.particleCount() - 1, box, {0, 0.3f, 0});
+        simulateCloth(w, {&rope}, 10.0f);
+        const RigidBody& b = w.body(box);
+        const float hang = std::hypot(b.position.x, b.position.z);
+        std::printf("       skrzynia na linie: x=%.3f y=%.3f, długość liny %.3f / %.3f\n", b.position.x, b.position.y, rope.currentLength(), rope.restLength());
+        check(hang < 0.15f && b.position.y > 6.2f && b.position.y < 6.9f, "lina trzyma skrzynię 20 kg pod zaczepem");
+        check(rope.currentLength() < rope.restLength() * 1.05f, "lina ze skrzynią rozciąga się najwyżej o 5%");
+    }
+    // Tkanina spada na kulę: nie przenika jej (każda cząstka poza kulą o promień cząstki), drapuje się wokół.
+    {
+        PhysicsWorld w;
+        addGroundBox(w);
+        BodyDesc s;
+        s.type = BodyType::Static;
+        s.shape = Shape::sphere(1.0f);
+        s.position = {0, 1.0f, 0};
+        w.createBody(s);
+        Cloth cloth = Cloth::sheet({-1.5f, 2.5f, -1.5f}, {3, 0, 0}, {0, 0, 3}, 20, 20, 1.0f);
+        simulateCloth(w, {&cloth}, 4.0f);
+        float inside = 0.0f, lowest = 1e9f;
+        for (const Vec3& p : cloth.positions()) {
+            inside = std::max(inside, 1.0f - length(p - Vec3{0, 1.0f, 0}));
+            lowest = std::min(lowest, p.y);
+        }
+        const Vec3 top = cloth.position(cloth.index(10, 10));
+        std::printf("       tkanina na kuli: największe wejście w kulę %.3f, środek y=%.3f, najniżej %.3f\n", inside, top.y, lowest);
+        check(inside < 0.03f, "tkanina nie przenika kuli");
+        check(top.y > 1.95f && top.y < 2.2f, "środek tkaniny leży na szczycie kuli");
+        check(lowest > -0.03f, "tkanina nie przenika podłogi");
+    }
+    // Hamak: tkanina przypięta w 4 rogach łapie skrzynię 5 kg - skrzynia zatrzymuje się nad ziemią, tkanina ugina się.
+    {
+        PhysicsWorld w;
+        addGroundBox(w);
+        Cloth hammock = Cloth::sheet({-1.5f, 2, -1}, {3, 0, 0}, {0, 0, 2}, 24, 16, 1.5f);
+        for (const int k : {hammock.index(0, 0), hammock.index(23, 0), hammock.index(0, 15), hammock.index(23, 15)})
+            hammock.pin(k, hammock.position(k));
+        BodyDesc d;
+        d.mass = 5.0f;
+        d.shape = Shape::box({0.25f, 0.25f, 0.25f});
+        d.position = {0, 3.5f, 0};
+        const BodyId box = w.createBody(d);
+        simulateCloth(w, {&hammock}, 10.0f);
+        // Ostatnie 2 s: rozrzut wysokości skrzyni (prędkość po kroku świata zawiera g * dt, więc nie mówi, czy stoi).
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = 0; i < 120; ++i) {
+            simulateCloth(w, {&hammock}, PhysicsWorld::kFixedStep);
+            lo = std::min(lo, w.body(box).position.y);
+            hi = std::max(hi, w.body(box).position.y);
+        }
+        const RigidBody& b = w.body(box);
+        std::printf("       hamak: skrzynia y=%.3f (rozrzut %.3f w 2 s), kontaktów %d\n", b.position.y, hi - lo, hammock.contactCount());
+        check(b.position.y > 1.0f && b.position.y < 2.2f, "hamak łapie skrzynię nad ziemią i ugina się");
+        check(hi - lo < 0.03f, "skrzynia w hamaku leży spokojnie");
+    }
+    // Wiatr: flaga przypięta krawędzią do masztu odchyla się z wiatrem.
+    {
+        PhysicsWorld w;
+        Cloth flag = Cloth::sheet({0, 5, 0}, {0, 0, 1.5f}, {0, -1.0f, 0}, 16, 10, 0.4f);
+        for (int j = 0; j < 10; ++j) flag.pin(flag.index(0, j), flag.position(flag.index(0, j)));
+        flag.settings().wind = {8.0f, 0, 0};
+        simulateCloth(w, {&flag}, 5.0f);
+        float meanX = 0.0f;
+        for (const Vec3& p : flag.positions()) meanX += p.x;
+        meanX /= static_cast<float>(flag.particleCount());
+        std::printf("       flaga: średnie odchylenie z wiatrem %.3f m\n", meanX);
+        check(meanX > 0.3f, "flaga odchyla się z wiatrem");
+    }
+}
+
 int main() {
     sphereRestsOnTerrain();
     boxRestsStable();
@@ -2327,6 +2566,9 @@ int main() {
     aabbTree();
     broadphaseTree();
     tallTower();
+    clothTests();
+    clothGrabTests();
+    fractureTests();
     sleepingDomino();
     triangleMeshes();
     convexHulls();

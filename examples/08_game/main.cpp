@@ -96,6 +96,9 @@ public:
 
         auto* renderer = engine_.getRenderer();
         renderer->setClearColor(0.01f, 0.02f, 0.04f, 1.0f);
+        // GTAO (zasłonięcie światła otoczenia): promień w jednostkach świata dobrany do skali tej mapy
+        // (gobliny ~15 jednostek). Podgląd samego AO: ENGINE_AO_DEBUG=1, porównanie: ENGINE_AO=0.
+        renderer->setAmbientOcclusion(true, 8.0f, 1.5f);
 
         engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
         engine_.setLightingEnabled(true);

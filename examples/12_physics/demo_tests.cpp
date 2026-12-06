@@ -81,6 +81,23 @@ void PhysicsDemo::runTestStep() {
         check("wyzwalacz: zgłasza wejścia i ciała w środku", triggerEntries_ >= 3 && triggerInside_ >= 2);
         // Zerwalna lina: szarpnięcie skrzyni przekracza breakForce i przegub pęka.
         if (physics_.valid(breakLoad_)) physics_.applyImpulse(breakLoad_, {0.0f, -400.0f, 0.0f});
+    } else if (f == 248) {
+        // Tkaniny XPBD po 4 s: skrzynia leży w hamaku (nad ziemią, pod rogami), lina ze skrzynią się nie rozciąga,
+        // wiatr odchyla flagę od masztu.
+        const Vec3 crate = pos(hammockCrate_), box = pos(ropeBox_);
+        float ropeStretch = 0.0f, flagReach = 0.0f;
+        for (const ClothView& v : cloths_) {
+            if (v.cloth.isRope()) ropeStretch = v.cloth.currentLength() / v.cloth.restLength() - 1.0f;
+            if (v.pattern == ClothView::Pattern::Flag)
+                for (const Vec3& p : v.cloth.positions()) flagReach = std::max(flagReach, p.x - (clothZone_.x - 8.0f));
+        }
+        LOG_INFO("[test] tkaniny: skrzynia w hamaku y={:.2f}, skrzynia na linie y={:.2f}, rozciągnięcie liny {:.2f}%, flaga sięga {:.2f} m",
+                 crate.y, box.y, ropeStretch * 100.0f, flagReach);
+        // Rogi hamaka na y = 1,9; dno skrzyni (środek - 0,25) poniżej rogów = materiał ugiął się pod ciężarem.
+        check("tkanina: hamak łapie skrzynię (wisi nad ziemią)", crate.y > 0.8f && crate.y - 0.25f < 1.85f &&
+                                                                 std::abs(crate.z - clothZone_.z) < 1.0f);
+        check("lina XPBD trzyma skrzynię 15 kg i się nie rozciąga", box.y > 1.5f && std::abs(ropeStretch) < 0.02f);
+        check("flaga rozwiewa się na wietrze", flagReach > 1.5f);
     } else if (f == 250) {
         const float loadY = physics_.valid(breakLoad_) ? pos(breakLoad_).y : 100.0f;
         LOG_INFO("[test] zerwalna lina: zerwane przeguby {}, skrzynia y={:.2f}", brokenJoints_, loadY);
@@ -231,7 +248,57 @@ void PhysicsDemo::runTestStep() {
     } else if (f == 1880) {
         LOG_INFO("[test] domino: przewróconych {} z {}", dominoFallen_, dominoBodies_.size());
         check("domino: popchnięcie pierwszej kostki przewraca cały rząd", dominoFallen_ == static_cast<int>(dominoBodies_.size()));
-    } else if (f == 1900) {
+    } else if (f == 1882) {
+        // Rozpad Voronoi: kula 45 m/s w środek muru rozbija trafiony blok na odłamki.
+        lookAt(fractureZone_ + Vec3{0.0f, 1.4f, 8.0f}, fractureZone_ + Vec3{0.0f, 1.4f, 0.0f});
+        debugMode_ = 0;   // zrzuty ekranu bez nakładki debugera
+        testValue_ = static_cast<float>(brokenBodies_);
+        testMemo_ = {static_cast<float>(wallBlocks()), 0.0f, 0.0f};
+        shootBall(45.0f);
+    } else if (f == 1905) {
+        LOG_INFO("[test] rozpad: rozbite bryły {} (przed {:.0f}), odłamków {}, całych bloków muru {} (przed {:.0f})", brokenBodies_,
+                 testValue_, fragments_, wallBlocks(), testMemo_.x);
+        check("rozpad: kula rozbija blok muru na odłamki", wallBlocks() < static_cast<int>(testMemo_.x) && fragments_ >= 8);
+    } else if (f == 1960) {
+        // Wybuch przy krysztale na cokole rozbija go razem z najbliższymi blokami.
+        lookAt(fractureZone_ + Vec3{4.0f, 3.0f, 9.5f}, fractureZone_ + Vec3{4.0f, 1.9f, 4.0f});
+        testMemo_.y = physics_.valid(crystalBody_) ? 1.0f : 0.0f;
+        testValue_ = static_cast<float>(brokenBodies_);
+        explode();
+    } else if (f == 1965) {
+        LOG_INFO("[test] rozpad po wybuchu: rozbite bryły {} (przed {:.0f}), odłamków {}", brokenBodies_, testValue_, fragments_);
+        const bool crystalWhole = std::any_of(breakables_.begin(), breakables_.end(), [&](const Breakable& b) { return b.id == crystalBody_; });
+        check("rozpad: wybuch rozbija kryształ", testMemo_.y > 0.0f && !crystalWhole);
+    } else if (f == 1995) {
+        int fragmentsOk = 0, fragmentsLow = 0;
+        for (const BodyView& v : views_) {
+            if (v.ownedMesh.empty() || !physics_.valid(v.id)) continue;
+            ++fragmentsOk;
+            fragmentsLow += pos(v.id).y < -0.5f ? 1 : 0;
+        }
+        LOG_INFO("[test] odłamki po 0,5 s: {} na scenie, pod ziemią {}", fragmentsOk, fragmentsLow);
+        check("rozpad: odłamki zostają nad ziemią", fragmentsOk > 0 && fragmentsLow == 0);
+    } else if (f == 2000) {
+        // PPM na fladze: chwyt trafia tkaninę (nie bryłę za nią), potem celownik w dół ściąga chwyconą cząstkę.
+        // Celujemy w środek flagi tam, gdzie akurat jest (wiatr ją kołysze).
+        Vec3 flagMid = clothZone_ + Vec3{-6.6f, 4.3f, 0.0f};
+        for (const ClothView& v : cloths_)
+            if (v.pattern == ClothView::Pattern::Flag) flagMid = v.cloth.position(v.cloth.index(v.cloth.columns() / 2, v.cloth.rows() / 2));
+        lookAt(flagMid + Vec3{0.0f, 0.0f, 5.0f}, flagMid);
+        const bool grabbed = tryGrab() && heldCloth_ >= 0;
+        check("PPM chwyta flagę (tkaninę)", grabbed);
+        const int p = grabbed ? cloths_[static_cast<size_t>(heldCloth_)].cloth.grabbedParticle() : -1;
+        testMemo_ = p >= 0 ? cloths_[static_cast<size_t>(heldCloth_)].cloth.position(p) : Vec3{};
+        testValue_ = static_cast<float>(p);
+    } else if (f == 2005) {
+        lookAt(aimOrigin(), aimOrigin() + Vec3{0.0f, -2.0f, -5.0f});   // celownik niżej
+    } else if (f == 2060) {
+        float y = testMemo_.y;
+        if (heldCloth_ >= 0 && testValue_ >= 0.0f) y = cloths_[static_cast<size_t>(heldCloth_)].cloth.position(static_cast<int>(testValue_)).y;
+        LOG_INFO("[test] chwyt flagi: cząstka y {:.2f} -> {:.2f}", testMemo_.y, y);
+        check("ciągnięcie flagi celownikiem w dół naciąga ją", y < testMemo_.y - 0.4f);
+        releaseCloth();
+        check("puszczenie PPM zwalnia tkaninę", heldCloth_ < 0);
         LOG_INFO("[test] koniec, błędów: {}", testErrors_);
         if (!std::getenv("PHYS_KEEP")) engine_.requestQuit();
     }

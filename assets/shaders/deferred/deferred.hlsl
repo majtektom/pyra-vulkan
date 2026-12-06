@@ -60,6 +60,16 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     s.metallic = albedoMetallic.a;
     s.roughness = normalRoughness.a;
     s.ao = occlusionEmissive.r;
+    // GTAO (ao/gtao.hlsl): zasłonięcie światła otoczenia przez sąsiednią geometrię - tylko tu, bo potrzebuje
+    // G-Buffera całej sceny (obiekty przezroczyste i woda go nie mają). Obraz AO ma połowę rozdzielczości,
+    // UV przycięte do środków skrajnych tekseli (sampler powtarza teksturę).
+    if (aoEnabled != 0u)
+    {
+        const float2 half = float2(aoTexelX, aoTexelY) * 0.5;
+        const float ao = textures[aoTextureIndex].SampleLevel(globalSampler, clamp(input.uv, half, 1.0 - half), 0).r;
+        if (aoEnabled == 2u) return float4(ao, ao, ao, 1.0);   // ENGINE_AO_DEBUG=1: sam obraz AO (szarości)
+        s.ao *= ao;
+    }
     s.emissive = occlusionEmissive.gba;
     s.normal = normalize(normalRoughness.rgb * 2.0 - 1.0);   // z [0, 1] z powrotem na [-1, 1]
     s.worldPos = worldPosData.xyz;

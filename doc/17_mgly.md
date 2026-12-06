@@ -52,11 +52,12 @@ ekranie.
 @startuml
 title VolumetricFogRenderer
 start
-:compute shader (fog_volume.comp)\nliczy gęstość i światło w froxelach;
+:compute shader (fog_volume.comp, po cieniach)\nliczy gęstość i światło w froxelach;
 note right
   wysokość nad poziomem morza
   lokalne wolumeny (doliny)
   kierunek słońca
+  mapa cieni słońca (promienie)
 end note
 :tekstura 3D z rozproszeniem;
 :composite (fog_composite)\npróbkuje froxele na pikselu ekranu;
@@ -88,6 +89,22 @@ fog->setWaterLevel(20.0f);   // gdy scena ma ocean/taflę
 
 engine.getRenderer()->addFeature(fog);
 ```
+
+### Promienie słońca (cień w mgle)
+
+Compute mgły biegnie **po przebiegu cieni** (`IRenderFeature::afterShadows`), bo
+każdy froxel sprawdza mapę cieni słońca: kaskada wg odległości wzdłuż osi widoku
+(jak `shadow_pcf.hlsl`), jedna próbka porównująca, punkt przesunięty wewnątrz
+plasterka szumem (bez schodków co plasterek). Rozproszone światło =
+`0,15` (niebo, zawsze) `+ 0,85 * max(0, V·L) * oświetlenie` - mgła w cieniu gór i
+drzew dostaje tylko światło nieba, oświetlona także słońce. Patrząc pod słońce
+widać jasne smugi między cieniami ("god rays"), dolina w cieniu wzgórza ma
+ciemniejszą mgłę. Zestaw 0 compute to dane klatki (`globals.hlsl`: UBO ze
+światłami i kaskadami, `globalShadowMap`), zestaw 1 - wolumen i lokalne wolumeny
+(push descriptors). Koszt 08_game: +0,025 ms GPU. `setSunShadows(false)` albo
+`ENGINE_FOG_SHADOWS=0` - jak dawniej (porównania). Rozdzielczość froxeli
+(160 x 90) daje miękkie smugi - ostre promienie przez pojedyncze liście wymagałyby
+gęstszej siatki albo marszu promieni w pełnej rozdzielczości.
 
 `setSunDirection` ma sens, gdy jest słońce (kierunkowe światło). `Engine` robi to
 automatycznie w `renderFrame`, jeśli mgła jest dodana.

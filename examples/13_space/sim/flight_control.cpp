@@ -1,6 +1,7 @@
 // Siły na statek: ciąg, opór powietrza, spadochron; stabilizacja i sterowanie obrotem.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "sim/flight_sim.h"
 
@@ -238,13 +239,10 @@ void FlightSim::updateMass() {
 // Opór: wzdłuż kadłuba mały, w poprzek duży. Siła poprzeczna zaczepiona za środkiem masy (stateczniki pierwszego
 // stopnia) ustawia rakietę dziobem w kierunku lotu jak chorągiewkę.
 void FlightSim::applyAerodynamics(double dt) {
-    (void)dt;
     const double rho = ref().density(altitude());
     const DVec3 v = state().v;   // planety się nie obracają, więc powietrze stoi
     const double speed = length(v);
     dynamicPressure_ = 0.5 * rho * speed * speed;
-    if (rho <= 0.0 || speed < 0.5) return;
-    const RigidBody& b = physics_.body(ship_);
     const int a = vessel_.activeStage();
     double len = 0.0, rad = 0.0;
     for (int i = a; i < kStageCount; ++i) {
@@ -252,8 +250,11 @@ void FlightSim::applyAerodynamics(double dt) {
         rad = std::max(rad, vessel_.def(i).radius);
     }
     const DVec3 f = forward();
-    const DVec3 vDir = v / speed;
+    const DVec3 vDir = speed > 0.5 ? v / speed : f;
     const double cosA = dot(f, vDir);
+    updateHeating(rho, speed, rad, cosA, dt);   // także w próżni - poszycie stygnie
+    if (rho <= 0.0 || speed < 0.5 || !physics_.valid(ship_)) return;
+    const RigidBody& b = physics_.body(ship_);
     const DVec3 lateral = rejectFrom(vDir, f);
     const double axialArea = kAxialDrag * kPi * rad * rad * (cosA > 0.0 ? 1.0 : kTailFactor);
     const double sideArea = 0.9 * len * rad * 2.0;
@@ -276,6 +277,32 @@ void FlightSim::applyAerodynamics(double dt) {
             vessel_.chuteDeployed = false;
             event(FlightEventType::Warning, "Spadochron zerwany - za duża prędkość!");
         }
+    }
+}
+
+// Nagrzewanie: dno (osłona ablacyjna) i dziób grzeją się osobno (heating.h). Przy 80% granicy ostrzeżenie, po wyczerpaniu
+// osłony komunikat, powyżej granicy statek się rozpada (jak rozbicie - odłamki).
+void FlightSim::updateHeating(double density, double speed, double hullRadius, double cosAngle, double dt) {
+    const double shieldBefore = heat_.shield;
+    heat_ = stepHeat(heat_, density, speed, hullRadius, cosAngle, dt);
+    const double frac = heatFraction(heat_);
+    char text[128];
+    if (frac >= 1.0) {
+        std::snprintf(text, sizeof(text), "Spłonął w atmosferze: poszycie %.0f K (%s)", heat_.hottest(),
+                      heat_.nose > heat_.bottom ? "lot dziobem - bez osłony" : "osłona wyczerpana");
+        destroyShip(text);
+        return;
+    }
+    if (frac > heat::kWarnFraction && !heatWarned_) {
+        heatWarned_ = true;
+        std::snprintf(text, sizeof(text), "Przegrzanie poszycia: %.0f K - obróć dnem do przodu, zwolnij!", heat_.hottest());
+        event(FlightEventType::Warning, text);
+    } else if (frac < heat::kWarnFraction - 0.15) {
+        heatWarned_ = false;
+    }
+    if (shieldBefore > 0.25 && heat_.shield <= 0.25 && !shieldWarned_) {
+        shieldWarned_ = true;
+        event(FlightEventType::Warning, "Osłona termiczna prawie wyczerpana (25%)");
     }
 }
 

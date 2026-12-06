@@ -370,6 +370,26 @@ Pod czaszą lądownik opada 4-7 m/s, a nogi znoszą 9 m/s. Po lądowaniu czasza 
 **Autopilot `K` nad Modrą** robi to wszystko: wybiera zejście, po którym lądowisko wypada na lądzie i w dzień (liczy tor z oporem powietrza), w razie potrzeby dohamowuje
 silnikiem, otwiera spadochron i łagodzi przyziemienie.
 
+### Nagrzewanie przy wejściu w atmosferę
+
+Szybki statek spręża powietrze przed sobą, a gorący gaz grzeje poszycie (panel **Poszycie** po lewej, pojawia się powyżej 400 K).
+Strumień ciepła rośnie jak **v³** (2 razy szybciej = 8 razy goręcej) i maleje z pierwiastkiem promienia czoła - tępe dno lądownika
+grzeje się ok. 2,4 razy słabiej niż dziób. Dno ma **osłonę ablacyjną**: dopóki ma materiał, trzyma 1150 K, a nadmiar ciepła ją
+zużywa (pasek **Osłona dna**). Poszycie rozpada się przy **1600 K** (ostrzeżenie przy 80%).
+
+Pomiary (lądownik wchodzi w atmosferę Modrej na 33 km; test `heatingTests`):
+
+| Wejście | Dnem do przodu (`2`) | Dziobem (`1`) |
+|---|---|---|
+| z orbity, 1250 m/s, 1,5° w dół | 644 K, osłona nietknięta | 1025 K - bezpiecznie |
+| 2000 m/s, 20° | - | 1501 K - ostrzeżenie, na granicy |
+| 2800 m/s, 20° (powrót wprost z planety) | 1150 K, zużyte 12% osłony | **spłonął** na 19 km |
+| 4000 m/s, 45° | 1150 K, zużyte 43% osłony | - |
+
+Zwykły powrót przez orbitę jest więc bezpieczny w każdym ustawieniu. Przy powrocie **prosto w atmosferę z dużą prędkością** obróć
+dno do przodu (`2`) przed granicą atmosfery i wchodź łagodnie (wyższe Pe - hamowanie w rzadszym powietrzu). Na szynach poza
+atmosferą poszycie stygnie. Wzory i stałe: `sim/heating.h`.
+
 ### Powrót z Perły
 
 Cel Modra, `O`: zapłon ok. 137 m/s **przeciwnie do ruchu Perły**. Statek wychodzi ze strefy wolniejszy od Perły, więc opada na Modrą po elipsie o Pe 47 km. Dalej jak kroki 4-7

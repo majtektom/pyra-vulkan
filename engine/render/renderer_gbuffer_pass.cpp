@@ -33,7 +33,9 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
                      .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                     .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+                     // + compute: GTAO czyta pozycje i normalne (renderer_ao.cpp)
+                     .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
     }
     vk::imageBarriers(cmd, toRead, kGBufferAttachments);
 }
@@ -47,7 +49,9 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
         toDraw[a] = {.image = gbufferImages_[a][currentFrame_].handle(),
                      .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                     .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                     // odczyty poprzedniej klatki slotu: deferred i GTAO (compute)
+                     .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                     .srcAccess = VK_ACCESS_2_NONE,
                      .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
     }
     toDraw[kGBufferAttachments] = {.image = swapchain_->depthImage(imageIndex),
@@ -216,6 +220,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
 
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
+    destroyAoResources();
     for (int f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
             gbufferImages_[a][f].reset();
@@ -254,6 +259,7 @@ void Renderer::RendererImpl::createGBufferResources() {
     createGBufferPipeline();
     createGBufferSkinnedPipeline();
     createDeferredPipeline();
+    createAoResources();
 }
 
 // Wspólne ustawienia potoków G-Buffera: 4 cele koloru (formaty z gbufferAttachmentFormat) bez mieszania,

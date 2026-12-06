@@ -32,6 +32,8 @@ struct FlightRecord {
     int activeStage = 0;
     std::vector<double> fuel;        // kg, dla każdego stopnia
     bool legs = false, chute = false;
+    // Nagrzewanie (heating.h): temperatury dna i dziobu [K], zapas osłony 0..1 (starsze zapisy - wartości startowe).
+    double heatBottom = 250.0, heatNose = 250.0, heatShield = 1.0;
     // Sterowanie
     double throttle = 0.0;
     int sas = 0;                     // SasMode

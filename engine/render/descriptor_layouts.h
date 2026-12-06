@@ -32,4 +32,8 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 // (SAMPLED_IMAGE, odczyt Load), binding 1 = bufor wyników (STORAGE_BUFFER). Push descriptor.
 [[nodiscard]] VkDescriptorSetLayout createDepthTilesSetLayout(VkDevice device);
 
+// Set compute shaderów GTAO (renderer_ao.cpp, ao/gtao.hlsl): binding 0 i 1 = obrazy do odczytu (SAMPLED_IMAGE),
+// binding 2 i 3 = obrazy do zapisu (STORAGE_IMAGE). Push descriptor; przebieg wypełnia tylko używane bindingi.
+[[nodiscard]] VkDescriptorSetLayout createAoSetLayout(VkDevice device);
+
 }  // namespace engine3d

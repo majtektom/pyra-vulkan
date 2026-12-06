@@ -43,6 +43,10 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     float fowExplored;
     uint fowEnabled;
     uint fowTextureIndex;                // tekstura widoczności bieżącej klatki w tablicy bindless
+    uint aoEnabled;                      // GTAO (ao/gtao.hlsl): 1 - włączone, 2 - podgląd samego AO (ENGINE_AO_DEBUG)
+    uint aoTextureIndex;                 // wynik GTAO bieżącej klatki w tablicy bindless (połowa rozdzielczości)
+    float aoTexelX;                      // 1 / szerokość i 1 / wysokość obrazu AO
+    float aoTexelY;
 };
 
 // Tablica wszystkich tekstur (bindless) - indeksy przychodzą w push constants / UBO.

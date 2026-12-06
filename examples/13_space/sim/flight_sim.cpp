@@ -73,6 +73,8 @@ void FlightSim::createWorld() {
     touching_ = false;
     thrust_ = dynamicPressure_ = 0.0;
     gForce_ = 1.0;
+    heat_ = {};
+    heatWarned_ = shieldWarned_ = false;
     nodeLocked_ = false;
     holdValid_ = false;
     nodes.clear();
@@ -282,7 +284,7 @@ void FlightSim::update(double dt) {
 void FlightSim::fixedStep() {
     if (physics_.valid(ship_)) {
         applyForces(kFixed);
-        applyAttitude();
+        if (physics_.valid(ship_)) applyAttitude();   // przegrzanie w applyForces może zniszczyć statek
     }
     const OrbitState before = state();
     // Grawitacja w miejscu statku (z przyciąganiem pozostałych ciał, gdy model to Encke).
@@ -417,6 +419,8 @@ void FlightSim::computeRailsLimits() {
 }
 
 void FlightSim::advanceRails(double dt) {
+    // Na szynach (poza atmosferą) poszycie tylko stygnie - promieniowaniem, jak w zwykłym locie.
+    heat_ = stepHeat(heat_, 0.0, 0.0, 1.0, 0.0, dt);
     if (landed_) {
         time_ += dt;
         return;

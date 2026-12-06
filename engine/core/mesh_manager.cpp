@@ -8,6 +8,19 @@ namespace engine3d {
 
 namespace {
 
+// Granice siatki w jej układzie lokalnym (pusta siatka - bez granic).
+void computeMeshBounds(GpuMesh& mesh, const MeshData& data) {
+    if (data.vertices.empty()) return;
+    Vec3 mn{1e30f, 1e30f, 1e30f}, mx{-1e30f, -1e30f, -1e30f};
+    for (const auto& v : data.vertices) {
+        mn = {std::min(mn.x, v.position[0]), std::min(mn.y, v.position[1]), std::min(mn.z, v.position[2])};
+        mx = {std::max(mx.x, v.position[0]), std::max(mx.y, v.position[1]), std::max(mx.z, v.position[2])};
+    }
+    mesh.hasBounds = true;
+    mesh.boundsMin = mn;
+    mesh.boundsMax = mx;
+}
+
 VkBufferMemoryBarrier2 makeTransferBarrier(VkBuffer buffer, VkDeviceSize size,
                                            VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
                                            VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
@@ -227,17 +240,8 @@ void MeshManager::loadMesh(const std::string& name, const MeshData& meshData) {
         gpuMesh->vertexBuffer = createStaticBuffer(meshData.vertices.data(), vertexBufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     }
 
-    // Granice siatki (lokalne) - renderer dopasowuje do nich zakres kaskad cieni.
-    if (!meshData.vertices.empty()) {
-        Vec3 mn{1e30f, 1e30f, 1e30f}, mx{-1e30f, -1e30f, -1e30f};
-        for (const auto& v : meshData.vertices) {
-            mn = {std::min(mn.x, v.position[0]), std::min(mn.y, v.position[1]), std::min(mn.z, v.position[2])};
-            mx = {std::max(mx.x, v.position[0]), std::max(mx.y, v.position[1]), std::max(mx.z, v.position[2])};
-        }
-        gpuMesh->hasBounds = true;
-        gpuMesh->boundsMin = mn;
-        gpuMesh->boundsMax = mx;
-    }
+    // Granice siatki (lokalne) - renderer dopasowuje do nich zakres kaskad cieni i odrzuca obiekty poza kadrem.
+    computeMeshBounds(*gpuMesh, meshData);
 
     gpuMesh->indexCount = static_cast<uint32_t>(meshData.indices.size());
     if (!meshData.indices.empty()) {
@@ -262,6 +266,9 @@ void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) 
     if (it == meshes_.end()) return;
 
     auto& gpuMesh = it->second;
+    // Siatka zmieniana co klatkę (tkanina, fale) - granice też: inaczej odrzucanie poza kadrem i test zasłonięcia
+    // patrzyłyby na kształt z loadMesh i obiekt znikałby, wychodząc poza stare pudełko.
+    computeMeshBounds(*gpuMesh, meshData);
 
     // Nie nadpisujemy bufora, z którego mogą czytać klatki w locie — zapis idzie do innego
     // bufora, a obecny wraca do puli po potwierdzeniu zakończenia przez timeline.

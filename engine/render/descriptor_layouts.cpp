@@ -7,11 +7,11 @@ namespace engine3d {
 VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t bindlessTextureCount) {
     VkDescriptorSetLayoutBinding bindings[4] = {};
 
-    // Binding 0: UBO klatki - kamera, światła, mgła (wszystkie etapy potoku).
+    // Binding 0: UBO klatki - kamera, światła, mgła (wszystkie etapy potoku; compute - mgła wolumetryczna).
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+    bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT |
                              VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
     // Binding 1: tablica tekstur (bindless) - shader wybiera teksturę indeksem z push constants.
@@ -19,13 +19,14 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].descriptorCount = bindlessTextureCount;
     // Tablica tekstur także w kontroli teselacji: terrainEdgeTess czyta rozmiar mapy wysokości (odstęp tekseli).
-    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT |
+                             VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
-    // Binding 2: mapa cieni (sampler porównujący, poza tablicą bindless).
+    // Binding 2: mapa cieni (sampler porównujący, poza tablicą bindless); compute - promienie słońca w mgle.
     bindings[2].binding = 2;
     bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
     // Binding 3: macierze instancji (StructuredBuffer w globals.hlsl, shared/instancing.hlsl) - osobny bufor na klatkę.
     bindings[3].binding = 3;
@@ -94,6 +95,26 @@ VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageF
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć układu push descriptorów");
+    }
+    return layout;
+}
+
+VkDescriptorSetLayout createAoSetLayout(VkDevice device) {
+    VkDescriptorSetLayoutBinding bindings[4] = {};
+    for (uint32_t i = 0; i < 4; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+    layoutInfo.bindingCount = 4;
+    layoutInfo.pBindings = bindings;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się utworzyć układu deskryptorów GTAO");
     }
     return layout;
 }

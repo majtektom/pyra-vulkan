@@ -11,6 +11,7 @@
 #include "sim/flight_sim.h"
 #include "sim/ephemeris.h"
 #include "sim/gravity.h"
+#include "sim/heating.h"
 #include "sim/kepler.h"
 #include "sim/lagrange.h"
 #include "sim/landing_score.h"
@@ -1143,6 +1144,65 @@ void landingTests() {
     check("lądowanie na spadochronie", chute.landed() && !chute.destroyed(), chute.heightAboveGround());
 }
 
+// Nagrzewanie przy wejściu w atmosferę (heating.h): wzory, osłona ablacyjna, loty przez atmosferę Modrej.
+void heatingTests() {
+    // Wzór Suttona-Gravesa: dwa razy szybciej = 8 razy więcej ciepła; 4 razy większy promień czoła = połowa.
+    const double q = stagnationHeatFlux(0.01, 1000.0, 1.0);
+    check("strumień ciepła ~ v^3", std::abs(stagnationHeatFlux(0.01, 2000.0, 1.0) / q - 8.0) < 1e-9, stagnationHeatFlux(0.01, 2000.0, 1.0) / q);
+    check("strumień ciepła ~ 1/sqrt(promień czoła)", std::abs(stagnationHeatFlux(0.01, 1000.0, 4.0) / q - 0.5) < 1e-9, q);
+    // Długie ogrzewanie stałym strumieniem: temperatura dochodzi do równowagi z promieniowaniem.
+    HeatState s;
+    s.shield = 0.0;
+    for (int i = 0; i < 6000; ++i) s = stepHeat(s, 0.02, 1500.0, 1.35, -1.0, 0.1);
+    const double teq = equilibriumTemperature(stagnationHeatFlux(0.02, 1500.0, bottomNoseRadius(1.35)));
+    check("temperatura dąży do równowagi [K]", std::abs(s.bottom - teq) < 2.0, s.bottom - teq);
+    // Osłona trzyma próg ablacji i się zużywa; dziób przy tym samym strumieniu grzeje się mocniej (ostry).
+    HeatState shielded;
+    for (int i = 0; i < 100; ++i) shielded = stepHeat(shielded, 0.05, 2600.0, 1.35, -1.0, 0.1);   // 10 s
+    check("osłona trzyma próg ablacji [K]", std::abs(shielded.bottom - heat::kAblationTemp) < 1e-6, shielded.bottom);
+    check("osłona się zużywa", shielded.shield < 0.99 && shielded.shield > 0.0, shielded.shield);
+    HeatState nose;
+    for (int i = 0; i < 300; ++i) nose = stepHeat(nose, 0.05, 2600.0, 1.35, 1.0, 0.1);
+    check("ten sam lot dziobem przekracza granicę poszycia", heatFraction(nose) > 1.0, nose.nose);
+    // W próżni poszycie stygnie.
+    HeatState cool = nose;
+    for (int i = 0; i < 6000; ++i) cool = stepHeat(cool, 0.0, 2600.0, 1.35, 1.0, 0.1);
+    check("w próżni poszycie stygnie [K]", cool.nose < 450.0, cool.nose);
+
+    // Loty: lądownik na granicy atmosfery Modrej (33 km), opada pod zadanym kątem; do 3 km nad ziemią.
+    const auto entry = [](double speed, double pathDeg, SasMode sas, double* peak) {
+        FlightSim sim;
+        const DVec3 dir = sim.terrain(kHome).launchDir();
+        const DVec3 east = normalize(cross(DVec3{0, 1, 0}, dir));
+        const double a = pathDeg * 3.14159265358979 / 180.0;
+        sim.placeAbove(kHome, dir, 33000.0, (east * std::cos(a) - dir * std::sin(a)) * speed, 2);
+        sim.controls.sas = sas;
+        *peak = 0.0;
+        for (int i = 0; i < 60 * 400 && !sim.destroyed() && sim.altitude() > 3000.0; ++i) {
+            sim.update(1.0 / 60.0);
+            *peak = std::max(*peak, sim.heat().hottest());
+        }
+        return sim;
+    };
+    double peak = 0.0;
+    FlightSim orbit = entry(1250.0, 1.5, SasMode::Retrograde, &peak);
+    check("zejście z orbity dnem do przodu - bez szkody [K]", !orbit.destroyed() && orbit.heat().shield == 1.0, peak);
+    FlightSim orbitNose = entry(1250.0, 1.5, SasMode::Prograde, &peak);
+    check("zejście z orbity dziobem - przeżywa [K]", !orbitNose.destroyed() && peak < heat::kHullLimit * 0.8, peak);
+    FlightSim fastNose = entry(2800.0, 20.0, SasMode::Prograde, &peak);
+    check("szybkie wejście dziobem - spłonął [K]", fastNose.destroyed() && hasEvent(fastNose, FlightEventType::Crash), peak);
+    FlightSim fastTail = entry(2800.0, 20.0, SasMode::Retrograde, &peak);
+    check("szybkie wejście dnem - osłona ratuje", !fastTail.destroyed() && fastTail.heat().shield < 1.0, fastTail.heat().shield);
+    FlightSim steep = entry(4000.0, 45.0, SasMode::Retrograde, &peak);
+    check("strome i szybsze wejście zużywa więcej osłony", !steep.destroyed() && steep.heat().shield < fastTail.heat().shield - 0.1,
+          steep.heat().shield);
+    // Zapis lotu przenosi stan nagrzewania.
+    const FlightRecord r = fastTail.record();
+    FlightSim back;
+    check("zapis lotu: osłona i temperatura", back.restore(r) && std::abs(back.heat().shield - fastTail.heat().shield) < 1e-12 &&
+                                                   std::abs(back.heat().bottom - fastTail.heat().bottom) < 1e-12, back.heat().shield);
+}
+
 void autopilotTests() {
     for (const int body : {kTarget, kMoon, kInner, kInnerMoon, kSpark, kIce}) {
         FlightSim sim;
@@ -1281,6 +1341,7 @@ int main() {
     run("dockTests", dockTests);
     run("brakeTests", brakeTests);
     run("landingTests", landingTests);
+    run("heatingTests", heatingTests);
     run("autopilotTests", autopilotTests);
     std::printf("koniec, błędów: %d\n", failures);
     return failures == 0 ? 0 : 1;

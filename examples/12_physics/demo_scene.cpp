@@ -189,6 +189,8 @@ void PhysicsDemo::buildScene() {
     createDominoRun();
     createWaterZone();
     createVehicle();
+    createClothZone();
+    createFractureZone();
     if (const char* n = std::getenv("PHYS_STRESS")) createStressWall(std::max(1, std::atoi(n)));
     initialBodies_ = physics_.bodyCount();
     // Równoległość: jedna pula wątków silnika jest wstrzykiwana do fizyki.
@@ -212,6 +214,7 @@ void PhysicsDemo::buildScene() {
 
 void PhysicsDemo::clearScene() {
     removeVehicle();
+    clearCloths();
     if (waterSurfaceEntity_) scene_->removeEntity(waterSurfaceEntity_);
     if (triggerZoneEntity_) scene_->removeEntity(triggerZoneEntity_);
     if (breakRopeEntity_) scene_->removeEntity(breakRopeEntity_);
@@ -229,8 +232,13 @@ void PhysicsDemo::clearScene() {
     waterSurfaceEntity_ = nullptr;
     triggerZoneEntity_ = nullptr;
     breakRopeEntity_ = nullptr;
-    for (const BodyView& v : views_) scene_->removeEntity(v.entity);
+    for (const BodyView& v : views_) {
+        scene_->removeEntity(v.entity);
+        if (!v.ownedMesh.empty()) engine_.getMeshManager()->removeMesh(v.ownedMesh);
+    }
     views_.clear();
+    breakables_.clear();
+    fragments_ = 0;
     held_ = kInvalidBody;
     characterBody_ = kInvalidBody;
     characterMode_ = false;
@@ -1064,6 +1072,7 @@ void PhysicsDemo::updateZoneStats() {
 }
 
 void PhysicsDemo::syncEntities() {
+    syncCloths();
     for (const BodyView& v : views_) {
         if (!physics_.valid(v.id)) {
             v.entity->setActive(false);

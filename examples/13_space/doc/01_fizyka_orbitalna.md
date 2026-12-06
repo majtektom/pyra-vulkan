@@ -316,6 +316,14 @@ i przekroju - ciężki lądownik spada zbyt szybko na spadochron ([podręcznik, 
 
 *Kod:* `CelestialBody::density/pressure` w [`bodies.cpp`](../sim/bodies.cpp), [`FlightSim::applyAerodynamics`](../sim/flight_control.cpp).
 
+**Nagrzewanie.** Powietrze sprężone przed statkiem jest gorące. Strumień ciepła w punkcie czołowym (wzór Suttona-Gravesa):
+$$\dot q = k \sqrt{\rho / R_n}\; v^3,\qquad k = 1{,}74\cdot 10^{-4}$$
+($R_n$ - promień czoła: tępe dno lądownika ok. $2r$, dziób ok. $0{,}35r$). Poszycie o pojemności cieplnej $C$ = 3000 J/(m²K)
+ogrzewa $\dot q$, a chłodzi promieniowanie: $C\,\dot T = \dot q - \varepsilon\sigma(T^4 - T_0^4)$, więc temperatura dąży do równowagi
+$T = (\dot q/\varepsilon\sigma)^{1/4}$. Osłona ablacyjna dna trzyma 1150 K, dopóki ma materiał (zapas 5 MJ/m²), poszycie wytrzymuje 1600 K.
+Liczby dobrane do zmniejszonego układu: z orbity (1,25 km/s) bezpiecznie, powrót wprost z planet (2,8 km/s) - tylko dnem do przodu
+([podręcznik, 3.9](03_podrecznik_pilota.md#nagrzewanie-przy-wejściu-w-atmosferę)). *Kod:* [`heating.h`](../sim/heating.h), `FlightSim::updateHeating`.
+
 ## 1.11. Straty przy starcie
 
 Gdyby nie było powietrza i silnik działał w jednej chwili, wejście na orbitę 49,5 km kosztowałoby ok. 1550 m/s. Zmierzony lot zużył
@@ -359,7 +367,7 @@ $v = \sqrt{2 \cdot 0{,}3\,(a - g)\,h}$, czyli 30% możliwości - reszta to zapas
 - planety się nie obracają (start na wschód nie daje darmowej prędkości) i krążą w jednej płaszczyźnie,
 - statek nie przyciąga planet (ciała przyciągają się wszystkie nawzajem - [1.20](#120-ruch-planet-w-pełnej-grawitacji-efemeryda); statek czuje je wszystkie - [1.15](#115-pełna-grawitacja-metoda-enckea)). Pływy działają też na odrzucone
   stopnie i odłamki ([2.2](02_jak_dziala_gra.md#22-trzy-tryby-ruchu)), ale nie obracają statku,
-- powietrze stoi, nie ma wiatru i nagrzewania przy wejściu w atmosferę,
+- powietrze stoi, nie ma wiatru; nagrzewanie liczy tylko dwa punkty (dno i dziób), bez przewodzenia ciepła wewnątrz statku,
 - środek masy rakiety nie przesuwa się w miarę spalania paliwa (zmienia się dopiero po odrzuceniu stopnia),
 - odrzucone stopnie znikają po 240 s, 2,5 km od statku albo po przyspieszeniu czasu.
 

@@ -64,6 +64,7 @@ const std::vector<ControlHelp>& controlsList() {
         {"B / 0 / Y", "prędkość względem stopnia / oś złącza / autopilot cumowania"},
         {"Mapa: Nachylenie", "\"Zmień i\" - zmiana płaszczyzny w węźle; L startuje z tym nachyleniem"},
         {"G / P", "nogi lądownika / spadochron (lądownik)"},
+        {"Wejście w atmosferę", "dnem do przodu (2) - osłona termiczna; dziobem poszycie grzeje się ok. 2,4 razy mocniej"},
         {"M", "mapa; klik w tor - nowy manewr (też za innymi), klik w znacznik - wybór, < > w panelu"},
         {", / .", "czas wolniej / szybciej"},
         {"Tab", "zmiana celu podróży"},
@@ -218,6 +219,7 @@ void SpaceApp::drawFlightHud() {
     const CelestialBody& t = sim_.system().body(sim_.targetBody);
     const bool hasNode = !sim_.nodes.empty();
     panel(px, py, 250 * u, (hasNode ? 168 : 74) * u);
+    float rightBottom = py + (hasNode ? 168.0f : 74.0f) * u;   // dół prawej kolumny (panel nagrzewania pod nią)
     py += 24 * u;
     text("Cel [Tab]", px + 12 * u, py, 16.0f, kDim);
     textRight(t.name, px + 240 * u, py, 20.0f, {t.color.x, t.color.y, t.color.z, 1.0f});
@@ -259,6 +261,7 @@ void SpaceApp::drawFlightHud() {
     if (sim_.parkedHere()) {
         py += (hasNode ? 46.0f : 34.0f) * u;
         panel(px, py, 250 * u, 98 * u);
+        rightBottom = py + 98 * u;
         const OrbitState ps = sim_.parkedState();
         const bool lander = v.activeStage() == kLanderStage;
         text("STOPIEŃ 2 NA ORBICIE", px + 12 * u, py + 22 * u, 16.0f, kCyan);
@@ -274,6 +277,25 @@ void SpaceApp::drawFlightHud() {
         } else {
             textRight("-", px + 240 * u, py + 86 * u, 15.0f, kDim);
         }
+    }
+
+    // --- Prawa: nagrzewanie (tylko gdy poszycie jest ciepłe albo osłona zużyta) ---
+    const HeatState& heat = sim_.heat();
+    if (heat.hottest() > 400.0 || heat.shield < 1.0) {
+        const float hy = rightBottom + 12 * u;
+        panel(px, hy, 250 * u, 100 * u);
+        const float frac = static_cast<float>(std::clamp(heatFraction(heat), 0.0, 1.0));
+        const Color hot = frac > heat::kWarnFraction ? kRed : frac > 0.5f ? kAmber : kGreen;
+        text("Poszycie", px + 12 * u, hy + 24 * u, 16.0f, kDim);
+        std::snprintf(b, sizeof(b), "%.0f K / %.0f K", heat.hottest(), heat::kHullLimit);
+        textRight(b, px + 240 * u, hy + 24 * u, 19.0f, hot);
+        shapes_->rect(px + 12 * u, hy + 32 * u, 228 * u, 9 * u, {0.02f, 0.03f, 0.05f, 0.85f});
+        shapes_->rect(px + 12 * u, hy + 32 * u, 228 * u * frac, 9 * u, hot);
+        std::snprintf(b, sizeof(b), "dno %.0f K   dziób %.0f K", heat.bottom, heat.nose);
+        text(b, px + 12 * u, hy + 62 * u, 15.0f, kDim);
+        text("Osłona dna", px + 12 * u, hy + 86 * u, 16.0f, kDim);
+        std::snprintf(b, sizeof(b), "%.0f%%", heat.shield * 100.0);
+        textRight(b, px + 240 * u, hy + 86 * u, 18.0f, heat.shield < 0.25 ? kRed : heat.shield < 0.6 ? kAmber : kText);
     }
 
     // --- Autopilot i ostrzeżenia na dole ekranu ---

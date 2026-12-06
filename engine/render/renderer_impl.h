@@ -134,6 +134,10 @@ struct GlobalUBO {
     float fowExplored;     // jasność terenu odkrytego, ale nie widzianego teraz
     uint32_t fowEnabled;
     uint32_t fowTextureIndex;   // indeks tekstury widoczności bieżącej klatki w tablicy bindless (shader terenu)
+    uint32_t aoEnabled;         // GTAO (renderer_ao.cpp)
+    uint32_t aoTextureIndex;    // wynik GTAO bieżącej klatki w tablicy bindless
+    float aoTexelX;             // 1 / rozmiar obrazu AO
+    float aoTexelY;
 };
 
 struct TextureResources {
@@ -280,6 +284,19 @@ public:
     // Najnowszy ukończony slot z kaflami (-1 - brak) i jego kopia dla ekstrakcji (Renderer::depthTilesSnapshot).
     [[nodiscard]] int latestDepthTilesSlot() const;
     bool depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const;
+
+    // GTAO (renderer_ao.cpp, ao/gtao.hlsl): po G-Bufferze zasłonięcie światła otoczenia w połowie rozdzielczości
+    // + rozmycie; deferred mnoży przez nie światło otoczenia (surface_lighting.hlsl). ENGINE_AO=0 - wyłączone.
+    void createAoResources();
+    void destroyAoResources();
+    void recordAmbientOcclusion(VkCommandBuffer cmd, const RenderView& view);
+    [[nodiscard]] bool aoActive() const { return aoEnabled_ && aoPipeline_ != VK_NULL_HANDLE; }
+    void setAmbientOcclusion(bool enabled, float radius, float strength) {
+        // Zmienne ENGINE_AO_* (porównania, strojenie) wygrywają z ustawieniem gry.
+        if (!std::getenv("ENGINE_AO")) aoEnabled_ = enabled;
+        if (radius > 0.0f && !std::getenv("ENGINE_AO_RADIUS")) aoRadius_ = radius;
+        if (strength > 0.0f && !std::getenv("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
+    }
 
     // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
     void recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
@@ -795,6 +812,22 @@ private:
         int ring = 0;                           // pierścień odległości od kamery
     };
     std::vector<GBufferDraw> gbufferOrder_;
+
+    // GTAO: surowe (zasłonięcie, odległość) i rozmyte - osobne obrazy dla każdej klatki w locie, układ GENERAL.
+    VulkanImage aoRawImage_[kMaxFrames];
+    VulkanImage aoImage_[kMaxFrames];
+    VkImageView aoRawView_[kMaxFrames] = {};
+    VkImageView aoView_[kMaxFrames] = {};
+    bool aoImageReady_[kMaxFrames] = {};   // po pierwszym użyciu (bariera z UNDEFINED)
+    uint32_t aoWidth_ = 0, aoHeight_ = 0;
+    VulkanSampler aoSampler_;
+    VkDescriptorSetLayout aoSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout aoLayout_ = VK_NULL_HANDLE;
+    VkPipeline aoPipeline_ = VK_NULL_HANDLE;
+    VkPipeline aoBlurPipeline_ = VK_NULL_HANDLE;
+    bool aoEnabled_ = true;
+    float aoRadius_ = 3.0f;      // jednostki świata
+    float aoStrength_ = 1.5f;    // wykładnik (więcej = ciemniej)
 
     // Kafle głębokości klatki zapisane w slocie (bufor czytany przez CPU) i kamera, z którą je narysowano.
     struct OcclusionSlot {

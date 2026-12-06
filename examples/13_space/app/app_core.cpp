@@ -115,6 +115,14 @@ bool SpaceApp::initialize() {
             sim_.placeAbove(kHome, sunny(kHome), 1500.0, sunny(kHome) * -40.0, 2);
             sim_.deployChute();
         }
+        // Wejście w atmosferę (nagrzewanie, zrzuty panelu Poszycie): lądownik na granicy atmosfery Modrej, 2,6 km/s, 15° w dół,
+        // dnem do przodu - powrót wprost z planety.
+        if (s == "entry") {
+            const DVec3 d = sunny(kHome), east = normalize(cross(DVec3{0, 1, 0}, d));
+            const double a = 15.0 * kPi / 180.0;
+            sim_.placeAbove(kHome, d, 33000.0, (east * std::cos(a) - d * std::sin(a)) * 2600.0, 2);
+            sim_.controls.sas = SasMode::Retrograde;
+        }
         // Ćwiczenie lądowania precyzyjnego: 2,5 km nad terenem, 1,5 km od bazy Rdzy, opadanie z lekkim dryfem w bok.
         if (s == "base") newGame(MissionKind::LandBase);
         if (s == "surface" || s == "moonsurface") {
