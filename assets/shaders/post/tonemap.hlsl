@@ -1,23 +1,38 @@
-// Tonemapowanie: scena jest liczona w HDR (R16G16B16A16_SFLOAT - jasność może przekraczać 1, np. słońce
-// w wodzie, ogień, niebo), a monitor pokazuje tylko 0..1. Ten przebieg (trójkąt na cały ekran) zamienia jasność
-// HDR na kolor ekranu. Swapchain jest sRGB - zwracamy kolor LINIOWY, kodowanie sRGB robi sprzęt przy zapisie.
+// Przebieg końcowy: scena HDR + warstwa GUI -> obraz ekranu (swapchain).
 //
-// Tryby (Renderer::setToneMapping, ENGINE_TONEMAP=none|aces|agx):
-//  0 None - samo obcięcie do 0..1 (wygląd jak dawniej, gdy scena szła prosto do swapchaina),
-//  1 ACES - przybliżenie filmowej krzywej ACES (Narkowicz 2015): miękkie przejście jasnych miejsc w biel,
-//           więcej kontrastu, lekkie przesycenie barw,
-//  2 AgX  - krzywa z Blendera 4: jasne kolory blakną w stronę bieli (słońce nie robi się "jaskrawopomarańczowe"),
-//           bardziej neutralna niż ACES.
-// exposure - mnożnik jasności przed krzywą (1 = bez zmiany).
+// Scena jest liczona w HDR (R16G16B16A16_SFLOAT - jasność może przekraczać 1: słońce w wodzie, ogień, niebo).
+// Jednostka: 1,0 = "biel papieru", czyli biel zwykłego obrazu SDR. Ten przebieg (trójkąt na cały ekran):
+//  1. mapuje jasność sceny na zakres ekranu (tonemapowanie),
+//  2. nakłada warstwę GUI (osobny obraz z kolorem przemnożonym przez alfę - GUI nie przechodzi przez krzywą),
+//  3. koduje wynik dla rodzaju ekranu:
+//     SDR   - kolor liniowy 0..1, kodowanie sRGB robi sprzęt (swapchain *_SRGB),
+//     scRGB - liniowy FP16, 1,0 = 80 nitów: mnożymy przez (biel papieru w nitach / 80). Sterownik NVIDII opisuje
+//             go kompozytorowi jako biel = 203 nity (set_luminances(0, 80, 203) w protokole Wayland), więc biel
+//             papieru 203 daje dokładnie biel pulpitu, a KWin przelicza ją na swoją "jasność SDR",
+//     HDR10 - barwy BT.2020 i krzywa PQ (jasność bezwzględna, 1,0 = 10 000 nitów).
+//
+// Tonemapowanie na ekranie SDR (Renderer::setToneMapping, ENGINE_TONEMAP=none|aces|agx):
+//  0 None - samo obcięcie do 0..1 (wygląd jak przed HDR),
+//  1 ACES - przybliżenie filmowej krzywej ACES (Narkowicz 2015),
+//  2 AgX  - krzywa z Blendera 4: jasne kolory blakną w stronę bieli.
+// Na ekranie HDR nie ściskamy wszystkiego do bieli papieru: to, co <= 1, zostaje bez zmian (obraz jak w SDR),
+// a jaśniejsze miejsca łagodnie dochodzą do jasności szczytowej ekranu (hdrShoulder).
 
 [[vk::binding(0, 0)]] Texture2D<float4> hdrColor;
 [[vk::binding(0, 0)]] SamplerState hdrSampler;
+[[vk::binding(1, 0)]] Texture2D<float4> uiColor;      // warstwa GUI: kolor liniowy przemnożony przez alfę
+[[vk::binding(1, 0)]] SamplerState uiSampler;
 
 [[vk::push_constant]] cbuffer TonemapPush
 {
-    float exposure;
-    uint mode;
-    float2 pad;
+    float exposure;         // mnożnik jasności sceny przed krzywą
+    uint mode;              // krzywa SDR: 0 None, 1 ACES, 2 AgX
+    uint outputMode;        // 0 SDR, 1 scRGB, 2 HDR10 (OutputColorSpace)
+    uint uiPresent;         // 0 - w tej klatce nie było nakładek (warstwa GUI nieczyszczona - nie czytać)
+    float paperWhiteNits;   // jasność bieli papieru (1,0 sceny) w nitach - ekran HDR
+    float peakNits;         // jasność szczytowa ekranu HDR w nitach
+    uint debugView;         // ENGINE_HDR_DEBUG=1: mapa jasności zamiast obrazu (ile pikseli jest jaśniejszych od bieli)
+    float pad;
 };
 
 struct VertexOutput
@@ -72,17 +87,80 @@ float3 tonemapAgx(float3 color)
     return pow(saturate(v), 2.2);
 }
 
-// Piksel ekranu: jasność HDR z obrazu sceny razy ekspozycja, potem wybrana krzywa (mode z push constants).
+// Ekran HDR: jasność do `knee` bez zmian, powyżej - łagodne dojście (wykładnicze) do maxValue = szczyt ekranu
+// w jednostkach bieli papieru. Osobno dla każdego kanału, jak w SDR (tam obcięcie do 1): bardzo jasne barwy
+// blakną w stronę bieli - słońce o zachodzie (np. 7 : 2,5 : 0,4) jest żółtobiałe i oślepia, a nie pomarańczowe.
+// Wersja zachowująca barwę (skalowanie wszystkich kanałów przez najjaśniejszy) dawała ciemniejszą, nasyconą
+// tarczę - na ekranie HDR wyglądała słabiej niż obcięta do bieli w SDR.
+float3 hdrShoulder(float3 c, float maxValue)
+{
+    if (maxValue <= 1.001)
+        return saturate(c);   // ekran bez zapasu jasności (SDR) - dokładnie jak obcięcie w SDR
+    const float knee = 1.0;   // do bieli bez zmian - zwykła scena wygląda jak w SDR
+    const float range = maxValue - knee;
+    const float3 over = max(c - knee, 0.0);
+    return min(c, knee) + range * (1.0 - exp(-over / range));
+}
+
+// Krzywa PQ (SMPTE ST 2084) - kodowanie jasności HDR10: y = jasność / 10 000 nitów (0..1), wynik 0..1.
+// Oko widzi różnice jasności względnie, więc PQ daje dużo kodów ciemnym tonom i mało jasnym.
+float3 encodePq(float3 y)
+{
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    const float3 p = pow(saturate(y), m1);
+    return pow((c1 + c2 * p) / (1.0 + c3 * p), m2);
+}
+
+// Piksel ekranu: scena (ekspozycja, krzywa), nałożenie GUI, kodowanie dla ekranu (outputMode).
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
-    // Load - dokładnie ten piksel (obraz HDR ma rozmiar ekranu), bez filtrowania.
-    const float3 hdr = hdrColor.Load(int3(input.position.xy, 0)).rgb * exposure;
-    float3 ldr;
-    if (mode == 1u)
-        ldr = tonemapAces(hdr);
-    else if (mode == 2u)
-        ldr = tonemapAgx(hdr);
-    else
-        ldr = saturate(hdr);
-    return float4(ldr, 1.0);
+    const int3 pixel = int3(input.position.xy, 0);   // Load - dokładnie ten piksel, bez filtrowania
+    const float3 hdr = max(hdrColor.Load(pixel).rgb * exposure, 0.0);
+    float3 color;
+    if (debugView != 0u) {
+        // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:
+        // zielony 1-2x, żółty 2-4x, pomarańczowy 4-8x, czerwony > 8x. Tylko kolorowe miejsca zyskują na ekranie HDR.
+        const float m = max(hdr.r, max(hdr.g, hdr.b));
+        if (m <= 1.0)
+            color = (0.3 * dot(hdr, float3(0.2126, 0.7152, 0.0722))).xxx;
+        else if (m <= 2.0)
+            color = float3(0.0, 0.8, 0.0);
+        else if (m <= 4.0)
+            color = float3(0.9, 0.9, 0.0);
+        else if (m <= 8.0)
+            color = float3(1.0, 0.4, 0.0);
+        else
+            color = float3(1.0, 0.0, 0.0);
+    } else if (outputMode == 0u) {
+        if (mode == 1u)
+            color = tonemapAces(hdr);
+        else if (mode == 2u)
+            color = tonemapAgx(hdr);
+        else
+            color = saturate(hdr);
+    } else {
+        color = hdrShoulder(hdr, peakNits / paperWhiteNits);
+    }
+
+    // GUI "nad" sceną: kolor przemnożony przez alfę + scena * (1 - alfa). W HDR GUI ma jasność bieli papieru.
+    if (uiPresent != 0u) {
+        const float4 ui = uiColor.Load(pixel);
+        color = color * (1.0 - ui.a) + ui.rgb;
+    }
+
+    if (outputMode == 1u)
+        return float4(color * (paperWhiteNits / 80.0), 1.0);   // scRGB: 1,0 = 80 nitów
+    if (outputMode == 2u) {
+        // sRGB/BT.709 -> BT.2020 (szersze barwy podstawowe HDR10), potem jasność w nitach i krzywa PQ.
+        const float3x3 bt709To2020 = float3x3(0.6274, 0.3293, 0.0433,
+                                              0.0691, 0.9195, 0.0114,
+                                              0.0164, 0.0880, 0.8956);
+        const float3 nits = mul(bt709To2020, color) * paperWhiteNits;
+        return float4(encodePq(nits / 10000.0), 1.0);
+    }
+    return float4(color, 1.0);
 }

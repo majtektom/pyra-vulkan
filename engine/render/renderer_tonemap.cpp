@@ -1,42 +1,80 @@
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"
+#include "core/logger.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
 namespace engine3d {
 
-// HDR (High Dynamic Range): oświetlenie daje jasności większe niż 1 (słońce odbite w wodzie, ogień, jasne niebo).
-// Gdyby scena szła prosto do swapchaina (8 bitów na kanał, 0..1), wszystko powyżej 1 obcinało by się do bieli,
-// a mieszanie przezroczystych obiektów odbywałoby się na już obciętych wartościach. Dlatego scena rysuje do obrazu
-// 16-bitowego zmiennoprzecinkowego (zakres do 65504), a dopiero na końcu krzywa tonemapowania (tonemap.hlsl)
-// ściska go do 0..1. Nakładki (GUI, tekst) rysujemy po tonemapowaniu - ich kolory nie przechodzą przez krzywą.
+// HDR (High Dynamic Range) wewnątrz renderera: oświetlenie daje jasności większe niż 1 (słońce odbite w wodzie,
+// ogień, jasne niebo). Scena rysuje więc do obrazu 16-bitowego zmiennoprzecinkowego (zakres do 65504), a dopiero
+// przebieg końcowy (tonemap.hlsl) zamienia go na obraz ekranu:
+//  - ekran SDR: krzywa tonemapowania ściska jasność do 0..1,
+//  - ekran HDR (setHdrOutput, telewizor/monitor HDR): jasne miejsca zostają jaśniejsze od bieli - do jasności
+//    szczytowej ekranu; swapchain ma wtedy przestrzeń barw scRGB albo HDR10 (vulkan_swapchain.cpp).
+// GUI i tekst rysują do osobnej warstwy (uiImages_, stały format sRGB - potoki nakładek nie zależą od tego, czy
+// ekran jest HDR), którą przebieg końcowy nakłada na scenę z jasnością bieli papieru.
 
-// Obrazy HDR w rozmiarze ekranu, jeden na klatkę w locie (klatka N+1 rysuje, gdy GPU jeszcze kończy N).
-// COLOR_ATTACHMENT - rysowanie sceny, SAMPLED - odczyt w tonemapowaniu, TRANSFER_SRC - kopia sceny dla oceanu.
+// Obrazy w rozmiarze ekranu, po jednym na klatkę w locie: scena HDR (COLOR_ATTACHMENT - rysowanie, SAMPLED -
+// przebieg końcowy, TRANSFER_SRC - kopia sceny dla oceanu) i warstwa GUI (rysowanie + odczyt).
 void Renderer::RendererImpl::createHdrTargets() {
     const VkExtent2D ext = swapchain_->extent();
     for (int f = 0; f < kMaxFrames; f++) {
         hdrColorImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kHdrColorFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         hdrColorViews_[f] = hdrColorImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        uiImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kUiColorFormat,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        uiViews_[f] = uiImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
     }
 }
 
-// Zwalnia obrazy HDR (przed zmianą rozmiaru okna i przy zamknięciu; GPU już nic nie rysuje).
+// Zwalnia obrazy sceny i GUI (przed zmianą rozmiaru okna i przy zamknięciu; GPU już nic nie rysuje).
 void Renderer::RendererImpl::destroyHdrTargets() {
     for (int f = 0; f < kMaxFrames; f++) {
         hdrColorImages_[f].reset();
         hdrColorViews_[f] = VK_NULL_HANDLE;
+        uiImages_[f].reset();
+        uiViews_[f] = VK_NULL_HANDLE;
     }
 }
 
-// Potok tonemapowania: trójkąt na cały ekran, obraz HDR przez push descriptor (set 0, binding 0), tryb i ekspozycja
-// w push constants. Rysuje do swapchaina bez głębokości. Tu też odczyt ENGINE_TONEMAP / ENGINE_EXPOSURE.
+// Układ przebiegu końcowego (dwa obrazy przez push descriptor: scena i GUI, 32 B push constants) i odczyt
+// ustawień ze zmiennych środowiskowych. Sam potok zależy od formatu swapchaina - createTonemapPipeline.
+void Renderer::RendererImpl::createTonemapResources() {
+    VkDevice device = vulkanContext_->device();
+    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 2);
+    tonemapLayout_ = vk::createPipelineLayout(device, {tonemapSetLayout_}, sizeof(TonemapPush), VK_SHADER_STAGE_FRAGMENT_BIT,
+                                              "tonemap");
+    // Zmienne środowiskowe wygrywają z ustawieniem gry (setToneMapping / setHdrOutput je wtedy pomijają).
+    if (const char* env = std::getenv("ENGINE_TONEMAP")) {
+        if (std::strcmp(env, "aces") == 0) toneMapping_ = ToneMapping::Aces;
+        else if (std::strcmp(env, "agx") == 0) toneMapping_ = ToneMapping::AgX;
+        else toneMapping_ = ToneMapping::None;
+    }
+    if (const char* env = std::getenv("ENGINE_EXPOSURE")) exposure_ = static_cast<float>(std::atof(env));
+    if (const char* env = std::getenv("ENGINE_HDR_PEAK")) {
+        hdrPeakNits_ = static_cast<float>(std::atof(env));
+        hdrPeakFixed_ = true;
+    }
+    if (const char* env = std::getenv("ENGINE_HDR_PAPER_WHITE")) hdrPaperWhiteNits_ = static_cast<float>(std::atof(env));
+    swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
+    if (const char* env = std::getenv("ENGINE_HDR_DEBUG")) hdrDebugView_ = std::atoi(env) != 0;
+    if (const char* env = std::getenv("ENGINE_HDR")) hdrRequested_ = std::atoi(env) != 0;
+    if (hdrRequested_) {
+        // Gra (albo ENGINE_HDR) poprosiła o HDR przed startem renderera - swapchain powstał jako SDR, odtwarzamy go.
+        swapchain_->setHdrRequested(true);
+        recreateSwapChain();   // zbuduje też potok końcowy (format inny niż tonemapPipelineFormat_)
+    }
+    if (!tonemapPipeline_) createTonemapPipeline();
+}
+
+// Potok przebiegu końcowego dla bieżącego formatu swapchaina (zmienia się przy włączeniu/wyłączeniu HDR).
 void Renderer::RendererImpl::createTonemapPipeline() {
     VkDevice device = vulkanContext_->device();
-    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT);
-    tonemapLayout_ = vk::createPipelineLayout(device, {tonemapSetLayout_}, 16, VK_SHADER_STAGE_FRAGMENT_BIT, "tonemap");
+    if (tonemapPipeline_) vkDestroyPipeline(device, tonemapPipeline_, nullptr);
     const vk::ShaderModule vert(device, "bin/assets/shaders/post/tonemap.vert.spv");
     const vk::ShaderModule frag(device, "bin/assets/shaders/post/tonemap.frag.spv");
     tonemapPipeline_ = vk::GraphicsPipelineBuilder()
@@ -45,17 +83,10 @@ void Renderer::RendererImpl::createTonemapPipeline() {
         .depth(false, false)
         .colorFormat(swapchain_->imageFormat())
         .build(device, tonemapLayout_, "tonemap");
-
-    // Zmienne środowiskowe wygrywają z ustawieniem gry (setToneMapping je wtedy pomija).
-    if (const char* env = std::getenv("ENGINE_TONEMAP")) {
-        if (std::strcmp(env, "aces") == 0) toneMapping_ = ToneMapping::Aces;
-        else if (std::strcmp(env, "agx") == 0) toneMapping_ = ToneMapping::AgX;
-        else toneMapping_ = ToneMapping::None;
-    }
-    if (const char* env = std::getenv("ENGINE_EXPOSURE")) exposure_ = static_cast<float>(std::atof(env));
+    tonemapPipelineFormat_ = swapchain_->imageFormat();
 }
 
-// Niszczy potok, układ i układ setu tonemapowania (przy zamknięciu renderera).
+// Niszczy potok, układ i układ setu przebiegu końcowego (przy zamknięciu renderera).
 void Renderer::RendererImpl::destroyTonemapPipeline() {
     VkDevice device = vulkanContext_->device();
     if (tonemapPipeline_) { vkDestroyPipeline(device, tonemapPipeline_, nullptr); tonemapPipeline_ = VK_NULL_HANDLE; }
@@ -69,10 +100,62 @@ void Renderer::RendererImpl::setToneMapping(ToneMapping mode, float exposure) {
     if (!std::getenv("ENGINE_EXPOSURE") && exposure > 0.0f) exposure_ = exposure;
 }
 
-// Koniec sceny: obraz HDR -> odczyt w shaderze, swapchain -> cel rysowania (pierwszy zapis do niego w tej klatce,
-// stąd UNDEFINED i srcStage COLOR_ATTACHMENT_OUTPUT - na tym etapie czeka semafor acquire), potem jeden trójkąt.
-void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex) {
-    const vk::ImageBarrier barriers[2] = {
+// Włączenie wyjścia HDR z gry (opcja w ustawieniach); ENGINE_HDR=0/1 wygrywa.
+void Renderer::RendererImpl::setHdrOutput(bool enabled) {
+    if (std::getenv("ENGINE_HDR")) return;
+    setHdrOutputNow(enabled);
+}
+
+// Nowy swapchain w przestrzeni barw HDR albo SDR (recreateSwapChain czeka na GPU i odbudowuje potok końcowy,
+// jeśli zmienił się format). Brak obsługi HDR - swapchain zostaje SDR, a hdrOutputActive() zwraca false.
+// Przed startem renderera tylko zapamiętujemy prośbę - zastosuje ją createTonemapResources.
+void Renderer::RendererImpl::setHdrOutputNow(bool enabled) {
+    if (hdrRequested_ == enabled) return;
+    hdrRequested_ = enabled;
+    if (!swapchain_ || !tonemapLayout_) return;
+    swapchain_->setHdrRequested(enabled);
+    recreateSwapChain();
+}
+
+// Jasność ekranu HDR: szczytowa (np. 600-1000 nitów telewizora) i biel papieru (zwykła biel, GUI; 100-300).
+void Renderer::RendererImpl::setHdrLuminance(float peakNits, float paperWhiteNits) {
+    if (!std::getenv("ENGINE_HDR_PEAK") && peakNits > 0.0f) {
+        hdrPeakNits_ = peakNits;
+        hdrPeakFixed_ = true;   // gra podała szczyt wprost - nie bierzemy go z ekranu
+    }
+    if (!std::getenv("ENGINE_HDR_PAPER_WHITE") && paperWhiteNits > 0.0f) hdrPaperWhiteNits_ = paperWhiteNits;
+    hdrPaperWhiteNits_ = std::min(hdrPaperWhiteNits_, hdrPeakNits_);
+    // Metadane dla telewizora trafią do swapchaina przy jego następnym utworzeniu; shader bierze nowe wartości od razu.
+    if (swapchain_) swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
+}
+
+// Szczyt jasności dla przebiegu końcowego: z ENGINE_HDR_PEAK / setHdrLuminance, a bez nich - biel papieru razy
+// zapas jasności ekranu z okna (SDL3 pyta kompozytor; KDE: "jasność SDR" i "maksymalna jasność" ekranu).
+// Okno na ekranie bez HDR: zapas 1 - obraz dokładnie jak w SDR.
+float Renderer::RendererImpl::effectiveHdrPeakNits() const {
+    if (hdrPeakFixed_) return hdrPeakNits_;
+    if (!platform_->windowHdrEnabled()) return hdrPaperWhiteNits_;
+    return hdrPaperWhiteNits_ * std::max(1.0f, platform_->windowHdrHeadroom());
+}
+
+// Ile razy jaśniej od bieli może teraz świecić obraz (1 - brak HDR albo okno na ekranie SDR).
+float Renderer::RendererImpl::hdrHeadroom() const {
+    if (!hdrOutputActive()) return 1.0f;
+    return effectiveHdrPeakNits() / hdrPaperWhiteNits_;
+}
+
+// Czy obraz idzie teraz na ekran jako HDR / czy ekran z oknem w ogóle to umożliwia.
+bool Renderer::RendererImpl::hdrOutputActive() const {
+    return swapchain_ && swapchain_->outputColorSpace() != OutputColorSpace::Sdr;
+}
+bool Renderer::RendererImpl::hdrOutputSupported() const { return swapchain_ && swapchain_->hdrSupported(); }
+float Renderer::hdrHeadroom() const { return impl_->hdrHeadroom(); }
+
+// Koniec klatki: obraz HDR sceny i warstwa GUI -> odczyt w shaderze, swapchain -> cel rysowania (pierwszy zapis
+// do niego w tej klatce, stąd UNDEFINED i srcStage COLOR_ATTACHMENT_OUTPUT - na tym etapie czeka semafor acquire),
+// potem jeden trójkąt. uiDrawn = false: nakładek nie było, warstwy GUI nie czytamy.
+void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn) {
+    vk::ImageBarrier barriers[3] = {
         {.image = hdrColorImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -81,8 +164,14 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT},
+        {.image = uiImages_[currentFrame_].handle(),
+         .oldLayout = uiDrawn ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+         .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+         .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .srcAccess = uiDrawn ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_NONE,
+         .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
     };
-    vk::imageBarriers(cmd, barriers, 2);
+    vk::imageBarriers(cmd, barriers, 3);
 
     VkRenderingAttachmentInfo color{};
     color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -104,11 +193,20 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tonemapPipeline_);
-    const VkDescriptorImageInfo input{sceneColorSampler_.handle(), hdrColorViews_[currentFrame_],
-                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    vk::pushImageSamplers(cmd, tonemapLayout_, 0, &input, 1);
-    struct { float exposure; uint32_t mode; float pad[2]; } push{exposure_, static_cast<uint32_t>(toneMapping_), {}};
-    static_assert(sizeof(push) == 16, "układ jak TonemapPush w tonemap.hlsl");
+    const VkDescriptorImageInfo inputs[2] = {
+        {sceneColorSampler_.handle(), hdrColorViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {sceneColorSampler_.handle(), uiViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    };
+    vk::pushImageSamplers(cmd, tonemapLayout_, 0, inputs, 2);
+    const float peak = effectiveHdrPeakNits();
+    if (hdrOutputActive() && peak != hdrMetadataPeakNits_) {
+        hdrMetadataPeakNits_ = peak;
+        swapchain_->setHdrLuminance(peak, hdrPaperWhiteNits_);   // telewizor/kompozytor dostaje bieżący szczyt
+        LOG_INFO("HDR: biel {:.0f} nitów, szczyt {:.0f} nitów (zapas {:.2f}x)", hdrPaperWhiteNits_, peak, peak / hdrPaperWhiteNits_);
+    }
+    const TonemapPush push{exposure_, static_cast<uint32_t>(toneMapping_),
+                           static_cast<uint32_t>(swapchain_->outputColorSpace()), uiDrawn ? 1u : 0u,
+                           hdrPaperWhiteNits_, peak, hdrDebugView_ ? 1u : 0u, 0.0f};
     vkCmdPushConstants(cmd, tonemapLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
@@ -119,5 +217,9 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
 void Renderer::setToneMapping(ToneMapping mode, float exposure) { impl_->setToneMapping(mode, exposure); }
 ToneMapping Renderer::toneMapping() const { return impl_->toneMapping(); }
 VkFormat Renderer::overlayColorFormat() const { return impl_->overlayColorFormat(); }
+void Renderer::setHdrOutput(bool enabled) { impl_->setHdrOutput(enabled); }
+bool Renderer::hdrOutputActive() const { return impl_->hdrOutputActive(); }
+bool Renderer::hdrOutputSupported() const { return impl_->hdrOutputSupported(); }
+void Renderer::setHdrLuminance(float peakNits, float paperWhiteNits) { impl_->setHdrLuminance(peakNits, paperWhiteNits); }
 
 } // namespace engine3d

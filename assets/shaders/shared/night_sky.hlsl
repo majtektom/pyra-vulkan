@@ -57,7 +57,9 @@ float3 sunDisc(float3 dir, float3 sunDir, float angularRadius)
     float ang = acos(clamp(dot(dir, sunDir), -1.0, 1.0));
     float disc = 1.0 - smoothstep(angularRadius * 0.92, angularRadius * 1.05, ang);
     float glow = 0.55 * exp(-ang / (angularRadius * 1.6)) + 0.16 * exp(-ang * 7.0);
-    return disc * float3(1.6, 1.5, 1.3) + glow * float3(1.0, 0.85, 0.6);
+    // Tarcza jest ok. 10 razy jaśniejsza od bieli: na ekranie SDR i tak obcięta do bieli (wygląd bez zmian), a na
+    // ekranie HDR świeci naprawdę - to jedno z niewielu miejsc sceny jaśniejszych od bieli papieru.
+    return disc * float3(10.0, 9.4, 8.1) + glow * float3(1.0, 0.85, 0.6);
 }
 
 #endif

@@ -74,6 +74,29 @@ void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
     for (auto& f : fmts) {
         if (f.format == VK_FORMAT_B8G8R8A8_SRGB && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { chosen = f; break; }
     }
+    // HDR: najpierw scRGB (liniowy FP16 - prosto z obrazu HDR sceny), potem HDR10 (10 bitów, PQ). Przestrzenie barw
+    // HDR wolno użyć tylko z włączonym VK_EXT_swapchain_colorspace. Kompozytor (np. KDE) pokaże je jako HDR tylko
+    // na ekranie z włączonym HDR - na zwykłym zamieni je na SDR.
+    auto findFormat = [&](VkColorSpaceKHR space, std::initializer_list<VkFormat> formats) -> const VkSurfaceFormatKHR* {
+        for (VkFormat want : formats)
+            for (const auto& f : fmts)
+                if (f.colorSpace == space && f.format == want) return &f;
+        return nullptr;
+    };
+    const VkSurfaceFormatKHR* scRgb = nullptr;
+    const VkSurfaceFormatKHR* hdr10 = nullptr;
+    if (context_->hdrColorSpacesEnabled()) {
+        scRgb = findFormat(VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, {VK_FORMAT_R16G16B16A16_SFLOAT});
+        hdr10 = findFormat(VK_COLOR_SPACE_HDR10_ST2084_EXT,
+                           {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32});
+    }
+    hdrSupported_ = scRgb || hdr10;
+    outputColorSpace_ = OutputColorSpace::Sdr;
+    if (hdrRequested_ && scRgb) { chosen = *scRgb; outputColorSpace_ = OutputColorSpace::ScRgb; }
+    else if (hdrRequested_ && hdr10) { chosen = *hdr10; outputColorSpace_ = OutputColorSpace::Hdr10; }
+    if (hdrRequested_ && !hdrSupported_) LOG_WARN("Wyjście HDR niedostępne (sterownik/ekran nie zgłasza scRGB ani HDR10) - obraz SDR");
+    LOG_INFO("Wyjście obrazu: {}", outputColorSpace_ == OutputColorSpace::ScRgb ? "HDR scRGB (FP16)" :
+                                   outputColorSpace_ == OutputColorSpace::Hdr10 ? "HDR10 (PQ, BT.2020)" : "SDR (sRGB)");
     imageFormat_ = chosen.format;
 
     // Triple buffering: 3 obrazy swapchain - GPU prezentuje jeden, CPU renderuje do drugiego,
@@ -118,6 +141,42 @@ void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
     vkGetSwapchainImagesKHR(dev, swapchain_, &imgCount, nullptr);
     images_.resize(imgCount);
     vkGetSwapchainImagesKHR(dev, swapchain_, &imgCount, images_.data());
+    if (outputColorSpace_ != OutputColorSpace::Sdr) applyHdrMetadata();
+}
+
+// Zapamiętuje jasności; swapchain HDR dostaje nowe metadane od razu (np. po przeniesieniu okna na inny ekran).
+void VulkanSwapchain::setHdrLuminance(float peakNits, float paperWhiteNits) {
+    peakNits_ = peakNits;
+    paperWhiteNits_ = paperWhiteNits;
+    if (swapchain_ != VK_NULL_HANDLE && outputColorSpace_ != OutputColorSpace::Sdr) applyHdrMetadata();
+}
+
+// Metadane HDR (jak w filmach HDR10): barwy podstawowe, jasność szczytowa i średnia - telewizor dopasowuje do nich
+// własne mapowanie tonów. Bez nich ekran zgaduje (zwykle zakłada 1000 nitów). Opcjonalne (VK_EXT_hdr_metadata).
+void VulkanSwapchain::applyHdrMetadata() {
+    if (!context_->hdrMetadataEnabled()) return;
+    auto setMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(vkGetDeviceProcAddr(context_->device(), "vkSetHdrMetadataEXT"));
+    if (!setMetadata) return;
+    VkHdrMetadataEXT m{};
+    m.sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT;
+    // Barwy podstawowe BT.2020 (HDR10) albo BT.709/sRGB (scRGB) i biały D65 - współrzędne chromatyczności xy.
+    if (outputColorSpace_ == OutputColorSpace::Hdr10) {
+        m.displayPrimaryRed = {0.708f, 0.292f};
+        m.displayPrimaryGreen = {0.170f, 0.797f};
+        m.displayPrimaryBlue = {0.131f, 0.046f};
+    } else {
+        m.displayPrimaryRed = {0.640f, 0.330f};
+        m.displayPrimaryGreen = {0.300f, 0.600f};
+        m.displayPrimaryBlue = {0.150f, 0.060f};
+    }
+    m.whitePoint = {0.3127f, 0.3290f};
+    // Jasność w nitach w obu trybach (scRGB: 1,0 = 80 nitów, biel 203 - tak opisuje go sterownik). Kompozytor
+    // ściska obraz, którego szczyt przekracza możliwości ekranu - za niski szczyt w metadanych przygasza słońce.
+    m.maxLuminance = peakNits_;
+    m.minLuminance = 0.005f;
+    m.maxContentLightLevel = peakNits_;
+    m.maxFrameAverageLightLevel = paperWhiteNits_;
+    setMetadata(context_->device(), 1, &swapchain_, &m);
 }
 
 // Widok koloru dla każdego obrazu swapchaina (obrazy należą do swapchaina - tworzymy tylko widoki).

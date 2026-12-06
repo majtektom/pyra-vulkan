@@ -43,6 +43,10 @@ efekty w obu grach wyłącza pole **Ustawienia → Grafika → Cząsteczki**.
 W Osadnikach mgła wolumetryczna jest wyłączona na stałe. Mgłę liniową można przełączać
 w **Ustawienia → Grafika → Mgła liniowa** (także podczas pauzy).
 Domyślnie jest włączona; wybór jest zapisywany. Mgła wojny działa niezależnie.
+Na monitorze lub telewizorze HDR (z HDR włączonym w ustawieniach systemu, np. KDE → Ekran) pole
+**Ustawienia → Grafika → HDR** włącza prawdziwy obraz HDR: zwykła biel zostaje jak dotąd, a jasne miejsca
+(słońce odbite w wodzie, niebo) świecą jaśniej. Bez HDR w systemie pole wraca do stanu wyłączonego.
+Do testów: `ENGINE_HDR=1`, jasność `ENGINE_HDR_PEAK=<nity>` i `ENGINE_HDR_PAPER_WHITE=<nity>`.
 
 ## Dokumentacja
 

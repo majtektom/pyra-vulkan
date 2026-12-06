@@ -180,6 +180,16 @@ uint32_t Platform::height() const { return height_; }
 
 SDL_Window* Platform::nativeWindow() const { return window_; }
 
+// Właściwości okna SDL3 aktualizowane przez SDL po zdarzeniu SDL_EVENT_WINDOW_HDR_STATE_CHANGED.
+bool Platform::windowHdrEnabled() const {
+    return window_ && SDL_GetBooleanProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+}
+// Zapas jasności HDR (szczyt / biel SDR) ekranu z oknem; 1, gdy ekran nie ma HDR albo SDL tego nie wie.
+float Platform::windowHdrHeadroom() const {
+    if (!window_) return 1.0f;
+    return SDL_GetFloatProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
+}
+
 // Pełny ekran w rozdzielczości wybranej przez grę (albo pełny ekran pulpitu, gdy takiego trybu nie ma); powrót do
 // okna przywraca zapamiętany rozmiar i środkuje okno.
 void Platform::setFullscreen(bool fullscreen) {

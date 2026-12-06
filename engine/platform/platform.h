@@ -36,6 +36,10 @@ public:
     bool isMinimized() const;
 
     SDL_Window* nativeWindow() const;
+    // HDR ekranu, na którym jest okno (SDL3 pyta kompozytor): czy HDR jest włączony i zapas jasności - ile razy
+    // jaśniej od bieli SDR ekran może świecić (1 = brak zapasu, ekran SDR). Zmienia się po przeniesieniu okna.
+    bool windowHdrEnabled() const;
+    float windowHdrHeadroom() const;
 
     void grabPointer(bool grab);
     // Czy kliknięcie w okno samo łapie kursor (domyślnie tak). GUI z kursorem systemowym wyłącza - kursor zostaje widoczny.

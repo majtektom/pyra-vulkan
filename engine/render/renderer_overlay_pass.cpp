@@ -43,61 +43,62 @@ void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const Re
     vkCmdEndRendering(cmd);
 }
 
-// Część 3: nakładka (GUI, tekst) z własnym, wyczyszczonym buforem głębokości.
-void Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex) {
+// Część 3: nakładki (GUI, tekst) na osobnej warstwie uiImages_ z własnym, wyczyszczonym buforem głębokości.
+// Warstwa zaczyna od przezroczystej czerni (0,0,0,0); mieszanie Alpha zostawia w niej kolor przemnożony przez alfę
+// i pokrycie, a przebieg końcowy (tonemap.hlsl) nakłada ją na scenę. Dzięki temu GUI nie przechodzi przez krzywą
+// tonemapowania i ma na ekranie HDR jasność bieli papieru. Zwraca false, gdy nie ma żadnej aktywnej nakładki.
+bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex) {
+    if (!hasActiveFeature(IRenderFeature::Stage::Overlay)) return false;
     const VkViewport viewport = swapchainViewport();
     const VkRect2D scissor = swapchainScissor();
-    // PART 3: Overlay (GUI, tekst) — własny przebieg z wyczyszczonym, zapisywalnym depth.
-    // Część 2 ma depth w layoucie READ_ONLY (próbkowany przez ocean), więc nie wolno w niej
-    // ani czyścić depth, ani do niego pisać.
-    if (hasActiveFeature(IRenderFeature::Stage::Overlay)) {
-        // Kolor: zapisy tonemapowania (pierwszy zapis swapchaina w tej klatce) widoczne dla loadOp = LOAD części 3. Głębia: z "tylko do odczytu" (próbkował ją ocean)
-        // znowu zapisywalna - nakładka czyści ją i rysuje GUI z testem głębokości.
-        const vk::ImageBarrier toOverlay[2] = {
-            {.image = swapchain_->images()[imageIndex],
-             .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-             .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-             .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-             .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT},
-            {.image = swapchain_->depthImage(imageIndex),
-             .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-             .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-             .srcAccess = VK_ACCESS_2_NONE,
-             .dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-             .dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-             .aspect = VK_IMAGE_ASPECT_DEPTH_BIT},
-        };
-        vk::imageBarriers(cmd, toOverlay, 2);
+    // Warstwa GUI: stara zawartość niepotrzebna (UNDEFINED, loadOp = CLEAR); ostatnio czytał ją przebieg końcowy.
+    // Głębia: z "tylko do odczytu" (próbkował ją ocean) znowu zapisywalna - GUI rysuje z testem głębokości.
+    const vk::ImageBarrier toOverlay[2] = {
+        {.image = uiImages_[currentFrame_].handle(),
+         .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+         .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+         .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT},
+        {.image = swapchain_->depthImage(imageIndex),
+         .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+         .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+         .srcAccess = VK_ACCESS_2_NONE,
+         .dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+         .dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         .aspect = VK_IMAGE_ASPECT_DEPTH_BIT},
+    };
+    vk::imageBarriers(cmd, toOverlay, 2);
 
-        VkRenderingAttachmentInfo overlayDepthAttachment{};
-        overlayDepthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        overlayDepthAttachment.imageView = swapchain_->depthImageView(imageIndex);
-        overlayDepthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        overlayDepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        overlayDepthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        overlayDepthAttachment.clearValue.depthStencil = {1.0f, 0};
+    VkRenderingAttachmentInfo overlayDepthAttachment{};
+    overlayDepthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    overlayDepthAttachment.imageView = swapchain_->depthImageView(imageIndex);
+    overlayDepthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    overlayDepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    overlayDepthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    overlayDepthAttachment.clearValue.depthStencil = {1.0f, 0};
 
-        VkRenderingAttachmentInfo overlayColorAttachment{};
-        overlayColorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        overlayColorAttachment.imageView = swapchain_->imageView(imageIndex);
-        overlayColorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        overlayColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        overlayColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo overlayColorAttachment{};
+    overlayColorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    overlayColorAttachment.imageView = uiViews_[currentFrame_];
+    overlayColorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    overlayColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    overlayColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    overlayColorAttachment.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
 
-        VkRenderingInfo overlayInfo{};
-        overlayInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        overlayInfo.renderArea = {{0, 0}, swapchain_->extent()};
-        overlayInfo.layerCount = 1;
-        overlayInfo.colorAttachmentCount = 1;
-        overlayInfo.pColorAttachments = &overlayColorAttachment;
-        overlayInfo.pDepthAttachment = &overlayDepthAttachment;
-        vkCmdBeginRendering(cmd, &overlayInfo);
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
-        executeFeatures(cmd, view, IRenderFeature::Stage::Overlay);
-        vkCmdEndRendering(cmd);
-    }
+    VkRenderingInfo overlayInfo{};
+    overlayInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    overlayInfo.renderArea = {{0, 0}, swapchain_->extent()};
+    overlayInfo.layerCount = 1;
+    overlayInfo.colorAttachmentCount = 1;
+    overlayInfo.pColorAttachments = &overlayColorAttachment;
+    overlayInfo.pDepthAttachment = &overlayDepthAttachment;
+    vkCmdBeginRendering(cmd, &overlayInfo);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    executeFeatures(cmd, view, IRenderFeature::Stage::Overlay);
+    vkCmdEndRendering(cmd);
+    return true;
 }
 
 // Czy jakiś włączony dodatek rysuje na danym etapie (inaczej przebieg można pominąć).

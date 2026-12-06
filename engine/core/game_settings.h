@@ -43,6 +43,7 @@ struct GameSettings {
     int shadowQuality = 3;
     bool linearFog = true; // mgła odległościowa, niezależna od mgły wojny
     bool particles = true; // efekty cząsteczkowe (dym, iskry, pył) - gra wyłącza swoje ParticleSystem
+    bool hdr = false;      // wyjście HDR na ekran/telewizor HDR (Renderer::setHdrOutput); działa, gdy HDR jest włączony w systemie
 
     [[nodiscard]] bool shadowsEnabled() const { return shadowQuality > 0; }
 

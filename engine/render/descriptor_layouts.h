@@ -24,9 +24,10 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 // Set 1: binding 0 = UBO z macierzami kości (animacja szkieletowa), podawany push descriptorem przy rysowaniu.
 [[nodiscard]] VkDescriptorSetLayout createBoneDescriptorSetLayout(VkDevice device);
 
-// Set z jednym samplerem obrazu (binding 0), podawany push descriptorem przy rysowaniu
-// (GUI, napisy). Layout nie wymaga puli ani setów per klatka.
-[[nodiscard]] VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageFlags stages);
+// Set z `count` samplerami obrazów (bindingi 0..count-1), podawany push descriptorem przy rysowaniu
+// (GUI, napisy, przebieg końcowy: scena HDR + warstwa GUI). Layout nie wymaga puli ani setów per klatka.
+[[nodiscard]] VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageFlags stages,
+                                                              uint32_t count = 1);
 
 // Set compute shadera kafli głębokości (test zasłonięcia, renderer_occlusion.cpp): binding 0 = obraz głębokości
 // (SAMPLED_IMAGE, odczyt Load), binding 1 = bufor wyników (STORAGE_BUFFER). Push descriptor.

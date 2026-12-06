@@ -72,6 +72,10 @@ public:
     bool isDepthClampSupported() const { return depthClampSupported_; }
     // Trwała pamięć potoków (plik w cache/) - ta sama, którą zwraca vk::pipelineCache().
     VkPipelineCache pipelineCache() const { return pipelineCache_.handle(); }
+    // Wyjście HDR: przestrzenie barw HDR swapchaina (VK_EXT_swapchain_colorspace) i metadane jasności
+    // (VK_EXT_hdr_metadata) - włączone, gdy sterownik je ma.
+    bool hdrColorSpacesEnabled() const { return hdrColorSpacesEnabled_; }
+    bool hdrMetadataEnabled() const { return hdrMetadataEnabled_; }
 
 private:
     // Wewnętrzne kroki inicjalizacji Vulkana:
@@ -104,6 +108,8 @@ private:
     std::shared_ptr<vk::ValidationDiagnostics> validationDiagnostics_ = std::make_shared<vk::ValidationDiagnostics>();
     bool tessellationSupported_ = false;
     bool depthClampSupported_ = false;
+    bool hdrColorSpacesEnabled_ = false;
+    bool hdrMetadataEnabled_ = false;
     std::string appName_;                                  // nazwa pliku pamięci potoków
     vk::PipelineCacheFile pipelineCache_;
     uint32_t instanceApiVersion_ = VK_API_VERSION_1_4;   // co obsługuje loader (vkEnumerateInstanceVersion)

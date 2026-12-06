@@ -69,6 +69,7 @@ private:
     GuiCheckBox* checkShadows_ = nullptr;
     GuiCheckBox* checkLinearFog_ = nullptr;
     GuiCheckBox* checkParticles_ = nullptr;
+    GuiCheckBox* checkHdr_ = nullptr;
     GuiTrackBar* barMusicVol_ = nullptr;
     GuiTrackBar* barSfxVol_ = nullptr;
     GuiTrackBar* barMasterVol_ = nullptr;

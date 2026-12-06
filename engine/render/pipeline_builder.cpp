@@ -28,11 +28,13 @@ VkPipelineColorBlendAttachmentState blendState(BlendMode mode) {
     s.colorBlendOp = VK_BLEND_OP_ADD;
     s.alphaBlendOp = VK_BLEND_OP_ADD;
     switch (mode) {
-        case BlendMode::Alpha:          // kolor: src * a + dst * (1 - a); alfa celu = alfa źródła
+        case BlendMode::Alpha:          // kolor: src * a + dst * (1 - a); alfa: a + dst * (1 - a) - pokrycie
+            // Alfa celu ma znaczenie w warstwie GUI (czysta = 0): kumuluje pokrycie wszystkich warstw, a kolor
+            // jest wtedy przemnożony przez alfę - przebieg końcowy nakłada ją na scenę wzorem "over".
             s.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             s.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             s.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            s.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            s.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             break;
         case BlendMode::Premultiplied:  // src + dst * (1 - a)
             s.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;

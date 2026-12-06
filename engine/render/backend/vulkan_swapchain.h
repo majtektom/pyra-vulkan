@@ -8,6 +8,11 @@
 
 namespace engine3d {
 
+// Jak obraz swapchaina trafia na ekran: Sdr - zwykły sRGB (0..1), ScRgb - liniowy FP16 z barwami sRGB, gdzie
+// 1,0 = 80 nitów (biel pulpitu = 203 nity, czyli 2,54), a wartości powyżej 1 są jaśniejsze (ekran HDR), Hdr10 - 10 bitów, barwy BT.2020, kodowanie PQ
+// (jasność bezwzględna w nitach, jak telewizja HDR).
+enum class OutputColorSpace { Sdr, ScRgb, Hdr10 };
+
 /**
  * @brief Klasa zarządzająca łańcuchem wymiany (Swapchain) w interfejsie Vulkan.
  *
@@ -62,6 +67,15 @@ public:
      */
     void recreate(uint32_t width, uint32_t height);
     
+    // Wyjście HDR: prośba działa przy następnym recreate(); gdy ekran/sterownik nie ma przestrzeni barw HDR,
+    // swapchain zostaje SDR. hdrSupported - czy powierzchnia okna zgłasza scRGB albo HDR10 (sprawdzane przy tworzeniu).
+    void setHdrRequested(bool on) { hdrRequested_ = on; }
+    bool hdrSupported() const { return hdrSupported_; }
+    OutputColorSpace outputColorSpace() const { return outputColorSpace_; }
+    // Jasność dla telewizora (VK_EXT_hdr_metadata): szczytowa i "biel papieru" w nitach; stosowana przy tworzeniu.
+    // Działającemu swapchainowi HDR wysyła nowe metadane od razu.
+    void setHdrLuminance(float peakNits, float paperWhiteNits);
+
     // Konfiguracja trybu prezentacji (np. Mailbox dla braku limitu FPS, FIFO dla V-Sync).
     void setPresentMode(VkPresentModeKHR mode) { presentMode_ = mode; }
     VkPresentModeKHR presentMode() const { return presentMode_; }
@@ -71,6 +85,7 @@ private:
     void createImageViews();
     void createDepthResources();
     void cleanup();
+    void applyHdrMetadata();
  
     std::shared_ptr<VulkanContext> context_;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
@@ -78,6 +93,11 @@ private:
     VkFormat depthFormat_;
     VkExtent2D extent_;
     VkPresentModeKHR presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
+    bool hdrRequested_ = false;
+    bool hdrSupported_ = false;
+    OutputColorSpace outputColorSpace_ = OutputColorSpace::Sdr;
+    float peakNits_ = 1700.0f;
+    float paperWhiteNits_ = 300.0f;
     std::vector<VkImage> images_;
     std::vector<VulkanImageView> imageViews_;
  

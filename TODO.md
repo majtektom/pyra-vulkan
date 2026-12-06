@@ -70,6 +70,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [x] HDR i tonemapping — scena w `R16G16B16A16_SFLOAT`, `Renderer::setToneMapping`
   (None/ACES/AgX, `renderer_tonemap.cpp`); domyślnie None (wygląd jak dawniej).
   Zostaje: bloom, automatyczna ekspozycja.
+- [x] Wyjście HDR na ekran (scRGB/HDR10, `Renderer::setHdrOutput`, opcja w `GameSettingsWindow`).
+  Zostaje: suwak jasności bieli/szczytu w ustawieniach, odczyt jasności ekranu z systemu.
 - [ ] Render graph — automatyczne bariery i kolejność przebiegów.
 - [ ] Push constants → SSBO z indeksem, gdy scena urośnie (materiały, dane
   obiektów).

@@ -98,6 +98,22 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
     label(12, comboY[1] - 6, "Synchronizacja pionowa");
     label(12, comboY[2] - 6, "Limit klatek (FPS)");
 
+    // HDR obok list (przed nimi - rozwinięta lista leży wtedy nad nim). Ekran musi mieć HDR włączony w systemie;
+    // gdy swapchain HDR się nie uda, ptaszek wraca i gracz dostaje podpowiedź.
+    checkHdr_ = new GuiCheckBox(w, "hdr", 340, comboY[1]);
+    checkHdr_->setText("HDR");
+    checkHdr_->setOnToggle([this](bool on) {
+        Renderer* r = engine_.getRenderer();
+        if (!r) return;
+        r->setHdrOutput(on);
+        const bool active = r->hdrOutputActive();
+        settings_.hdr = active;
+        checkHdr_->setChecked(active);
+        if (on && !active && onMessage) onMessage("Ekran nie obsługuje HDR (włącz HDR w ustawieniach systemu)");
+        else if (active && r->hdrHeadroom() <= 1.0f && onMessage)
+            onMessage("HDR włączony, ale okno jest na ekranie bez HDR - przenieś je na ekran z HDR");
+    });
+
     comboFps_ = new GuiComboBox(w, "fps", 12, comboY[2], 300);
     for (const char* s : {"Bez limitu", "30 FPS", "60 FPS", "120 FPS", "144 FPS"}) comboFps_->addItem(s);
     comboFps_->setOnSelect([this](const std::string&) {
@@ -191,6 +207,7 @@ void GameSettingsWindow::sync() {
     checkShadows_->setChecked(settings_.shadowsEnabled());
     checkLinearFog_->setChecked(settings_.linearFog);
     checkParticles_->setChecked(settings_.particles);
+    checkHdr_->setChecked(engine_.getRenderer() && engine_.getRenderer()->hdrOutputActive());
     comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
     comboPresent_->setSelected(settings_.presentMode);
     for (int i = 0; i < 5; ++i) {

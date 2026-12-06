@@ -279,6 +279,19 @@ void VulkanContext::createInstance(const std::string& appName) {
         throw std::runtime_error("Synchronization Validation wymaga VK_EXT_layer_settings (zaktualizuj Vulkan Validation Layers)");
     if (validationLayersEnabled_) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (layerSettingsAvailable) extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+    // Przestrzenie barw HDR swapchaina (scRGB, HDR10) - opcjonalne; bez nich wyjście HDR jest niedostępne.
+    {
+        uint32_t count = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
+        for (const auto& e : available) {
+            if (std::strcmp(e.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0) {
+                extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+                hdrColorSpacesEnabled_ = true;
+            }
+        }
+    }
 
     vk::ValidationLayerSettings settings(synchronizationValidationEnabled_);
     auto debugInfo = debugMessengerInfo(validationDiagnostics_.get());
@@ -518,8 +531,22 @@ void VulkanContext::createLogicalDevice() {
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &features;
-    createInfo.enabledExtensionCount = static_cast<uint32_t>(kDeviceExtensions.size());
-    createInfo.ppEnabledExtensionNames = kDeviceExtensions.data();
+    // Rozszerzenia urządzenia: wymagane + opcjonalne VK_EXT_hdr_metadata (jasność ekranu HDR dla telewizora).
+    std::vector<const char*> deviceExtensions = kDeviceExtensions;
+    {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
+        for (const auto& e : available) {
+            if (std::strcmp(e.extensionName, VK_EXT_HDR_METADATA_EXTENSION_NAME) == 0) {
+                deviceExtensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+                hdrMetadataEnabled_ = true;
+            }
+        }
+    }
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
     if (vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć urządzenia logicznego Vulkan");

@@ -303,7 +303,7 @@ public:
     void recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
 
     // Część 3: nakładka (GUI, tekst) z własnym, wyczyszczonym buforem głębokości.
-    void recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex);
+    bool recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex);   // true - narysowano GUI
 
 
     TextureHandle loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat, bool disableAlpha = false);
@@ -354,10 +354,15 @@ public:
 
     VkDevice device() const { return vulkanContext_->device(); }
     VkPhysicalDevice physicalDevice() const { return vulkanContext_->physicalDevice(); }
-    // Kolor sceny: HDR (cel hdrColorImages_), nakładki: swapchain (po tonemapowaniu).
+    // Kolor sceny: HDR (cel hdrColorImages_), nakładki: warstwa GUI (uiImages_, stały format niezależny od HDR).
     VkFormat colorFormat() const { return kHdrColorFormat; }
-    VkFormat overlayColorFormat() const { return swapchain_ ? swapchain_->imageFormat() : VK_FORMAT_UNDEFINED; }
+    VkFormat overlayColorFormat() const { return kUiColorFormat; }
     void setToneMapping(ToneMapping mode, float exposure);    // renderer_tonemap.cpp
+    void setHdrOutput(bool enabled);                          // renderer_tonemap.cpp
+    void setHdrLuminance(float peakNits, float paperWhiteNits);
+    [[nodiscard]] bool hdrOutputActive() const;
+    [[nodiscard]] bool hdrOutputSupported() const;
+    [[nodiscard]] float hdrHeadroom() const;
     [[nodiscard]] ToneMapping toneMapping() const { return toneMapping_; }
     VkFormat depthFormat() const { return swapchain_ ? swapchain_->depthFormat() : VK_FORMAT_UNDEFINED; }
 
@@ -685,14 +690,30 @@ private:
     void destroySceneColorResources();
 
     // HDR i tonemapowanie (renderer_tonemap.cpp): scena (oświetlenie, niebo, przezroczyste) rysuje do obrazu
-    // R16G16B16A16_SFLOAT tej klatki - jasność może przekraczać 1. Przed nakładkami przebieg tonemapowania
-    // zamienia go na kolor ekranu (swapchain sRGB). GUI i tekst rysują już na swapchainie, bez krzywej.
+    // R16G16B16A16_SFLOAT tej klatki - jasność może przekraczać 1. GUI i tekst rysują do warstwy uiImages_
+    // (sRGB, kolor przemnożony przez alfę). Przebieg końcowy łączy obie i koduje wynik dla ekranu SDR albo HDR.
     static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    static constexpr VkFormat kUiColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+    // Push constants przebiegu końcowego - ten sam układ co cbuffer TonemapPush w post/tonemap.hlsl.
+    struct TonemapPush {
+        float exposure;
+        uint32_t mode;            // ToneMapping
+        uint32_t outputMode;      // OutputColorSpace
+        uint32_t uiPresent;
+        float paperWhiteNits;
+        float peakNits;
+        uint32_t debugView;       // ENGINE_HDR_DEBUG - mapa jasności
+        float pad;
+    };
+    static_assert(sizeof(TonemapPush) == 32, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
     void createHdrTargets();          // zależne od rozdzielczości - przy starcie i zmianie okna
     void destroyHdrTargets();
-    void createTonemapPipeline();     // raz przy starcie
+    void createTonemapResources();    // raz przy starcie: układ, ustawienia z ENGINE_*, potok
+    void createTonemapPipeline();     // przy starcie i po zmianie formatu swapchaina (HDR wł./wył.)
     void destroyTonemapPipeline();
-    void recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex);
+    void setHdrOutputNow(bool enabled);
+    [[nodiscard]] float effectiveHdrPeakNits() const;
+    void recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn);
 
     void registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex);
 
@@ -916,8 +937,17 @@ private:
     VkDescriptorSetLayout tonemapSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout tonemapLayout_ = VK_NULL_HANDLE;
     VkPipeline tonemapPipeline_ = VK_NULL_HANDLE;
+    VkFormat tonemapPipelineFormat_ = VK_FORMAT_UNDEFINED;   // format swapchaina, dla którego zbudowano potok
     ToneMapping toneMapping_ = ToneMapping::None;
     float exposure_ = 1.0f;
+    VulkanImage uiImages_[kMaxFrames];                // warstwa GUI (jedna na klatkę w locie)
+    VkImageView uiViews_[kMaxFrames] = {};
+    bool hdrPeakFixed_ = false;                       // szczyt z ENGINE_HDR_PEAK / gry, nie z ekranu
+    float hdrMetadataPeakNits_ = 0.0f;                // szczyt ostatnio wysłany w metadanych swapchaina
+    bool hdrDebugView_ = false;                       // ENGINE_HDR_DEBUG=1 - mapa jasności sceny
+    bool hdrRequested_ = false;                       // gra/ENGINE_HDR prosi o wyjście HDR
+    float hdrPeakNits_ = 1000.0f;                     // jasność szczytowa ekranu HDR
+    float hdrPaperWhiteNits_ = 203.0f;                // jasność bieli (1,0 sceny, GUI) na ekranie HDR
 
     // Ocean scene color (captured scene before ocean renders)
     VulkanImage sceneColorImages_[kMaxFrames];

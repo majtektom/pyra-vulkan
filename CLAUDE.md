@@ -74,6 +74,10 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `renderer->colorFormat()` (HDR), nakładki `Stage::Overlay` (GUI, tekst): `renderer->overlayColorFormat()` (swapchain).
   `Renderer::setToneMapping(None|Aces|AgX, ekspozycja)` - domyślnie None (jak przed HDR); `ENGINE_TONEMAP=none|aces|agx`,
   `ENGINE_EXPOSURE` wygrywają z grą. Kolor sceny dla oceanu (`ocean_scene_color`) też jest HDR.
+  GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
+  Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
+  swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.hlsl`; działa
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Push constants przebiegu: `TonemapPush` (renderer_impl.h) = cbuffer w shaderze.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza

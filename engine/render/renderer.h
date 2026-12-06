@@ -203,6 +203,18 @@ public:
     // ENGINE_TONEMAP=none|aces|agx i ENGINE_EXPOSURE=<x> nadpisują wybór gry (porównania zrzutów).
     void setToneMapping(ToneMapping mode, float exposure = 1.0f);
     [[nodiscard]] ToneMapping toneMapping() const;
+    // Prawdziwe wyjście HDR na ekran/telewizor HDR (swapchain scRGB albo HDR10). Wymaga ekranu z włączonym HDR
+    // w systemie; bez tego obraz zostaje SDR i hdrOutputActive() zwraca false. Zmiana odtwarza swapchain.
+    // ENGINE_HDR=0|1 wygrywa z grą. setHdrLuminance - jasność szczytowa ekranu i biel papieru (zwykła biel
+    // i GUI) w nitach (biel domyślnie 203 = biel pulpitu, szczyt domyślnie z ekranu - zapas jasności podany
+    // przez kompozytor; ENGINE_HDR_PEAK, ENGINE_HDR_PAPER_WHITE).
+    // ENGINE_HDR_DEBUG=1 - mapa jasności: kolorem miejsca jaśniejsze od bieli (tylko one zyskują na HDR).
+    void setHdrOutput(bool enabled);
+    [[nodiscard]] bool hdrOutputActive() const;
+    [[nodiscard]] bool hdrOutputSupported() const;
+    // Zapas jasności ponad biel (szczyt / biel papieru); 1 - wyjście SDR albo okno na ekranie bez HDR.
+    [[nodiscard]] float hdrHeadroom() const;
+    void setHdrLuminance(float peakNits, float paperWhiteNits);
     void setAmbientColor(float r, float g, float b);
     // Ambient hemisferyczny: setAmbientColor = światło od nieba (powierzchnie ku górze),
     // setAmbientGroundColor = od ziemi (ku dołowi). Bez wywołania ziemia ma kolor nieba.
@@ -248,8 +260,8 @@ public:
     uint32_t height() const;
 
     // Formaty celów rysowania. colorFormat - kolor SCENY (HDR, R16G16B16A16_SFLOAT): potoki dodatków rysujących
-    // w scenie (niebo, ocean, mgła, cząsteczki). overlayColorFormat - swapchain: potoki nakładek
-    // (IRenderFeature::Stage::Overlay - GUI, tekst), które rysują już po tonemapowaniu.
+    // w scenie (niebo, ocean, mgła, cząsteczki). overlayColorFormat - warstwa GUI (R8G8B8A8_SRGB, ta sama przy
+    // SDR i HDR): potoki nakładek (IRenderFeature::Stage::Overlay - GUI, tekst), nakładanych po tonemapowaniu.
     VkFormat colorFormat() const;
     VkFormat overlayColorFormat() const;
     VkFormat depthFormat() const;

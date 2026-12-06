@@ -75,8 +75,8 @@ R -> G : recordGBufferPass
 R -> G : recordLightingPass (deferred + forward opaque)
 R -> G : copySceneColor (jeśli feature potrzebuje)
 R -> G : recordTransparentPass (ocean, przezroczyste, sprite, mgła wolumetryczna)
-R -> G : recordTonemapPass (obraz HDR -> swapchain)
-R -> G : recordOverlayPass (GUI, tekst, kursor)
+R -> G : recordOverlayPass (GUI, tekst, kursor -> warstwa GUI)
+R -> G : recordTonemapPass (obraz HDR + warstwa GUI -> swapchain SDR/HDR)
 R -> S : submit + present
 @enduml
 ```
@@ -90,11 +90,25 @@ Dlaczego tak:
    obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Dopiero
    `recordTonemapPass` (`renderer_tonemap.cpp`, `post/tonemap.hlsl`) zamienia ją na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
-5. **Nakładka na końcu** — GUI ma własny wyczyszczony depth i ma być na wierzchu; rysuje już na
-   swapchainie, więc kolory GUI nie przechodzą przez krzywą tonemapowania.
+5. **Nakładka do osobnej warstwy** — GUI ma własny wyczyszczony depth i rysuje do obrazu
+   `uiImages_` (`R8G8B8A8_SRGB`, czyszczony do przezroczystej czerni). Mieszanie `BlendMode::Alpha`
+   zostawia w nim kolor przemnożony przez alfę i pokrycie, a przebieg końcowy nakłada go na scenę
+   wzorem "over" (`scena * (1 - a) + gui`). Kolory GUI nie przechodzą więc przez krzywą
+   tonemapowania, a na ekranie HDR mają jasność bieli papieru.
+6. **Kodowanie dla ekranu na końcu** — `Renderer::setHdrOutput(true)` tworzy swapchain HDR
+   (`OutputColorSpace`): scRGB (liniowy FP16, 1,0 = 80 nitów; sterownik opisuje biel jako 203 nity) albo HDR10 (barwy BT.2020, krzywa PQ
+   w nitach). Na ekranie HDR scena do bieli papieru wygląda jak w SDR, a jaśniejsze miejsca
+   (`hdrShoulder` w `tonemap.hlsl`) dochodzą łagodnie do jasności szczytowej ekranu
+   (biel 203 nity, szczyt = biel x zapas jasności ekranu z SDL3, czyli z ustawień HDR w KDE; okno na
+   ekranie SDR ma zapas 1 i wygląda dokładnie jak w SDR; na stałe: `setHdrLuminance`, `ENGINE_HDR_PEAK`).
+   Podgląd, które piksele są jaśniejsze od bieli: `ENGINE_HDR_DEBUG=1` (zielony 1-2x, żółty 2-4x,
+   pomarańczowy 4-8x, czerwony > 8x). W grach na tym silniku jest ich mało (Osadnicy ok. 4% - oświetlony
+   śnieg, 08_game prawie nic poza tarczą słońca), więc obraz HDR wygląda prawie jak SDR. Jeśli system nie ma włączonego HDR, sterownik
+   nie zgłasza tych przestrzeni barw i obraz zostaje SDR (`hdrOutputActive()` = false).
 
 Format celu koloru zależy od etapu dodatku: rysujący w scenie bierze `Renderer::colorFormat()`
-(HDR), nakładka (`Stage::Overlay`) - `Renderer::overlayColorFormat()` (swapchain sRGB).
+(HDR), nakładka (`Stage::Overlay`) - `Renderer::overlayColorFormat()` (warstwa GUI, ta sama przy
+ekranie SDR i HDR - potoków nakładek nie trzeba przebudowywać po przełączeniu).
 
 Potoki (grafika i compute) powstają z trwałą pamięcią potoków `vk::pipelineCache()`
 (`render/backend/pipeline_cache.h`): skompilowany przez sterownik kod karty jest zapisywany do
