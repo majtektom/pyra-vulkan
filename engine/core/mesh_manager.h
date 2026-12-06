@@ -54,6 +54,10 @@ public:
     void loadInstanceBuffer(const std::string& name, VkDeviceSize size);
     void updateInstanceBuffer(const std::string& name, const void* data, VkDeviceSize size, uint32_t instanceCount);
     std::shared_ptr<GpuMesh> getMesh(const std::string& name);
+    // To samo bez kopii shared_ptr - dla ścieżki renderu (paczka co klatkę dla każdego obiektu). Kopia shared_ptr to
+    // atomowa zmiana licznika, a wątki ekstrakcji biorą tę samą siatkę (np. jeden gatunek drzewa) naraz - licznik
+    // skacze między rdzeniami. Wskaźnik ważny do usunięcia/nadpisania siatki (paczki trzymają i tak same VkBuffer).
+    [[nodiscard]] const GpuMesh* findMesh(const std::string& name) const;
     // Usuwa siatkę (albo wszystkie o nazwie zaczynającej się od prefix). Bufory nie są niszczone od razu -
     // GPU może jeszcze z nich czytać; zwalniamy je po osiągnięciu wartości timeline.
     // Siatki tworzone w trakcie gry (drogi, teren nowej mapy) trzeba usuwać, inaczej zostają w pamięci GPU.

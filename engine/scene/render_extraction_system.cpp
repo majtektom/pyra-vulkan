@@ -97,7 +97,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     // materiał już jest; encję bez materiału odkładają do listy `pending_`, a tę obsługuje krok 2 na jednym
     // wątku. Dawniej osobna jednowątkowa pętla sprawdzała co klatkę wszystkie encje (las 08_game: 0,31 ms).
     //
-    // Bezpieczeństwo wątkowe: getMesh() i getWorldMatrix() tylko czytają (TransformSystem skończył), materiały
+    // Bezpieczeństwo wątkowe: findMesh() i getWorldMatrix() tylko czytają (TransformSystem skończył), materiały
     // tylko czytane, registerTexture() ma własną blokadę (AssetRegistry).
     // ------------------------------------------------------------------
     // Bufor na każdy wątek roboczy + jeden dla wątku wywołującego (on też przetwarza kawałki) - JobSystem::currentSlot.

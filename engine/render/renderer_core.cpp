@@ -470,6 +470,9 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.view = view.view;
     ubo.proj = view.projection;
     ubo.invViewProj = inverse(multiply(ubo.proj, ubo.view));
+    // Narożniki bryły widzenia raz na klatkę (z tej samej odwrotności co UBO) - potrzebne do podziału kaskad
+    // i do macierzy każdego światła kierunkowego.
+    const std::array<Vec3, 8> cameraCorners = buildCameraFrustumCorners(ubo.invViewProj);
     std::memcpy(ubo.camRight, &view.cameraRight, sizeof(Vec3));
     std::memcpy(ubo.camUp, &view.cameraUp, sizeof(Vec3));
     std::memcpy(ubo.cameraPos, &view.cameraPosition, sizeof(Vec3));
@@ -494,7 +497,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.shadowFilterQuality = shadowPcfLevel_;
     {
         // Głębokości bliskiej i dalekiej płaszczyzny kamery (do podziału kaskad).
-        const auto corners = buildCameraFrustumCorners(view);
+        const auto& corners = cameraCorners;
         const float nearDepth = std::abs(transformPoint(view.view, corners[0]).z);
         const float cameraFar = std::abs(transformPoint(view.view, corners[4]).z);
         float start = dirShadowStart_;
@@ -535,7 +538,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
         Vec3 lDir = {l.direction[0], l.direction[1], l.direction[2]};
         
         if (type == 1) { // Directional
-            auto frustumCorners = buildCameraFrustumCorners(view);
+            auto frustumCorners = cameraCorners;   // kopia - niżej przycinana do zasięgu cieni
             const float nearDepth = std::abs(transformPoint(view.view, frustumCorners[0]).z);
             for (int corner = 4; corner < 8; ++corner) {
                 const Vec3 ray = frustumCorners[corner] - view.cameraPosition;

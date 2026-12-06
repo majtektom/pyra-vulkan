@@ -544,8 +544,7 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
 
 // 8 narożników bryły widzenia kamery w świecie: narożniki sześcianu NDC (-1..1, głębokość 0..1) przemnożone przez
 // odwrotność macierzy widok-rzut (i podzielone przez w).
-std::array<Vec3, 8> Renderer::RendererImpl::buildCameraFrustumCorners(const RenderView& view) const {
-    const Matrix4 invViewProj = inverse(multiply(view.projection, view.view));
+std::array<Vec3, 8> Renderer::RendererImpl::buildCameraFrustumCorners(const Matrix4& invViewProj) {
     std::array<Vec3, 8> corners{};
     size_t index = 0;
     for (int z = 0; z < 2; ++z) {

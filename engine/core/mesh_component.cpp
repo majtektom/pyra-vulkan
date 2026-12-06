@@ -64,7 +64,7 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
                                float lodFade, bool shadows) {
     const std::string& name = lodMeshName(level);
     if (name.empty()) return;   // poziom "nie rysuj" (obiekt za granicą widoczności)
-    auto gpuMesh = meshManager.getMesh(name);
+    const GpuMesh* gpuMesh = meshManager.findMesh(name);   // bez kopii shared_ptr (wątki ekstrakcji)
     if (!gpuMesh) return;
     // Siatka instancjonowana bez instancji (np. emiter cząsteczek, który akurat nic nie wyrzuca) - nic do
     // narysowania. Bez tego rysowanie z liczbą instancji 1 pokazałoby starą cząsteczkę z bufora.

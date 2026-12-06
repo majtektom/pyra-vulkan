@@ -1,6 +1,8 @@
 #include "render/renderer_impl.h"
 
 #include <cstring>
+#include <algorithm>
+#include <functional>
 
 namespace engine3d {
 
@@ -129,9 +131,11 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
     Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
     std::sort(gbufferOrder_.begin(), gbufferOrder_.end(), [](const GBufferDraw& a, const GBufferDraw& b) {
         if (a.group != b.group) return a.group < b.group;
-        if (a.pipeline != b.pipeline) return a.pipeline < b.pipeline;
+        // Uchwyty Vulkana to wskaźniki - "<" na niezwiązanych wskaźnikach nie ma w C++ gwarantowanego porządku,
+        // std::less ma (ścisły porządek całkowity). Potrzebne jest tylko grupowanie równych, a sort wymaga spójnego porządku.
+        if (a.pipeline != b.pipeline) return std::less<>{}(a.pipeline, b.pipeline);
         if (a.ring != b.ring) return a.ring < b.ring;
-        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return a.packet->vertexBuffer < b.packet->vertexBuffer;
+        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return std::less<>{}(a.packet->vertexBuffer, b.packet->vertexBuffer);
         return a.packet->distanceToCamera < b.packet->distanceToCamera;
     });
 }

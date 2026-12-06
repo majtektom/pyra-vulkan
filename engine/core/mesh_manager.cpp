@@ -334,6 +334,12 @@ std::shared_ptr<GpuMesh> MeshManager::getMesh(const std::string& name) {
     return it != meshes_.end() ? it->second : nullptr;
 }
 
+// Siatka GPU po nazwie bez kopii shared_ptr (nullptr - nie ma takiej).
+const GpuMesh* MeshManager::findMesh(const std::string& name) const {
+    auto it = meshes_.find(name);
+    return it != meshes_.end() ? it->second.get() : nullptr;
+}
+
 std::optional<MeshHandle> MeshManager::handle(const std::string& name) const {
     if (!assetRegistry_) {
         return std::nullopt;

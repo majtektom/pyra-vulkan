@@ -554,7 +554,8 @@ public:
 private:
     void createUniformBuffers();
 
-    std::array<Vec3, 8> buildCameraFrustumCorners(const RenderView& view) const;
+    // invViewProj = inverse(projekcja * widok) - liczona raz w updateUniformBuffer (ta sama trafia do UBO).
+    static std::array<Vec3, 8> buildCameraFrustumCorners(const Matrix4& invViewProj);
 
     // Macierz widok-rzut jednej kaskady słońca: projekcja ortogonalna (promienie równoległe) obejmująca kulę wokół
     // wycinka widoku kamery. Kroki opisane w środku.

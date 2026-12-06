@@ -92,6 +92,7 @@ public:
         Node* neighbor[4]{};             // Sąsiedzi: [0]=lewo, [1]=góra, [2]=prawo, [3]=dół.
         bool visible = false;            // Czy węzeł jest widoczny dla kamery.
         int meshId = -1;                 // Unikalny identyfikator siatki węzła.
+        std::string gpuMeshName;         // Nazwa siatki węzła w MeshManager ("<teren>_node_<meshId>") - liczona raz przy wysyłaniu.
         int neighborLodDiff[4]{};        // Różnica LOD z każdym sąsiadem.
         int vertexOffset = 0;            // Offset w globalnym buforze wierzchołków (nieużywane w obecnej wersji).
         int indexOffset = 0;             // Offset w globalnym buforze indeksów (nieużywane w obecnej wersji).
@@ -402,6 +403,8 @@ public:
     int visibleCount = 0;                 // Liczba widocznych węzłów w ostatniej klatce.
     std::vector<TerrainLayer> layers;     // Warstwy tekstur (splatting).
     std::string meshName_;                // Nazwa siatki w menadżerze GPU.
+    // Nazwy wspólnych buforów indeksów: [poziom LOD * 16 + układ zszycia] - liczone raz przy wysyłaniu, nie co klatkę.
+    std::vector<std::string> indexMeshNames_;
 
 private:
     std::shared_ptr<TerrainSurface> surface_;   // wspólne dane powierzchni dla paczek węzłów (collectRenderPackets)

@@ -147,6 +147,7 @@ void Terrain::uploadTo(MeshManager& mgr) {
     
     // Upload shared LOD index buffers
     TerrainIndexGenerator indexGen(gridRes_);
+    indexMeshNames_.assign(static_cast<size_t>(maxLodLevels_) * 16, std::string{});
     for (int lod = 0; lod < maxLodLevels_; ++lod) {
         for (int config = 0; config < 16; ++config) {
             std::vector<uint32_t> indices;
@@ -157,6 +158,7 @@ void Terrain::uploadTo(MeshManager& mgr) {
             
             std::string name = meshName_ + "_indices_lod" + std::to_string(lod) + "_config" + std::to_string(config);
             mgr.loadMesh(name, indexMesh);
+            indexMeshNames_[static_cast<size_t>(lod) * 16 + static_cast<size_t>(config)] = std::move(name);
         }
     }
 }
@@ -413,8 +415,8 @@ void Terrain::uploadNodeMeshes(Node* node, MeshManager& mgr, const std::string& 
         }
     }
 
-    std::string name = prefix + "_node_" + std::to_string(node->meshId);
-    mgr.loadMesh(name, nodeMesh);
+    node->gpuMeshName = prefix + "_node_" + std::to_string(node->meshId);
+    mgr.loadMesh(node->gpuMeshName, nodeMesh);
 }
 
 void Terrain::updateLeafLods(Node* node, const Vec3& camPos) {
@@ -479,14 +481,12 @@ void Terrain::collectRenderPackets(
     surface_->heightmapEnabled = heightmapEnabled;
     surface_->scaleY = scaleY_;
 
-    // Najpierw węzły widoczne, potem węzły tylko do cieni (poza kadrem).
-    std::vector<Node*> nodes = visibleNodes_;
-    const size_t visibleEnd = nodes.size();
-    nodes.insert(nodes.end(), shadowNodes_.begin(), shadowNodes_.end());
-    for (size_t ni = 0; ni < nodes.size(); ++ni) {
-        Node* node = nodes[ni];
-        std::string nodeMeshName = meshName_ + "_node_" + std::to_string(node->meshId);
-        auto gpuMesh = meshManager.getMesh(nodeMeshName);
+    // Najpierw węzły widoczne, potem węzły tylko do cieni (poza kadrem) - indeks ni przechodzi przez obie listy
+    // bez sklejania ich w nową (kopię) co klatkę.
+    const size_t visibleEnd = visibleNodes_.size();
+    for (size_t ni = 0; ni < visibleEnd + shadowNodes_.size(); ++ni) {
+        Node* node = ni < visibleEnd ? visibleNodes_[ni] : shadowNodes_[ni - visibleEnd];
+        const GpuMesh* gpuMesh = meshManager.findMesh(node->gpuMeshName);   // nazwa policzona przy wysyłaniu
         if (!gpuMesh) continue;
 
         bool needLeftStitch = false, needRightStitch = false;
@@ -522,8 +522,9 @@ void Terrain::collectRenderPackets(
         const float tessFactor = tessellationActive ? std::max(1.0f, tessellationLevel) : 1.0f;
         const float tessDistance = node->sizeXZ * 4.0f * lodDistanceScale_;
 
-        std::string indexMeshName = meshName_ + "_indices_lod" + std::to_string(cpuLod) + "_config" + std::to_string(stitchConfig);
-        auto gpuIndexMesh = meshManager.getMesh(indexMeshName);
+        const size_t indexSlot = static_cast<size_t>(cpuLod) * 16 + static_cast<size_t>(stitchConfig);
+        if (indexSlot >= indexMeshNames_.size()) continue;
+        const GpuMesh* gpuIndexMesh = meshManager.findMesh(indexMeshNames_[indexSlot]);
         if (!gpuIndexMesh) continue;
 
         RenderPacket packet;

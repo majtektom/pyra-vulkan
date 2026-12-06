@@ -50,6 +50,13 @@ bool ViewFrustum::intersects(const Vec3& min, const Vec3& max) const {
 
 namespace {
 
+// Klucz komórki (albo bloku) z dwóch numerów całkowitych: x w górnych 32 bitach, z w dolnych. Liczymy na
+// uint64_t - numery bywają ujemne (świat po obu stronach zera), a przesuwanie ujemnej liczby ze znakiem było
+// przed C++20 niezdefiniowane; na liczbach bez znaku zapis jest jednoznaczny w każdej wersji języka.
+uint64_t cellKey(int64_t x, int64_t z) {
+    return (static_cast<uint64_t>(x) << 32) | (static_cast<uint64_t>(z) & 0xffffffffu);
+}
+
 // Czy prostopadłościan może rzucić cień w kadr: trafia w kwadrat którejś kaskady słońca i w obszar jej odbiorców
 // (shadow_receivers.h) albo w zasięg światła lokalnego z cieniem. Dane są z poprzedniej klatki (kamera mogła się
 // przesunąć albo obrócić), więc zapas jest duży: 10% mapy w x/y i 10% szerokości kaskady w głębokości.
@@ -90,7 +97,7 @@ bool entityBounds(const MeshComponent& mc, const Matrix4& world, MeshManager& me
     bool any = false;
     auto add = [&](const std::string& name) {
         if (name.empty()) return true;   // poziom "nie rysuj"
-        auto gpu = meshes.getMesh(name);
+        const GpuMesh* gpu = meshes.findMesh(name);
         if (!gpu || !gpu->hasBounds || gpu->instanceBuffer) return false;
         Vec3 mn, mx;
         transformBounds(world, gpu->boundsMin, gpu->boundsMax, mn, mx);
@@ -126,7 +133,7 @@ void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
     scene.noteRenderCellsRebuilt();   // zmienią się flagi inRenderCells (TransformSystem - lista nieruchomych)
     cells_.clear();
     dynamic_.clear();
-    std::unordered_map<int64_t, size_t> cellIndex;
+    std::unordered_map<uint64_t, size_t> cellIndex;
     const float inf = std::numeric_limits<float>::infinity();
     for (const auto& owned : scene.getEntities()) {
         Entity* e = owned.get();
@@ -146,7 +153,7 @@ void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
         const Vec3 c = (mn + mx) * 0.5f;
         const auto ix = static_cast<int64_t>(std::floor(c.x / kCellSize));
         const auto iz = static_cast<int64_t>(std::floor(c.z / kCellSize));
-        auto [it, inserted] = cellIndex.emplace((ix << 32) ^ (iz & 0xffffffff), cells_.size());
+        auto [it, inserted] = cellIndex.emplace(cellKey(ix, iz), cells_.size());
         if (inserted) {
             cells_.emplace_back();
             cells_.back().min = mn;
@@ -177,9 +184,9 @@ void RenderCells::buildBlocks() {
     auto blockKey = [blockSize](const Cell& c) {
         const auto bx = static_cast<int64_t>(std::floor((c.min.x + c.max.x) * 0.5f / blockSize));
         const auto bz = static_cast<int64_t>(std::floor((c.min.z + c.max.z) * 0.5f / blockSize));
-        return (bx << 32) ^ (bz & 0xffffffff);
+        return cellKey(bx, bz);
     };
-    std::vector<std::pair<int64_t, uint32_t>> order(cells_.size());
+    std::vector<std::pair<uint64_t, uint32_t>> order(cells_.size());
     for (uint32_t i = 0; i < cells_.size(); ++i) order[i] = {blockKey(cells_[i]), i};
     std::sort(order.begin(), order.end());
     std::vector<Cell> sorted;
