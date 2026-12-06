@@ -22,28 +22,33 @@ void NavGrid::init(int width, int height, float cellSize, const Vec3& origin) {
     stamp_ = 0;
 }
 
+// Komórka przechodnia: w siatce, bez blokady stałej (woda, stromizna) i bez przeszkody (licznik budynków na niej = 0).
 bool NavGrid::isWalkable(int cx, int cz) const {
     if (!inBounds(cx, cz)) return false;
     const int i = index(cx, cz);
     return staticBlocked_[i] == 0 && obstacleCount_[i] == 0;
 }
 
+// Czy komórka ma blokadę stałą (poza siatką - zawsze tak).
 bool NavGrid::isStaticBlocked(int cx, int cz) const {
     if (!inBounds(cx, cz)) return true;
     return staticBlocked_[index(cx, cz)] != 0;
 }
 
+// Jak isWalkable, ale dla punktu świata (x, z).
 bool NavGrid::isWalkableWorld(float x, float z) const {
     int cx, cz;
     if (!worldToCell(x, z, cx, cz)) return false;
     return isWalkable(cx, cz);
 }
 
+// Blokada stała komórki - ustawiana raz z terenu (woda, strome zbocza).
 void NavGrid::setStaticBlocked(int cx, int cz, bool blocked) {
     if (!inBounds(cx, cz)) return;
     staticBlocked_[index(cx, cz)] = blocked ? 1 : 0;
 }
 
+// Woła fn(indeks) dla każdej komórki prostokąta świata [minX..maxX] x [minZ..maxZ] (obcięte do siatki).
 void NavGrid::forEachCellInRect(float minX, float minZ, float maxX, float maxZ,
                                 const std::function<void(int)>& fn) const {
     const int x0 = std::max(0, static_cast<int>(std::floor((minX - origin_.x) / cellSize_)));
@@ -63,6 +68,8 @@ void NavGrid::addObstacle(float minX, float minZ, float maxX, float maxZ) {
     });
 }
 
+// Zdejmuje przeszkodę z prostokąta: liczniki -1 (zliczanie - dwie nakładające się przeszkody nie zwalniają komórki
+// po usunięciu jednej).
 void NavGrid::removeObstacle(float minX, float minZ, float maxX, float maxZ) {
     forEachCellInRect(minX, minZ, maxX, maxZ, [this](int i) {
         if (obstacleCount_[i] > 0) --obstacleCount_[i];
@@ -80,12 +87,14 @@ bool NavGrid::isAreaFree(float minX, float minZ, float maxX, float maxZ) const {
     return free;
 }
 
+// Komórka zawierająca punkt świata; false - poza siatką.
 bool NavGrid::worldToCell(float x, float z, int& cx, int& cz) const {
     cx = static_cast<int>(std::floor((x - origin_.x) / cellSize_));
     cz = static_cast<int>(std::floor((z - origin_.z) / cellSize_));
     return inBounds(cx, cz);
 }
 
+// Środek komórki w świecie (y = 0 - wysokość ustala gra z terenu).
 Vec3 NavGrid::cellCenter(int cx, int cz) const {
     return {
         origin_.x + (static_cast<float>(cx) + 0.5f) * cellSize_,

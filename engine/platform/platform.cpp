@@ -10,6 +10,8 @@
 
 namespace engine3d {
 
+// Uruchamia SDL3 (wideo i zdarzenia, opcjonalnie SDL3_ttf), tworzy okno z obsługą Vulkana (SDL_WINDOW_VULKAN -
+// SDL przygotuje powierzchnię dla swapchaina) i niewidzialny kursor 1x1 do trybu "myszy w grze".
 Platform::Platform(const std::string& title, uint32_t width, uint32_t height)
     : width_(width), height_(height), preferredWidth_(width), preferredHeight_(height) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
@@ -39,6 +41,7 @@ Platform::Platform(const std::string& title, uint32_t width, uint32_t height)
     SDL_ShowWindow(window_);
 }
 
+// Sprząta w odwrotnej kolejności: kursor, okno, biblioteki SDL.
 Platform::~Platform() {
     if (invisibleCursor_) {
         SDL_DestroyCursor(invisibleCursor_);
@@ -52,6 +55,9 @@ Platform::~Platform() {
     SDL_Quit();
 }
 
+// Raz na klatkę: zbiera zdarzenia SDL do migawki wejścia `input_` (stan klawiszy i przycisków, ruch i kółko myszy -
+// ruch i kółko zerowane na początku, bo to przyrosty z tej klatki), zmiany rozmiaru okna i żądanie zamknięcia.
+// Stan klawiszy trzymamy sami (zdarzenia DOWN/UP), więc gra pyta o niego w dowolnej chwili klatki.
 void Platform::processEvents() {
     input_.mouseDeltaX = 0;
     input_.mouseDeltaY = 0;
@@ -148,6 +154,7 @@ void Platform::processEvents() {
     }
 }
 
+// Tryb "mysz w grze" (kamera FPS): SDL podaje tylko ruch względny, kursor znika i nie wychodzi z okna.
 void Platform::grabPointer(bool grab) {
     if (grab == pointerGrabbed_) return;
     pointerGrabbed_ = grab;
@@ -173,6 +180,8 @@ uint32_t Platform::height() const { return height_; }
 
 SDL_Window* Platform::nativeWindow() const { return window_; }
 
+// Pełny ekran w rozdzielczości wybranej przez grę (albo pełny ekran pulpitu, gdy takiego trybu nie ma); powrót do
+// okna przywraca zapamiętany rozmiar i środkuje okno.
 void Platform::setFullscreen(bool fullscreen) {
     if (!window_ || fullscreen_ == fullscreen) return;
     if (fullscreen) {

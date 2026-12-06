@@ -27,6 +27,8 @@ struct LocalFogVolume
 
 [[vk::binding(1, 1)]] StructuredBuffer<LocalFogVolume> localFogVolumes;
 
+// Gęstość lokalnych obłoków mgły w punkcie: każdy obłok to elipsoida w pudle (odległość znormalizowana półwymiarami),
+// z miękkim brzegiem (smoothstep w ostatnim ułamku fadeWidth).
 float localFogDensity(float3 worldPos, uint volumeCount)
 {
     float density = 0.0;
@@ -90,6 +92,8 @@ groupshared float distances[FROXEL_Z];
 // Jedna grupa = jedna kolumna froxeli (piksel ekranu × FROXEL_Z plasterków wzdłuż promienia).
 // Wynik w plasterku z: (światło rozproszone od kamery do plasterka, transmitancja do plasterka).
 [numthreads(1, 1, FROXEL_Z)]
+// Jedna kolumna froxeli (x, y ekranu): dla plastra z liczymy gęstość i światło (słońce z mapą cieni, światła
+// lokalne), a potem sumujemy od kamery w głąb - przepuszczalność mnoży się przez exp(-gęstość * grubość plastra).
 void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 {
     uint width, height, slices;

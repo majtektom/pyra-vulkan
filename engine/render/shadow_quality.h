@@ -23,6 +23,7 @@ struct ShadowQualityPreset {
     uint32_t pcfLevel = 2;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
 };
 
+// Ustawienia presetu: {kaskady słońca, światła lokalne z cieniem, poziom PCF}.
 inline constexpr ShadowQualityPreset shadowQualityPreset(ShadowQuality q) {
     switch (q) {
     case ShadowQuality::Off: return {0, 0, 0};
@@ -33,6 +34,7 @@ inline constexpr ShadowQualityPreset shadowQualityPreset(ShadowQuality q) {
     return {4, 4, 2};
 }
 
+// Nazwa presetu do listy w oknie ustawień.
 inline constexpr const char* shadowQualityName(ShadowQuality q) {
     switch (q) {
     case ShadowQuality::Off: return "Wyłączone";

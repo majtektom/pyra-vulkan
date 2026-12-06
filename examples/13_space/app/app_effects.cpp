@@ -18,6 +18,7 @@ namespace {
 ColorRange same(const particles::ParticleColor& c) { return {c, c}; }
 } // namespace
 
+// Tworzy emitery cząsteczek używane w grze (dym, para, ogień, iskry...) - raz, przed initialize systemu cząsteczek.
 void SpaceApp::createEffects() {
     effects_.addEmitter({.name = "smoke", .maxParticles = 1400, .lifeTime = {2.2f, 4.5f}, .size = {1.2f, 2.2f}, .endSize = ValueRange{7.0f, 12.0f},
                          .color = {{0.82f, 0.80f, 0.78f, 0.34f}, {0.92f, 0.90f, 0.88f, 0.42f}}, .endColor = same({0.6f, 0.6f, 0.6f, 0.0f}),
@@ -47,6 +48,7 @@ void SpaceApp::createEffects() {
                         *engine_.getRenderer(), *engine_.getAssetRegistry(), &engine_.getJobSystem());
 }
 
+// Wybuch: jednorazowe wyrzuty ognia, iskier i dymu w punkcie oraz wstrząs kamery.
 void SpaceApp::explosion(const Vec3& pos) {
     if (ParticleEmitter* e = effects_.findEmitter("fire")) e->burst(320, pos);
     if (ParticleEmitter* e = effects_.findEmitter("sparks")) e->burst(220, pos);
@@ -54,6 +56,8 @@ void SpaceApp::explosion(const Vec3& pos) {
     shake_ = 1.2f;
 }
 
+// Efekty co klatkę: pokazywany ciąg goni prawdziwy wykładniczo (1 - exp(-dt * k) - niezależne od FPS), nogi
+// i spadochron ze stałą prędkością; światło silnika, dym w powietrzu, para/pył od ziemi, obłoczki RCS, plazma.
 void SpaceApp::updateEffects(float dt) {
     const bool paused = mode_ == Mode::Paused;
     const float target = sim_.currentThrust() > 0.0 ? static_cast<float>(sim_.currentThrust() / std::max(1.0, sim_.vessel().maxThrust(sim_.pressure()))) : 0.0f;

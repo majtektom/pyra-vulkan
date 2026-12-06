@@ -60,6 +60,7 @@ static MeshData clothMesh(const Cloth& cloth, const ClothView& view) {
     return m;
 }
 
+// Kolor cząstki (i, j) siatki tkaniny wg wzoru: flaga (pasy i klin przy maszcie), pasy (hamak) albo jednolity (lina).
 Vec3 ClothView::colorAt(int i, int j, int columns, int rows) const {
     if (pattern == Pattern::Flag) {   // flaga: dwa pasy i ukośna smuga przy maszcie
         const float v = static_cast<float>(j) / static_cast<float>(rows - 1);
@@ -85,6 +86,7 @@ void PhysicsDemo::addClothView(Cloth cloth, const Vec3& color, ClothView::Patter
     cloths_.push_back(std::move(v));
 }
 
+// Strefa tkanin: flaga na maszcie z wiatrem, hamak na 4 słupkach (spada na niego skrzynia) i lina ze skrzynią pod belką.
 void PhysicsDemo::createClothZone() {
     const Vec3 c = clothZone_ = {0.0f, 0.0f, -24.0f};
     // Flaga na maszcie: lewa krawędź przypięta, wiatr z porywami (updateCloths).
@@ -137,6 +139,7 @@ void PhysicsDemo::updateCloths(float dt) {
     }
 }
 
+// Siatki tkanin z bieżących pozycji cząstek (updateMesh - pamięć hosta, zmiana co klatkę).
 void PhysicsDemo::syncCloths() {
     for (ClothView& v : cloths_) {
         engine_.getMeshManager()->updateMesh(v.mesh, clothMesh(v.cloth, v));
@@ -144,6 +147,7 @@ void PhysicsDemo::syncCloths() {
     }
 }
 
+// Usuwa tkaniny: encje i ich siatki.
 void PhysicsDemo::clearCloths() {
     for (ClothView& v : cloths_) {
         scene_->removeEntity(v.entity);

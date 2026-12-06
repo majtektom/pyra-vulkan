@@ -49,6 +49,7 @@ constexpr const char* kActionTerrainModeNoise = "terrain.mode_noise";
 constexpr float kWaterLevel = 60.0f;
 
 enum class TerrainGenerator { Plasma, Fault, Deposition, Noise };
+// Nazwa generatora mapy wysokości do napisu na ekranie.
 const char* generatorName(TerrainGenerator g) {
     switch (g) {
         case TerrainGenerator::Plasma: return "Plazma";
@@ -59,6 +60,7 @@ const char* generatorName(TerrainGenerator g) {
     return "";
 }
 
+// Klawisze: kamera swobodna, przyklejenie do ziemi, wybór generatora terenu, debug, teselacja, siatka, odległość LOD.
 void configureBindings(Engine& engine) {
     auto& map = engine.inputActions();
     map.clearAll();
@@ -159,6 +161,7 @@ struct Weather {
     float cloudCoverage = 0.4f;
     float cloudDirection = 1.0f;   // +1 chmur przybywa, -1 ubywa
 
+    // Pora dnia płynie (powoli), zachmurzenie zmienia się w zakresie 0,15..0,7, słońce po łuku dnia.
     void update(SkydomeRenderer& skydome, float dt) {
         timeOfDay += dt * 0.05f;
         if (timeOfDay > 24.0f) timeOfDay -= 24.0f;
@@ -311,6 +314,7 @@ void handleTessellationKeys(Engine& e) {
     }
 }
 
+// Napisy: FPS, klawisze i (w trybie debug) liczba widocznych węzłów terenu na każdym poziomie LOD.
 void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
@@ -346,6 +350,7 @@ void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool
 
 } // namespace
 
+// Teren z LOD (drzewo czwórkowe + teselacja) z czterech generatorów mapy wysokości, przełączanych klawiszami.
 int main() {
     Engine engine;
     if (!engine.initialize("engine3d: terrain LOD", 1280, 800)) return 1;

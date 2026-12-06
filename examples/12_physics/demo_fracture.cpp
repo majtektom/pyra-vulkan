@@ -36,6 +36,7 @@ void PhysicsDemo::addBreakable(const BodyDesc& desc, const Vec3& color) {
     breakables_.push_back({addBody(desc, color), color});
 }
 
+// Strefa rozpadu: mur z 27 bloków (cegły na przemian), dwie kolumny i kryształ na cokole - wszystkie pękają od uderzenia.
 void PhysicsDemo::createFractureZone() {
     const Vec3 c = fractureZone_ = {0.0f, 0.0f, -34.0f};
     fragments_ = 0;

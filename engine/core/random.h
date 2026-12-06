@@ -19,6 +19,7 @@ inline float randomFloat(float min, float max) {
     return std::uniform_real_distribution<float>(min, max)(randomEngine());
 }
 
+// Losowa liczba całkowita z przedziału [min, max] (oba końce włącznie); min >= max - zwraca min.
 inline int randomInt(int min, int max) {
     if (min >= max) return min;
     return std::uniform_int_distribution<int>(min, max)(randomEngine());

@@ -76,6 +76,7 @@ PixelIcon iconFor(BuildingType type) {
     }
 }
 
+// Ikona drogi na pasku budowy (pixel-art: znak = kolor z palety, kropka = przezroczysty).
 PixelIcon roadIcon() {
     return {{".........FF.", ".........FFF", ".........D..", "...T.....D..", "....TT...D..", ".....TTT.D..",
              "......TTT...", ".......TTTT.", "........TTT.", "TT.......TT.", ".TTT........", "..TTTTT....."}};

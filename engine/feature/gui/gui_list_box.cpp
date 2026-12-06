@@ -17,6 +17,7 @@ int GuiListBox::visibleItems() const {
     return std::max(1, h_ / kItemHeight);
 }
 
+// Zaznacza pozycję i przewija listę tak, żeby była widoczna (-1 - brak zaznaczenia).
 void GuiListBox::setSelected(int index) {
     if (index < 0 || index >= (int)items_.size()) {
         selected_ = -1;
@@ -28,6 +29,7 @@ void GuiListBox::setSelected(int index) {
     else if (selected_ >= scroll_ + visible) scroll_ = selected_ - visible + 1;
 }
 
+// Kółko myszy przewija listę, kliknięcie zaznacza wiersz pod kursorem (wiersz = (y - góra) / wysokość wiersza + przewinięcie).
 void GuiListBox::update(int mx, int my, bool leftClicked, bool, int wheelDelta) {
     if (!isHovered(mx, my)) { hoveredIdx_ = -1; return; }
     const int visible = visibleItems();
@@ -43,6 +45,7 @@ void GuiListBox::update(int mx, int my, bool leftClicked, bool, int wheelDelta) 
     }
 }
 
+// Ramka, tło i widoczne wiersze (zaznaczony i najechany wyróżnione kolorem).
 void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;

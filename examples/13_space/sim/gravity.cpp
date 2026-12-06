@@ -49,6 +49,8 @@ const std::array<OrbitState, kMaxBodies>& bodyStates(const SolarSystem& system, 
     return e.s;
 }
 
+// Położenia i prędkości wszystkich ciał względem ciała odniesienia w chwili t oraz przyspieszenie samego ciała
+// odniesienia (frameAccel) - potrzebne, bo nasz układ odniesienia też jest przyciągany przez inne ciała.
 FrameBodies frameBodies(const SolarSystem& system, int ref, double t) {
     FrameBodies f;
     f.count = std::min(system.count(), kMaxBodies);
@@ -70,6 +72,8 @@ FrameBodies frameBodies(const SolarSystem& system, int ref, double t) {
     return f;
 }
 
+// Zaburzenie ruchu statku w punkcie r: przyciąganie wszystkich innych ciał (a = mu d / |d|^3) minus przyciąganie,
+// jakie czuje samo ciało odniesienia. Zostaje różnica - "siła pływowa"; daleko od innych ciał prawie zero.
 DVec3 perturbation(const SolarSystem& system, int ref, const FrameBodies& f, const DVec3& r) {
     DVec3 a = -f.frameAccel;
     for (int k = 0; k < f.count; ++k) {

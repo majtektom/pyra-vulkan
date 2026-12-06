@@ -13,12 +13,14 @@ namespace engine3d {
 
 ShapeOverlay::ShapeOverlay() = default;
 
+// Niszczy potok kształtów 2D.
 ShapeOverlay::~ShapeOverlay() {
     if (!renderer_) return;
     if (pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(renderer_->device(), pipeline_, nullptr);
     if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(renderer_->device(), layout_, nullptr);
 }
 
+// Potok kształtów 2D: trójkąty z kolorem w wierzchołkach, mieszanie alfa, bez głębokości.
 void ShapeOverlay::init(Renderer* renderer) {
     renderer_ = renderer;
     const VkDevice device = renderer->device();
@@ -54,6 +56,8 @@ void ShapeOverlay::vertex(float x, float y, float across, float halfWidth, const
 
 void ShapeOverlay::line(float x0, float y0, float x1, float y1, float thickness, const Color& c) { line(x0, y0, x1, y1, thickness, c, c); }
 
+// Linia jako czworokąt prostopadły do kierunku odcinka (normalna (-dy, dx)), szerszy o 1 px - shader wygasza brzeg
+// wg odległości od środka linii (wygładzone krawędzie bez MSAA).
 void ShapeOverlay::line(float x0, float y0, float x1, float y1, float thickness, const Color& c0, const Color& c1) {
     const float dx = x1 - x0, dy = y1 - y0, len = std::sqrt(dx * dx + dy * dy);
     if (len < 1e-3f || !std::isfinite(len)) return;
@@ -72,6 +76,7 @@ void ShapeOverlay::triangle(const std::array<float, 2>& a, const std::array<floa
     triangle(a, b, c, color, color, color);
 }
 
+// Trójkąt z kolorem w każdym wierzchołku (GPU interpoluje kolor - gradient).
 void ShapeOverlay::triangle(const std::array<float, 2>& a, const std::array<float, 2>& b, const std::array<float, 2>& c, const Color& ca,
                             const Color& cb, const Color& cc) {
     vertex(a[0], a[1], 0.0f, 0.0f, ca);
@@ -79,11 +84,13 @@ void ShapeOverlay::triangle(const std::array<float, 2>& a, const std::array<floa
     vertex(c[0], c[1], 0.0f, 0.0f, cc);
 }
 
+// Prostokąt = dwa trójkąty.
 void ShapeOverlay::rect(float x, float y, float w, float h, const Color& c) {
     triangle({x, y}, {x + w, y}, {x + w, y + h}, c);
     triangle({x, y}, {x + w, y + h}, {x, y + h}, c);
 }
 
+// Koło = wachlarz trójkątów ze środka.
 void ShapeOverlay::disk(float cx, float cy, float r, const Color& c, int segments) {
     for (int i = 0; i < segments; ++i) {
         const float a0 = 2.0f * PI * static_cast<float>(i) / static_cast<float>(segments);
@@ -96,6 +103,7 @@ void ShapeOverlay::circle(float cx, float cy, float r, float thickness, const Co
     arc(cx, cy, r, 0.0f, 2.0f * PI, thickness, c, segments);
 }
 
+// Łuk = seria krótkich linii po okręgu od kąta a0 do a1.
 void ShapeOverlay::arc(float cx, float cy, float r, float a0, float a1, float thickness, const Color& c, int segments) {
     for (int i = 0; i < segments; ++i) {
         const float t0 = a0 + (a1 - a0) * static_cast<float>(i) / static_cast<float>(segments);
@@ -104,6 +112,7 @@ void ShapeOverlay::arc(float cx, float cy, float r, float a0, float a1, float th
     }
 }
 
+// Wysyła wierzchołki klatki do bufora jej slotu (powiększanego z zapasem 1,5x) i rysuje je jednym poleceniem.
 void ShapeOverlay::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView&) {
     if (vertices_.empty()) return;
     const size_t slot = frameIndex % kFramesInFlight;

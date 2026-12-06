@@ -75,6 +75,7 @@ public:
     // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy klatki, które mogły ich używać.
     void collectGarbage();
     
+    // Włącza/wyłącza teselację terenu - potoki z teselacją i bez to inne obiekty, więc pamięć potoków idzie do kosza.
     void setTessellationEnabled(bool enabled) {
         if (tessellationEnabled_ != enabled) {
             tessellationEnabled_ = enabled;

@@ -54,6 +54,9 @@ weryfikacji każdej linijki dokumentacji i każdego przykładu kodu.
 | budowanie, przykłady, diagnostyka | 22, 23, 24 | procedury i scenariusze w tych rozdziałach |
 | ograniczenia | 26 | aktualne ograniczenia oddzielone od propozycji rozwoju |
 | `10_settlers` | 25 | algorytmy, motywacje, przykłady, koszty i testy w 28 |
+| `physics/` (biblioteka `engine3d_physics`), `12_physics` | 23, 33 | lekcja od podstaw (ciało, krok, kolizje, impulsy, XPBD, Voronoi) w 33; implementacja i pomiary w 29 rozdz. 11 |
+| GTAO (`renderer_ao.cpp`) | 09, 24 | opis przebiegów w 09, diagnostyka plam w 24 |
+| `13_space` | 23, `examples/13_space/doc/` | wzory orbitalne, planista, podręcznik pilota w dokumentacji przykładu |
 
 Proponowana ścieżka nauki:
 
@@ -61,7 +64,8 @@ Proponowana ścieżka nauki:
 2. **Rendering od środka:** 27 → 08 → 09 → 10 → 11 → odpowiednie sekcje 29.
 3. **Własna gra:** 12–21 według potrzeb; 16 i 19 przed ruchem po terenie.
 4. **Strategia gospodarcza:** 25 → 28; czytaj równocześnie wskazane funkcje.
-5. **Weryfikacja i utrzymanie:** 22 → 24 → 26.
+5. **Fizyka:** 33 → 29 rozdz. 11 → kod `engine/physics` i `examples/12_physics`.
+6. **Weryfikacja i utrzymanie:** 22 → 24 → 26.
 
 Przy każdej lekcji odszukaj dane wejściowe, stan przechowywany pomiędzy
 wywołaniami, warunek zakończenia oraz sposób unieważniania wyniku. To pomaga
@@ -116,3 +120,32 @@ Przy zmianie kodu aktualizuj jednocześnie rozdział użycia i lekcję mechanizm
 jeżeli zmienia się jego zasada. Szczególnie wrażliwe miejsca to wersjonowanie
 grafów, nowe odwołania `Ref`, listy pól zapisu, layouty CPU/HLSL i zależności
 między przebiegami. Dopisanie samej nazwy funkcji do spisu nie domyka takiej zmiany.
+
+## 5. Komentarze w kodzie (stan 2026-12-06)
+
+Dokumentacja w `doc/` opisuje mechanizmy; drugi poziom nauki to **komentarze w kodzie**. Zasada: nad każdą
+funkcją 1-3 zdania "co robi i po co", a trudniejsze fragmenty (wzory, kolejność kroków, synchronizacja,
+pułapki) mają komentarz w środku funkcji - np. `PhysicsWorld::step`, `RendererImpl::render`,
+`buildDirectionalCascadeMatrix`, `Ephemeris::chunk`, shadery `ao/gtao.hlsl` i `fog/fog_volume.hlsl`.
+
+Pokrycie mierzy `tools/doc_audit.py` (heurystyka bez parsera C++: definicja funkcji ma nad sobą komentarz
+`//` albo `*/`; funkcje do 3 linii i oczywiste gettery są pomijane):
+
+```bash
+python3 tools/doc_audit.py                    # podsumowanie wg katalogów (engine, examples, assets/shaders, tests)
+python3 tools/doc_audit.py engine/physics     # lista nieopisanych funkcji: plik:linia nazwa (długość)
+python3 tools/doc_audit.py --min-lines=1 engine   # także krótkie funkcje
+```
+
+| Stan | Opisane funkcje |
+|---|---|
+| przed przeglądem (2026-12) | 1706 / 2744 (62%) |
+| po przeglądzie | 2708 / 2708 (100%) |
+
+(Mianownik zmalał, bo poprawiono fałszywe trafienia heurystyki: wywołania funkcji z lambdą, makra, `std::`.)
+
+Przy dopisywaniu komentarzy sprawdzano je z kodem - kilkanaście pierwszych wersji opisów okazało się
+nieścisłych (np. kolejność formatów KTX2, miękki limiter miksera audio zamiast obcinania, mgła wolumetryczna
+po obiektach przezroczystych). Komentarz, który nie zgadza się z kodem, jest gorszy niż brak komentarza:
+przy zmianie funkcji zmieniaj też jej opis. Nowy kod: uruchom `doc_audit.py` na zmienionym katalogu przed
+zakończeniem pracy.

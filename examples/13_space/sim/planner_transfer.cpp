@@ -8,6 +8,8 @@
 
 namespace space {
 
+// Największe zbliżenie do celu w oknie czasu wokół planowanego przylotu: 48 próbek odległości (ruch po stożkowej
+// kontra efemeryda celu), potem zawężenie wokół najlepszej metodą złotego podziału (36 kroków, punkty 0,382 / 0,618).
 Planner::Approach Planner::approach(const OrbitState& s, int center, double t, int target, double arrival, double window, double until) const {
     const double mu = system_.body(center).mu;
     auto dist = [&](double time) { return length(propagate(s, mu, time - t).r - system_.relativeState(target, time).r); };
@@ -60,6 +62,10 @@ ManeuverNode Planner::escapeBurn(const OrbitState& s, int body, double t, const 
     return node;
 }
 
+// Przelot na inną planetę tej samej gwiazdy, w trzech krokach: 1) okno startowe - siatka dat i czasów lotu wokół
+// elipsy Hohmanna, każdy punkt z problemu Lamberta (jaka prędkość łączy dwa punkty w zadanym czasie); 2) zapłon
+// ucieczki z orbity parkingowej dający wymaganą prędkość nadmiarową; 3) dostrojenie chwili i siły zapłonu
+// (Nelder-Mead) na torze z przejściem przez granicę strefy - koszt = zapłon + hamowanie + przyszła korekta.
 std::optional<TransferPlan> Planner::interplanetary(const OrbitState& s, int body, double t, int target) const {
     const CelestialBody& b = system_.body(body);
     const CelestialBody& tb = system_.body(target);
@@ -161,6 +167,9 @@ std::optional<TransferPlan> Planner::interplanetary(const OrbitState& s, int bod
     return plan;
 }
 
+// Przelot z orbity planety do jej księżyca: elipsa Hohmanna (v = sqrt(mu (2/r - 1/a)) w perycentrum) z zapłonem
+// w chwili, gdy księżyc ma właściwe wyprzedzenie kątowe; potem Nelder-Mead dostraja chwilę i siłę, by minąć
+// księżyc w odległości ok. 1,6 jego promienia (nie w środek).
 std::optional<TransferPlan> Planner::toChild(const OrbitState& s, int body, double t, int target) const {
     const CelestialBody& b = system_.body(body);
     const CelestialBody& m = system_.body(target);
@@ -206,6 +215,7 @@ std::optional<TransferPlan> Planner::toChild(const OrbitState& s, int body, doub
     return plan;
 }
 
+// Czy po tym zapłonie statek opuści strefę ciała (następne zdarzenie toru = wyjście ze strefy).
 bool Planner::leavesFreely(const OrbitState& s, int body, double t, const ManeuverNode& node) const {
     OrbitState st = propagate(s, system_.body(body).mu, node.time - t);
     st.v += nodeDeltaV(node, st);
@@ -266,6 +276,9 @@ std::optional<TransferPlan> Planner::toParent(const OrbitState& s, int body, dou
     return plan;
 }
 
+// Przelot do dowolnego celu: wybiera właściwą metodę - do rodzica (toParent), do księżyca (toChild), na inną planetę
+// (interplanetary). Cel "piętro dalej" (księżyc innej planety) - odmowa z podpowiedzią, dokąd lecieć najpierw;
+// przy braku planu - wyjaśnienie w text (np. orbita parkingowa za blisko księżyca).
 std::optional<TransferPlan> Planner::transfer(const OrbitState& s, int body, double t, int target, std::string& text) const {
     if (target == body) {
         text = "Statek jest już przy celu";
@@ -295,6 +308,9 @@ std::optional<TransferPlan> Planner::transfer(const OrbitState& s, int body, dou
     return plan;
 }
 
+// Korekta w drodze na stożkowych: Lambert z punktu zapłonu do punktu obok celu (przesuniętego w poprzek nadlotu
+// tak, by perycentrum wyszło zadane) w chwili przylotu. Gdy obecny tor mija cel bardzo daleko - przylot szukany
+// od nowa po siatce czasów lotu.
 std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis, int turn) const {
     const CelestialBody& tb = system_.body(target);
     if (tb.parent != body) return std::nullopt;
@@ -366,6 +382,8 @@ std::optional<ManeuverNode> Planner::correction(const OrbitState& s, int body, d
     return best;
 }
 
+// Zapłon ustawiający perycentrum na radius (np. przed wejściem na orbitę celu): próbuje zapłonu w poprzek lotu
+// (zmienia moment pędu - dobry na hiperboli) i wzdłuż lotu (zmienia energię) i bierze tańszy.
 ManeuverNode Planner::tunePeriapsis(const OrbitState& s, int body, double burnTime, double t, double radius) const {
     const double mu = system_.body(body).mu;
     const OrbitState at = propagate(s, mu, burnTime - t);

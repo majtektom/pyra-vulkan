@@ -127,6 +127,7 @@ int Transport::orderSourceFlag(const TransportOrder& o) const {
     return o.source >= 0 ? static_cast<int>(w_.buildings[o.source].flag) : static_cast<int>(o.sourceFlag);
 }
 
+// Tragarz przyjmuje zlecenie: idzie po towar do źródła, potem niesie go do celu.
 void Transport::startDelivery(Unit& u, int carrierId, int order) {
     TransportOrder& o = w_.orders[order];
     o.carrier = carrierId;
@@ -176,6 +177,7 @@ void Transport::startPickup(Unit& u, int flag, Resources& bound) {
     u.state = UnitState::GoToRoad;
 }
 
+// Najbliższy po drogach magazyn frakcji z wolnym miejscem (-1 - brak).
 int Transport::nearestStoreWithRoom(int f, int fromFlag) const {
     const auto& d = networkFrom(fromFlag).dist;
     JobChoice best(-1);

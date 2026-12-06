@@ -25,6 +25,7 @@ inline LandingScore scoreLanding(double baseDistance, double touchSpeed, double 
     return s;
 }
 
+// Nazwa medalu do HUD.
 inline const char* medalName(Medal m) {
     switch (m) {
     case Medal::Gold: return "ZŁOTO";

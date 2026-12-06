@@ -20,6 +20,8 @@ float fogOfWarVisibility(Texture2D tex, SamplerState s, float2 uv)
     return tex.SampleLevel(s, uv, 0).r;
 }
 
+// Mgła wojny: widoczność vis 0 (nieznane - czarne), 0,5 (odkryte, nie widać - przyciemnione i szarawe), 1 (widać).
+// Jasność rośnie liniowo w dwóch odcinkach, kolor przechodzi z szarości do pełnego.
 float3 applyFogOfWar(float3 color, float vis, float explored)
 {
     float brightness = vis < 0.5 ? lerp(0.0, explored, vis * 2.0) : lerp(explored, 1.0, (vis - 0.5) * 2.0);

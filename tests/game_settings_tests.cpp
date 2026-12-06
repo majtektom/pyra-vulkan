@@ -4,6 +4,8 @@
 #include <iostream>
 #include <nlohmann/json.hpp>
 
+// Test ustawień gracza: stare pliki JSON (dawne wartości opcji) nadal się wczytują, a zapis -> odczyt zachowuje wartości.
+// Kod wyjścia różny od zera = błąd (ctest).
 int main() {
     const auto path = std::filesystem::temp_directory_path() / "pyra-timeline-settings-test.json";
     bool ok = true;

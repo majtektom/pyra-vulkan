@@ -3,6 +3,7 @@
 
 namespace engine3d {
 
+// Przycisk w oknie (x, y względem okna); napis domyślnie = nazwa.
 GuiButton::GuiButton(GuiWindow* parent, const std::string& name, int x, int y, int w, int h)
     : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y), w_(w), h_(h) {
     color_ = theme().controlBg;
@@ -14,6 +15,7 @@ bool GuiButton::isHovered(int mx, int my) const {
     return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h_;
 }
 
+// Podświetlenie pod kursorem i wywołanie onClick po kliknięciu.
 void GuiButton::update(int mx, int my, bool leftClicked, bool, int) {
     bool h = isHovered(mx, my);
     if (h != hovered_) {
@@ -23,6 +25,7 @@ void GuiButton::update(int mx, int my, bool leftClicked, bool, int) {
     if (hovered_ && leftClicked && onClick_) onClick_();
 }
 
+// Rysuje obramowanie, wypełnienie (kolor zależny od podświetlenia) i wyśrodkowany napis.
 void GuiButton::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;

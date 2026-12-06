@@ -6,6 +6,7 @@
 
 namespace engine3d {
 
+// Szerokość ikony = najdłuższy wiersz (znak = piksel).
 int PixelIcon::width() const {
     size_t w = 0;
     for (const auto& r : rows) w = std::max(w, r.size());

@@ -192,6 +192,8 @@ void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindC
     vkCmdDrawIndexed(cmd, packet.indexCount, count, 0, 0, 0);
 }
 
+// Rysuje jedną paczkę do G-Buffera właściwym potokiem: teren - potok swojego materiału, postać animowana - potok
+// z kośćmi, reszta - zwykły (jedno- albo dwustronny).
 void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const RenderPacket& packet) {
     VkDescriptorSet globalSet = descriptorSets_[currentFrame_];
     if (packet.gbufferMaterialPass) {
@@ -218,6 +220,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     vkCmdDrawIndexed(cmd, packet.indexCount, 1, 0, 0, 0);
 }
 
+// Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO) - przed zmianą rozmiaru okna i przy zamknięciu.
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
     destroyAoResources();
@@ -238,6 +241,8 @@ void Renderer::RendererImpl::cleanupGBuffer() {
     if (deferredDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, deferredDescriptorSetLayout_, nullptr); deferredDescriptorSetLayout_ = VK_NULL_HANDLE; }
 }
 
+// Obrazy G-Buffera w rozdzielczości ekranu, osobne na każdą klatkę w locie (kolor, normalna, materiał, pozycja świata
+// R32G32B32A32 - mniejsza precyzja dawała "shadow acne").
 void Renderer::RendererImpl::createGBufferResources() {
     VkDevice device = vulkanContext_->device();
     VkExtent2D ext = swapchain_->extent();
@@ -272,11 +277,13 @@ vk::GraphicsPipelineBuilder Renderer::RendererImpl::gbufferPipelineBase() const 
     return builder;
 }
 
+// Układ potoku G-Buffera: set 0 = dane klatki, set 1 = macierze kości; 256 B push constants materiału.
 VkPipelineLayout Renderer::RendererImpl::createGBufferPipelineLayout(const std::string& name) {
     return vk::createPipelineLayout(vulkanContext_->device(), {descriptorSetLayout_, boneDescriptorSetLayout_}, 256,
                                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, name);
 }
 
+// Potoki G-Buffera zwykłych siatek: jednostronny (odrzuca tylne ściany) i dwustronny (liście, tkaniny - Material::cullMode).
 void Renderer::RendererImpl::createGBufferPipeline() {
     VkDevice device = vulkanContext_->device();
     const std::string shaderDir = "bin/assets/shaders/gbuffer/";
@@ -297,6 +304,8 @@ void Renderer::RendererImpl::createGBufferPipeline() {
         .build(device, gbufferPipelineLayout_, "gbuffer_double_sided");
 }
 
+// Potok G-Buffera postaci animowanych: shader wierzchołków miesza do 4 macierzy kości (skinning) - drugi bufor
+// wierzchołków z kośćmi i wagami (SkinVertex).
 void Renderer::RendererImpl::createGBufferSkinnedPipeline() {
     VkDevice device = vulkanContext_->device();
     const std::string shaderDir = "bin/assets/shaders/gbuffer_skinned/";

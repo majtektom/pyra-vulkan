@@ -46,6 +46,8 @@ bool loadGltfImage(tinygltf::Image* image, const int, std::string* err, std::str
     }
 }
 
+// Wskaźnik na dane akcesora glTF. Łańcuch: akcesor (typ, liczba elementów, przesunięcie) -> bufferView (wycinek
+// bufora, krok) -> bufor (bajty pliku). nullptr - złe indeksy w pliku.
 template <typename T>
 const T* accessorData(const tinygltf::Model& model, int accessorIdx) {
     if (accessorIdx < 0 || accessorIdx >= (int)model.accessors.size()) return nullptr;
@@ -57,6 +59,7 @@ const T* accessorData(const tinygltf::Model& model, int accessorIdx) {
     return reinterpret_cast<const T*>(buf.data.data() + bv.byteOffset + acc.byteOffset);
 }
 
+// Indeksy trójkątów z akcesora - w pliku 8, 16 albo 32-bitowe (z krokiem bufferView), u nas zawsze uint32.
 template <typename T>
 std::vector<uint32_t> readIndices(const tinygltf::Model& model, int accessorIdx) {
     std::vector<uint32_t> out;
@@ -78,6 +81,8 @@ std::vector<uint32_t> readIndices(const tinygltf::Model& model, int accessorIdx)
     return out;
 }
 
+// Skąd wziąć teksturę: obraz osadzony w pliku (bajty w pamięci) albo plik obok modelu. WebP przez rozszerzenie
+// EXT_texture_webp.
 GltfTextureRef textureSource(const tinygltf::Model& model, int texIdx, const std::string& baseDir) {
     GltfTextureRef out;
     if (texIdx < 0 || texIdx >= (int)model.textures.size()) return out;
@@ -130,6 +135,7 @@ Matrix4 rotationMatrix(const std::vector<double>& rotation) {
     return r;
 }
 
+// Rodzic węzła w hierarchii glTF (węzły znają tylko dzieci - szukamy węzła, który ma nas na liście); -1 - korzeń.
 int parentOf(const tinygltf::Model& model, int nodeIdx) {
     for (int pi = 0; pi < (int)model.nodes.size(); ++pi) {
         for (int c : model.nodes[pi].children) {
@@ -294,6 +300,7 @@ void readJoints(const tinygltf::Model& model, int jointAccessor, const float* we
     }
 }
 
+// Dane skóry wierzchołków: JOINTS_0 (4 numery kości - bajty albo short) i WEIGHTS_0 (4 wagi) -> SkinVertex.
 void readPrimitiveSkinning(const tinygltf::Model& model, const tinygltf::Primitive& prim, int vertexCount, GltfPrimitive& out) {
     const int jointAccessor = attributeAccessor(prim, "JOINTS_0");
     if (jointAccessor < 0) return;
@@ -458,6 +465,8 @@ TextureHandle GltfTextureRef::load(Renderer& renderer, const std::string& name, 
     return {};
 }
 
+// Wczytuje glTF (.gltf - JSON + osobne pliki, .glb - jeden plik binarny) przez tinygltf; obrazy dekoduje SDL3_image
+// (loadGltfImage). Potem siatki, materiały, węzły i animacje do naszych struktur.
 GltfModel loadGltfModel(const std::string& path) {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
@@ -641,6 +650,7 @@ int findAnimation(const GltfModel& model, const std::string& name) {
     return -1;
 }
 
+// Długość klipu = czas ostatniej klatki kluczowej we wszystkich kanałach.
 float getAnimationDuration(const GltfModel& model, int animIdx) {
     if (animIdx < 0 || animIdx >= (int)model.animations.size()) return 0.0f;
     const auto& anim = model.animations[animIdx];
@@ -765,6 +775,8 @@ GltfSkinnedInstance& GltfSkinnedInstance::operator=(GltfSkinnedInstance&& other)
     return *this;
 }
 
+// Postać animowana: bufor macierzy kości z osobnym slotem na każdą klatkę w locie (CPU pisze klatkę N, gdy GPU
+// czyta N-1).
 bool GltfSkinnedInstance::initialize(Renderer* renderer, const GltfSkinnedModel& model) {
     cleanup();
     renderer_ = renderer;
@@ -782,6 +794,7 @@ bool GltfSkinnedInstance::initialize(Renderer* renderer, const GltfSkinnedModel&
     return true;
 }
 
+// Tworzy encje postaci: korzeń i dziecko z siatką na każdą część (prymityw) modelu.
 Entity* GltfSkinnedInstance::instantiate(Scene* scene, const std::string& namePrefix) {
     if (!model_) return nullptr;
     rootEntity_ = scene->createEntity(namePrefix + "_root");
@@ -803,6 +816,7 @@ Entity* GltfSkinnedInstance::instantiate(Scene* scene, const std::string& namePr
     return rootEntity_;
 }
 
+// Prosta animacja bez animatora: czas klipu (zapętlony), poza kości z klatek kluczowych, macierze do bufora tej klatki.
 void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
     if (!model_ || !renderer_) return;
     
@@ -838,6 +852,7 @@ void GltfSkinnedInstance::setVisible(bool visible) {
     for (Entity* part : partEntities_) part->setActive(visible);
 }
 
+// Zwalnia bufor kości i zapomina encje (encje usuwa scena).
 void GltfSkinnedInstance::cleanup() {
     if (renderer_) {
         boneBuffer_.reset();

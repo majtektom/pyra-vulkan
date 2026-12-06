@@ -51,6 +51,7 @@ float mapWaterLevel(const std::string& path) {
 }
 } // namespace
 
+// Start gry: silnik z fizyką, wejście, czcionka, dźwięki, teren, modele, świat, menu.
 bool RpgApp::initialize() {
     if (!engine_.initialize("engine3d: Amulet doliny (RPG)", 1440, 900)) return false;
     engine_.attachPhysics(world_.physics);   // jedna pula wątków silnika dla fizyki
@@ -104,6 +105,7 @@ bool RpgApp::initialize() {
 
 void RpgApp::run() { engine_.run(); }
 
+// Klawisze akcji (WASD/strzałki, atak, blok, unik, interakcja, mikstura, pauza).
 void RpgApp::setupInput() {
     auto& map = engine_.inputActions();
     map.bindKey(kActForward, SDL_SCANCODE_W);
@@ -180,6 +182,7 @@ void RpgApp::newGame() {
     bannerTime_ = -100.0f;
 }
 
+// Dźwięki gry (kilka wariantów każdego - losowany przy odtwarzaniu, mniej monotonne) i muzyka.
 void RpgApp::setupAudio() {
     AudioSystem* audio = engine_.getAudio();
     if (!audio) return;

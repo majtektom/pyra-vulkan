@@ -80,6 +80,9 @@ void drawDirectionIcon(ShapeOverlay& s, float x, float y, float m, const Color& 
     }
 }
 
+// Kula nawigacyjna (jak w samolocie sztuczny horyzont, ale w 3D): kierunki świata (góra = od planety, wschód, północ)
+// obracamy odwrotnością orientacji statku - wtedy widać je "oczami statku", z dziobem w środku kuli.
+// Na kulę nanosimy siatkę, horyzont i znaczniki kierunków (prograde, retrograde, zapłon...).
 void SpaceApp::drawNavball(float cx, float cy, float r) {
     ShapeOverlay& s = *shapes_;
     s.disk(cx, cy, r + 27 * ui_, {0.004f, 0.008f, 0.016f, 0.7f}, 64);

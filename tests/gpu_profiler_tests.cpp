@@ -11,12 +11,15 @@ uint32_t poolsCreated = 0, poolsDestroyed = 0, resets = 0, reads = 0;
 VkResult queryStatus = VK_SUCCESS;
 std::vector<uint32_t> writes;
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+// Jedna "klatka" pomiaru w slocie: początek, jedna nazwana sekcja (scope) i oznaczenie wysłania z numerem submission.
 void record(GpuProfiler& profiler, uint32_t slot, uint64_t submission, const char* name) {
     require(profiler.beginFrame(VK_NULL_HANDLE, slot), "free slot should accept measurements");
     { auto scope = profiler.scope(VK_NULL_HANDLE, slot, name); }
     profiler.submitted(slot, submission);
 }
 }
+// Atrapy funkcji Vulkana (test linkuje je zamiast sterownika - bez GPU): sprawdzają, czy profiler woła API poprawnie,
+// i liczą wywołania. Tu: pula zapytań musi być typu TIMESTAMP.
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo* info,
     const VkAllocationCallbacks*, VkQueryPool* pool) {
     require(info->queryType == VK_QUERY_TYPE_TIMESTAMP && info->queryCount >= 6, "timestamp query pool");
@@ -24,10 +27,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice, const VkQueryPoolCrea
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAllocationCallbacks*) { ++poolsDestroyed; }
 VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t) { ++resets; }
+// Znacznik czasu - dozwolone tylko etapy synchronizacji 2 (początek potoku / wszystkie polecenia).
 VKAPI_ATTR void VKAPI_CALL vkCmdWriteTimestamp2(VkCommandBuffer, VkPipelineStageFlags2 stage, VkQueryPool, uint32_t query) {
     require(stage == VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT || stage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, "Sync 2 timestamp stages");
     writes.push_back(query);
 }
+// Odczyt wyników: profiler nigdy nie może czekać na GPU (bez WAIT_BIT), czyta 64-bitowe czasy z flagą dostępności.
+// Atrapa zwraca sztuczne czasy (100 i 1100) i "gotowe" zależnie od queryStatus.
 VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice, VkQueryPool, uint32_t, uint32_t count,
     size_t, void* data, VkDeviceSize stride, VkQueryResultFlags flags) {
     ++reads;
@@ -41,6 +47,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice, VkQueryPool, uint
     }
     return queryStatus;
 }
+// Testy GpuProfiler: przeliczanie znaczników na ms (też z przepełnieniem licznika 32/64 bit), przełączniki zmiennych
+// środowiskowych, wyłączony profiler bez kosztów, sloty klatek, wyniki niegotowe i zwalnianie pul.
 int main() {
     try {
         require(std::abs(GpuProfiler::elapsedMilliseconds(100, 1100, 2.0f, 64) - 0.002) < 1e-12, "timestampPeriod conversion");

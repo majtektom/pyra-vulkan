@@ -39,6 +39,8 @@ template <class T, size_t N> struct IsArray<std::array<T, N>> : std::true_type {
 template <class T> struct IsRef : std::false_type {};
 template <class T> struct IsRef<Ref<T>> : std::true_type {};
 
+// Wartość pola -> JSON: wyliczenia jako liczby, odwołania Ref jako indeks, wektory 3D jako [x, y, z], kontenery
+// element po elemencie (rekurencyjnie), reszta wprost.
 template <class T> json enc(const T& v) {
     if constexpr (std::is_enum_v<T>) {
         return static_cast<int>(v);
@@ -57,6 +59,7 @@ template <class T> json enc(const T& v) {
     }
 }
 
+// Odwrotnie: JSON -> pole (te same przypadki co enc).
 template <class T> void dec(const json& j, T& v) {
     if constexpr (std::is_enum_v<T>) {
         v = static_cast<T>(j.get<int>());
@@ -88,6 +91,7 @@ struct Writer {
 // Odczyt: j[nazwa] -> pole (brak pola w pliku = zostaje wartość domyślna - starsze zapisy dalej działają).
 struct Reader {
     const json& j;
+    // Brak pola w pliku (starszy zapis) - wartość zostaje domyślna.
     template <class T> void operator()(const char* name, T& v) {
         auto it = j.find(name);
         if (it != j.end() && !it->is_null()) dec(*it, v);
@@ -113,6 +117,7 @@ template <class A> void fields(A& a, Unit& u) {
     a("ghostTimer", u.ghostTimer); a("stallPos", u.stallPos);     a("stallTime", u.stallTime);
 }
 
+// Pola budynku do zapisu (dopisać tu nowe pole stanu Building).
 template <class A> void fields(A& a, Building& b) {
     a("alive", b.alive);           a("type", b.type);             a("faction", b.faction);
     a("pos", b.pos);               a("rotY", b.rotY);             a("hp", b.hp);
@@ -133,23 +138,27 @@ template <class A> void fields(A& a, Building& b) {
     a("inputRequestTimer", b.inputRequestTimer);
 }
 
+// Pola flagi.
 template <class A> void fields(A& a, Flag& f) {
     a("alive", f.alive);           a("faction", f.faction);       a("pos", f.pos);
     a("building", f.building);     a("goods", f.goods);           a("reserved", f.reserved);
     a("roads", f.roads);           a("connected", f.connected);   a("castleLinked", f.castleLinked);
 }
 
+// Pola drogi.
 template <class A> void fields(A& a, Road& r) {
     a("alive", r.alive);   a("faction", r.faction); a("flagA", r.flagA);
     a("flagB", r.flagB);   a("points", r.points);   a("length", r.length);
 }
 
+// Pola zlecenia transportu.
 template <class A> void fields(A& a, TransportOrder& o) {
     a("alive", o.alive);   a("faction", o.faction); a("type", o.type);     a("amount", o.amount);
     a("source", o.source); a("sourceFlag", o.sourceFlag); a("dest", o.dest);
     a("carrier", o.carrier); a("funded", o.funded); a("picked", o.picked);
 }
 
+// Pola stanu frakcji (także pamięć AI i fal ataku).
 template <class A> void fields(A& a, FactionState& fs) {
     a("defeated", fs.defeated);    a("castle", fs.castle);        a("jobTimer", fs.jobTimer);
     a("garrisonTimer", fs.garrisonTimer); a("unitsLost", fs.unitsLost); a("enemiesKilled", fs.enemiesKilled);

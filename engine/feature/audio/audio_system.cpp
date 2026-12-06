@@ -26,11 +26,14 @@ struct SampleRing {
     size_t available() const { return head.load(std::memory_order_acquire) - tail.load(std::memory_order_relaxed); }
     size_t space() const { return data.size() - (head.load(std::memory_order_relaxed) - tail.load(std::memory_order_acquire)); }
 
+    // Bufor pierścieniowy jeden pisarz - jeden czytelnik, bez muteksu: pisarz przesuwa tylko head, czytelnik tylko tail
+    // (liczniki rosną bez końca, pozycja = licznik % rozmiar). Zapis próbek muzyki z wątku dekodowania.
     void write(const float* src, size_t n) {
         const size_t h = head.load(std::memory_order_relaxed);
         for (size_t i = 0; i < n; ++i) data[(h + i) % data.size()] = src[i];
         head.store(h + n, std::memory_order_release);   // release: próbki widoczne, zanim czytelnik zobaczy nowy head
     }
+    // Odczyt najwyżej n próbek (tyle, ile jest gotowych) - wołany z wątku audio; acquire widzi próbki zapisane przed head.
     size_t read(float* dst, size_t n) {
         const size_t t = tail.load(std::memory_order_relaxed);
         n = std::min(n, head.load(std::memory_order_acquire) - t);
@@ -60,12 +63,15 @@ struct AudioSystem::MusicTrack {
     float targetGain = 1.0f;
     float fadeRate = 1.0f;                   // zmiana wzmocnienia na sekundę
 
+    // Zwalnia dekoder OGG i konwerter częstotliwości SDL.
     ~MusicTrack() {
         if (converter) SDL_DestroyAudioStream(converter);
         if (vorbis) stb_vorbis_close(vorbis);
     }
 };
 
+// Kolejka poleceń do wątku audio (ten sam pomysł co bufor pierścieniowy): wątek gry wstawia, wątek audio zdejmuje.
+// Pełna - polecenie przepada (lepsze niż czekanie w wątku audio, które dałoby trzask).
 bool AudioSystem::CommandQueue::push(const Command& c) {
     const size_t h = head.load(std::memory_order_relaxed);
     if (h - tail.load(std::memory_order_acquire) >= kCapacity) return false;   // pełna - polecenie przepada
@@ -74,6 +80,7 @@ bool AudioSystem::CommandQueue::push(const Command& c) {
     return true;
 }
 
+// Zdejmuje polecenie (wątek audio); false - kolejka pusta.
 bool AudioSystem::CommandQueue::pop(Command& c) {
     const size_t t = tail.load(std::memory_order_relaxed);
     if (t == head.load(std::memory_order_acquire)) return false;
@@ -88,6 +95,7 @@ AudioSystem::~AudioSystem() {
     shutdown();
 }
 
+// Otwiera urządzenie dźwięku SDL (stereo float) i rezerwuje pamięć wątku audio; SDL woła potem mix z własnego wątku.
 bool AudioSystem::init() {
     if (device_) return true;
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -146,6 +154,8 @@ double AudioSystem::nowSeconds() const {
     return static_cast<double>(SDL_GetTicks()) / 1000.0;
 }
 
+// Wczytuje cały dźwięk (WAV przez SDL, OGG przez stb_vorbis) i konwertuje do formatu urządzenia (stereo float,
+// częstotliwość wyjścia) - przy odtwarzaniu wątek audio tylko kopiuje próbki.
 std::shared_ptr<AudioSystem::SoundBuffer> AudioSystem::decodeFile(const std::string& path) {
     SDL_AudioSpec srcSpec{};
     std::vector<float> src;
@@ -338,6 +348,7 @@ bool AudioSystem::playMusic(const std::string& path, bool loop, float fadeSecond
     return true;
 }
 
+// Zatrzymuje muzykę: utwory dostają prośbę o koniec, a wątek audio ścisza je przez fadeSeconds.
 void AudioSystem::stopMusic(float fadeSeconds) {
     std::lock_guard<std::mutex> mainLock(mainMutex_);
     {
@@ -351,6 +362,7 @@ void AudioSystem::stopMusic(float fadeSeconds) {
     currentMusicPath_.clear();
 }
 
+// Czy gra jakiś utwór (nie zatrzymany i nie dograny do końca).
 bool AudioSystem::isMusicPlaying() const {
     std::lock_guard<std::mutex> lock(tracksMutex_);
     for (const auto& t : tracks_) {
@@ -445,6 +457,7 @@ void AudioSystem::audioCallback(void* userdata, SDL_AudioStream* stream, int add
     }
 }
 
+// Wykonanie polecenia w wątku audio: nowy głos (przy braku miejsca zastępuje najdłużej grający), głośności, muzyka.
 void AudioSystem::applyCommand(const Command& c) {
     switch (c.type) {
     case Command::Type::Voice:
@@ -480,6 +493,7 @@ void AudioSystem::applyCommand(const Command& c) {
     }
 }
 
+// Dodaje do wyjścia próbki utworu z bufora pierścieniowego, z płynną zmianą głośności (wyciszanie/pogłaśnianie).
 void AudioSystem::mixMusic(MusicTrack& t, float* out, int frames) {
     const size_t read = t.ring.read(musicScratch_.data(), static_cast<size_t>(frames) * 2);
     const int readFrames = static_cast<int>(read / 2);
@@ -499,6 +513,10 @@ void AudioSystem::mixMusic(MusicTrack& t, float* out, int frames) {
     }
 }
 
+// Wątek audio: polecenia z kolejki, potem sumowanie muzyki i wszystkich głosów do bufora wyjścia. Głos czyta próbki
+// z krokiem `pitch` (wysokość dźwięku) z interpolacją liniową między sąsiednimi próbkami, głośność L/P z panoramy 3D.
+// Na końcu miękkie ograniczenie x / (1 + |x|/4) - suma wielu dźwięków nie przesteruje. Bez muteksów i alokacji -
+// inaczej słychać trzaski.
 void AudioSystem::mix(float* out, int frames) {
     Command c;
     while (commands_.pop(c)) applyCommand(c);

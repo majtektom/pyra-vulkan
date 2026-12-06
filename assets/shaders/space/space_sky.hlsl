@@ -16,6 +16,7 @@ struct VertexOutput
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
+// Trójkąt na cały ekran.
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;
@@ -25,6 +26,7 @@ VertexOutput vertexMain(uint vid : SV_VertexID)
     return o;
 }
 
+// Tło kosmosu: gwiazdy i droga mleczna w kierunku piksela (nightSky) plus tarcza słońca.
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Kierunek patrzenia: punkt piksela na bliskiej płaszczyźnie minus kamera.

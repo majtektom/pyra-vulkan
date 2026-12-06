@@ -15,6 +15,8 @@ namespace {
 constexpr double kSparkPhase = 0.0, kGiantPhase = 0.0, kIcePhase = 0.0, kOuterRewind = 116.0 * 3600.0;
 }
 
+// Gęstość powietrza na wysokości: atmosfera izotermiczna - maleje wykładniczo, e razy co scaleHeight;
+// nad górną granicą atmosfery zero.
 double CelestialBody::density(double altitude) const {
     if (atmosphere.height <= 0.0 || altitude >= atmosphere.height) return 0.0;
     return atmosphere.seaDensity * std::exp(-std::max(0.0, altitude) / atmosphere.scaleHeight);
@@ -25,6 +27,9 @@ double CelestialBody::pressure(double altitude) const {
     return atmosphere.seaPressure * std::exp(-std::max(0.0, altitude) / atmosphere.scaleHeight);
 }
 
+// Dane wszystkich ciał układu (gwiazda Zorza, planety, księżyce): masa jako mu = G*M, promień, orbita początkowa,
+// atmosfera i rodzaj terenu. Fazy planet dobrane tak, żeby okna startowe otwierały się wkrótce po starcie gry;
+// na końcu tworzy efemerydę (dalszy ruch ciał w pełnej grawitacji).
 SolarSystem::SolarSystem() {
     CelestialBody star;
     star.name = "Zorza";

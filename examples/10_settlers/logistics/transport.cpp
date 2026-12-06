@@ -27,6 +27,7 @@ void Transport::refreshRoadNetwork() const {
     networkFlagSlots_ = w_.flags.size();
 }
 
+// Odległości po drogach od flagi do wszystkich innych (Dijkstra z pamięcią; graf dróg odświeżany po zmianie).
 const Transport::NetDistances& Transport::networkFrom(int from) const {
     refreshRoadNetwork();
     const bool alive = from >= 0 && static_cast<size_t>(from) < w_.flags.size() && w_.flags[from].alive;

@@ -478,6 +478,8 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
 }
 
 #if ENGINE3D_HAS_KTX
+// KTX2 przez libktx: kontener z gotowymi mipmapami, często skompresowany Basis Universal - transkodujemy go do
+// formatu, który ta karta obsługuje (BC7, inaczej ETC2, w ostateczności RGBA bez kompresji), zanim trafi na GPU.
 [[nodiscard]] TextureUploadData loadKtx2Texture(const std::string& path, VkPhysicalDevice physicalDevice) {
     if (!physicalDevice) throw std::runtime_error("wczytanie KTX2 wymaga aktywnego urządzenia Vulkan: " + path);
 

@@ -36,6 +36,7 @@ void MaterialSystem::collectGarbage() {
     if (compiler_) compiler_->collectGarbage();
 }
 
+// Tryb siatki dla wszystkich materiałów: przekazanie do kompilatora i wyczyszczenie pamięci gotowych materiałów.
 void MaterialSystem::setWireframe(bool enabled) {
     if (compiler_) {
         compiler_->setWireframe(enabled);
@@ -47,6 +48,7 @@ bool MaterialSystem::isWireframe() const {
     return compiler_ ? compiler_->isWireframe() : false;
 }
 
+// Teselacja terenu: jak wyżej - zmienia potoki, więc gotowe materiały trzeba zbudować od nowa.
 void MaterialSystem::setTessellationEnabled(bool enabled) {
     if (compiler_) {
         compiler_->setTessellationEnabled(enabled);

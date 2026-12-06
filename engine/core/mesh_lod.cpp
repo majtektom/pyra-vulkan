@@ -21,6 +21,7 @@ Vec3 positionOf(const Vertex& v) { return {v.position[0], v.position[1], v.posit
 struct DisjointSets {
     std::vector<uint32_t> parent;
     explicit DisjointSets(size_t n) : parent(n) { std::iota(parent.begin(), parent.end(), 0u); }
+    // Korzeń zbioru elementu x. Skracanie ścieżki (parent[x] = dziadek) spłaszcza drzewo - kolejne zapytania są szybsze.
     uint32_t find(uint32_t x) {
         while (parent[x] != x) {
             parent[x] = parent[parent[x]];   // skracanie ścieżki
@@ -41,6 +42,10 @@ uint64_t cellKey(const Vec3& p, const Vec3& origin, float cell, const std::array
 
 } // namespace
 
+// Uproszczona wersja siatki do dalekich poziomów LOD: 1) spawanie wierzchołków w tym samym miejscu, 2) podział na
+// połączone kawałki (union-find - np. pojedyncze liście), 3) przerzedzenie kawałków (rzadsze kartki liści, ale
+// większe, żeby korona nie prześwitywała), 4) grupowanie wierzchołków w komórkach siatki (vertex clustering) -
+// wierzchołki jednej komórki stają się jednym, a zdegenerowane trójkąty znikają. Kolejne kroki opisane w środku.
 MeshData buildMeshLod(const MeshData& mesh, const MeshLodSettings& settings, MeshLodStats* stats) {
     MeshData out;
     const size_t triCount = mesh.indices.size() / 3;

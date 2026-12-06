@@ -23,6 +23,8 @@ public:
 
     void setCollectShadows(bool collect) { collectShadows = collect; }
 
+    // Rozdziela paczkę na listę: "tylko cień" (poza kadrem), przezroczyste albo nieprzezroczyste. Rzucających cień
+    // zapisujemy jako odwołanie (lista + indeks), nie kopię - przebieg cieni zbierze je potem gatherShadowPackets.
     void addPacket(RenderPacket packet) {
         const bool castShadows = collectShadows && packet.castShadows && packet.vertexBuffer != VK_NULL_HANDLE;
         if (packet.shadowOnly) {
@@ -54,6 +56,7 @@ public:
 
     // Paczki rzucające cień - wskaźniki ważne do następnego clear()/addPacket (wołać po zebraniu paczek).
     size_t shadowPacketCount() const { return shadowRefs.size(); }
+    // Wskaźniki na wszystkie paczki rzucające cień, w kolejności dodawania (lista odwołań shadowRefs wskazuje listę i indeks).
     void gatherShadowPackets(std::vector<const RenderPacket*>& out) const {
         out.clear();
         out.reserve(shadowRefs.size());

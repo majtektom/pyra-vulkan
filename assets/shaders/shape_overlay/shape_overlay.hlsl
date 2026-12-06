@@ -14,6 +14,7 @@ struct VertexOutput
     [[vk::location(1)]] float4 color : COLOR;
 };
 
+// Wierzchołki kształtów 2D są już w NDC (-1..1), shader tylko je przekazuje.
 VertexOutput vertexMain(VertexInput input)
 {
     VertexOutput o;
@@ -23,6 +24,7 @@ VertexOutput vertexMain(VertexInput input)
     return o;
 }
 
+// Wygładzanie krawędzi linii: edge.x = położenie w poprzek linii (-1..1), alfa maleje przy brzegu (edge.y = skala).
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     float4 c = input.color;

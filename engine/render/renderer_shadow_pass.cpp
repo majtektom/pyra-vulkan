@@ -280,6 +280,7 @@ float shadowAlphaCutoff(const RenderPacket& p) {
 }
 } // namespace
 
+// Nagrywa rysowanie casterów jednej mapy cieni (kaskady albo ćwiartki atlasu) - sama głębokość, z instancingiem serii.
 void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task) {
     if (!task.lightViewProj) return;
     DrawBindCache bound;
@@ -541,6 +542,8 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
     }
 }
 
+// 8 narożników bryły widzenia kamery w świecie: narożniki sześcianu NDC (-1..1, głębokość 0..1) przemnożone przez
+// odwrotność macierzy widok-rzut (i podzielone przez w).
 std::array<Vec3, 8> Renderer::RendererImpl::buildCameraFrustumCorners(const RenderView& view) const {
     const Matrix4 invViewProj = inverse(multiply(view.projection, view.view));
     std::array<Vec3, 8> corners{};
@@ -560,6 +563,8 @@ std::array<Vec3, 8> Renderer::RendererImpl::buildCameraFrustumCorners(const Rend
     return corners;
 }
 
+// Tablica map cieni (warstwy: kaskady słońca + atlas świateł lokalnych), format D32, widoki na całość i na warstwy,
+// sampler z porównaniem głębokości (sprzętowy PCF).
 void Renderer::RendererImpl::createShadowResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice pd = vulkanContext_->physicalDevice();
@@ -606,6 +611,7 @@ void Renderer::RendererImpl::createShadowResources() {
     transitionShadowMapLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+// Jednorazowa zmiana układu całej tablicy map cieni (przy tworzeniu zasobów).
 void Renderer::RendererImpl::transitionShadowMapLayout(VkImageLayout newLayout) {
     VkCommandBuffer cmd = beginSingleTimeCommands();
 
@@ -672,6 +678,7 @@ void Renderer::RendererImpl::createTerrainShadowPipeline() {
                             "terrain_shadow");
 }
 
+// Potok cieni: tylko głębokość (bez koloru), depth bias przeciw "shadow acne", fragment shader tylko do alpha-testu liści.
 void Renderer::RendererImpl::createShadowPipeline() {
     VkDevice device = vulkanContext_->device();
     const vk::ShaderModule vert(device, "bin/assets/shaders/shadow_depth/shadow_depth.vert.spv");
@@ -686,6 +693,7 @@ void Renderer::RendererImpl::createShadowPipeline() {
     buildShadowPipelinePair(builder, shadowPipelineLayout_, shadowPipeline_, shadowSunPipeline_, "shadow");
 }
 
+// Potok cieni postaci animowanych (skinning jak w G-Bufferze, set 1 = macierze kości).
 void Renderer::RendererImpl::createShadowSkinnedPipeline() {
     VkDevice device = vulkanContext_->device();
     const vk::ShaderModule vert(device, "bin/assets/shaders/shadow_depth_skinned/shadow_depth_skinned.vert.spv");

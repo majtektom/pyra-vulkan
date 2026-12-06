@@ -11,6 +11,7 @@ TerrainComponent::TerrainComponent() : Component("Terrain") {}
 TerrainComponent::TerrainComponent(std::shared_ptr<Terrain> terrainPtr)
     : Component("Terrain"), terrain(terrainPtr) {}
 
+// Paczki renderowania widocznych węzłów terenu z danymi komponentu (materiał, warstwy tekstur, teselacja).
 void TerrainComponent::collectRenderPackets(std::vector<RenderPacket>& packets, MeshManager& meshManager, bool tessellationActive, float tessellationLevel) {
     if (!isActive() || !owner || !terrain) return;
 

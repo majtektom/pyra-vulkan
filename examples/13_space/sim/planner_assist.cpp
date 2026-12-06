@@ -16,6 +16,9 @@
 
 namespace space {
 
+// Przeloty obok ciał na prognozowanym torze (podpis "asysta" na mapie): wejście w strefę ciała z układu rodzica
+// i wyjście z powrotem. Dla każdego - najniższy punkt, strona mijania (znak h.y) i zysk prędkości względem rodzica
+// (prędkość po wyjściu minus przed wejściem). Cel podróży pomijamy - tam statek hamuje, nie przelatuje.
 std::vector<FlybyInfo> findFlybys(const SolarSystem& system, const std::vector<TrajectorySegment>& path, int exclude) {
     std::vector<FlybyInfo> out;
     for (size_t i = 1; i < path.size(); ++i) {
@@ -53,6 +56,9 @@ std::vector<FlybyInfo> findFlybys(const SolarSystem& system, const std::vector<T
     return out;
 }
 
+// Koszt dotarcia do celu ze stanu po zapłonie (do porównań przez optymalizator): Δv wejścia na orbitę celu
+// z prędkości względnej przy zbliżeniu (prędkość z energii: v^2 = vRel^2 + 2 mu (1/r - 1/soi)) plus kary za
+// minięcie celu i za przylot poza oknem czasu.
 double Planner::costToTarget(const OrbitState& st, int body, double time, int target, double arrival, double window, Approach* out) const {
     const CelestialBody& tb = system_.body(target);
     const int center = tb.parent;
@@ -82,6 +88,9 @@ double Planner::costToTarget(const OrbitState& st, int body, double time, int ta
     return penalty + capture + std::max(0.0, a.distance - rCapture) * 2.0e-5 + std::max(0.0, a.distance - tb.soi * 0.6) * 2.0e-3;
 }
 
+// Przelot do celu z asystą wskazanego ciała (księżyc naszej planety albo planeta po drodze). Punkt wyjścia to
+// zwykły przelot (okno startowe i koszt do porównania); potem optymalizator szuka chwili i wielkości zapłonu,
+// po których przelot obok ciała skieruje statek do celu taniej. Opis wyniku (albo powód odmowy) trafia do text.
 std::optional<TransferPlan> Planner::assisted(const OrbitState& s, int body, double t, int target, int flyby, std::string& text) const {
     const CelestialBody& b = system_.body(body);
     const CelestialBody& m = system_.body(flyby);
@@ -420,6 +429,8 @@ std::optional<TransferPlan> Planner::planetAssist(const OrbitState& s, int body,
     return plan;
 }
 
+// Wybiera najtańszą asystę: kandydaci to księżyce naszej planety i planety o orbitach między startem a celem;
+// każdego liczy assisted, najlepszy plan dopracowuje w pełnym modelu i porównuje z przelotem wprost (z zapasem na korekty).
 std::optional<TransferPlan> Planner::bestAssist(const OrbitState& s, int body, double t, int target, std::string& text, bool retry) const {
     const CelestialBody& b = system_.body(body);
     const CelestialBody& T = system_.body(target);
@@ -508,6 +519,9 @@ std::optional<TransferPlan> Planner::bestAssist(const OrbitState& s, int body, d
     return best;
 }
 
+// Korekta w drodze, gdy tor wiedzie obok innego ciała (albo jeszcze w strefie planety): składowe zapłonu
+// (prograde, normalna, radialna) dobiera optymalizator, oceniając całą prognozę toru do celu - zwykły Lambert wprost
+// by tu nie wystarczył, bo przelot obok ciała zakrzywia tor.
 std::optional<ManeuverNode> Planner::correctionVia(const OrbitState& s, int body, double t, int target, double burnTime, const DVec3& guess,
                                                    double arrival) const {
     const CelestialBody& tb = system_.body(target);

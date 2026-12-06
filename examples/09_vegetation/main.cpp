@@ -36,6 +36,7 @@ namespace {
 constexpr const char* kActionSnapToGround = "terrain.snap_to_ground";
 constexpr const char* kActionTogglePointer = "ui.toggle_pointer";
 
+// Klawisze: kamera swobodna, G - przy ziemi, F1 - kursor.
 void configureBindings(Engine& engine) {
     auto& map = engine.inputActions();
     map.clearAll();
@@ -61,6 +62,7 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     return ocean;
 }
 
+// Niebo z popołudniowym słońcem i lekkim zachmurzeniem.
 std::shared_ptr<SkydomeRenderer> addSkydome(Renderer* renderer) {
     auto skydome = std::make_shared<SkydomeRenderer>();
     SkydomeConfig cfg;
@@ -157,6 +159,8 @@ VegetationSpecies makeSpecies(const std::string& name, VegetationType type, cons
     return s;
 }
 
+// Roślinność systemem VegetationSystem: gatunki (trawa, krzewy, drzewa z pnia i korony) z teksturami z alfą,
+// rozmieszczone losowo na terenie wg wysokości i nachylenia.
 void addVegetation(Engine& engine, Scene* scene, const std::shared_ptr<Terrain>& terrain) {
     Renderer* renderer = engine.getRenderer();
     MaterialManager* materials = engine.getMaterialManager();
@@ -232,6 +236,7 @@ void advanceDayCycle(SkydomeRenderer& skydome, float& timeOfDay, float dt) {
     skydome.setConfig(cfg);
 }
 
+// Napisy: FPS, klawisze, stan wiatru i wysokość kamery nad terenem.
 void drawHud(Engine& e, const Terrain& terrain, bool windEnabled) {
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
     e.setTextLabel(std::string("WASD - ruch, spacja/Ctrl - góra/dół, G - przy ziemi, F1 - kursor, F2 - wiatr: ") +
@@ -249,6 +254,7 @@ void drawHud(Engine& e, const Terrain& terrain, bool windEnabled) {
 
 } // namespace
 
+// Pokaz roślinności na terenie z wiatrem (kołysanie w shaderze).
 int main() {
     Engine engine;
     if (!engine.initialize("engine3d: vegetation", 1280, 800)) return 1;

@@ -16,6 +16,8 @@ void expect(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+// Planista produkcji (ProductionPlanner) zaczyna łańcuch od brakującego dostawcy: deski -> najpierw drwal,
+// broń -> najpierw kopalnia węgla, potem rudy.
 void productionStartsWithMissingSupplier() {
     EconomySnapshot economy;
     ProductionPlanner planner(economy, false);
@@ -25,6 +27,8 @@ void productionStartsWithMissingSupplier() {
     expect(planner.plan(CarryType::Weapons) == BuildingType::OreMine, "huta wymaga też źródła rudy");
 }
 
+// Planista dopasowuje liczbę warsztatów do mocy dostawców (4 drwali -> tartak, za mało drwali -> drwal), a budowa,
+// rozruch, zator albo zaległości u dostawcy wstrzymują stawianie nowych producentów.
 void productionRespectsCapacityAndBackpressure() {
     EconomySnapshot economy;
     economy.total[static_cast<size_t>(BuildingType::Woodcutter)] = 4;
@@ -42,6 +46,8 @@ void productionRespectsCapacityAndBackpressure() {
     }
 }
 
+// Kopalnia kamienia potrzebuje działającego źródła jedzenia (rybak w budowie się nie liczy), a kamieniarz przy
+// skałach na powierzchni - nie.
 void stoneMiningRequiresFoodButExposedRocksDoNot() {
     EconomySnapshot economy;
     expect(ProductionPlanner(economy, true).plan(CarryType::Stone) == BuildingType::Quarry, "skały umożliwiają kamieniarza");
@@ -54,6 +60,7 @@ void stoneMiningRequiresFoodButExposedRocksDoNot() {
     expect(ProductionPlanner(economy, false).plan(CarryType::Stone) == BuildingType::Mine, "działający rybak umożliwia kopalnię");
 }
 
+// Minimum AI zaczyna się od drwala, tartaku i kamieniarza (przed żywnością i wieżami); czas pracy kamieniarza = 8 s.
 void coreEconomyComesBeforeFoodAndTowers() {
     expect(productionDef(BuildingType::Quarry).workTime == 8.0f, "kamieniarz wydobywa kamień co 8 s");
     expect(kAiMinimum[0].type == BuildingType::Woodcutter && kAiMinimum[1].type == BuildingType::Sawmill &&
@@ -61,6 +68,7 @@ void coreEconomyComesBeforeFoodAndTowers() {
            "drwal, tartak i kamieniarz mają pierwszeństwo przed żywnością i wieżami");
 }
 
+// Żywność: najpierw wyrównanie rybaków i myśliwych, po trzech źródłach - farma (chleb); "brak towaru" nie daje planu.
 void foodAndUnsupportedGoodsKeepTheirRules() {
     EconomySnapshot economy;
     economy.total[static_cast<size_t>(BuildingType::Fisher)] = 2;
@@ -70,12 +78,14 @@ void foodAndUnsupportedGoodsKeepTheirRules() {
     expect(ProductionPlanner(economy, false).plan(CarryType::None) == BuildingType::Count, "brak towaru nie tworzy planu");
 }
 
+// Graf flag: trójkąt z krawędziami 0-1 (4), 1-2 (3), 0-2 (12) - najkrótsza droga 0->2 idzie przez 1 - i odłączona flaga 3.
 RoadNetwork::Graph triangle() {
     return {{{1, 0, 4.0f}, {2, 2, 12.0f}},
             {{0, 0, 4.0f}, {2, 1, 3.0f}},
             {{1, 1, 3.0f}, {0, 2, 12.0f}}, {}};
 }
 
+// Płatność z zapasów (StockLedger) jest "wszystko albo nic" i dotyczy tylko magazynów własnej frakcji.
 void stockPaymentsAreAtomicAndFactionScoped() {
     std::vector<Building> buildings(3);
     for (auto& building : buildings) {
@@ -96,6 +106,7 @@ void stockPaymentsAreAtomicAndFactionScoped() {
     expect(buildings[2].stock[CarryType::Planks] == 100, "obca frakcja zachowuje zasoby");
 }
 
+// Naprawa bierze tylko wolną (niezarezerwowaną) deskę z flagi połączonej drogą; bez niej czeka na dostawę.
 void repairsRespectReservationsAndRoadConnections() {
     std::vector<Building> buildings;
     std::vector<Flag> flags(3);
@@ -112,6 +123,7 @@ void repairsRespectReservationsAndRoadConnections() {
     expect(!ledger.spendRepairPlank(kPlayer, -1), "kolejna naprawa czeka na dostawę");
 }
 
+// Pojemność dają tylko istniejące, ukończone magazyny; wpłata zwraca liczbę faktycznie przyjętych towarów (bez przepełnienia).
 void depositsCountOnlyLiveCompletedStores() {
     std::vector<Building> buildings(3);
     for (auto& building : buildings) {
@@ -128,6 +140,7 @@ void depositsCountOnlyLiveCompletedStores() {
     expect(ledger.view().used(kPlayer) == 200 && ledger.view().stored(kPlayer)[CarryType::Planks] == 1, "nadmiar nie przepełnia magazynu");
 }
 
+// Trasy (RoadNetwork) liczą długości dróg, a po zmianie sieci zapominają stare odległości.
 void routesUseRoadLengthsAndForgetOldTopology() {
     RoadNetwork network;
     network.replaceGraph(triangle());
@@ -149,6 +162,7 @@ void routesUseRoadLengthsAndForgetOldTopology() {
 }
 } // namespace
 
+// Testy reguł ekonomii Osadników bez okna i bez World (biblioteka settlers_rules).
 int main() {
     try {
         productionStartsWithMissingSupplier();

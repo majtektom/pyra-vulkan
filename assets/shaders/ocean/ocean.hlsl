@@ -21,6 +21,8 @@ cbuffer OceanPushConstants
 };
 
 
+// Punkt świata widoczny w pikselu uv: głębokość sceny + odwrotność macierzy widok-rzut (valid = false dla nieba).
+// Woda liczy z niego grubość warstwy wody pod swoją powierzchnią.
 float3 sceneWorldPosition(float2 uv, uint depthTextureIndex, out bool valid)
 {
     float depth = textures[depthTextureIndex].SampleLevel(globalSampler, uv, 0).r;

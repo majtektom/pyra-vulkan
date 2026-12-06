@@ -222,6 +222,7 @@ void SettlersApp::setupEconomyWindow() {
     economyPanel_ = new EconomyPanelWidget(economyWindow_, "economy_panel", 10, 44, 700, 500, *this);
 }
 
+// Okno "Sterowanie": lista klawiszy z kControls (pusty klawisz = nagłówek sekcji).
 void SettlersApp::setupControlsWindow() {
     controlsWindow_ = gui_->addWindow("Sterowanie", 0, 0, 640, 640);
     GuiWindow* w = controlsWindow_;

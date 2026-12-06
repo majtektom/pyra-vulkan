@@ -9,6 +9,8 @@
 
 namespace space {
 
+// Rozpoczyna zadanie: zeruje liczniki poprzedniego (korekty, próby...) i ustawia pierwszy krok automatu stanów
+// zależnie od zadania i sytuacji (np. start z ziemi zaczyna od lotu pionowego, w locie - od dolotu do apocentrum).
 void Autopilot::start(AutoTask task) {
     task_ = task;
     failed_ = false;
@@ -71,6 +73,7 @@ void Autopilot::start(AutoTask task) {
     }
 }
 
+// Wyłącza autopilota i oddaje stery graczowi (zwalnia trzymanie kierunku, gasi silnik).
 void Autopilot::stop() {
     if (task_ == AutoTask::None) return;
     task_ = AutoTask::None;
@@ -82,6 +85,7 @@ void Autopilot::stop() {
     sim_.controls.sas = SasMode::Hold;
 }
 
+// Przejście automatu stanów do kroku s z opisem na HUD; zeruje licznik czasu kroku i stan zapłonu.
 void Autopilot::setStep(Step s, const std::string& status) {
     step_ = s;
     status_ = status;
@@ -91,6 +95,7 @@ void Autopilot::setStep(Step s, const std::string& status) {
     keepChecked_ = false;
 }
 
+// Przerwanie zadania z powodem - ostrzeżenie trafia do zdarzeń lotu (gra pokaże komunikat).
 void Autopilot::fail(const std::string& why) {
     stop();
     failed_ = true;
@@ -98,12 +103,14 @@ void Autopilot::fail(const std::string& why) {
     sim_.events().push_back({FlightEventType::Warning, status_, {}, 0.0f});
 }
 
+// Zadanie wykonane - wyłącza autopilota i zgłasza sukces.
 void Autopilot::finish(const std::string& text) {
     stop();
     status_ = text;
     sim_.events().push_back({FlightEventType::Good, text, {}, 0.0f});
 }
 
+// Każe statkowi obrócić się dziobem w kierunek dir (stabilizator FlightSim sam liczy obrót); release() to odwołuje.
 void Autopilot::point(const DVec3& dir) {
     sim_.controls.useDirection = true;
     sim_.controls.direction = dir;
@@ -191,6 +198,8 @@ void Autopilot::updateAscent() {
     status_ = ground < 350.0 ? "Start: lot pionowy" : "Zakręt grawitacyjny";
 }
 
+// Krok "dolot do apocentrum" po starcie: dziób wzdłuż prędkości; w atmosferze lekki ciąg podtrzymuje apocentrum
+// (opór je obniża). Po wyjściu z atmosfery planuje okrąg w apocentrum i przechodzi do wykonania manewru.
 void Autopilot::updateCoast() {
     const OrbitState s = sim_.state();
     const CelestialBody& b = sim_.ref();

@@ -101,6 +101,7 @@ struct SkinVertex {
         return {1, sizeof(SkinVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     }
 
+    // Atrybuty kości z drugiego bufora (binding 1): location 4 = numery 4 kości (uint4), location 5 = ich wagi (float4, suma 1).
     [[nodiscard]] static std::array<VkVertexInputAttributeDescription, 2> attributeDescriptions() {
         return {{
             {4, 1, VK_FORMAT_R32G32B32A32_UINT, offsetof(SkinVertex, joints)},

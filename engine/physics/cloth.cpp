@@ -89,6 +89,7 @@ void Cloth::addConstraint(int a, int b, Kind kind) {
     constraints_.push_back({a, b, length(x_[static_cast<size_t>(a)] - x_[static_cast<size_t>(b)]), kind});
 }
 
+// Podatność (odwrotność sztywności) danego rodzaju więzu: 0 - nierozciągliwy, większa - miękko się rozciąga/gnie.
 float Cloth::compliance(Kind kind) const {
     switch (kind) {
     case Kind::Stretch: return settings_.stretchCompliance;
@@ -106,17 +107,20 @@ void Cloth::pin(int particle, const Vec3& worldPoint) {
     w_[static_cast<size_t>(particle)] = 0.0f;   // punkt świata ma nieskończoną masę - więzy przesuwają tylko sąsiadów
 }
 
+// Przesuwa punkt przypięcia cząstki do świata (np. maszt flagi jedzie razem z czymś).
 void Cloth::setPinPosition(int particle, const Vec3& worldPoint) {
     for (Attachment& a : attachments_) {
         if (a.particle == particle && a.body == kInvalidBody) a.point = worldPoint;
     }
 }
 
+// Przyczepia cząstkę do ciała w punkcie `localPoint` (układ ciała) - cząstka i ciało ciągną się nawzajem.
 void Cloth::attach(int particle, BodyId body, const Vec3& localPoint) {
     unpin(particle);
     attachments_.push_back({particle, body, localPoint});
 }
 
+// Odczepia cząstkę (od świata i ciał) - wraca jej masa z początku.
 void Cloth::unpin(int particle) {
     std::erase_if(attachments_, [&](const Attachment& a) { return a.particle == particle; });
     w_[static_cast<size_t>(particle)] = baseInvMass_[static_cast<size_t>(particle)];
@@ -258,6 +262,8 @@ ClothRayHit Cloth::raycast(const Vec3& origin, const Vec3& dir, float maxDistanc
     return best;
 }
 
+// Jeden przebieg po wszystkich więzach odległości (XPBD): C = |xa - xb| - L, poprawka dLambda = (-C - alfa*lambda) /
+// (wa + wb + alfa), alfa = podatność / h^2. Cząstki przesuwają się wzdłuż łączącej je linii, lżejsza bardziej.
 void Cloth::solveConstraints(float h) {
     // alpha / h^2 raz na rodzaj więzu (nie na każdy z tysięcy więzów).
     const float invH2 = 1.0f / (h * h);
@@ -295,6 +301,9 @@ void Cloth::advanceBodies(float h, const PhysicsWorld& world) {
     }
 }
 
+// Przyczepienia: do świata - cząstka stoi w punkcie; do ciała - twardy więz odległości 0 między cząstką a punktem
+// ciała, poprawka dzielona wg mas (wb - masa ciała "widziana" w tym punkcie i kierunku, z obrotem), a ciało dostaje
+// impuls przeciwny - tak tkanina ciągnie skrzynię, a skrzynia tkaninę.
 void Cloth::solveAttachments(float h, PhysicsWorld& world) {
     for (const Attachment& a : attachments_) {
         const size_t i = static_cast<size_t>(a.particle);

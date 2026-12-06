@@ -20,6 +20,9 @@ static_assert(sizeof(DepthTilesPush) == 16);
 
 } // namespace
 
+// Test zasłonięcia: potok compute, który z bufora głębokości ukończonej klatki liczy najdalszą głębokość w kaflach
+// (mała mapa "co na pewno zasłania"). Bufory wyniku po jednym na klatkę w locie, w pamięci hosta - CPU czyta je
+// w następnych klatkach. ENGINE_OCCLUSION=0 wyłącza.
 void Renderer::RendererImpl::createOcclusionResources() {
     if (const char* env = std::getenv("ENGINE_OCCLUSION")) occlusionEnabled_ = std::atoi(env) != 0;
     VkDevice device = vulkanContext_->device();
@@ -39,6 +42,7 @@ void Renderer::RendererImpl::createOcclusionResources() {
     }
 }
 
+// Niszczy bufory kafli i potok testu zasłonięcia.
 void Renderer::RendererImpl::destroyOcclusionResources() {
     VkDevice device = vulkanContext_->device();
     for (auto& slot : occlusion_) {
@@ -67,6 +71,7 @@ void Renderer::RendererImpl::prepareOcclusion(const RenderView& view) {
     occlusionReady_ = occlusionFrame_.tiles != nullptr;
 }
 
+// Najświeższy slot, którego kafle GPU już policzyło (wartość timeline klatki <= ukończona); -1 - jeszcze żadnego.
 int Renderer::RendererImpl::latestDepthTilesSlot() const {
     if (!occlusionEnabled_ || !depthTilesPipeline_) return -1;
     const uint64_t completed = vulkanContext_->graphicsTimeline().completedValue();
@@ -88,6 +93,7 @@ bool Renderer::RendererImpl::depthTilesSnapshot(HiZFrame& frame, std::vector<flo
     return true;
 }
 
+// Czy pudełko paczki jest całe za głębokością z kafli (zasłonięte) - wtedy nie rysujemy jej w G-Bufferze.
 bool Renderer::RendererImpl::occludedInGBuffer(const RenderPacket& packet) const {
     // Teren pomijamy: jego teselacja może wychodzić poza pudełko węzła, a dziura w ziemi byłaby bardzo widoczna.
     if (!occlusionReady_ || !packet.hasBounds || packet.terrain) return false;

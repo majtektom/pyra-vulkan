@@ -32,6 +32,7 @@ using namespace engine3d;
 
 namespace {
 
+// Podłoga: kwadrat 20x20 z UV 0..10 (tekstura powtórzona 10 razy).
 void createFloor(Engine& engine, Scene* scene) {
     MeshData floor;
     floor.vertices = {
@@ -124,6 +125,7 @@ struct SpriteIds {
     int explosion = -1; // animacja z osobnych plików
 };
 
+// Sprite'y animowane: z atlasu (klatki w siatce jednego obrazu) i z sekwencji osobnych plików.
 SpriteIds setupSprites(Engine& engine, Scene* scene, SpriteSystem& sprites) {
     Renderer* renderer = engine.getRenderer();
     SpriteIds ids;
@@ -161,6 +163,7 @@ struct Weather {
     float cloudCoverage = 0.4f;
     float cloudDirection = 1.0f;
 
+    // Pora dnia i zachmurzenie zmieniane w czasie (chmury gęstnieją i rzedną na zmianę), słońce po łuku od wschodu do zachodu.
     void update(SkydomeRenderer& skydome, float dt) {
         timeOfDay += dt * 0.21f;
         if (timeOfDay > 24.0f) timeOfDay -= 24.0f;
@@ -180,6 +183,7 @@ struct Weather {
     }
 };
 
+// Kamera patrząca na środek sceny z cząsteczkami.
 void setupCamera(Engine& engine, Scene* scene) {
     auto* camera = scene->createEntity("main_camera")->addComponent<CameraComponent>();
     camera->getOwner()->transform().position = {0.0f, 5.0f, -15.0f};
@@ -191,6 +195,7 @@ void setupCamera(Engine& engine, Scene* scene) {
     engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, camera->target);
 }
 
+// Napisy: FPS i liczba żywych cząsteczek każdego emitera.
 void drawHud(Engine& e, particles::ParticleSystem& particles) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
@@ -214,6 +219,7 @@ void drawHud(Engine& e, particles::ParticleSystem& particles) {
 
 } // namespace
 
+// Pokaz efektów cząsteczkowych (z plików efektów i z kodu) oraz sprite'ów, z niebem zmieniającym porę dnia.
 int main() {
     std::srand(42);   // stałe ziarno - powtarzalne efekty cząsteczkowe
     Engine engine;

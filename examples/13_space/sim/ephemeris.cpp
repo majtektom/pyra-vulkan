@@ -17,6 +17,9 @@ constexpr double kSampleAngle = 0.25;
 std::atomic<unsigned long long> nextId{1};
 }
 
+// Przygotowanie efemerydy: warunki początkowe ciał (okręgi z orbitRadius/phase0; planeta z księżycami krąży jako
+// całość - wokół gwiazdy porusza się ich środek masy), co ile kroków zapamiętywać próbki każdego ciała (stride)
+// i stan startowy w układzie gwiazdy. Same tory liczy się później, kawałkami na żądanie (chunk).
 Ephemeris::Ephemeris(const std::vector<CelestialBody>& bodies) : id_(nextId.fetch_add(1)) {
     const int n = static_cast<int>(bodies.size());
     parent_.resize(static_cast<size_t>(n));
@@ -87,11 +90,14 @@ Ephemeris::Ephemeris(const std::vector<CelestialBody>& bodies) : id_(nextId.fetc
     backward_ = start_;
 }
 
+// Zatrzymuje wątek liczący naprzód (prefetch) przed zniszczeniem danych.
 Ephemeris::~Ephemeris() {
     stop_ = true;
     if (worker_.joinable()) worker_.join();
 }
 
+// Przyspieszenia grawitacyjne wszystkich ciał naraz (problem n ciał): każdą parę liczymy raz i dodajemy do obu
+// ciał z przeciwnym znakiem (3. zasada Newtona) - mu = G * masa, a = mu * d / |d|^3.
 void Ephemeris::accelerations(const std::vector<DVec3>& r, std::vector<DVec3>& a) const {
     const size_t n = r.size();
     std::fill(a.begin(), a.end(), DVec3{});
@@ -156,6 +162,9 @@ void Ephemeris::computeChunk(long k, State& s) const {
     owned_.push_back(std::move(c));
 }
 
+// Kawałek efemerydy o numerze k (ujemne - przed startem). Gotowy kawałek czytamy bez blokady (atomowy wskaźnik
+// z acquire); brakujący liczymy pod muteksem, po kolei od ostatnio policzonego, bo każdy zaczyna się stanem
+// końcowym poprzedniego.
 const Ephemeris::Chunk& Ephemeris::chunk(long k) const {
     k = std::clamp<long>(k, -kMaxBackward, kMaxForward - 1);
     if (const Chunk* c = chunks_[static_cast<size_t>(k + kMaxBackward)].load(std::memory_order_acquire)) return *c;

@@ -41,6 +41,7 @@ public:
         lastTime_ = lastTime;
     }
 
+    // Usuwa wszystkie próbki (np. nowa partia) - następna próbka zostanie dodana od razu.
     void clear() {
         samples_.clear();
         lastTime_ = 0.0f;

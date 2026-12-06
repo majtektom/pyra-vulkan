@@ -11,16 +11,19 @@ namespace {
 constexpr int kMd2Ident = 844121161;
 constexpr int kMd2Version = 8;
 
+// Liczba 32-bit z bufora pliku w kolejności little-endian (najmłodszy bajt pierwszy) - niezależnie od procesora.
 int readInt(const std::vector<char>& buf, int off) {
     const auto* p = reinterpret_cast<const unsigned char*>(buf.data()) + off;
     return int(p[0]) | (int(p[1]) << 8) | (int(p[2]) << 16) | (int(p[3]) << 24);
 }
 
+// Liczba 16-bit little-endian.
 short readShort(const std::vector<char>& buf, int off) {
     const auto* p = reinterpret_cast<const unsigned char*>(buf.data()) + off;
     return short(p[0]) | (short(p[1]) << 8);
 }
 
+// Float 32-bit: bajty jak int, potem memcpy do float (bez łamania reguł aliasingu).
 float readFloat(const std::vector<char>& buf, int off) {
     int i = readInt(buf, off);
     float v;
@@ -33,6 +36,8 @@ struct Tri {
     unsigned short ti[3];
 };
 
+// Normalne wierzchołków jednej klatki: suma normalnych przyległych trójkątów, znormalizowana (gładkie cieniowanie).
+// MD2 ma odwrotną kolejność wierzchołków trójkąta - stąd indeksy 0, 2, 1.
 void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts,
                     const std::vector<Tri>& tris) {
     normals.assign(verts.size(), {0, 0, 0});
@@ -52,6 +57,9 @@ void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts,
 
 } // namespace
 
+// Wczytuje model MD2 (format Quake 2): nagłówek z liczbami i przesunięciami sekcji, UV, trójkąty i klatki animacji.
+// Każda klatka to KOMPLETNE położenia wierzchołków (animacja wierzchołkowa, bez kości), zapisane jako bajty
+// przeskalowane przez scale i przesunięte o translate klatki.
 Md2ModelData loadMd2Model(const std::string& path) {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) throw std::runtime_error("nie można otworzyć MD2: " + path);
@@ -170,6 +178,8 @@ Md2ModelData loadMd2Model(const std::string& path) {
     return model;
 }
 
+// Animacja MD2: interpol rośnie od 0 do 1 między klatką bieżącą a następną; położenia i normalne wierzchołków to
+// interpolacja liniowa obu klatek. Po przekroczeniu 1 - przejście do kolejnej klatki (z zapętleniem start..end).
 void animateMd2(const Md2ModelData& model, Md2AnimationState& state, float dt, MeshData& outMesh) {
     int nf = (int)model.frames.size();
     if (nf == 0) return;

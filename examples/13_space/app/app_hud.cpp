@@ -29,6 +29,7 @@ std::string formatDistance(double m) {
     return b;
 }
 
+// Czas jako tekst: "mm:ss", "h:mm:ss" albo "Nd hh:mm:ss" (dni przy długich przelotach); nieskończoność -> "-".
 std::string formatTime(double s) {
     if (!std::isfinite(s)) return "-";
     char b[48];
@@ -50,6 +51,7 @@ std::string formatBurnTime(double s) {
     return b;
 }
 
+// Lista klawiszy i ich działania - jedna tabela dla okna pomocy (F1) i menu "Sterowanie".
 const std::vector<ControlHelp>& controlsList() {
     static const std::vector<ControlHelp> list = {
         {"W / S, A / D, Q / E", "pochylenie, odchylenie, obrót statku"},
@@ -90,12 +92,15 @@ float SpaceApp::textWidth(const std::string& s, float size) const { return gui_-
 void SpaceApp::textCentered(const std::string& s, float cx, float y, float size, const Color& c) { text(s, cx - textWidth(s, size) * 0.5f, y, size, c); }
 void SpaceApp::textRight(const std::string& s, float x, float y, float size, const Color& c) { text(s, x - textWidth(s, size), y, size, c); }
 
+// Tło panelu HUD: półprzezroczysty prostokąt z jasną kreską u góry i słabszą u dołu.
 void SpaceApp::panel(float x, float y, float w, float h) {
     shapes_->rect(x, y, w, h, kPanel);
     shapes_->line(x, y, x + w, y, 1.4f, kEdge);
     shapes_->line(x, y + h, x + w, y + h, 1.0f, {kEdge[0], kEdge[1], kEdge[2], 0.25f});
 }
 
+// Przycisk HUD w trybie "immediate": rysuje się co klatkę i zwraca true w klatce kliknięcia. repeat = przytrzymany
+// przycisk powtarza akcję (najpierw pauza 0,35 s, potem co 0,05 s) - wygodne dla "+"/"-" w edytorze zapłonu.
 bool SpaceApp::button(float x, float y, float w, float h, const std::string& label, bool active, bool repeat) {
     const InputSnapshot& in = engine_.input();
     const float mx = static_cast<float>(in.mouseX), my = static_cast<float>(in.mouseY);
@@ -135,6 +140,8 @@ void SpaceApp::drawHud() {
     if (showHelp_) drawHelp();
 }
 
+// Cały HUD lotu: czas i przyspieszenie, orbita i prędkość, zapas Δv, cel (odległość, zbliżenie), zaplanowany zapłon,
+// zaparkowany stopień, nagrzewanie (poszycie, osłona), paliwo, kula nawigacyjna, cele misji i raport lądowania.
 void SpaceApp::drawFlightHud() {
     const float u = ui_;
     const OrbitState s = sim_.state();
@@ -491,6 +498,7 @@ void SpaceApp::drawBodyLabels() {
     }
 }
 
+// Panel celów misji: lista z odhaczeniem wykonanych (w misji L1 dwa dodatkowe wiersze stanu).
 void SpaceApp::drawObjectives(float x, float y) {
     const float u = ui_;
     const bool l1 = mission_ == MissionKind::Lagrange;
@@ -516,6 +524,7 @@ void SpaceApp::drawObjectives(float x, float y) {
     }
 }
 
+// Komunikaty pod panelem samouczka; ostatnią sekundę życia wygaszają się przez kanał alfa.
 void SpaceApp::drawMessages() {
     float y = std::max(118 * ui_, tutorialBottom_ + 30 * ui_);   // pod panelem samouczka
     for (const HudMessage& m : messages_) {
@@ -526,6 +535,7 @@ void SpaceApp::drawMessages() {
     }
 }
 
+// Okno pomocy (F1) na środku ekranu - tabela z controlsList().
 void SpaceApp::drawHelp() {
     const float u = ui_;
     const auto& list = controlsList();
@@ -551,6 +561,7 @@ void SpaceApp::reportLanding() {
     landingShown_ = 12.0f;
 }
 
+// Ocena lądowania (medal za odległość od bazy, prędkość przyziemienia, zapas Δv) - widoczna, dopóki landingShown_ > 0.
 void SpaceApp::drawLandingReport() {
     if (landingShown_ <= 0.0f) return;
     const float u = ui_, w = 360 * u, h = 132 * u, x = screenW_ * 0.5f - w * 0.5f, y = screenH_ * 0.5f + 90 * u;

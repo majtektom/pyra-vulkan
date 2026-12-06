@@ -48,6 +48,7 @@ void RpgApp::textCentered(const std::string& s, float cx, float y, float scale, 
     gui_->addOverlayTextCentered(s, cx, y, scale, color, 0.93f);
 }
 
+// HUD: zdrowie, mikstury i amulet, cel zadania, podpowiedź interakcji, komunikaty, przyciemnienie pauzy.
 void RpgApp::drawHud() {
     const Hero& h = world_.hero;
     // Życie i ekwipunek (lewy górny róg).
@@ -168,6 +169,7 @@ void RpgApp::drawFloatingTexts(float dt) {
                     floating_.end());
 }
 
+// Okno rozmowy na dole ekranu (bieżąca linia dialogu).
 void RpgApp::drawDialogue() {
     if (!world_.dialogue.active()) return;
     const float w = std::min(900.0f, screenW_ - 80.0f), h = 110.0f;
@@ -179,6 +181,7 @@ void RpgApp::drawDialogue() {
          x + w - 210, y + h - 32, 0.42f, kGold);
 }
 
+// Okno pomocy z listą klawiszy.
 void RpgApp::drawHelp() {
     const auto& controls = controlsList();
     const float w = 560.0f, h = 60.0f + static_cast<float>(controls.size()) * 26.0f;

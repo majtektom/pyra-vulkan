@@ -245,6 +245,7 @@ void createToolbar(GuiToolbar& toolbar) {
 
 } // namespace
 
+// Pokaz wszystkich widgetów GUI silnika (okna, przyciski, listy, suwaki, wykresy, pasek narzędzi, kształty 2D).
 int main() {
     std::srand(42);
     Engine engine;

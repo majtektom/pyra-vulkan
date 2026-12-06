@@ -486,6 +486,7 @@ MeshData smithyMesh(const Vec3& fc) {
     return b.build();
 }
 
+// Model kopalni: skalny kopiec, wejście do sztolni z belkami i wózek - z prostych brył MeshBuildera.
 MeshData mineMesh(const Vec3& fc) {
     MeshBuilder b;
     foundation(b, 8.0f);

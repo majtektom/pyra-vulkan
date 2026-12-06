@@ -29,6 +29,8 @@ struct SupportPoint {
     Vec3 w, a, b;
 };
 
+// Punkt podparcia różnicy Minkowskiego A - B w kierunku dir: najdalszy punkt A w dir minus najdalszy punkt B w -dir.
+// Pamiętamy też oba punkty składowe - z nich na końcu liczymy najbliższe punkty brył.
 SupportPoint supportAB(const ConvexCore& A, const ConvexCore& B, const Vec3& dir) {
     const Vec3 a = A.support(dir), b = B.support(-dir);
     return {a - b, a, b};
@@ -43,6 +45,7 @@ struct Simplex {
     int n = 0;
 };
 
+// Zostawia w sympleksie tylko wybrane wierzchołki (z podanymi wagami barycentrycznymi).
 void keep(Simplex& s, std::initializer_list<int> ids, std::initializer_list<float> weights) {
     SupportPoint nv[4];
     float nw[4];
@@ -60,6 +63,8 @@ void keep(Simplex& s, std::initializer_list<int> ids, std::initializer_list<floa
     s.n = k;
 }
 
+// Najbliższy początkowi punkt odcinka ab: rzut początku na prostą (t = -a·ab / |ab|^2) obcięty do odcinka; gdy wypada
+// poza koniec, sympleks zmniejsza się do jednego wierzchołka.
 void closestSegment(Simplex& s, int i, int j) {
     const Vec3 a = s.v[i].w, b = s.v[j].w;
     const Vec3 ab = b - a;
@@ -134,6 +139,7 @@ bool closestTetra(Simplex& s) {
     return true;
 }
 
+// Punkt sympleksu z wag barycentrycznych (suma wag = 1).
 Vec3 simplexPoint(const Simplex& s) {
     Vec3 p{};
     for (int i = 0; i < s.n; ++i) p += s.v[i].w * s.w[i];
@@ -142,6 +148,10 @@ Vec3 simplexPoint(const Simplex& s) {
 
 } // namespace
 
+// GJK: odległość dwóch brył wypukłych = odległość początku układu od różnicy Minkowskiego A - B (zbioru a - b).
+// Budujemy sympleks (punkt, odcinek, trójkąt, czworościan) z punktów podparcia i w każdym kroku szukamy na nim
+// punktu najbliższego początkowi; nowy punkt podparcia bierzemy w kierunku do początku. Gdy nie ma postępu -
+// koniec; gdy początek jest w środku - bryły się przenikają (wtedy głębokość liczy EPA albo SAT).
 GjkResult gjkDistance(const ConvexCore& A, const ConvexCore& B) {
     GjkResult r;
     Simplex s;

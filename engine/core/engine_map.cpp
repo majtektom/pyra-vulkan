@@ -63,6 +63,7 @@ struct InstanceSettings {
     float terrainOffset = 0.0f;
 };
 
+// Ustawienia instancji modelu z mapy JSON: skala, czy przykleić do terenu i przesunięcie nad nim.
 InstanceSettings readInstanceSettings(const json& item) {
     InstanceSettings s;
     s.scale = readVec3(item, "scale", s.scale);
@@ -87,6 +88,7 @@ void spawnMapInstance(Scene* scene, const std::string& namePrefix, int instanceI
     applyInstanceSettings(root, settings, position, rotation);
 }
 
+// Pierwszy teren sceny (mapa ma zwykle jeden) - potrzebny do stawiania obiektów na powierzchni.
 std::shared_ptr<Terrain> findTerrain(Scene* scene) {
     for (const auto& entity : scene->getEntities()) {
         if (auto* tc = entity->getComponent<TerrainComponent>()) return tc->terrain;
@@ -112,6 +114,8 @@ std::vector<Vec3> randomTerrainPositions(const Terrain& terrain, int count, floa
 
 } // namespace
 
+// Wczytuje mapę JSON do sceny. Każda sekcja pliku (atmosfera, niebo i ocean, teren, modele, kamera...) ma własną
+// funkcję loadMapXxx - kolejność ma znaczenie: teren przed modelami, które się do niego przyklejają.
 bool Engine::loadMap(const std::string& path, Scene* scene) {
     if (!scene) {
         LOG_ERROR("loadMap: brak sceny");
@@ -163,6 +167,7 @@ void Engine::clearMapFeatures() {
     volumetricFogRenderer_.reset();
 }
 
+// Sekcje "ambient" (światło otoczenia), "fog" (mgła odległościowa) i mgła wolumetryczna.
 void Engine::loadMapAtmosphere(const nlohmann::json& root) {
     if (root.contains("ambient")) {
         const json& ambient = root["ambient"];
@@ -185,6 +190,7 @@ void Engine::loadMapAtmosphere(const nlohmann::json& root) {
     }
 }
 
+// Niebo (skydome: pora dnia, chmury, gwiazdy) i ocean z mapy - wartości brakujące w pliku mają rozsądne domyślne.
 void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
     if (root.contains("skydome") && root["skydome"].value("enabled", false)) {
         const json& node = root["skydome"];
@@ -266,6 +272,7 @@ void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     renderer->addFeature(volumetricFogRenderer_);
 }
 
+// Kamera z mapy (pozycja, cel, kąt widzenia, płaszczyzny odcięcia) staje się aktywną kamerą sceny.
 void Engine::loadMapCamera(const nlohmann::json& root, Scene* scene) {
     if (!root.contains("camera")) return;
     const json& node = root["camera"];

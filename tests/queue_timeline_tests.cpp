@@ -9,6 +9,7 @@ VkResult submitResult = VK_SUCCESS;
 bool destroyed = false, wsi = false;
 void require(bool condition) { if (!condition) throw std::runtime_error("timeline contract failed"); }
 }
+// Atrapy funkcji Vulkana (test linkuje je zamiast sterownika): semafor musi być typu timeline z wartością początkową 0.
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo* info,
     const VkAllocationCallbacks*, VkSemaphore* semaphore) {
     const auto* type = static_cast<const VkSemaphoreTypeCreateInfo*>(info->pNext);
@@ -17,6 +18,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice, const VkSemaphoreCrea
     return VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks*) { destroyed = true; }
+// Atrapa wysłania: sprawdza strukturę VkSubmitInfo2 (jeden bufor poleceń, bez płotu), semafory obrazu swapchaina
+// w trybie wsi i to, że kolejne wysłania sygnalizują rosnące wartości timeline.
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkSubmitInfo2* info, VkFence fence) {
     require(count == 1 && fence == VK_NULL_HANDLE && info->commandBufferInfoCount == 1);
     require(info->sType == VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
@@ -39,15 +42,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue, uint32_t count, const VkS
     }
     return submitResult;
 }
+// Atrapa czekania: wolno czekać tylko na już wysłaną wartość; "GPU" od razu ją osiąga.
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(VkDevice, const VkSemaphoreWaitInfo* info, uint64_t timeout) {
     require(info->semaphoreCount == 1 && *info->pValues <= signaled && timeout == UINT64_MAX);
     completed = *info->pValues;
     return VK_SUCCESS;
 }
+// Atrapa odczytu: wartość ukończona przez "GPU".
 VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice, VkSemaphore, uint64_t* value) {
     *value = completed;
     return VK_SUCCESS;
 }
+// Testy QueueTimeline (numerowanie wysłań, czekanie, wartości ukończone, błąd wysłania, praca ze swapchainem)
+// i ResourceRetirement na wspólnej osi czasu.
 int main() {
     try {
         {

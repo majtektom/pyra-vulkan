@@ -104,7 +104,9 @@ Mgła: dwie osobne - odległościowa `Engine::setFogEnabled` i wolumetryczna z m
 `IRenderFeature::afterShadows`, czytają mapę cieni słońca = promienie słońca, `ENGINE_FOG_SHADOWS=0` wyłącza; pas przy ziemi,
 doliny; stan zostaje po zmianie mapy). 08_game: osobne ptaszki w ustawieniach, `GAME08_NOFOG=1` / `GAME08_NOVFOG=1`.
 
-Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.md`. Historia zmian: `changelog.md`.
+Dokumentacja architektury: `doc/README.md` … `doc/33_fizyka.md` (lekcja fizyki). Historia zmian: `changelog.md`.
+Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z kodem) - nowy kod też; brakujące opisy:
+`python3 tools/doc_audit.py <katalog>` (stan 100%).
 
 ## Pułapki (już raz rozwiązane)
 

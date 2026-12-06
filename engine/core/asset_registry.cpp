@@ -28,6 +28,7 @@ Handle AssetRegistry::registerAssetLocked(const std::string& name,
     return handle;
 }
 
+// Nazwa zasobu po uchwycie (wspólne dla materiałów, tekstur i siatek - każdy rodzaj ma własną parę map).
 template <typename Handle>
 std::optional<std::string> AssetRegistry::getNameByHandle(
     Handle handle,
@@ -43,6 +44,7 @@ std::optional<std::string> AssetRegistry::getNameByHandle(
     return it->second;
 }
 
+// Uchwyt po nazwie (odwrotna mapa); brak - nullopt.
 template <typename Handle>
 std::optional<Handle> AssetRegistry::getHandleByName(
     const std::string& name,
@@ -69,6 +71,9 @@ MaterialHandle AssetRegistry::registerMaterial(const std::string& name) {
     return registerAssetLocked(name, materialNameToHandle_, materialHandleToName_, nextMaterialId_);
 }
 
+// Uchwyt tekstury po nazwie, nowy przy pierwszym użyciu. Wołane z wielu wątków ekstrakcji, więc blokada
+// czytelników-pisarzy: zwykle tekstura już jest i wystarczy wspólny odczyt (shared_lock), a dopiero nowa nazwa bierze
+// blokadę wyłączną - i musi sprawdzić jeszcze raz, bo inny wątek mógł ją dodać w międzyczasie.
 TextureHandle AssetRegistry::registerTexture(const std::string& name) {
     // Szybka ścieżka odczytu: jeśli tekstura istnieje, wystarczy shared_lock.
     {
@@ -84,36 +89,43 @@ TextureHandle AssetRegistry::registerTexture(const std::string& name) {
     return registerAssetLocked(name, textureNameToHandle_, textureHandleToName_, nextTextureId_);
 }
 
+// Uchwyt siatki po nazwie (nowy przy pierwszym użyciu).
 MeshHandle AssetRegistry::registerMesh(const std::string& name) {
     std::unique_lock lock(mutex_);
     return registerAssetLocked(name, meshNameToHandle_, meshHandleToName_, nextMeshId_);
 }
 
+// Zapytania nazwa <-> uchwyt dla każdego rodzaju zasobu (blokada tylko do odczytu - wiele wątków naraz).
 std::optional<std::string> AssetRegistry::materialName(MaterialHandle handle) const {
     std::shared_lock lock(mutex_);
     return getNameByHandle(handle, materialHandleToName_);
 }
 
+// Nazwa tekstury po uchwycie (shared_lock - wiele wątków może czytać naraz, zapis czeka).
 std::optional<std::string> AssetRegistry::textureName(TextureHandle handle) const {
     std::shared_lock lock(mutex_);
     return getNameByHandle(handle, textureHandleToName_);
 }
 
+// Nazwa siatki po uchwycie.
 std::optional<std::string> AssetRegistry::meshName(MeshHandle handle) const {
     std::shared_lock lock(mutex_);
     return getNameByHandle(handle, meshHandleToName_);
 }
 
+// Uchwyt materiału po nazwie (brak - std::nullopt).
 std::optional<MaterialHandle> AssetRegistry::materialHandle(const std::string& name) const {
     std::shared_lock lock(mutex_);
     return getHandleByName(name, materialNameToHandle_);
 }
 
+// Uchwyt tekstury po nazwie.
 std::optional<TextureHandle> AssetRegistry::textureHandle(const std::string& name) const {
     std::shared_lock lock(mutex_);
     return getHandleByName(name, textureNameToHandle_);
 }
 
+// Uchwyt siatki po nazwie.
 std::optional<MeshHandle> AssetRegistry::meshHandle(const std::string& name) const {
     std::shared_lock lock(mutex_);
     return getHandleByName(name, meshNameToHandle_);

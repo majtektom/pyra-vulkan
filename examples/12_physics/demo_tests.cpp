@@ -12,11 +12,13 @@
 
 namespace physdemo {
 
+// Wynik sprawdzenia testu do logu; błąd zwiększa licznik.
 void PhysicsDemo::check(const char* name, bool ok) {
     if (!ok) ++testErrors_;
     LOG_INFO("[test] {}: {}", name, ok ? "OK" : "BŁĄD");
 }
 
+// Test PHYS_TEST: kroki wg numeru klatki (jedna klatka = jeden krok fizyki 1/60 s) - kolejne strefy sprawdzane po kolei.
 void PhysicsDemo::runTestStep() {
     const int f = testFrame_++;
     auto pos = [&](BodyId id) { return physics_.valid(id) ? physics_.body(id).position : Vec3{}; };

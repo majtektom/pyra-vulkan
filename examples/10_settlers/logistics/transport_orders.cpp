@@ -57,6 +57,7 @@ Transport::FundingSource Transport::findFundingSource(const TransportOrder& o) c
     return best;
 }
 
+// Zlecenie dostaje źródło towaru (magazyn albo flaga): towar zostaje zarezerwowany, żeby inne zlecenie go nie wzięło.
 bool Transport::fundOrder(TransportOrder& order) {
     const FundingSource source = findFundingSource(order);
     if (!source.found()) return false;
@@ -75,6 +76,7 @@ bool Transport::fundOrder(TransportOrder& order) {
     return true;
 }
 
+// Cofnięcie rezerwacji nieodebranego towaru (zlecenie anulowane) - wraca do magazynu albo zwalnia miejsce na fladze.
 void Transport::unfundOrder(TransportOrder& o) {
     if (o.funded && !o.picked) {
         if (o.source >= 0 && w_.buildings[o.source].alive) {

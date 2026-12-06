@@ -11,6 +11,8 @@ namespace engine3d::vk {
 // dłużej niż kontekst, żeby błędy podczas cleanup również wpływały na wynik.
 class ValidationDiagnostics {
 public:
+    // Liczy komunikat warstwy walidacji: ostrzeżenia, błędy i osobno błędy synchronizacji (identyfikator "SYNC-...").
+    // Atomiki, bo warstwa może wołać callback z dowolnego wątku.
     void record(VkDebugUtilsMessageSeverityFlagBitsEXT severity, const char* messageId) {
         if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
             warnings_.fetch_add(1, std::memory_order_relaxed);

@@ -8,6 +8,7 @@ GuiImage::GuiImage(GuiWindow* parent, const std::string& name, int x, int y, int
 
 GuiImage::~GuiImage() = default;
 
+// Obrazek GUI (np. minimapa) w prostokącie widgetu, z wycinkiem UV i zabarwieniem.
 void GuiImage::draw(GuiRenderer& r, TextDrawFn, int winX, int winY, float sw, float sh) const {
     if (imageId_ < 0 || w_ <= 0 || h_ <= 0 || sw <= 0.0f || sh <= 0.0f) return;
     const float nx = (float(winX + x_) / sw) * 2.0f - 1.0f;

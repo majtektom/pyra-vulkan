@@ -26,6 +26,9 @@ void stumpff(double z, double& C, double& S) {
 }
 } // namespace
 
+// Elementy orbity ze stanu (położenie, prędkość). Moment pędu h = r x v (prostopadły do płaszczyzny orbity),
+// energia = v^2/2 - mu/r (ujemna = orbita zamknięta), wektor mimośrodu e = (v x h)/mu - r/|r| wskazuje perycentrum,
+// półoś a = -mu/(2 energia), parametr p = h^2/mu, perycentrum p/(1+e), apocentrum a(1+e); nachylenie z kierunku h.
 OrbitElements computeElements(const OrbitState& s, double mu) {
     OrbitElements el;
     el.mu = mu;
@@ -184,6 +187,8 @@ bool solveLambert(const DVec3& r1, const DVec3& r2, double tof, double mu, const
     return true;
 }
 
+// Lokalne kierunki manewrów: prograde (wzdłuż prędkości), normal (prostopadle do płaszczyzny orbity, wzdłuż r x v)
+// i radial (w płaszczyźnie orbity, od planety).
 OrbitFrame orbitFrame(const OrbitState& s) {
     OrbitFrame f;
     f.prograde = normalize(s.v);

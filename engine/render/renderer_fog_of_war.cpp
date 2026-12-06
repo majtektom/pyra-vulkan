@@ -30,6 +30,8 @@ void Renderer::RendererImpl::uploadFogOfWarIfChanged() {
     fowUploaded_[f] = fowVersion_;
 }
 
+// Mgła wojny: kwadratowy obszar świata od (originX, originZ) o boku worldSize; exploredBrightness - jasność miejsc
+// odkrytych, ale teraz niewidocznych (0 - czarne, 1 - jak widoczne).
 void Renderer::RendererImpl::setFogOfWar(bool enabled, float originX, float originZ, float worldSize, float exploredBrightness) {
     fowEnabled_ = enabled;
     fowOriginX_ = originX;
@@ -38,6 +40,7 @@ void Renderer::RendererImpl::setFogOfWar(bool enabled, float originX, float orig
     fowExplored_ = exploredBrightness;
 }
 
+// Niszczy obrazy mgły wojny (po jednym na klatkę w locie) i sampler.
 void Renderer::RendererImpl::destroyFogOfWarResources() {
     for (int f = 0; f < kMaxFrames; ++f) {
         fowImage_[f].reset();

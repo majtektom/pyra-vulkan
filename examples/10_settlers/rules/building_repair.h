@@ -11,6 +11,7 @@ inline bool buildingNeedsRepair(const Building& building) {
            building.hp < buildingDef(building.type).maxHp - kBuildingHpEpsilon;
 }
 
+// Ukończony budynek bez potrzeby naprawy: pełne PŻ i zdjęta blokada naprawy (porządkuje stan po wczytaniu/zmianach).
 inline void normalizeBuildingRepairState(Building& building) {
     if (!building.alive || !building.constructed || buildingNeedsRepair(building)) return;
     building.hp = buildingDef(building.type).maxHp;

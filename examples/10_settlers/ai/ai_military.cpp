@@ -70,6 +70,7 @@ int AiPlanner::waveArmyLimit(int f) const {
     return std::max(waveArmyBase(f), fromPopulation);
 }
 
+// Ile żołnierzy AI zbiera przed kolejną falą ataku (rośnie z numerem fali i porażkami, do limitu z ludności).
 int AiPlanner::requiredWaveArmy(int f) const {
     const FactionState& fs = w_.factions[f];
     // Każda kolejna fala i każda porażka zwiększają wymaganą armię - aż do limitu z ludności.

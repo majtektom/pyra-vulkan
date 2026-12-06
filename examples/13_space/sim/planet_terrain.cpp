@@ -14,6 +14,7 @@ namespace {
 // Szumy 3D z silnika (core/noise.h): na kuli nie ma szwów, gdy szum jest trójwymiarowy - próbkujemy go w punkcie kierunku.
 double fbm(const DVec3& d, double freq, int octaves, int seed, double gain = 0.5) { return engine3d::noise::fbm3(d.x, d.y, d.z, freq, octaves, seed, gain); }
 double ridged(const DVec3& d, double freq, int octaves, int seed) { return engine3d::noise::ridged3(d.x, d.y, d.z, freq, octaves, seed); }
+// smoothstep: płynne przejście 0 -> 1 między e0 i e1 (wielomian 3t^2 - 2t^3 - bez skoku nachylenia na końcach).
 double smooth(double e0, double e1, double x) {
     const double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
@@ -93,6 +94,8 @@ double PlanetTerrain::lavaCrack(const DVec3& d) const {
     return std::abs(fbm(d + warp * 0.10, 6.0, 4, 1300));
 }
 
+// Wysokość terenu (metry nad promieniem) w kierunku d, przed wyrównaniem placu bazy (solidHeight) - osobny przepis na każdy rodzaj
+// ciała (kontynenty i góry, kratery, wydmy...) z szumów 3D liczonych na kuli (bez szwów i biegunów).
 double PlanetTerrain::rawHeight(const DVec3& d) const {
     switch (kind_) {
     case TerrainKind::Home: {
@@ -193,6 +196,7 @@ DVec3 PlanetTerrain::normal(const DVec3& dir, double step) const {
     return dot(n, dir) < 0.0 ? -n : n;
 }
 
+// Kolor terenu w punkcie: zależnie od rodzaju ciała, wysokości i nachylenia (strome zbocza - skała), z szumem dla urozmaicenia.
 Vec3 PlanetTerrain::colorAt(const DVec3& d, double h, double slope) const {
     const double n1 = fbm(d, 9.0, 6, 1001, 0.55), n2 = fbm(d, 900.0, 3, 1101);
     const double var = 1.0 + n2 * 0.16;
@@ -280,6 +284,9 @@ DVec3 PlanetTerrain::tileDir(const TileKey& k, double u, double v) const {
     }
 }
 
+// Kafel zawierający kierunek d. Kula = sześcian "nadmuchany": ściana to oś o największej składowej, współrzędne
+// na ścianie (a, b) to pozostałe składowe podzielone przez nią. atan(t)/(pi/4) wyrównuje kafle - bez tego przy
+// krawędziach sześcianu byłyby mniejsze niż na środku ściany.
 TileKey PlanetTerrain::tileAt(const DVec3& d, int level) const {
     const double ax = std::abs(d.x), ay = std::abs(d.y), az = std::abs(d.z);
     TileKey k;

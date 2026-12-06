@@ -29,6 +29,7 @@ float hash21(float2 p)
     return float(pcgHash(uint(i.x) + pcgHash(uint(i.y)))) * (1.0 / 4294967295.0);
 }
 
+// Pseudolosowa liczba 0..1 z punktu 3D (szybki hash bez sinusa - stabilny na każdej karcie).
 float hash13(float3 p)
 {
     p = frac(p * 0.1031);
@@ -36,6 +37,7 @@ float hash13(float3 p)
     return frac((p.x + p.y) * p.z);
 }
 
+// Szum wartości 2D: losowe wartości w węzłach siatki, płynnie interpolowane wewnątrz komórki.
 float valueNoise2(float2 p)
 {
     float2 i = floor(p);           // węzeł siatki
@@ -48,6 +50,7 @@ float valueNoise2(float2 p)
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
+// Szum wartości 3D: interpolacja 8 narożników komórki (trzy razy lerp - po x, y i z).
 float valueNoise3(float3 p)
 {
     float3 i = floor(p), f = frac(p);

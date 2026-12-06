@@ -13,6 +13,7 @@ namespace rpg {
 
 using namespace engine3d;
 
+// Siatka nawigacji A* na obszarze wioska-obóz-skład z marginesem: komórki zablokowane przez wodę, strome zbocza i rekwizyty.
 void World::buildNavGrid() {
     float minX = std::min({village.x, camp.x, depot.x}) - kNavMargin;
     float maxX = std::max({village.x, camp.x, depot.x}) + kNavMargin;

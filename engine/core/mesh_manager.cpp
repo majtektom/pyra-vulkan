@@ -21,6 +21,9 @@ void computeMeshBounds(GpuMesh& mesh, const MeshData& data) {
     mesh.boundsMax = mx;
 }
 
+// Bariera bufora (synchronization2): zapis z etapu `src` musi być widoczny dla odczytu na etapie `dst`. Różne rodziny
+// kolejek (transfer -> grafika) oznaczają też przekazanie własności bufora ("release" na jednej kolejce, "acquire"
+// na drugiej - ta sama bariera nagrana w obu).
 VkBufferMemoryBarrier2 makeTransferBarrier(VkBuffer buffer, VkDeviceSize size,
                                            VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
                                            VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
@@ -43,6 +46,7 @@ MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(std:
     uploadStats_.dedicatedTransferQueue = context_->hasDedicatedTransferQueue();
 }
 
+// Przed zniszczeniem czekamy, aż obie kolejki (grafika i transfer) skończą pracę, i zwalniamy bufory uploadów.
 MeshManager::~MeshManager() {
     context_->graphicsTimeline().wait(context_->graphicsTimeline().submittedValue());
     if (auto* transfer = context_->transferTimeline()) transfer->wait(transfer->submittedValue());
@@ -261,6 +265,8 @@ void MeshManager::loadMesh(const std::string& name, const MeshData& meshData) {
     }
 }
 
+// Nowe dane siatki zmienianej w trakcie gry (pamięć hosta - bez kopii do VRAM). Nie piszemy do bufora, który może
+// czytać klatka w locie: dane idą do innego bufora z puli, a stary czeka na wartość timeline (retire).
 void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) {
     auto it = meshes_.find(name);
     if (it == meshes_.end()) return;
@@ -305,6 +311,8 @@ void MeshManager::removeMesh(const std::string& name) {
     meshes_.erase(it);
 }
 
+// Usuwa wszystkie siatki o nazwie zaczynającej się od prefiksu (np. siatki jednego świata gry) - bufory idą do
+// kolejki retirement, nie są niszczone od razu.
 void MeshManager::removeMeshesWithPrefix(const std::string& prefix) {
     for (auto it = meshes_.begin(); it != meshes_.end();) {
         if (it->first.compare(0, prefix.size(), prefix) == 0) {
@@ -320,6 +328,7 @@ void MeshManager::removeMeshesWithPrefix(const std::string& prefix) {
     }
 }
 
+// Siatka GPU po nazwie (nullptr - nie ma takiej).
 std::shared_ptr<GpuMesh> MeshManager::getMesh(const std::string& name) {
     auto it = meshes_.find(name);
     return it != meshes_.end() ? it->second : nullptr;
@@ -332,6 +341,7 @@ std::optional<MeshHandle> MeshManager::handle(const std::string& name) const {
     return assetRegistry_->meshHandle(name);
 }
 
+// Bufor instancji siatki (np. cząsteczki, sprite'y): `size` bajtów danych na wszystkie instancje, wypełniany co klatkę.
 void MeshManager::loadInstanceBuffer(const std::string& name, VkDeviceSize size) {
     auto it = meshes_.find(name);
     if (it == meshes_.end()) return;
@@ -341,6 +351,7 @@ void MeshManager::loadInstanceBuffer(const std::string& name, VkDeviceSize size)
     gpuMesh->instanceBuffer = acquireBuffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
 }
 
+// Nowe dane instancji: zapis do świeżego bufora z puli (stary do retirement), liczba instancji do narysowania.
 void MeshManager::updateInstanceBuffer(const std::string& name, const void* data, VkDeviceSize size, uint32_t instanceCount) {
     auto it = meshes_.find(name);
     if (it == meshes_.end()) return;

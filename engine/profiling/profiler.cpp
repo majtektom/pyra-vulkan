@@ -8,17 +8,21 @@
 
 namespace engine3d {
 
+// Jeden wspólny profiler (singleton) - PROFILE_SCOPE w dowolnym miejscu kodu trafia do tego samego raportu.
 Profiler& Profiler::get() {
     static Profiler p;
     return p;
 }
 
+// Włączony przez ENGINE_PROFILE (różne od "0"); wyłączony nic nie mierzy - koszt to jedno sprawdzenie flagi.
 Profiler::Profiler() {
     const char* env = std::getenv("ENGINE_PROFILE");
     enabled_ = env && std::strcmp(env, "0") != 0;
     windowStart_ = std::chrono::steady_clock::now();
 }
 
+// Sekcja o tej nazwie (nowa na końcu listy). Najpierw porównanie wskaźników - nazwy to zwykle te same stałe napisy,
+// więc strcmp jest potrzebny rzadko.
 Profiler::Section& Profiler::section(const char* name) {
     for (auto& s : sections_) {
         if (s.name == name || std::strcmp(s.name, name) == 0) return s;
@@ -27,11 +31,13 @@ Profiler::Section& Profiler::section(const char* name) {
     return sections_.back();
 }
 
+// Początek klatki: od tej chwili liczy się czas klatki i pierwszego odcinka lap().
 void Profiler::beginFrame() {
     if (!enabled_) return;
     frameStart_ = lapStart_ = std::chrono::steady_clock::now();
 }
 
+// Czas od poprzedniego lap()/beginFrame dopisany do sekcji `name` - pomiar kolejnych etapów bez zagnieżdżania.
 void Profiler::lap(const char* name) {
     if (!enabled_) return;
     const auto now = std::chrono::steady_clock::now();
@@ -39,11 +45,13 @@ void Profiler::lap(const char* name) {
     lapStart_ = now;
 }
 
+// Dopisuje gotowy czas (ProfileScope mierzy sam i woła add w destruktorze).
 void Profiler::add(const char* name, double ms) {
     if (!enabled_) return;
     section(name).totalMs += ms;
 }
 
+// Licznik zamiast czasu (np. liczba paczek) - w raporcie jako "Nx", średnio na klatkę.
 void Profiler::count(const char* name, double n) {
     if (!enabled_) return;
     Section& s = section(name);
@@ -51,6 +59,7 @@ void Profiler::count(const char* name, double n) {
     s.totalMs += n;
 }
 
+// Koniec klatki. Co 3 s wypisuje raport: średni czas klatki i każdej sekcji (suma / liczba klatek), potem zeruje.
 void Profiler::endFrame() {
     if (!enabled_) return;
     const auto now = std::chrono::steady_clock::now();

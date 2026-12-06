@@ -13,6 +13,7 @@ namespace engine3d {
 TextOverlayRenderer::TextOverlayRenderer() = default;
 TextOverlayRenderer::~TextOverlayRenderer() { cleanup(); }
 
+// Potok napisów: prostokąty znaków z UV w atlasie, mieszanie alfa, bez zapisu głębokości (napisy na wierzchu).
 void TextOverlayRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     VkDevice device = renderer_->device();
@@ -41,6 +42,7 @@ void TextOverlayRenderer::init(Renderer* renderer) {
     ready_ = true;
 }
 
+// Co klatkę: sprzątanie starych atlasów, budowa wierzchołków ze wszystkich napisów klatki, rysowanie, wyczyszczenie listy.
 void TextOverlayRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView&) {
     if (!ready_ || !fontLoaded_) return;
     collectRetiredFontResources();
@@ -49,6 +51,7 @@ void TextOverlayRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const
     clearTexts();
 }
 
+// Wczytuje czcionkę (SDL3_ttf rysuje znaki do atlasu) i wysyła atlas na GPU.
 void TextOverlayRenderer::loadFont(const FontAsset& fontAsset) {
     fontAsset_ = fontAsset;
     fontAtlas_ = FontAtlasLoader::load(fontAsset, {});
@@ -67,11 +70,14 @@ void TextOverlayRenderer::uploadFontAtlas() {
     fontSampler_ = VulkanSampler(renderer_->context(), vk::createClampSampler(device_));
 }
 
+// Zwalnia bufor wierzchołków napisów jednej klatki w locie.
 void TextOverlayRenderer::deleteVertexBuffer(uint32_t fi) {
     vertexBuffer_[fi].reset();
     vertexBufferCapacity_[fi] = 0;
 }
 
+// Dodaje napis do narysowania w tej klatce (tryb immediate - co klatkę od nowa). x, y w pikselach, depth - kolejność
+// nakładek (mniejsza = bliżej).
 void TextOverlayRenderer::addText(const std::string& text, float x, float y, float scale,
                                    const std::array<float, 4>& color,
                                    float screenWidth, float screenHeight, float depth) {
@@ -171,6 +177,8 @@ void TextOverlayRenderer::buildTexts(uint32_t fi) {
     vertexBuffer_[fi]->upload(vertices_.data(), requiredSize);
 }
 
+// Napis użył znaku spoza atlasu (np. rzadka litera): budujemy atlas od nowa z dodatkowymi znakami, a stary obraz
+// idzie do kolejki zwalniania (klatki w locie mogą go jeszcze czytać).
 void TextOverlayRenderer::ensureGlyphs() {
     if (!fontLoaded_ || fontAsset_.path.empty()) return;
 
@@ -189,12 +197,14 @@ void TextOverlayRenderer::ensureGlyphs() {
     uploadFontAtlas();
 }
 
+// Natychmiastowe zwolnienie atlasu (tylko gdy GPU już nie pracuje - przy sprzątaniu).
 void TextOverlayRenderer::releaseFontResources() {
     fontSampler_.reset();
     fontImage_.reset();
     fontImageView_ = VK_NULL_HANDLE;
 }
 
+// Stary atlas do kolejki zwalniania - zniszczony, gdy GPU skończy klatki wysłane do tej chwili (wartość timeline).
 void TextOverlayRenderer::retireFontResources() {
     if (fontSampler_.handle() != VK_NULL_HANDLE || fontImage_) {
         retiredFontResources_.push_back({std::move(fontImage_), std::move(fontSampler_),
@@ -203,6 +213,7 @@ void TextOverlayRenderer::retireFontResources() {
     fontImageView_ = VK_NULL_HANDLE;
 }
 
+// Niszczy stare atlasy, których klatki GPU już skończyło.
 void TextOverlayRenderer::collectRetiredFontResources() {
     const uint64_t completed = renderer_->context()->graphicsTimeline().completedValue();
     std::erase_if(retiredFontResources_, [&](const RetiredFontResources& retired) {
@@ -210,6 +221,7 @@ void TextOverlayRenderer::collectRetiredFontResources() {
     });
 }
 
+// Nagrywa rysowanie napisów: potok, atlas jako push descriptor, bufor wierzchołków tej klatki, jedno vkCmdDraw.
 void TextOverlayRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, uint32_t fi) const {
     if (!ready_ || !fontLoaded_ || vertexCount_ == 0) return;
 
@@ -223,6 +235,7 @@ void TextOverlayRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, uint
     vkCmdDraw(commandBuffer, vertexCount_, 1, 0, 0);
 }
 
+// Zwalnia wszystko (bufory, atlas, potok) przy zamknięciu.
 void TextOverlayRenderer::cleanup() {
     for (uint32_t i = 0; i < kTxtMaxFrames; i++) {
         deleteVertexBuffer(i);

@@ -358,6 +358,8 @@ float AiPlanner::towerGain(int f, const Vec3& p) const {
     return total > 0 ? static_cast<float>(gain) / static_cast<float>(total) : 0.0f;
 }
 
+// Gdzie AI ma bronić się wieżami: skąd przyszedł ostatni atak (ostatnie 3 min), inaczej najbliższy znany wróg;
+// level - jak pilna jest obrona (0 - brak zagrożenia).
 bool AiPlanner::defenseFront(int f, Vec3& front, int& level) const {
     const Vec3 home = homeOf(f);
     const FactionState& fs = w_.factions[f];

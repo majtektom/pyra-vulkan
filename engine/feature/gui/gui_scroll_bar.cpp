@@ -4,6 +4,7 @@
 
 namespace engine3d {
 
+// Pionowy pasek przewijania (szerokość 16 px), wartość 0..maxVal.
 GuiScrollBar::GuiScrollBar(GuiWindow* parent, const std::string& name, int x, int y, int h, int maxVal)
     : GuiWidget(parent), name_(name), x_(x), y_(y), h_(h), max_(maxVal) {
     color_ = theme().controlActive;
@@ -12,6 +13,7 @@ GuiScrollBar::~GuiScrollBar() = default;
 
 bool GuiScrollBar::isHovered(int mx, int my) const { return mx >= x_ && mx <= x_ + 16 && my >= y_ && my <= y_ + h_; }
 
+// Kółko myszy albo przeciąganie zmienia wartość (pozycja kursora na pasku -> wartość proporcjonalnie).
 void GuiScrollBar::update(int mx, int my, bool, bool leftDown, int wheelDelta) {
     bool h = isHovered(mx, my);
     if (h != hovered_) {
@@ -30,6 +32,7 @@ void GuiScrollBar::update(int mx, int my, bool, bool leftDown, int wheelDelta) {
     }
 }
 
+// Tor paska i suwak w miejscu odpowiadającym wartości.
 void GuiScrollBar::draw(GuiRenderer& r, TextDrawFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& th = theme();
     int ax = winX + x_, ay = winY + y_;

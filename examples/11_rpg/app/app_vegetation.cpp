@@ -164,6 +164,7 @@ void RpgApp::spawnShowcase() {
     row(small, 30.0f, 6.0f, "s");
 }
 
+// Podpisy roślin w trybie RPG_SHOWCASE (nazwa nad każdym modelem).
 void RpgApp::drawShowcaseLabels() {
     for (const auto& [pos, label] : showcaseLabels_) {
         float sx, sy;

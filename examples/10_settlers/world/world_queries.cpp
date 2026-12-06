@@ -312,6 +312,8 @@ bool World::findHuntingSpot(const Building& hunter, Vec3& out) {
     return false;
 }
 
+// Miejsce na nowe drzewo leśnika: losowo w pierścieniu 14..zasięg wokół niego (gdy drzew w zasięgu < 45), na
+// przechodnim terenie między wodą a górami, z dala od innych drzew/skał, budynków i ich drzwi (40 prób).
 bool World::findPlantingSpot(const Building& forester, Vec3& out) {
     const float radius = buildingDef(BuildingType::Forester).workRadius;
     int treesAround = 0;
@@ -346,6 +348,7 @@ bool World::findPlantingSpot(const Building& forester, Vec3& out) {
     return false;
 }
 
+// Najbliższy wolny osadnik frakcji (do nowej pracy).
 int World::findIdleSettler(int faction, const Vec3& near) const {
     int best = -1;
     float bestD = std::numeric_limits<float>::max();
@@ -413,6 +416,7 @@ int World::findEnemySoldierNear(int faction, const Vec3& p, float radius) const 
     return best;
 }
 
+// Najbliższy budynek wroga w promieniu (cel ataku żołnierza).
 int World::findEnemyBuildingNear(int faction, const Vec3& p, float radius) const {
     int best = -1;
     float bestD = radius;
@@ -444,6 +448,7 @@ bool World::findPlacementNear(BuildingType type, int faction, const Vec3& center
     });
 }
 
+// Czy da się dojść lądem z punktu do punktu (ten sam region siatki nawigacji - test bez szukania trasy).
 bool World::landReachable(const Vec3& from, const Vec3& p) const {
     // Oba punkty mogą leżeć na przeszkodzie (zamek, drzewo, skała) - bierzemy najbliższą przechodnią komórkę obok.
     auto walkable = [&](const Vec3& q, Vec3& out) {

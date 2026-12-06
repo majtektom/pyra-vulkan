@@ -34,6 +34,9 @@ bool solve3(const DVec3& c0, const DVec3& c1, const DVec3& c2, const DVec3& b, D
 
 } // namespace
 
+// Zapłon, po którym statek w chwili arriveTime znajdzie się w punkcie L1. Metoda Newtona: chybienie (wektor od L1)
+// jako funkcja Δv, jakobian z różnic skończonych (próbne zmiany składowych o 0,05 m/s), rozwiązanie układu 3x3
+// wzorami Cramera; do 8 iteracji, aż chybienie < 50 m.
 ManeuverNode Planner::aimAtL1(const OrbitState& s, int body, double t, double burnTime, double arriveTime, int moon, const DVec3& guess,
                               bool inPlane, double* missOut) const {
     // Lot do zapłonu (bez strefy - zapłon jest blisko albo w tej samej strefie), potem zapłon dv i lot do chwili przylotu.
@@ -85,6 +88,9 @@ ManeuverNode Planner::aimAtL1(const OrbitState& s, int body, double t, double bu
     return {burnTime, dv};
 }
 
+// Przelot z orbity planety do punktu L1 jej księżyca: elipsa Hohmanna z apocentrum na odległości L1. Chwila zapłonu
+// = ta, w której apocentrum wypadnie dokładnie w L1 (zero kąta fazy), potem dopracowanie w pełnym modelu (aimAtL1)
+// i drugi zapłon w L1 - wyrównanie prędkości z punktem.
 std::optional<HohmannPlan> Planner::toLagrange(const OrbitState& s, int body, double t, int moon, std::string& text) const {
     if (system_.body(moon).parent != body) {
         text = "L1: najpierw orbita planety, wokół której krąży księżyc";
@@ -149,6 +155,8 @@ std::optional<HohmannPlan> Planner::toLagrange(const OrbitState& s, int body, do
     return plan;
 }
 
+// Utrzymanie przy L1: zapłon, po którym statek wróci do punktu za kwadrans. Zgadnięcie: prędkość, która w 900 s
+// pokona obecną odległość od L1 (-r/900 - v), dopracowuje aimAtL1.
 ManeuverNode Planner::holdL1(const OrbitState& s, int body, double t, int moon, double burnTime) const {
     // Powrót do L1 za kwadrans (krótki łuk) - od zapłonu na wprost do punktu, liczone w pełnym modelu.
     constexpr double kReturn = 900.0;

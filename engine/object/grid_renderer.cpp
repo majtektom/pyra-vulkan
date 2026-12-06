@@ -9,6 +9,7 @@
 namespace engine3d {
 
 GridRenderer::GridRenderer() : name_("GridRenderer") {}
+// Zwalnia potok siatki pomocniczej (linie na ziemi w edytorze/debugu).
 GridRenderer::~GridRenderer() {
     if (renderer_) {
         cleanup(renderer_->device());

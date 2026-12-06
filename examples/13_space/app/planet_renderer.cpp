@@ -52,6 +52,7 @@ std::vector<uint8_t> detailTexture(int size) {
 
 PlanetRenderer::~PlanetRenderer() { shutdown(); }
 
+// Zatrzymanie wątków budujących kafle: flaga stop_ pod muteksem, wybudzenie wszystkich (notify_all) i join.
 void PlanetRenderer::shutdown() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -65,6 +66,8 @@ void PlanetRenderer::shutdown() {
     workers_.clear();
 }
 
+// Tekstura szczegółów, teren (PlanetTerrain) i materiał lądu dla każdego ciała, wspólny materiał wody oraz
+// pula wątków roboczych (połowa rdzeni, 2..6) budujących siatki kafli w tle.
 void PlanetRenderer::initialize(Engine& engine, Scene& scene, const FlightSim& sim) {
     engine_ = &engine;
     scene_ = &scene;
@@ -108,6 +111,8 @@ void PlanetRenderer::worker() {
     }
 }
 
+// Wątek roboczy: z wysokości terenu buduje siatki kafla (ląd i woda osobno), promień kuli obejmującej (do odrzucania)
+// i "spódnicę" - pas trójkątów w dół wzdłuż brzegu kafla, który zasłania szczeliny między kaflami różnych poziomów.
 PlanetRenderer::Result PlanetRenderer::build(const Job& job) {
     const PlanetTerrain& terr = *job.terrain;
     const TileGeometry g = terr.buildTile(job.key);
@@ -203,6 +208,7 @@ Entity* PlanetRenderer::takeEntity(const std::string& mesh, MaterialHandle mater
     return e;
 }
 
+// Oddaje encję kafla do puli wolnych (ukryta, gotowa do ponownego użycia) zamiast ją usuwać ze sceny.
 void PlanetRenderer::releaseEntity(Entity*& e) {
     if (!e) return;
     e->setActive(false);
@@ -210,6 +216,8 @@ void PlanetRenderer::releaseEntity(Entity*& e) {
     e = nullptr;
 }
 
+// Kafel potrzebny w tej klatce: jeśli go nie ma - wpis "w budowie" i zadanie dla wątków; zawsze odnotowuje
+// klatkę użycia (stare, nieużywane kafle są potem zwalniane).
 PlanetRenderer::Tile* PlanetRenderer::request(int body, const TileKey& key) {
     auto& tiles = bodies_[static_cast<size_t>(body)].tiles;
     auto it = tiles.find(key.packed());
@@ -225,6 +233,7 @@ PlanetRenderer::Tile* PlanetRenderer::request(int body, const TileKey& key) {
     return &it->second;
 }
 
+// Wątek gry: gotowa siatka kafla trafia do GPU (loadMesh pod stałą nazwą kafla) i dostaje encję z puli.
 void PlanetRenderer::upload(Result& r) {
     auto& tiles = bodies_[static_cast<size_t>(r.body)].tiles;
     const auto it = tiles.find(r.key.packed());
@@ -295,6 +304,9 @@ bool PlanetRenderer::select(int body, const TileKey& key, const ViewState& view)
     return true;
 }
 
+// Planety są za duże i za daleko dla bufora głębokości, więc każdą rysujemy pomniejszoną wokół kamery (scale):
+// pomniejszona i bliższa planeta wygląda dokładnie tak samo (ten sam kąt widzenia). Najbliższa dostaje skalę od
+// wysokości nad terenem, dalsze - kolejne "półki" odległości za nią (zoneEnd), żeby się nie przenikały.
 void PlanetRenderer::computeScales(const ViewState& view) {
     std::vector<int> order;
     for (int i = 0; i < static_cast<int>(bodies_.size()); ++i) {
@@ -320,6 +332,9 @@ void PlanetRenderer::computeScales(const ViewState& view) {
     }
 }
 
+// Co klatkę: przyjmuje gotowe siatki z wątków (najwyżej kMaxUploadsPerFrame), liczy skale, wybiera kafle do
+// rysowania (drzewo czwórkowe na 6 ścianach sześcianu - select) i ustawia ich encje: pozycja względem kamery
+// w double, pomniejszona, dopiero potem float. Na końcu sprzątanie nieużywanych kafli.
 void PlanetRenderer::update(const ViewState& view) {
     ++frame_;
     // Gotowe siatki z wątków.
@@ -362,6 +377,8 @@ void PlanetRenderer::update(const ViewState& view) {
     pendingCount_ = static_cast<int>(jobs_.size() + results_.size());
 }
 
+// Co 60 klatek zwalnia kafle nieużywane od 600 klatek (siatki z MeshManager, encje do puli). Dwa najgrubsze poziomy
+// zostają zawsze - z nich rysujemy planetę z daleka i podczas budowy drobniejszych.
 void PlanetRenderer::collectGarbage() {
     if (frame_ % 60 != 0) return;
     for (Body& b : bodies_) {

@@ -93,11 +93,14 @@ PHYS_WIDE_OP(mul, x * y)
 inline F neg(F a) { for (float& x : a.v) x = -x; return a; }
 inline F maxZero(F a) { for (float& x : a.v) x = std::max(x, 0.0f); return a; }
 inline F clamp(F v, F lo, F hi) { for (int i = 0; i < 4; ++i) v.v[i] = std::clamp(v.v[i], lo.v[i], hi.v[i]); return v; }
+// Wersja SSE: 16 liczb wiersza ciała (prędkości, masy, tensor) dla 4 torów przepisane w kolumny - c[k] trzyma k-tą
+// liczbę wszystkich 4 ciał paczki (układ "struktura tablic" potrzebny do liczenia 4 kontaktów naraz).
 inline void loadColumns(const float* rows, const int* ids, F* c) {
     for (int k = 0; k < 16; ++k) {
         for (int lane = 0; lane < 4; ++lane) c[k].v[lane] = rows[static_cast<ptrdiff_t>(ids[lane]) * 16 + k];
     }
 }
+// Odwrotnie: pierwsze 8 liczb (prędkości) z kolumn z powrotem do wierszy ciał; `write` pomija puste tory.
 inline void storeColumns(float* rows, const int* ids, const bool* write, const F* c) {
     for (int lane = 0; lane < 4; ++lane) {
         if (!write[lane]) continue;
@@ -150,12 +153,14 @@ inline void transpose8(F* r) {
     r[6] = _mm256_permute2f128_ps(u2, u6, 0x31);
     r[7] = _mm256_permute2f128_ps(u3, u7, 0x31);
 }
+// Wersja AVX2: 8 wierszy wczytanych wprost rejestrami i transponowanych 8 x 8 w rejestrach (transpose8).
 inline void loadColumns(const float* rows, const int* ids, F* c) {
     for (int half = 0; half < 16; half += 8) {
         for (int lane = 0; lane < 8; ++lane) c[half + lane] = _mm256_load_ps(rows + static_cast<ptrdiff_t>(ids[lane]) * 16 + half);
         transpose8(c + half);
     }
 }
+// AVX2: transpozycja z powrotem i zapis prędkości 8 ciał.
 inline void storeColumns(float* rows, const int* ids, const bool* write, const F* c) {
     F r[8] = {c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]};
     transpose8(r);
@@ -174,6 +179,7 @@ inline void storeColumns(float* rows, const int* ids, const bool* write, const F
 
 } // namespace
 
+// Szerokość paczki: 8 torów z AVX2 (gdy procesor ma), inaczej 4 (SSE). simdLanes = 4 wymusza SSE.
 int PhysicsWorld::wideLanes() const {
 #if PHYS_WIDE_AVX2
     if (simdLanes != 4 && cpuFeatures().avx2) return 8;
@@ -192,6 +198,7 @@ void PhysicsWorld::loadWideVelocities() {
     }
 }
 
+// Prędkości z wierszy szerokiego solvera wracają do ciał (bodies_).
 void PhysicsWorld::storeWideVelocities() {
     for (size_t i = 0; i < bodies_.size(); ++i) {
         RigidBody& b = bodies_[i];
@@ -202,6 +209,9 @@ void PhysicsWorld::storeWideVelocities() {
     }
 }
 
+// Przygotowanie szerokiego solvera: wiersze ciał (64 B: prędkości, masa, odwrotny tensor) i paczki kontaktów -
+// w obrębie koloru (kolorowanie grafu) żadne dwa kontakty nie dzielą ciała, więc 4/8 kontaktów paczki można
+// liczyć naraz bez wyścigu o prędkość tego samego ciała. Puste tory paczki mają masy 0 (nic nie zmieniają).
 void PhysicsWorld::buildWideBatches() {
     const int noBody = static_cast<int>(bodies_.size());   // wiersz zer
     wideBodies_.resize(bodies_.size() + 1);
@@ -271,6 +281,7 @@ void PhysicsWorld::solveWideBatch(WideBatch& wb, int iteration, int lanes) {
     if (wb.contact[4] >= 0) sse::solveLanes(wb, wideBodies_.data()->f, iteration, 4);
 }
 
+// Jedna iteracja solvera kontaktów paczkami: kolory po kolei, w kolorze paczki (równolegle na wątkach, gdy duże).
 void PhysicsWorld::solveWide(int iteration) {
     const int lanes = wideLanes();
     // Wiersze ciał zbudował buildWideBatches; od tamtej chwili prędkości w bodies_ mogły zmienić przeguby (liczone
@@ -287,6 +298,7 @@ void PhysicsWorld::solveWide(int iteration) {
     for (int idx : serialContacts_) solveContact(contacts_[static_cast<size_t>(idx)], iteration);
 }
 
+// Impulsy z paczek wracają do kontaktów (ciepły start następnego kroku zaczyna od nich).
 void PhysicsWorld::storeWideImpulses() {
     for (const WideBatch& wb : wideBatches_) {
         for (int lane = 0; lane < kWideLanes; ++lane) {

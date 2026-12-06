@@ -58,6 +58,7 @@ Color islandColor(int island, bool sleeping) {
     return {0.25f + c[0] * 0.75f * k, 0.25f + c[1] * 0.75f * k, 0.25f + c[2] * 0.75f * k, 1.0f};
 }
 
+// 12 krawędzi pudła z 8 narożników.
 void boxEdges(std::vector<DebugLine>& out, const Vec3 corners[8], const Color& color) {
     // Narożnik i: bit 0 = x, bit 1 = y, bit 2 = z - krawędzie łączą narożniki różniące się jednym bitem.
     for (int i = 0; i < 8; ++i) {
@@ -134,6 +135,8 @@ void addShapeLines(const Shape& s, const Vec3& pos, const Quaternion& q, const C
     }
 }
 
+// Linie podglądu fizyki: kształty ciał (kolor wg stanu: uśpione, statyczne albo wg wyspy), AABB, punkty i normalne
+// kontaktów, przeguby, teren wokół kamery - opcje w DebugDrawOptions. Rysuje je drawDebugLines3D.
 void buildDebugLines(const PhysicsWorld& world, const DebugDrawOptions& o, std::vector<DebugLine>& out) {
     out.clear();
     const auto& bodies = world.bodies();

@@ -21,6 +21,7 @@ float AabbTree::area(const Vec3& lo, const Vec3& hi) {
     return 2.0f * (x * y + y * z + z * x);
 }
 
+// Nowy węzeł drzewa: z listy wolnych (po usuniętych), inaczej na końcu tablicy - indeksy węzłów się nie zmieniają.
 int AabbTree::allocate() {
     if (!free_.empty()) {
         const int n = free_.back();
@@ -32,11 +33,13 @@ int AabbTree::allocate() {
     return static_cast<int>(nodes_.size()) - 1;
 }
 
+// Oddaje węzeł na listę wolnych (height = -1 oznacza "węzeł nieużywany").
 void AabbTree::release(int node) {
     nodes_[node].height = -1;
     free_.push_back(node);
 }
 
+// Puste drzewo (także szeroka kopia do zapytań).
 void AabbTree::clear() {
     nodes_.clear();
     free_.clear();
@@ -59,6 +62,7 @@ int AabbTree::insert(const Vec3& lo, const Vec3& hi, int userData, float margin)
     return leaf;
 }
 
+// Usuwa liść ciała z drzewa; szeroka kopia jest odtąd nieaktualna (zapytania idą drzewem binarnym do prepareQueries).
 void AabbTree::remove(int proxy) {
     if (proxy < 0 || proxy >= static_cast<int>(nodes_.size()) || nodes_[proxy].height < 0) return;
     removeLeaf(proxy);
@@ -132,6 +136,7 @@ void AabbTree::insertLeaf(int leaf) {
     refit(nodes_[leaf].parent);
 }
 
+// Wyjęcie liścia: jego rodzic znika, a rodzeństwo zajmuje miejsce rodzica; pudełka przodków się kurczą (refit).
 void AabbTree::removeLeaf(int leaf) {
     if (leaf == root_) {
         root_ = -1;

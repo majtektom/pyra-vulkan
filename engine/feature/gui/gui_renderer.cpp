@@ -7,6 +7,7 @@
 
 namespace engine3d {
 
+// Potok GUI (shadery nakładki tekstu - ten sam format wierzchołka), sampler i biały obraz 1x1 dla prostokątów bez tekstury.
 void GuiRenderer::init(std::shared_ptr<VulkanContext> context, VkFormat colorFormat, VkFormat depthFormat) {
     context_ = std::move(context);
     const VkDevice device = context_->device();
@@ -86,6 +87,7 @@ int GuiRenderer::createImage(uint32_t width, uint32_t height) {
     return static_cast<int>(images_.size()) - 1;
 }
 
+// Nowe piksele obrazka GUI (ten sam rozmiar); wersja +1 - skopiowane na GPU przed rysowaniem klatki.
 void GuiRenderer::updateImage(int id, const std::vector<uint8_t>& rgba) {
     if (id < 0 || id >= static_cast<int>(images_.size())) return;
     GuiImage& img = images_[static_cast<size_t>(id)];
@@ -154,6 +156,8 @@ void GuiRenderer::ensureVertexBuffer(VkDeviceSize size, uint32_t frameIndex) {
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 }
 
+// Nagrywa rysowanie GUI: najpierw wszystkie prostokąty i tekst jednym vkCmdDraw (biała tekstura), potem każdy obrazek
+// swoją serią wierzchołków (jego tekstura jako push descriptor).
 void GuiRenderer::recordDrawCommands(VkCommandBuffer cmd, uint32_t frameIndex) {
     if (vertexCount_ == 0) return;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
@@ -175,6 +179,7 @@ void GuiRenderer::recordDrawCommands(VkCommandBuffer cmd, uint32_t frameIndex) {
     }
 }
 
+// Zwalnia obrazki, bufory i potok.
 void GuiRenderer::cleanup() {
     images_.clear();
     for (auto& buffer : vertexBuffer_) buffer.reset();

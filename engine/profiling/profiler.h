@@ -55,9 +55,12 @@ private:
 
 class ProfileScope {
 public:
+    // Pomiar bloku kodu (RAII): konstruktor zapamiętuje czas startu, destruktor dopisuje czas trwania do sekcji.
+    // Używane przez makro PROFILE_SCOPE("nazwa").
     explicit ProfileScope(const char* name) : name_(name), active_(Profiler::get().enabled()) {
         if (active_) start_ = std::chrono::steady_clock::now();
     }
+    // Koniec bloku: czas od konstruktora trafia do sekcji (Profiler::add).
     ~ProfileScope() {
         if (!active_) return;
         Profiler::get().add(name_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count());

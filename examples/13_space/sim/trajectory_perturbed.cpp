@@ -17,6 +17,7 @@ namespace {
 
 constexpr int kMaxSteps = 60000;   // bezpiecznik: tyle kroków Encke'a na jedną prognozę
 
+// Nowy odcinek toru wokół ciała: stan i chwila początku, orbita chwilowa (do podpisów) i pierwsza próbka.
 TrajectorySegment beginSegment(const SolarSystem& system, const OrbitState& s, int body, double t) {
     TrajectorySegment seg;
     seg.body = body;
@@ -27,6 +28,7 @@ TrajectorySegment beginSegment(const SolarSystem& system, const OrbitState& s, i
     return seg;
 }
 
+// Zamyka odcinek: chwila końca i powód (zapłon, zmiana strefy, uderzenie...).
 void closeSegment(TrajectorySegment& seg, double t, SegmentEnd end) {
     seg.tEnd = t;
     seg.end = end;
@@ -42,6 +44,9 @@ double legEnd(const SolarSystem& system, const TrajectorySegment& seg) {
 
 } // namespace
 
+// Prognoza toru w pełnej grawitacji: krokami metody Encke'a (stożkowa + odchyłka) od zdarzenia do zdarzenia - zapłon,
+// wyjście ze strefy, wejście w strefę dziecka, uderzenie. Chwilę zdarzenia w kroku zawęża bisekcja; każdy odcinek
+// trzyma próbki z każdego kroku (do rysowania i at(t)).
 std::vector<TrajectorySegment> TrajectoryPredictor::predictPerturbed(const OrbitState& s0, int body0, double t0,
                                                                      const std::vector<ManeuverNode>& nodes, int maxSegments) const {
     std::vector<TrajectorySegment> out;

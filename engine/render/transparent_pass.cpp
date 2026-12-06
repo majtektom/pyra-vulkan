@@ -6,6 +6,7 @@ namespace engine3d {
 
 TransparentPass::TransparentPass() : name_("TransparentPass") {}
 
+// Rysuje paczki półprzezroczyste: wg priorytetu, a w nim od najdalszej (algorytm malarza - wyjaśnienie niżej).
 void TransparentPass::execute(VkCommandBuffer commandBuffer, uint32_t currentFrame, const RenderScene& scene,
                               VkDescriptorSet globalDescriptorSet) {
     const auto& packets = scene.getTransparentPackets();

@@ -12,6 +12,8 @@ namespace engine3d::vk {
 // synchronizację kolejki oraz zakończenie jej pracy przed zniszczeniem obiektu.
 class QueueTimeline {
 public:
+    // Semafor typu TIMELINE to licznik 64-bitowy, który GPU zwiększa po skończeniu każdego zgłoszenia (submit).
+    // Zamiast osobnego VkFence na każdą klatkę wystarczy jedna liczba: "praca nr N skończona" = licznik >= N.
     QueueTimeline(VkDevice device, VkQueue queue) : device_(device), queue_(queue) {
         VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
@@ -52,6 +54,7 @@ public:
     [[nodiscard]] uint64_t submittedValue() const { return submitted_; }
     [[nodiscard]] VkSemaphore semaphore() const { return semaphore_; }
 
+    // CPU czeka (bez limitu czasu), aż GPU dojdzie do wartości `value` - używane rzadko (np. przy zamykaniu).
     void wait(uint64_t value) const {
         if (value == 0) return;
         VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -60,6 +63,7 @@ public:
         info.pValues = &value;
         check(vkWaitSemaphores(device_, &info, UINT64_MAX), "wait timeline");
     }
+    // Ile pracy GPU już skończyło (bez czekania) - porównanie z zapamiętaną wartością mówi, czy zasób jest wolny.
     uint64_t completedValue() const {
         uint64_t value = 0;
         check(vkGetSemaphoreCounterValue(device_, semaphore_, &value), "query timeline");

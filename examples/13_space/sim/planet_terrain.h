@@ -20,6 +20,7 @@ struct TileKey {
     int8_t level = 0;
     int32_t x = 0, y = 0;
     bool operator==(const TileKey& o) const { return face == o.face && level == o.level && x == o.x && y == o.y; }
+    // Klucz kafla jako jedna liczba 64-bitowa (do mapy kafli): ściana w bitach 58+, poziom w 52-57, x i y po 26 bitów.
     [[nodiscard]] uint64_t packed() const {
         return (static_cast<uint64_t>(face) << 58) | (static_cast<uint64_t>(level) << 52) |
                (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 26) | static_cast<uint64_t>(static_cast<uint32_t>(y));

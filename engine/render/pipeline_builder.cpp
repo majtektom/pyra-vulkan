@@ -15,6 +15,8 @@ ShaderModule::~ShaderModule() {
 
 namespace {
 
+// Mieszanie koloru: wynik = src * czynnikSrc + dst * czynnikDst. Alpha: src*a + dst*(1-a); Premultiplied: kolor już
+// pomnożony przez alfę, więc src*1 + dst*(1-a); Additive: src*a + dst (światło, ogień - tylko rozjaśnia).
 VkPipelineColorBlendAttachmentState blendState(BlendMode mode) {
     VkPipelineColorBlendAttachmentState s{};
     s.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
@@ -51,6 +53,8 @@ VkPipelineColorBlendAttachmentState blendState(BlendMode mode) {
 
 } // namespace
 
+// Ustawienia domyślne potoku - podaje się potem tylko różnice: trójkąty, wypełnienie, cull BACK, głębokość LESS z
+// zapisem, bez mieszania, viewport i scissor dynamiczne (ustawiane przy rysowaniu, więc zmiana okna nie wymaga nowego potoku).
 GraphicsPipelineBuilder::GraphicsPipelineBuilder() {
     inputAssembly_.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     inputAssembly_.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -95,6 +99,7 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::vertexInput(
     return *this;
 }
 
+// Jak składać wierzchołki: trójkąty (domyślnie), linie, punkty, paski.
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::topology(VkPrimitiveTopology topology) {
     inputAssembly_.topology = topology;
     return *this;
@@ -106,12 +111,14 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::patches(uint32_t controlPoints
     return *this;
 }
 
+// Które strony trójkątów odrzucać (zwykle tylne) i która kolejność wierzchołków oznacza przód.
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::cull(VkCullModeFlags mode, VkFrontFace front) {
     rasterizer_.cullMode = mode;
     rasterizer_.frontFace = front;
     return *this;
 }
 
+// Wypełnianie trójkątów albo same krawędzie (VK_POLYGON_MODE_LINE - tryb siatki).
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::polygonMode(VkPolygonMode mode) {
     rasterizer_.polygonMode = mode;
     return *this;
@@ -124,11 +131,14 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::depthBias(float constantFactor
     return *this;
 }
 
+// Przycinanie głębokości zamiast odrzucania za płaszczyznami near/far - tylko dla kaskad słońca (casterzy przed
+// kamerą cienia nie znikają); w perspektywie psuje obcinanie.
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::depthClamp(bool enable) {
     rasterizer_.depthClampEnable = enable ? VK_TRUE : VK_FALSE;
     return *this;
 }
 
+// Test głębokości (czy piksel jest bliżej niż zapisany), zapis głębokości i funkcja porównania (np. LESS_OR_EQUAL).
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::depth(bool test, bool write, VkCompareOp compare) {
     depthStencil_.depthTestEnable = test ? VK_TRUE : VK_FALSE;
     depthStencil_.depthWriteEnable = write ? VK_TRUE : VK_FALSE;
@@ -147,6 +157,7 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::customBlend(const VkPipelineCo
     return *this;
 }
 
+// Format bufora głębokości (dynamic rendering - potok musi znać formaty załączników z góry).
 GraphicsPipelineBuilder& GraphicsPipelineBuilder::depthFormat(VkFormat format) {
     depthFormat_ = format;
     return *this;

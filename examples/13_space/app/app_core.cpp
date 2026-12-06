@@ -34,6 +34,8 @@ const Color kInfo{0.75f, 0.88f, 1.0f, 1.0f}, kWarn{1.0f, 0.78f, 0.30f, 1.0f}, kG
 SpaceApp::SpaceApp() = default;
 SpaceApp::~SpaceApp() { planets_.shutdown(); }
 
+// Start gry: okno i silnik, tryby testowe ze zmiennych środowiskowych, scena, światło, modele, efekty, dźwięki,
+// wejście i menu. Zwraca false, gdy nie udało się uruchomić silnika.
 bool SpaceApp::initialize() {
     if (!engine_.initialize("engine3d: Szlak Orbitalny", 1440, 900)) return false;
     test_ = std::getenv("SPACE_TEST") != nullptr;
@@ -202,12 +204,14 @@ bool SpaceApp::initialize() {
     return true;
 }
 
+// Główna pętla: silnik woła update co klatkę aż do wyjścia; na końcu zatrzymujemy wątki budujące kafle planet.
 void SpaceApp::run() {
     engine_.onUpdate = [this](float dt, Engine&) { update(dt); };
     engine_.run();
     planets_.shutdown();
 }
 
+// Komunikat na HUD. Ten sam tekst co ostatni nie dubluje się - tylko odświeża czas wyświetlania.
 void SpaceApp::message(const std::string& text, const Color& color) {
     if (!messages_.empty() && messages_.back().text == text) {
         messages_.back().time = 5.0f;
@@ -217,6 +221,8 @@ void SpaceApp::message(const std::string& text, const Color& color) {
     if (messages_.size() > 4) messages_.erase(messages_.begin());
 }
 
+// Jedna klatka gry: wejście, krok symulacji lotu (z przyspieszeniem czasu), autopilot, zdarzenia lotu,
+// kamera, modele, efekty, HUD i mapa. dt ograniczamy do 0,1 s, żeby przycięcie okna nie "wystrzeliło" fizyki.
 void SpaceApp::update(float dt) {
     dt = std::min(dt, 0.1f);
     // Testy (SPACE_TEST): stały krok 1/60 s na klatkę. Klawisze wstrzykiwane są według numerów klatek ("D od 402 do 470"),
@@ -355,6 +361,8 @@ void SpaceApp::updateSun() {
     engine_.setAmbientGroundColor(amb.x * 0.92f, amb.y * 0.92f, amb.z * 0.92f);
 }
 
+// Zdarzenia zgłoszone przez symulację w tym kroku (zapłon, odłączenie stopnia, lądowanie, katastrofa...)
+// zamieniamy na komunikaty, dźwięki i efekty cząsteczkowe - symulacja sama nie zna grafiki ani audio.
 void SpaceApp::processEvents() {
     AudioSystem* a = engine_.getAudio();
     auto burst = [&](const char* emitter, int n, const Vec3& p) {

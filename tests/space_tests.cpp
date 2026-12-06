@@ -22,6 +22,7 @@ using namespace space;
 namespace {
 int failures = 0;
 
+// Wynik sprawdzenia z liczbą pomocniczą (np. błąd w metrach) - wypisywany zawsze, błędy liczone do kodu wyjścia.
 void check(const char* name, bool ok, double value = 0.0) {
     if (!ok) ++failures;
     std::printf("%s %s (%.6g)\n", ok ? "[ OK ]" : "[BŁĄD]", name, value);
@@ -35,6 +36,7 @@ void run(FlightSim& sim, double seconds, Autopilot* ap = nullptr, double frame =
     }
 }
 
+// Czy symulacja zgłosiła w tym kroku zdarzenie danego typu.
 bool hasEvent(FlightSim& sim, FlightEventType type) {
     for (const FlightEvent& e : sim.events()) {
         if (e.type == type) return true;
@@ -80,6 +82,8 @@ void keplerTests() {
     check("Lambert odtwarza prędkość na mecie [m/s]", ok && length(v2 - b.v) < 0.01, ok ? length(v2 - b.v) : -1.0);
 }
 
+// Układ planet: przeliczanie stanów między układami, efemeryda (przyspieszenia = suma przyciągań, prędkość = pochodna
+// położenia, stabilność orbit przez 120 dni, pamięć, prefetch), strefy wpływu i atmosfera.
 void systemTests() {
     const SolarSystem sys;
     const double t = 12345.0;
@@ -145,6 +149,7 @@ void systemTests() {
     check("powietrze rzednie i kończy się na granicy", h.density(0) > 1.0 && h.density(8000) < h.density(0) * 0.2 && h.density(h.atmosphere.height + 1) == 0.0, h.density(8000));
 }
 
+// Statek: zapas Δv to suma stopni, wzór Ciołkowskiego zgodny z całkowaniem ciągu, bez paliwa nie ma ciągu.
 void vesselTests() {
     Vessel v;
     double dv = 0.0;
@@ -222,6 +227,8 @@ void padTests() {
     check("upadek z wysokości = rozbicie i odłamki", sim.destroyed() && sim.debris().size() > 5, static_cast<double>(sim.debris().size()));
 }
 
+// Swobodny lot w bańce fizyki: ruch zgodny z orbitą, brak przeciążenia, odrzucenie stopnia (pęd, oddalanie,
+// własna orbita), SAS i hamowanie obniżające orbitę.
 void freeFallTests() {
     FlightSim sim;
     sim.placeInOrbit(kHome, 60000.0, 1);
@@ -285,6 +292,7 @@ void freeFallTests() {
     check("paliwo ubyło", sim.vessel().totalDeltaV() < dv0 - 20.0, dv0 - sim.vessel().totalDeltaV());
 }
 
+// Przyspieszenie czasu na szynach: działa, zgadza się z ruchem po orbicie, nie zmienia orbity, blokada w atmosferze.
 void railsTests() {
     FlightSim sim;
     sim.placeInOrbit(kHome, 60000.0, 1);
@@ -350,6 +358,8 @@ void multiNodeTests() {
           (el.periapsis - sim.ref().radius) / 1000.0);
 }
 
+// Manewr Hohmanna: zapłony zgodne ze wzorem, okrąg na docelowej wysokości (z okręgu i z elipsy), odmowy
+// w przypadkach bez sensu, wykonanie przez autopilota.
 void hohmannTests() {
     const SolarSystem sys;
     const Planner planner(sys);
@@ -469,11 +479,14 @@ OrbitState cowellReference(const SolarSystem& sys, int ref, OrbitState s, double
     return s;
 }
 
+// Stan na orbicie kołowej na zadanej wysokości (v = sqrt(mu / r), prostopadle do promienia).
 OrbitState circular(const SolarSystem& sys, int body, double altitude) {
     const double r = sys.body(body).radius + altitude;
     return {{r, 0.0, 0.0}, {0.0, 0.0, -std::sqrt(sys.body(body).mu / r)}};
 }
 
+// Model grawitacji: zaburzenie = przyciągania minus wyraz pośredni, brak skoku na granicy strefy, zgodność lotu
+// w różnych układach, pływy (Encke kontra stożkowa), stabilność niskich orbit, długość kroku Encke'a.
 void gravityTests() {
     SolarSystem sys;
     // Encke kontra wzorzec: niska orbita Modrej (pływy gwiazdy i Perły) i niska orbita Perły (przyciąganie Modrej - kilka % jej grawitacji).
@@ -1005,6 +1018,7 @@ void planetAssistTests() {
     }
 }
 
+// Planista przelotów: przelot z orbity wstecznej, podpowiedzi przy złej orbicie parkingowej i przy celu "piętro dalej".
 void transferTests() {
     // limit - zapłon + hamowanie w pełnym modelu (Encke): plan ze stożkowych dopracowany refine() trafia w cel, ale przelot
     // kosztuje więcej - pływy gwiazdy przy celu i przyciąganie planet za granicą strefy (najwięcej przy Żarze, głęboko w polu gwiazdy).
@@ -1104,6 +1118,8 @@ void brakeTests() {
     check("przewidywanie: za nisko na wyhamowanie", !p.stops && p.impactSpeed > 50.0, p.impactSpeed);
 }
 
+// Lądowanie: nogi, stanie bez zsuwania, kopia lotu (szybki zapis) daje ten sam wynik, start z Rdzy, rozbicie
+// przy dużej prędkości, lądowanie na spadochronie.
 void landingTests() {
     // Nogi na Rdzy: miękkie opadnięcie z 4 m - lądownik stoi.
     FlightSim sim;
@@ -1203,6 +1219,8 @@ void heatingTests() {
                                                    std::abs(back.heat().bottom - fastTail.heat().bottom) < 1e-12, back.heat().shield);
 }
 
+// Autopilot: miękkie przyziemienie, lądowanie na Rdzy i na spadochronie na Modrej, powrót z Perły, cała misja
+// od wyrzutni i powrót z Rdzy, odmowa misji do celu, na którym statek już stoi.
 void autopilotTests() {
     for (const int body : {kTarget, kMoon, kInner, kInnerMoon, kSpark, kIce}) {
         FlightSim sim;
@@ -1314,6 +1332,7 @@ void autopilotTests() {
 
 } // namespace
 
+// Testy symulacji 13_space bez okna; SPACE_TESTS_ONLY=<fragment nazwy> uruchamia jedną grupę.
 int main() {
     // SPACE_TESTS_ONLY=autopilot (fragment nazwy funkcji) - tylko wybrane grupy testów (szybsze sprawdzanie jednej rzeczy).
     const char* only = std::getenv("SPACE_TESTS_ONLY");

@@ -28,6 +28,8 @@ struct PushConstants {
 };
 static_assert(sizeof(PushConstants) == 80);
 
+// Płaska siatka oceanu 513 x 513 wierzchołków na 6,5 km (y = -8): fale przesuwa shader wierzchołków, więc siatka
+// musi być gęsta.
 void generateOceanMesh(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
     constexpr int n = 512;
     constexpr float size = 6500.0f;
@@ -64,12 +66,14 @@ void generateOceanMesh(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
 }  // namespace
 
 OceanRenderer::OceanRenderer() : name_("OceanRenderer") {}
+// Zwalnia bufory i potok oceanu.
 OceanRenderer::~OceanRenderer() {
     if (renderer_) {
         cleanup(renderer_->device());
     }
 }
 
+// Ustawienia oceanu (kolory, fale) i katalog shaderów; zasoby powstaną w init.
 void OceanRenderer::configure(const OceanConfig& config, const std::string& shaderDir, const std::string& descName) {
     config_ = config;
     config_.enabled = true;
@@ -77,6 +81,7 @@ void OceanRenderer::configure(const OceanConfig& config, const std::string& shad
     descName_ = descName;
 }
 
+// Siatka oceanu w VRAM i potok (przezroczysty, czyta kopię koloru i głębokość sceny - załamanie i kolor głębiny).
 void OceanRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     if (!enabled_) {
@@ -122,6 +127,7 @@ void OceanRenderer::init(Renderer* renderer) {
     ready_ = true;
 }
 
+// Rysuje ocean; po przełączeniu trybu siatki odtwarza potok.
 void OceanRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !renderer_) return;
 
@@ -141,6 +147,7 @@ void OceanRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Rende
     recordDrawCommands(cmd, pipeline_, view.cameraPosition, time_, descSet, config_);
 }
 
+// Niszczy bufory i potok.
 void OceanRenderer::cleanup(VkDevice device) {
     vertexBuffer_.reset();
     indexBuffer_.reset();

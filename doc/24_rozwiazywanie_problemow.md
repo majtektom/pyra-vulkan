@@ -94,6 +94,20 @@ stop
 `configureDirectionalShadow(halfSize, startDistance, splitLambda)` dopasuj do
 kamery. Osadnicy robią to co klatkę.
 
+### Ciemne plamy przy obiektach (GTAO)
+
+Ciemne "obwódki" u podstawy budynków, drzew i w zagłębieniach to **GTAO** - zasłonięcie światła otoczenia
+liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.hlsl`, opis w [09](09_render_potoki.md) i
+[29](29_algorytmy_silnika.md)). Przyciemnia tylko światło otoczenia, nie słońce i nie cienie.
+
+| Objaw | Przyczyna / naprawa |
+|---|---|
+| plamy za duże / za słabe | promień w jednostkach świata nie pasuje do skali gry: `Renderer::setAmbientOcclusion(true, promień, siła)`; na próbę `ENGINE_AO_RADIUS=<j>` / `ENGINE_AO_STRENGTH=<s>` (wygrywają z grą) |
+| chcesz zobaczyć samo AO | `ENGINE_AO_DEBUG=1` - obraz w skali szarości |
+| porównanie bez AO | `ENGINE_AO=0` |
+| daleko AO znika | promień w pikselach maleje z odległością; poniżej 1 piksela GTAO zwraca 1 (brak przyciemnienia) - tak ma być |
+| przeszkody "za daleko" nie przyciemniają | wpływ przeszkody wygasza się w ostatniej części promienia (`falloff`) - zwiększ promień |
+
 ---
 
 ## 4. Teren

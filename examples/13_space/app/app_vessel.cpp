@@ -34,6 +34,8 @@ void strut(MeshBuilder& b, const Vec3& a, const Vec3& c, float w, const Vec3& co
     b.polygon({p[4], p[5], p[6], p[7]}, mid, color);
 }
 
+// Dysza w kształcie dzwonu: dwie bryły obrotowe (lathe) - jasna zewnętrzna i ciemna wewnętrzna, od wylotu (exit)
+// do gardzieli (throat). y = wysokość wylotu.
 MeshData bellNozzle(float y, float throat, float exit, float length) {
     MeshBuilder b;
     b.lathe({{exit, 0.0f}, {exit * 0.93f, length * 0.25f}, {exit * 0.74f, length * 0.55f}, {throat * 1.25f, length * 0.88f}, {throat, length}}, 28,
@@ -82,6 +84,7 @@ MeshData stage1Mesh() {
     return b.build();
 }
 
+// Stopień 2: dysza, przejściówka i zbiornik według wymiarów z stageDefs (te same liczby co fizyka).
 MeshData stage2Mesh() {
     const StageDef& d = stageDefs()[1];
     const float r = static_cast<float>(d.radius), L = static_cast<float>(d.length);
@@ -100,6 +103,7 @@ MeshData stage2Mesh() {
     return b.build();
 }
 
+// Stopień 3 (lądownik z kabiną): dysza, dno i korpus według wymiarów z stageDefs.
 MeshData landerMesh() {
     const StageDef& d = stageDefs()[2];
     const float r = static_cast<float>(d.radius), L = static_cast<float>(d.length);
@@ -141,6 +145,7 @@ MeshData legsMesh() {
     return b.build();
 }
 
+// Czasza spadochronu: ćwierć kuli spłaszczonej w pionie z pasów w dwóch kolorach i linki do statku.
 MeshData chuteMesh() {
     MeshBuilder b;
     const int n = 16;
@@ -202,6 +207,7 @@ MeshData padMesh() {
     return b.build();
 }
 
+// Ramię wieży startowej: kratownica z prętów (strut) i zaczep na końcu.
 MeshData armMesh() {
     MeshBuilder b;
     for (int i = 0; i < 4; ++i) {
@@ -224,6 +230,7 @@ void setPose(Entity* e, const Vec3& p, const Quaternion& q, const Vec3& scale = 
 }
 } // namespace
 
+// Tworzy encję z siatką i materiałem - na początku ukrytą; syncModels pokazuje tylko to, czego potrzeba.
 Entity* SpaceApp::entity(const std::string& name, const std::string& mesh, MaterialHandle material, bool shadows) {
     Entity* e = scene_->createEntity(name);
     auto* mc = e->addComponent<MeshComponent>(mesh);
@@ -233,6 +240,8 @@ Entity* SpaceApp::entity(const std::string& name, const std::string& mesh, Mater
     return e;
 }
 
+// Materiały (poszycie, wyrzutnia, dwustronny spadochron, płomień i jego jądro), siatki statku, wyrzutni i odłamków
+// oraz ich encje - wszystko raz przy starcie.
 void SpaceApp::createModels() {
     auto* mm = engine_.getMaterialManager();
     Material hull;
@@ -308,6 +317,8 @@ void SpaceApp::createModels() {
     engineLight_ = scene_->createPointLight("engine_light", {}, {1.0f, 0.72f, 0.42f}, 0.0f, 30.0f);
 }
 
+// Co klatkę: najpierw ukrywa wszystkie modele, potem ustawia i pokazuje te, które istnieją w symulacji - stopnie
+// statku (pozycja z ciała fizyki + przesunięcie wzdłuż osi), nogi, spadochron, płomień, czekający stopień, odłamki, wyrzutnię.
 void SpaceApp::syncModels() {
     for (Entity* e : stageEntity_) e->setActive(false);
     for (Entity* e : debrisStage_) e->setActive(false);

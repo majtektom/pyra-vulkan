@@ -86,6 +86,7 @@ void Renderer::RendererImpl::transitionDepthForSampling(VkCommandBuffer cmd, uin
     registerGBufferWorldPosForFrame(currentFrame_);
 }
 
+// Kopia koloru sceny (po deferred, przed przezroczystymi) - woda i szkło czytają ją do załamania światła.
 void Renderer::RendererImpl::createSceneColorResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice pd = vulkanContext_->physicalDevice();
@@ -105,11 +106,13 @@ void Renderer::RendererImpl::createSceneColorResources() {
     }
 }
 
+// Podpina kopię koloru tej klatki w bindless pod nazwą "ocean_scene_color".
 void Renderer::RendererImpl::registerSceneColorForFrame(uint32_t frameIndex) {
     writeBindlessImage(frameIndex, ensureBindlessIndex("ocean_scene_color"), sceneColorViews_[frameIndex],
                        sceneColorSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+// Niszczy kopie koloru sceny (zależą od rozdzielczości).
 void Renderer::RendererImpl::destroySceneColorResources() {
     for (int f = 0; f < kMaxFrames; f++) {
         sceneColorImages_[f].reset();
@@ -118,11 +121,13 @@ void Renderer::RendererImpl::destroySceneColorResources() {
     sceneColorSampler_.reset();
 }
 
+// Głębokość sceny w bindless ("ocean_scene_depth") - woda liczy z niej grubość warstwy (kolor głębiny, piana przy brzegu).
 void Renderer::RendererImpl::registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex) {
     writeBindlessImage(frameIndex, ensureBindlessIndex("ocean_scene_depth"), swapchain_->depthImageView(imageIndex),
                        sceneColorSampler_.handle(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
 }
 
+// Pozycja świata z G-Buffera w bindless ("gbuffer_world_pos") - dla efektów, które potrzebują położenia piksela.
 void Renderer::RendererImpl::registerGBufferWorldPosForFrame(uint32_t frameIndex) {
     writeBindlessImage(frameIndex, ensureBindlessIndex("gbuffer_world_pos"), gbufferViews_[3][frameIndex],
                        gbufferSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

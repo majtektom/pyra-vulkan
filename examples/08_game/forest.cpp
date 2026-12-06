@@ -40,6 +40,8 @@ bool lodsEnabled() {
     return !(v && v[0] == '0');
 }
 
+// Poziomy szczegółów drzewa: od 70, 180 i 450 m coraz mniej kartek liści (keepCards), ale większych (maxCardScale -
+// korona nie prześwituje), i coraz grubsze grupowanie wierzchołków.
 std::vector<StaticModelLodLevel> treeLods() {
     return {
         {.distance = 70.0f, .mesh = {.keepCards = 0.5f, .seed = 11}, .clusterCellOfHeight = 0.01f},
@@ -48,6 +50,7 @@ std::vector<StaticModelLodLevel> treeLods() {
     };
 }
 
+// Krzewy: dwa uproszczone poziomy, od 600 m krzew znika (hide) - z daleka i tak go nie widać.
 std::vector<StaticModelLodLevel> bushLods() {
     return {
         {.distance = 60.0f, .mesh = {.keepCards = 0.5f, .minCardsToThin = 100, .seed = 5}, .clusterCellOfHeight = 0.03f},

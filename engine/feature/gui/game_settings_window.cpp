@@ -20,6 +20,7 @@ namespace {
 constexpr int kFpsLimits[] = {0, 30, 60, 120, 144};
 }
 
+// Napis w oknie ustawień (unikalna nazwa z licznika - nazwy widgetów muszą być różne).
 GuiStaticText* GameSettingsWindow::label(int x, int y, const std::string& text, const std::array<float, 4>& color) {
     static int counter = 0;
     auto* s = new GuiStaticText(window_, "settings_lbl" + std::to_string(++counter), x, y);
@@ -28,6 +29,7 @@ GuiStaticText* GameSettingsWindow::label(int x, int y, const std::string& text, 
     return s;
 }
 
+// Zmiana dźwięku: gra może obsłużyć ją sama (onAudioChanged), inaczej ustawienia trafiają wprost do AudioSystem.
 void GameSettingsWindow::applyAudio() {
     if (onAudioChanged) onAudioChanged();
     else settings_.applyAudio(engine_.getAudio());

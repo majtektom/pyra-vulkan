@@ -38,6 +38,7 @@ struct DomainOutput
     float4 position : SV_Position;
 };
 
+// Cienie terenu z teselacją: ta sama geometria co na ekranie, tylko głębokość. Wierzchołek - punkt kontrolny.
 ControlPoint vertexMain(VertexInput input)
 {
     ControlPoint o;
@@ -45,6 +46,7 @@ ControlPoint vertexMain(VertexInput input)
     return o;
 }
 
+// Podział krawędzi identyczny jak na ekranie (terrainEdgeTess) - inaczej cień nie pasowałby do terenu.
 PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_PrimitiveID)
 {
     PatchConstants o;
@@ -61,6 +63,7 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_Pri
 [outputtopology("triangle_cw")]
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
+// Punkt kontrolny bez zmian.
 ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID, uint patchId : SV_PrimitiveID)
 {
     ControlPoint o;
@@ -69,6 +72,7 @@ ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlP
 }
 
 [domain("tri")]
+// Wierzchołek z teselatora podniesiony do wysokości z mapy i rzutowany macierzą światła.
 DomainOutput domainMain(PatchConstants pc, float3 bary : SV_DomainLocation, const OutputPatch<ControlPoint, 3> patch)
 {
     float3 p = patch[0].position * bary.x + patch[1].position * bary.y + patch[2].position * bary.z;

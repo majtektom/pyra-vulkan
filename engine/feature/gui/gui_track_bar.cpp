@@ -4,6 +4,7 @@
 
 namespace engine3d {
 
+// Suwak poziomy z wartością całkowitą minVal..maxVal (start - środek).
 GuiTrackBar::GuiTrackBar(GuiWindow* parent, const std::string& name, int x, int y, int w, int minVal, int maxVal)
     : GuiWidget(parent), name_(name), x_(x), y_(y), w_(w), min_(minVal), max_(maxVal), value_((minVal+maxVal)/2) {
     color_ = theme().controlActive;
@@ -12,6 +13,7 @@ GuiTrackBar::~GuiTrackBar() = default;
 
 bool GuiTrackBar::isHovered(int mx, int my) const { return mx >= x_ && mx <= x_ + w_ && my >= y_ - 5 && my <= y_ + 20; }
 
+// Przytrzymany przycisk myszy nad suwakiem: wartość z pozycji kursora na torze (proporcja), onChange przy zmianie.
 void GuiTrackBar::update(int mx, int my, bool, bool leftDown, int) {
     bool h = isHovered(mx, my);
     if (h != hovered_) {
@@ -26,6 +28,7 @@ void GuiTrackBar::update(int mx, int my, bool, bool leftDown, int) {
     }
 }
 
+// Tor i uchwyt w miejscu wartości.
 void GuiTrackBar::draw(GuiRenderer& r, TextDrawFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& th = theme();
     int ax = winX + x_, ay = winY + y_;

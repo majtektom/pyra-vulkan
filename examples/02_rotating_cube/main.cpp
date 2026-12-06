@@ -8,6 +8,7 @@
 
 using namespace engine3d;
 
+// Obracający się sześcian: siatka z wierzchołków i indeksów, materiał, kamera, światło i obrót w onUpdate.
 int main() {
     // Tworzymy silnik gry.
     Engine engine;

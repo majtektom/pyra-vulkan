@@ -23,6 +23,7 @@
 
 namespace engine3d::particles {
 
+// Usuwa z linii pliku efektu komentarze /* ... */ i // (komentarz niedomknięty - do końca linii).
 static std::string stripLineComments(std::string line) {
     size_t start = line.find("/*");
     while (start != std::string::npos) {
@@ -40,6 +41,7 @@ static std::string stripLineComments(std::string line) {
     return line;
 }
 
+// Dzieli tekst po przecinkach, ale nie wewnątrz nawiasów: "XYZ(1, RealRandom(2, 3), 0)" -> 3 części.
 static std::vector<std::string> splitByCommaOutsideParen(const std::string& s) {
     std::vector<std::string> parts;
     int depth = 0;
@@ -64,6 +66,7 @@ std::string ParticleSystem::extractParen(const std::string& s) {
     return s.substr(start + 1, end - start - 1);
 }
 
+// Liczba z pliku: stała "2.5" (min = max) albo przedział "RealRandom(1, 3)" - losowana przy każdej cząsteczce.
 RealNumber ParticleSystem::processRealNumber(const std::string& str) {
     RealNumber n{0, 0};
     std::string s = str;
@@ -81,6 +84,7 @@ RealNumber ParticleSystem::processRealNumber(const std::string& str) {
     return n;
 }
 
+// To samo dla liczb całkowitych ("IntRandom(a, b)").
 IntNumber ParticleSystem::processIntNumber(const std::string& str) {
     IntNumber n{0, 0};
     std::string s = str;
@@ -98,6 +102,7 @@ IntNumber ParticleSystem::processIntNumber(const std::string& str) {
     return n;
 }
 
+// Wektor "XYZ(x, y, z)" - każda składowa może być stałą albo RealRandom.
 Vec3Number ParticleSystem::processVector3(const std::string& str) {
     Vec3Number v;
     v.min = v.max = {0, 0, 0};
@@ -112,6 +117,7 @@ Vec3Number ParticleSystem::processVector3(const std::string& str) {
     return v;
 }
 
+// Kolor "RGBA(r, g, b, a)" - jak wektor, 4 składowe.
 Vec4Number ParticleSystem::processVector4(const std::string& str) {
     Vec4Number v;
     v.min = v.max = {0, 0, 0, 0};
@@ -127,6 +133,8 @@ Vec4Number ParticleSystem::processVector4(const std::string& str) {
     return v;
 }
 
+// Linia zdarzenia "czas rodzaj wartość [fade]": w chwili `czas` życia cząsteczki zmienia się jej parametr (rozmiar,
+// kolor, masa, prędkość...), płynnie przez czas przejścia.
 bool ParticleSystem::processEvent(ParticleEmitter* emitter, float fadeMin, float fadeMax, const std::string& line) {
     ParticleEvent* e = nullptr;
     std::string s = line;
@@ -224,6 +232,7 @@ ParticleEmitter* ParticleSystem::addEmitter(const std::string& name) {
     return e;
 }
 
+// Emiter po numerze (nullptr - poza zakresem).
 ParticleEmitter* ParticleSystem::getEmitter(int index) {
     if (index < 0 || index >= static_cast<int>(emitters_.size())) return nullptr;
     return emitters_[index];
@@ -339,6 +348,7 @@ void ParticleSystem::readEmitterBlock(std::istream& in, ParticleEmitter* emitter
     }
 }
 
+// Jedno ustawienie emitera z pliku efektu ("nazwa = wartość"): liczba cząsteczek, tempo, grawitacja, tekstura...
 void ParticleSystem::applyEmitterProperty(ParticleEmitter* e, const std::string& name, const std::string& value) {
     if (name == "numparticles") {
         e->numParticles_ = processIntNumber(value).min;

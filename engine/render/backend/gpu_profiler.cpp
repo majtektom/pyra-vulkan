@@ -6,17 +6,23 @@
 
 namespace engine3d::vk {
 
+// Czy włączyć pomiary: ENGINE_GPU_PROFILE (samo GPU) ma pierwszeństwo przed ENGINE_PROFILE (CPU + GPU); "0" wyłącza.
 bool GpuProfiler::requested(const char* gpuEnvironment, const char* cpuEnvironment) {
     const char* value = gpuEnvironment ? gpuEnvironment : cpuEnvironment;
     return value && std::string_view(value) != "0";
 }
 
+// Różnica dwóch znaczników czasu GPU w ms. Licznik GPU ma tylko `validBits` ważnych bitów i może się "przekręcić"
+// (jak licznik kilometrów) - odejmowanie z maską daje poprawną różnicę także po przekręceniu. `period` to liczba
+// nanosekund na jeden tick licznika (z VkPhysicalDeviceLimits::timestampPeriod).
 double GpuProfiler::elapsedMilliseconds(uint64_t start, uint64_t end, float period, uint32_t validBits) {
     if (validBits == 0 || validBits > 64) return 0.0;
     const uint64_t mask = validBits == 64 ? UINT64_MAX : (uint64_t{1} << validBits) - 1;
     return static_cast<double>((end - start) & mask) * static_cast<double>(period) / 1e6;
 }
 
+// Tworzy pulę zapytań (query pool) o znaczniki czasu: kQueriesPerFrame miejsc na każdy slot klatki w locie (początek
+// i koniec każdej sekcji). Bez wsparcia kolejki dla timestampów profiler zostaje wyłączony - gra działa dalej.
 GpuProfiler::GpuProfiler(VkDevice device, float timestampPeriod, uint32_t timestampValidBits, uint32_t slots, bool requested)
     : device_(device), period_(timestampPeriod), validBits_(timestampValidBits), frames_(slots) {
     if (!requested) return;
@@ -37,11 +43,14 @@ GpuProfiler::GpuProfiler(VkDevice device, float timestampPeriod, uint32_t timest
     LOG_INFO("[profil GPU] Timestamp queries włączone ({} bitów, {} ns/tick)", validBits_, period_);
 }
 
+// Wypisuje ostatni raport i niszczy pulę (właściciel wcześniej zaczekał, aż GPU skończy pracę).
 GpuProfiler::~GpuProfiler() {
     flushReport();
     if (pool_) vkDestroyQueryPool(device_, pool_, nullptr);
 }
 
+// Początek nagrywania klatki w danym slocie: zeruje jej zapytania (reset musi być w buforze poleceń, PRZED pierwszym
+// zapisem). Slot, którego wyniki jeszcze nie wróciły z GPU (completionValue != 0), pomijamy - nie nadpisujemy ich.
 bool GpuProfiler::beginFrame(VkCommandBuffer cmd, uint32_t slot) {
     if (!enabled() || slot >= frames_.size()) return false;
     auto& frame = frames_[slot];
@@ -52,6 +61,8 @@ bool GpuProfiler::beginFrame(VkCommandBuffer cmd, uint32_t slot) {
     return true;
 }
 
+// Początek sekcji: zapisuje znacznik czasu na początku potoku (TOP_OF_PIPE - zanim GPU zacznie nowe polecenia).
+// Zapytania sekcji i leżą obok siebie: 2*i - początek, 2*i + 1 - koniec.
 uint32_t GpuProfiler::beginScope(VkCommandBuffer cmd, uint32_t slot, std::string_view name) {
     if (!enabled() || slot >= frames_.size() || !frames_[slot].recording) return kInvalidScope;
     auto& frame = frames_[slot];
@@ -66,6 +77,7 @@ uint32_t GpuProfiler::beginScope(VkCommandBuffer cmd, uint32_t slot, std::string
     return index;
 }
 
+// Koniec sekcji: znacznik ALL_COMMANDS - GPU zapisze go dopiero, gdy wszystkie wcześniejsze polecenia skończą pracę.
 void GpuProfiler::endScope(VkCommandBuffer cmd, uint32_t slot, uint32_t scope) {
     if (scope == kInvalidScope) return;
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool_, slot * kQueriesPerFrame + scope * 2 + 1);
@@ -75,6 +87,7 @@ GpuProfiler::Scope::Scope(GpuProfiler& profiler, VkCommandBuffer cmd, uint32_t s
     : profiler_(profiler), cmd_(cmd), slot_(slot), index_(profiler.beginScope(cmd, slot, name)) {}
 GpuProfiler::Scope::~Scope() { profiler_.endScope(cmd_, slot_, index_); }
 
+// Klatka wysłana do kolejki: zapamiętujemy wartość timeline, po której osiągnięciu wyniki będą gotowe (collect).
 void GpuProfiler::submitted(uint32_t slot, uint64_t completionValue) {
     if (!enabled() || slot >= frames_.size() || !frames_[slot].recording) return;
     auto& frame = frames_[slot];
@@ -82,6 +95,7 @@ void GpuProfiler::submitted(uint32_t slot, uint64_t completionValue) {
     frame.completionValue = frame.names.empty() ? 0 : completionValue;
 }
 
+// Dopisuje pomiar do średniej sekcji o tej nazwie (raport co 3 s w flushReport).
 void GpuProfiler::accumulate(const GpuTiming& timing) {
     auto found = std::find_if(averages_.begin(), averages_.end(), [&](const Average& a) { return a.name == timing.name; });
     if (found == averages_.end()) {
@@ -92,6 +106,8 @@ void GpuProfiler::accumulate(const GpuTiming& timing) {
     ++found->samples;
 }
 
+// Odbiera wyniki klatek, które GPU już ukończyło (wartość timeline >= completionValue). Bez czekania: jeśli wyniki
+// nie są jeszcze dostępne (flaga dostępności = 0), spróbujemy w następnej klatce.
 void GpuProfiler::collect(uint64_t completedValue) {
     if (!enabled()) return;
     for (uint32_t slot = 0; slot < frames_.size(); ++slot) {
@@ -130,6 +146,7 @@ void GpuProfiler::collect(uint64_t completedValue) {
     if (std::chrono::steady_clock::now() - windowStart_ >= std::chrono::seconds(3)) flushReport();
 }
 
+// Wypisuje do logu średnie czasy sekcji z ostatniego okna (ok. 3 s) i zaczyna nowe okno.
 void GpuProfiler::flushReport() {
     if (windowSamples_ == 0) return;
     std::string report = "próbki " + std::to_string(windowSamples_);

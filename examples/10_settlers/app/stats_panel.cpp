@@ -27,6 +27,7 @@ StatsPanelWidget::StatsPanelWidget(engine3d::GuiWindow* parent, const std::strin
                                    const StatsTracker& stats)
     : GuiWidget(parent), stats_(stats), x_(x), y_(y), w_(w), h_(h) {}
 
+// Panel statystyk partii: liczby gracza obok liczb wroga i wykresy ich zmian w czasie.
 void StatsPanelWidget::draw(engine3d::GuiRenderer& r, engine3d::TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     if (!world_) return;
     const World& w = *world_;

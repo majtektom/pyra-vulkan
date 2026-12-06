@@ -54,6 +54,7 @@ int World::deposit(int faction, const Resources& r) {
     return accepted;
 }
 
+// Tryb debug/testy: ustawia zapasy zamku frakcji wprost.
 void World::debugSetStock(int faction, const Resources& r) {
     const int castle = factions[faction].castle;
     if (castle >= 0) buildings[castle].stock = r;
@@ -61,6 +62,7 @@ void World::debugSetStock(int faction, const Resources& r) {
     routingDirty_ = true;
 }
 
+// Towary do wydania: zapasy w magazynach plus niezarezerwowane towary na połączonych flagach (budowa może je wziąć).
 Resources World::spendable(int faction) const {
     Resources r = factions[faction].res;
     for (const auto& fl : flags) {

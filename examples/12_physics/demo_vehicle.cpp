@@ -73,6 +73,7 @@ void PhysicsDemo::createVehicle() {
     }
 }
 
+// Usuwa koła pojazdu ze sceny i zeruje pojazd.
 void PhysicsDemo::removeVehicle() {
     for (Entity* e : wheelEntities_) scene_->removeEntity(e);
     wheelEntities_.clear();
@@ -80,6 +81,7 @@ void PhysicsDemo::removeVehicle() {
     car_ = Vehicle{};
 }
 
+// Wsiada/wysiada z auta (wysiadając - ręczny); kamera jedzie za autem.
 void PhysicsDemo::toggleVehicle() {
     if (!physics_.valid(car_.chassis())) return;
     vehicleMode_ = !vehicleMode_;
@@ -124,6 +126,7 @@ void PhysicsDemo::updateVehicle(float dt) {
     lookAt(carCamEye_, b.position + fwd * 4.0f + Vec3{0.0f, 0.8f, 0.0f});
 }
 
+// Modele kół z położenia i obrotu każdego koła (zawieszenie, skręt, toczenie).
 void PhysicsDemo::syncVehicle() {
     if (!physics_.valid(car_.chassis())) return;
     for (int i = 0; i < static_cast<int>(wheelEntities_.size()) && i < car_.wheelCount(); ++i) {

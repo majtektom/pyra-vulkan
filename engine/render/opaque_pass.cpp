@@ -7,6 +7,7 @@ namespace engine3d {
 
 OpaquePass::OpaquePass() : name_("OpaquePass") {}
 
+// Rysuje nieprzezroczyste paczki ścieżki forward (te, które nie idą przez G-Buffer), posortowane od najbliższej.
 void OpaquePass::execute(VkCommandBuffer commandBuffer, uint32_t currentFrame, const RenderScene& scene,
                          VkDescriptorSet globalDescriptorSet) {
     const auto& packets = scene.getOpaquePackets();

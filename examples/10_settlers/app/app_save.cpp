@@ -26,6 +26,7 @@ std::string twoDigits(int v) {
     return (v < 10 ? "0" : "") + std::to_string(v);
 }
 
+// Czas gry jako "m:ss" albo "h:mm:ss".
 std::string formatGameTime(float seconds) {
     const int total = std::max(0, static_cast<int>(seconds));
     const int h = total / 3600, m = (total % 3600) / 60, s = total % 60;
@@ -33,6 +34,7 @@ std::string formatGameTime(float seconds) {
                  : std::to_string(m) + ":" + twoDigits(s);
 }
 
+// Nazwa poziomu trudności do listy zapisów.
 std::string difficultyLabel(int difficulty) {
     switch (difficulty) {
     case 0: return "Łatwy";
@@ -42,6 +44,7 @@ std::string difficultyLabel(int difficulty) {
     }
 }
 
+// Nazwa zapisu do pokazania z nazwy pliku (szybki zapis, autoplay, data i godzina z nazwy).
 std::string displayNameFromFilename(const std::string& filename) {
     if (filename == "settlers_save.json") return "Szybki zapis";
     if (filename == "settlers_autoplay_save.json") return "Autoplay";
@@ -81,11 +84,13 @@ bool readSlotMeta(const std::filesystem::path& savePath, std::filesystem::file_t
 
 }  // namespace
 
+// Czy plik zapisu istnieje.
 bool SettlersApp::saveExists(const std::string& path) const {
     std::error_code ec;
     return std::filesystem::exists(path, ec);
 }
 
+// Zapis gry do JSON: świat (World::save), stan aplikacji (kamera, ustawienia partii) i opis do listy zapisów.
 bool SettlersApp::saveGame(const std::string& path, const std::string& displayName) {
     if (!world_ || !gameStarted_ || mode_ == Mode::Menu) {
         if (world_) world_->pushMessage("Nie ma czego zapisać - rozpocznij grę", MsgKind::Danger);
@@ -137,6 +142,7 @@ bool SettlersApp::saveGame(const std::string& path, const std::string& displayNa
     return true;
 }
 
+// Wczytanie zapisu: nowa scena i świat z pliku, kamera i stan aplikacji; błąd - komunikat i gra bez zmian.
 bool SettlersApp::loadGame(const std::string& path) {
     json root;
     try {
@@ -230,6 +236,7 @@ std::vector<SaveSlotInfo> SettlersApp::listSaveSlots() const {
     return slots;
 }
 
+// Ścieżka nowego zapisu z datą i godziną w nazwie (katalog save/ tworzony w razie potrzeby).
 std::string SettlersApp::makeNewSavePath() const {
     std::error_code ec;
     std::filesystem::create_directories(kSaveDir, ec);
@@ -250,6 +257,7 @@ std::string SettlersApp::makeNewSavePath() const {
     return path;
 }
 
+// Nazwa nowego zapisu do listy (data i godzina).
 std::string SettlersApp::makeNewSaveName() const {
     std::time_t now = std::time(nullptr);
     std::tm tm{};
@@ -263,6 +271,7 @@ std::string SettlersApp::makeNewSaveName() const {
     return std::string("Zapis ") + stamp;
 }
 
+// Lista zapisów w oknie zapisu/wczytania od nowa z katalogu save/.
 void SettlersApp::refreshSaveBrowser(GuiWindow* window) {
     if (!window) return;
     saveSlots_ = listSaveSlots();
@@ -295,6 +304,7 @@ GuiWindow* SettlersApp::saveBrowserReturnWindow() {
     }
 }
 
+// Okno zapisu (tylko w trakcie partii).
 void SettlersApp::openSaveBrowser() {
     if (!gameStarted_ || !world_) {
         if (world_) world_->pushMessage("Nie ma czego zapisać - rozpocznij grę", MsgKind::Danger);
@@ -307,6 +317,7 @@ void SettlersApp::openLoadBrowser() {
     openSubWindow(loadWindow_, saveBrowserReturnWindow());
 }
 
+// Nadpisuje zaznaczony zapis.
 void SettlersApp::saveToSelectedSlot() {
     const int selected = saveList_ ? saveList_->selected() : -1;
     if (selected < 0 || selected >= static_cast<int>(saveSlots_.size())) {
@@ -317,12 +328,14 @@ void SettlersApp::saveToSelectedSlot() {
     if (saveGame(slot.path, slot.name)) closeSubWindow();
 }
 
+// Nowy zapis z bieżącą datą.
 void SettlersApp::saveToNewSlot() {
     const std::string path = makeNewSavePath();
     const std::string name = makeNewSaveName();
     if (saveGame(path, name)) closeSubWindow();
 }
 
+// Wczytuje zaznaczony zapis.
 void SettlersApp::loadSelectedSlot() {
     const int selected = loadList_ ? loadList_->selected() : -1;
     if (selected < 0 || selected >= static_cast<int>(saveSlots_.size())) {

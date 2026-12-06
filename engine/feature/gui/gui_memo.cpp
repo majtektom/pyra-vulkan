@@ -10,6 +10,8 @@ GuiMemo::~GuiMemo() = default;
 
 bool GuiMemo::isHovered(int mx, int my) const { return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h_; }
 
+// Łamanie tekstu na linie mieszczące się w polu: najpierw na znakach nowej linii, potem co maxChars znaków
+// (przybliżona szerokość znaku 8 px; dzieli także w środku słowa).
 std::vector<std::string> GuiMemo::wrappedLines() const {
     std::vector<std::string> out;
     if (text_.empty()) return out;
@@ -40,6 +42,7 @@ std::vector<std::string> GuiMemo::wrappedLines() const {
     return out;
 }
 
+// Kółko myszy przewija tekst o 3 linie.
 void GuiMemo::update(int mx, int my, bool, bool, int wheelDelta) {
     if (wheelDelta == 0 || !isHovered(mx, my)) return;
     auto lines = wrappedLines();
@@ -49,6 +52,7 @@ void GuiMemo::update(int mx, int my, bool, bool, int wheelDelta) {
     scroll_ = std::clamp(scroll_ - wheelDelta * 3, 0, maxScroll);
 }
 
+// Ramka, tło i widoczne linie od bieżącego przewinięcia.
 void GuiMemo::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;

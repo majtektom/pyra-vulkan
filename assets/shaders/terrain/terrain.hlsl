@@ -49,12 +49,14 @@ struct HS_OUTPUT
     float2 texCoord : TEXCOORD0;
 };
 
+// UWAGA: tylko część 3x3 macierzy modelu (bez odwracania) - poprawne przy skali równej we wszystkich osiach.
 float3x3 inverseTranspose3x3(float4x4 m)
 {
     float3x3 a = float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
     return a;
 }
 
+// Teselacja: shader wierzchołków tylko przekazuje punkty kontrolne - wysokość z mapy doda shader domeny.
 HS_INPUT vertexMain(VertexInput input)
 {
     HS_INPUT output;
@@ -65,6 +67,7 @@ HS_INPUT vertexMain(VertexInput input)
     return output;
 }
 
+// Wariant bez teselacji: zwykłe przekształcenie wierzchołka siatki terenu (wysokość już w siatce z CPU).
 VertexOutput vertexMainNoTess(VertexInput input)
 {
     float4 worldPos4 = mul(model, float4(input.position, 1.0));
@@ -79,6 +82,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
     return output;
 }
 
+// Na ile kawałków podzielić trójkąt (raz na trójkąt): współczynnik każdej krawędzi z terrainEdgeTess.
 HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : SV_PrimitiveID)
 {
     HS_CONSTANT_DATA_OUTPUT output;
@@ -106,6 +110,7 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : S
 [outputtopology("triangle_cw")]
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
+// Punkt kontrolny bez zmian (shader kadłuba wymagany przez potok teselacji).
 HS_OUTPUT hullMain(InputPatch<HS_INPUT, 3> ip, uint i : SV_OutputControlPointID, uint PatchID : SV_PrimitiveID)
 {
     HS_OUTPUT output;
@@ -117,6 +122,8 @@ HS_OUTPUT hullMain(InputPatch<HS_INPUT, 3> ip, uint i : SV_OutputControlPointID,
 }
 
 [domain("tri")]
+// Nowy wierzchołek z teselatora: położenie z wag barycentrycznych trójkąta, wysokość z mapy wysokości (wspólna funkcja
+// z cieniami - terrainHeightAt), normalna z różnic wysokości (terrainNormalAt).
 VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords : SV_DomainLocation, const OutputPatch<HS_OUTPUT, 3> patch)
 {
     VertexOutput output;

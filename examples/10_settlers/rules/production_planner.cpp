@@ -34,6 +34,8 @@ BuildingType ProductionPlanner::expand(BuildingType type) const {
     return economy_.producerReady(type) ? type : BuildingType::Count;
 }
 
+// Jaki budynek postawić, żeby zdobyć towar: bezpośredni producent albo (rekurencyjnie, do kMaxProductionDepth)
+// budynek wyżej w łańcuchu, którego brakuje. Count - nic nie trzeba / nie da się teraz.
 BuildingType ProductionPlanner::plan(CarryType good, int depth) const {
     if (depth > kMaxProductionDepth) return BuildingType::Count;
     if (good == CarryType::Stone) return stone(depth);
@@ -48,6 +50,8 @@ BuildingType ProductionPlanner::plan(CarryType good, int depth) const {
     return BuildingType::Count;
 }
 
+// Łańcuch przetwórca <- dostawca: brak dostawców - planuj surowiec; za mało przetwórców wg proporcji kAiRatios -
+// postaw przetwórcę.
 BuildingType ProductionPlanner::chain(BuildingType processor, CarryType input, int depth) const {
     for (const auto& ratio : kAiRatios) {
         if (ratio.processor != processor) continue;
@@ -60,6 +64,7 @@ BuildingType ProductionPlanner::chain(BuildingType processor, CarryType input, i
     return BuildingType::Count;   // brak reguły proporcji: nie indeksujemy tabeli typem Count
 }
 
+// Kamień: kamieniołom, gdy są nieobjęte skały, inaczej kopalnia (która potrzebuje jedzenia - najpierw rybak/myśliwy).
 BuildingType ProductionPlanner::stone(int depth) const {
     if (!economy_.producerReady(BuildingType::Quarry) || !economy_.producerReady(BuildingType::Mine)) return BuildingType::Count;
     if (uncoveredRocks_) return BuildingType::Quarry;
@@ -69,6 +74,7 @@ BuildingType ProductionPlanner::stone(int depth) const {
     return BuildingType::Mine;
 }
 
+// Jedzenie: najpierw rybacy i myśliwi na zmianę (po równo), od 3 - chleb (łańcuch farma-młyn-piekarnia).
 BuildingType ProductionPlanner::food(int depth) const {
     const int fishers = economy_.count(BuildingType::Fisher);
     const int hunters = economy_.count(BuildingType::Hunter);

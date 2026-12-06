@@ -74,6 +74,7 @@ int World::garrisonOf(int tower) const {
     return n;
 }
 
+// Ilu żołnierzy jest przypisanych do wieży (także ci w drodze do niej).
 int World::garrisonAssigned(int tower) const {
     int n = 0;
     for (const auto& u : units) n += (u.alive && u.homeTower == tower) ? 1 : 0;
@@ -102,6 +103,7 @@ int World::commandGarrison(const std::vector<int>& ids, int tower) {
     return sent;
 }
 
+// Wieża zniknęła albo zmieniła właściciela: żołnierze tracą przydział i wychodzą przed drzwi.
 void World::releaseGarrison(int tower) {
     const Vec3 door = buildings[tower].door();
     int k = 0;
@@ -291,6 +293,7 @@ void World::autoRecruit(int id) {
     }
 }
 
+// Kolejka szkolenia w koszarach: sprawdza budynek, frakcję, koszt i limit ludności; reason - powód odmowy dla gracza.
 bool World::queueTraining(int id, UnitType type, std::string* reason) {
     auto fail = [&](const char* r) {
         if (reason) *reason = r;

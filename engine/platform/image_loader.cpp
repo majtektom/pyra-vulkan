@@ -8,6 +8,8 @@ namespace engine3d {
 
 namespace {
 
+// Obraz SDL w dowolnym formacie -> nasze piksele RGBA 8 bitów. Kopiujemy wiersz po wierszu, bo wiersz SDL może mieć
+// dopełnienie (pitch > szerokość * 4), a nasz bufor jest ciasny.
 ImageRgba convertSurface(SDL_Surface* loaded, const char* context) {
     if (!loaded) {
         throw std::runtime_error(std::string("nie można wczytać ") + context + ": " + SDL_GetError());

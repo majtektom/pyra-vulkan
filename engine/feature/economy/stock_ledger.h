@@ -37,6 +37,7 @@ public:
         return result;
     }
 
+    // Pojemność wszystkich magazynów frakcji (suma).
     [[nodiscard]] int capacity(int faction) const {
         int result = 0;
         for (const auto& building : buildings_) {
@@ -47,6 +48,7 @@ public:
 
     [[nodiscard]] int used(int faction) const { return Policy::total(stored(faction)); }
 
+    // Czy na jakiejś fladze frakcji leży niezarezerwowana deska (budowa może ją wziąć od razu).
     [[nodiscard]] bool hasFreePlankOnFlags(int faction) const {
         for (const auto& flag : flags_) {
             if (Policy::flagUsable(flag, faction) && Policy::unreservedOnFlag(flag, Policy::kPlanks) > 0) return true;
@@ -117,6 +119,7 @@ private:
                Policy::isStore(buildings_[static_cast<size_t>(index)], faction);
     }
 
+    // Wkłada do budynku najwyżej tyle towaru, ile zmieści; zwraca, ile przyjął.
     static int putInto(Building& building, int good, int amount) {
         const int room = Policy::capacity(building) - Policy::total(Policy::stock(building));
         const int accepted = std::clamp(room, 0, amount);

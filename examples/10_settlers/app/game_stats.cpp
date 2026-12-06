@@ -17,6 +17,7 @@ nlohmann::json statsToJson(const std::deque<StatsSample>& samples) {
     return out;
 }
 
+// Próbki statystyk partii (wykresy) z tablicy JSON zapisu.
 std::deque<StatsSample> statsFromJson(const nlohmann::json& array) {
     std::deque<StatsSample> out;
     if (!array.is_array()) return out;

@@ -56,6 +56,7 @@ public:
         return *this;
     }
 
+    // Odtworzenie odwołania z zapisu gry: indeks z pliku, generacja 0 (wczytane obiekty też mają generację 0).
     void setLoadedIndex(int index) {
         pool_ = SlotRegistry<T>::items;
         index_ = index < 0 ? -1 : index;
@@ -63,11 +64,14 @@ public:
     }
 
     operator int() const { return valid() ? index_ : -1; }
+    // Ważne, gdy indeks mieści się w wektorze, a generacja slotu jest ta sama co przy tworzeniu odwołania (slot nie
+    // został w międzyczasie użyty ponownie przez inny obiekt).
     [[nodiscard]] int get() const { return *this; }
     [[nodiscard]] bool valid() const {
         if (index_ < 0 || !pool_ || index_ >= static_cast<int>(pool_->size())) return false;
         return (*pool_)[static_cast<size_t>(index_)].gen == gen_;
     }
+    // Odwołanie "do niczego".
     void reset() {
         index_ = -1;
         gen_ = 0;
@@ -94,6 +98,9 @@ public:
     void clear() { free_.clear(); }
     [[nodiscard]] size_t size() const { return free_.size(); }
 
+    // Nowy obiekt: najpierw slot zwolniony co najmniej `quarantine_` sekund temu (kwarantanna - stare odwołania zdążą
+    // zauważyć śmierć obiektu), z generacją +1, więc stare Ref<T> do tego slotu przestają być ważne. Brak takiego slotu -
+    // nowy element na końcu wektora.
     template <class T>
     int allocate(std::vector<T>& items, float now) {
         while (!free_.empty() && now - free_.front().second >= quarantine_) {

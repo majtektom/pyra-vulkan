@@ -19,6 +19,9 @@ groupshared uint gFarthest;
 groupshared uint gNearest;
 
 [numthreads(16, 16, 1)]
+// Kafel głębokości: grupa wątków (piksele kafla) wylicza wspólnie najbliższą i najdalszą głębokość przez operacje
+// atomowe na pamięci współdzielonej grupy (InterlockedMin/Max na bitach float - dla liczb >= 0 porządek ten sam).
+// CPU sprawdza potem obiekty z tymi kaflami (test zasłonięcia).
 void main(uint3 groupId : SV_GroupID, uint3 pixel : SV_DispatchThreadID, uint index : SV_GroupIndex)
 {
     if (index == 0)

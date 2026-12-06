@@ -21,6 +21,9 @@ Vec3 SpaceApp::shipRenderPosition() const {
     return {};
 }
 
+// Kamera co klatkę: krąży wokół statku (przeciąganie myszą / strzałki, kółko - odległość, w menu powoli się obraca).
+// "Góra" kamery to kierunek od środka planety, kąty liczone w lokalnym układzie wschód-północ-góra; tryb przypięty
+// patrzy zza dyszy. Dochodzi wstrząs (shake_) i pilnowanie, żeby kamera nie weszła pod teren.
 void SpaceApp::updateCamera(float dt) {
     const InputSnapshot& in = engine_.input();
     auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };

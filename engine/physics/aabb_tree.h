@@ -203,6 +203,8 @@ private:
 #endif
     }
 
+    // Zapytanie o pudełko na szerokiej kopii: każdy węzeł ma 4 dzieci, a jeden test SIMD sprawdza wszystkie 4 pudełka
+    // naraz (overlapMask - bit na dziecko). Własny stos zamiast rekurencji.
     template <class Fn>
     void queryWide(const Vec3& lo, const Vec3& hi, Fn& fn) const {
         int stack[256];
@@ -224,6 +226,7 @@ private:
         }
     }
 
+    // Promień przez szeroką kopię drzewa (test płyt promień-pudło dla 4 dzieci naraz, `inv` = 1 / kierunek).
     template <class Fn>
     void raycastWide(const Vec3& origin, const Vec3& inv, float maxT, Fn& fn) const {
         // Na stosie także liście i odległość wejścia: najbliższe pudło zdejmowane pierwsze, a pudło, do którego

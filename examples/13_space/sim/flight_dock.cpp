@@ -22,6 +22,8 @@ constexpr double kStageReserve = 800.0;      // kg paliwa, których nie oddaje s
 constexpr float kUndockSpeed = 0.25f;        // m/s - sprężyny rozdzielające
 } // namespace
 
+// Czy można zostawić stopień 2 na orbicie. Warunki: aktywny jest stopień 2, nic jeszcze nie czeka, silnik nie
+// pracuje, orbita jest stała (zamknięta, ponad atmosferą i górami, z dala od granicy strefy). Powód odmowy trafia do why.
 bool FlightSim::canUndock(std::string* why) const {
     auto no = [&](const char* text) {
         if (why) *why = text;
@@ -37,6 +39,8 @@ bool FlightSim::canUndock(std::string* why) const {
     return true;
 }
 
+// Bryła fizyki czekającego stopnia (ten sam kształt co w stosie, masa = sucha + resztka paliwa), bez tłumienia
+// ruchu i bez usypiania - musi swobodnie lecieć po orbicie obok statku.
 void FlightSim::createParkedBody(const Vec3& position, const Quaternion& q, const Vec3& velocity) {
     BodyDesc d;
     d.shape = stageShape(kOrbiterStage, parked_.centerOffset);
@@ -90,6 +94,8 @@ void FlightSim::undock() {
     event(FlightEventType::Stage, "Stopień 2 zostaje na orbicie", landerBase, 0.4f);
 }
 
+// Stan czekającego stopnia: blisko statku z bryły fizyki (względem środka bańki), daleko - z zapamiętanej orbity
+// przesuniętej do chwili obecnej ruchem zaburzonym (propagatePerturbed - grawitacja wszystkich ciał).
 OrbitState FlightSim::parkedState() const {
     if (physics_.valid(parked_.id)) {
         const RigidBody& b = physics_.body(parked_.id);
@@ -99,6 +105,7 @@ OrbitState FlightSim::parkedState() const {
     return propagatePerturbed(system_, parked_.body, parked_.orbit, parked_.time, time_ - parked_.time);
 }
 
+// Pozycja do rysowania: przesunięta o renderLead (czas zebrany w akumulatorze, jeszcze bez kroku fizyki) - bez szarpania.
 DVec3 FlightSim::parkedRenderPosition() const {
     const OrbitState st = parkedState();
     return st.r + st.v * renderLead();
@@ -106,6 +113,8 @@ DVec3 FlightSim::parkedRenderPosition() const {
 
 Quaternion FlightSim::parkedOrientation() const { return physics_.valid(parked_.id) ? physics_.body(parked_.id).orientation : parked_.orientation; }
 
+// Dane do cumowania (HUD, autopilot): oś złącza stopnia, przesunięcie dna lądownika od złącza - wzdłuż osi (gap)
+// i w bok (lateral), prędkość względna, prędkość zbliżania i kąt między osiami.
 DockInfo FlightSim::dockInfo() const {
     DockInfo d;
     if (!parkedHere() || !physics_.valid(ship_) || vessel_.activeStage() != kLanderStage) return d;
@@ -126,12 +135,14 @@ DockInfo FlightSim::dockInfo() const {
     return d;
 }
 
+// Statek dolatuje blisko: czekający stopień dostaje znów bryłę fizyki (z wyliczonego stanu orbity).
 void FlightSim::spawnParked() {
     const OrbitState st = parkedState();
     const Vec3 p = toFloat(st.r - origin_), v = toFloat(st.v - frameVel_);
     createParkedBody(p, parked_.orientation, v);
 }
 
+// Statek się oddala: zapamiętujemy orbitę, orientację i chwilę, a bryłę usuwamy - dalej stopień leci tylko "na papierze".
 void FlightSim::despawnParked() {
     if (!parked_.exists || !physics_.valid(parked_.id)) return;
     parked_.orbit = parkedState();
@@ -207,6 +218,8 @@ void FlightSim::dock() {
     event(FlightEventType::Docked, "Zacumowano - stopień 2 znów z lądownikiem", base, 0.3f);
 }
 
+// Ćwiczenie cumowania: statek (lądownik) na orbicie, a stopień 2 na tym samym okręgu, odrobinę dalej (obrót
+// o kąt = odległość / promień), osią złącza w poprzek lotu.
 void FlightSim::placeForDocking(int body, double altitude, double distance) {
     placeInOrbit(body, altitude, kLanderStage);
     vessel_.setFuel(kOrbiterStage, vessel_.def(kOrbiterStage).fuelMass * 0.8);

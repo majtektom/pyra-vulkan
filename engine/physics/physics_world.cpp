@@ -21,6 +21,7 @@ Quaternion conjugateQ(const Quaternion& q) { return {-q.x, -q.y, -q.z, q.w}; }
 // Zapas grubego AABB w drzewie: część rozmiaru ciała (ciało musi wyjść poza zapas, żeby trzeba było
 // przebudować liść). Statyczne - bez zapasu (nie ruszają się).
 float fatMargin(const RigidBody& b) { return 0.05f + 0.25f * shapeThickness(b.shape); }
+// Czy ciało się rusza: dynamiczne - gdy nie śpi, kinematyczne - gdy ma niezerową prędkość (gra je przesuwa).
 bool isMoving(const RigidBody& b) {
     if (b.isDynamic()) return !b.sleeping;
     return b.type == BodyType::Kinematic && (lengthSq(b.linearVelocity) > 1e-6f || lengthSq(b.angularVelocity) > 1e-6f);
@@ -99,6 +100,8 @@ BodyId PhysicsWorld::createBody(const BodyDesc& d) {
     return id;
 }
 
+// Usuwa ciało: najpierw jego przeguby, potem liść w drzewie AABB; slot trafia na listę wolnych (nowe ciało może
+// dostać ten sam numer - gra musi zapomnieć stary).
 void PhysicsWorld::destroyBody(BodyId id) {
     if (!valid(id)) return;
     for (size_t j = 0; j < joints_.size(); ++j) {
@@ -110,12 +113,14 @@ void PhysicsWorld::destroyBody(BodyId id) {
     freeSlots_.push_back(id);
 }
 
+// Liczba żywych ciał (sloty usuniętych nie liczą się).
 int PhysicsWorld::bodyCount() const {
     int n = 0;
     for (const auto& b : bodies_) n += b.alive ? 1 : 0;
     return n;
 }
 
+// Budzi uśpione ciało (zeruje licznik czasu bezruchu).
 void PhysicsWorld::wake(BodyId id) {
     if (!valid(id)) return;
     bodies_[id].sleeping = false;
@@ -202,12 +207,14 @@ void PhysicsWorld::applyTorque(BodyId id, const Vec3& torque) {
     bodies_[id].torque += torque;
 }
 
+// Ustawia prędkość liniową (niezerowa budzi ciało).
 void PhysicsWorld::setVelocity(BodyId id, const Vec3& velocity) {
     if (!valid(id)) return;
     if (lengthSq(velocity) > 1e-6f) wake(id);
     bodies_[id].linearVelocity = velocity;
 }
 
+// Przestawia ciało (teleport): nowa pozycja i obrót, tensor bezwładności w świecie i liść drzewa AABB od nowa.
 void PhysicsWorld::setTransform(BodyId id, const Vec3& position, const Quaternion& orientation) {
     if (!valid(id)) return;
     wake(id);
@@ -259,6 +266,7 @@ void PhysicsWorld::refreshInertia(RigidBody& b) {
     b.invInertiaWorld = Matrix3::rotatedDiagonal(Matrix3::fromQuaternion(b.orientation), b.invInertiaLocal);
 }
 
+// Prędkość punktu ciała odległego o r od środka masy: v + omega x r (ruch postępowy + obrót).
 Vec3 PhysicsWorld::velocityAt(BodyId id, const Vec3& r) const {
     if (id < 0) return {};
     const RigidBody& b = bodies_[id];
@@ -276,6 +284,7 @@ bool PhysicsWorld::jointed(BodyId a, BodyId b) const {
     return !jointedPairs_.empty() && std::binary_search(jointedPairs_.begin(), jointedPairs_.end(), pairKey(a, b));
 }
 
+// Posortowana lista par ciał połączonych przegubem (szybkie wyszukiwanie binarne w canCollide).
 void PhysicsWorld::rebuildJointedPairs() {
     jointedPairs_.clear();
     for (const Joint& j : joints_) {
@@ -284,6 +293,7 @@ void PhysicsWorld::rebuildJointedPairs() {
     std::sort(jointedPairs_.begin(), jointedPairs_.end());
 }
 
+// Filtr kolizji: ta sama niezerowa grupa - nie; inaczej warstwa każdego ciała musi być na liście "zderza się z" drugiego.
 bool PhysicsWorld::canCollide(const RigidBody& a, const RigidBody& b) const {
     if (a.collisionGroup != 0 && a.collisionGroup == b.collisionGroup) return false;
     return (a.collidesWith & b.layer) != 0u && (b.collidesWith & a.layer) != 0u;
@@ -347,6 +357,10 @@ void PhysicsWorld::step(float dt) {
     }
 }
 
+// Jeden podkrok symulacji (h = krok / substeps), w kolejności: prędkości z sił i grawitacji -> wypór wody -> wykrycie
+// kontaktów -> przygotowanie kontaktów i przegubów (masy efektywne, ciepły start) -> iteracje solvera (przeguby, potem
+// kontakty - impulsy zmieniają prędkości) -> split impulse (wypchnięcie z przenikania bez dodawania energii) ->
+// zerwane przeguby -> CCD szybkich ciał -> pozycje z prędkości -> korekta położenia przegubów -> pamięć kontaktów.
 void PhysicsWorld::substep(float h) {
     // Gra może zmienić orientację wprost (body(id).orientation) - tensor w świecie odświeżamy więc też na początku podkroku.
     for (auto& b : bodies_) {
@@ -447,6 +461,8 @@ void PhysicsWorld::substep(float h) {
     }
 }
 
+// Całkowanie prędkości (pół-jawny Euler): v += (g + F/m) * h, omega += I^-1 * moment * h, potem tłumienie.
+// Pozycje liczymy dopiero po solverze - z poprawionych prędkości (dlatego symulacja jest stabilna).
 void PhysicsWorld::integrateVelocities(float h) {
     for (auto& b : bodies_) {
         if (!b.alive || !b.isDynamic() || b.sleeping) continue;
@@ -476,6 +492,8 @@ void PhysicsWorld::markProxyMoved(BodyId id) {
     movedProxies_.push_back(id);
 }
 
+// Faza szeroka: tylko ciała, których liść w drzewie przebudowano (wyszły poza gruby AABB), pytają drzewo o nowe pary;
+// pozostałe pary trwają z poprzednich kroków (lista broadPairs_ zostaje posortowana).
 void PhysicsWorld::updateBroadPairs() {
     if (movedProxies_.empty()) return;
     for (BodyId m : movedProxies_) movedFlag_[m] = 0;
@@ -701,6 +719,8 @@ void PhysicsWorld::detectContacts() {
     addTerrainBefore(n);
 }
 
+// Zamienia manifold z detekcji na kontakt solvera (punkty, normalna, tarcie, sprężystość pary); pamięć kolizji
+// `cache` - gdy para była liczona z pamięci.
 void PhysicsWorld::addContact(const Manifold& m, const ContactCache* cache) {
     if (m.count == 0) return;
     SolverContact c;
@@ -742,6 +762,8 @@ bool PhysicsWorld::cacheable(const RigidBody& a, const RigidBody& b) const {
     return simple(a.shape.type) && simple(b.shape.type) && (a.shape.type == ShapeType::Box || b.shape.type == ShapeType::Box);
 }
 
+// Zapamiętuje wynik pełnego testu pary pudeł: punkty kontaktu w układach obu ciał, położenie B względem A i podpisy
+// kształtów. Następne podkroki mogą z tego odtworzyć kontakt bez kosztownego testu.
 void PhysicsWorld::fillCache(const Manifold& m, ContactCache& cache) const {
     const RigidBody& A = bodies_[m.a];
     const RigidBody& B = bodies_[m.b];
@@ -761,6 +783,8 @@ void PhysicsWorld::fillCache(const Manifold& m, ContactCache& cache) const {
     }
 }
 
+// Kontakt z pamięci: jeśli B prawie nie ruszyło się względem A, punkty z pamięci przeliczamy na nowe położenia
+// (głębokość z ich odległości wzdłuż normalnej). Za duży ruch, zmiana kształtu albo stara pamięć - Moved (pełny test).
 PhysicsWorld::CacheResult PhysicsWorld::refreshFromCache(const ContactCache& cache, const RigidBody& A, const RigidBody& B,
                                                          float margin, Manifold& out) const {
     // Co najmniej raz na cacheRefreshSubsteps podkroków pełny test, nawet gdy para stoi. Bez tego zamrożone punkty
@@ -936,6 +960,7 @@ int PhysicsWorld::prepareContact(SolverContact& c, int previousFirst, float h, f
     return warm;
 }
 
+// Impuls w punkcie kontaktu: A dostaje -P, B dostaje +P (prędkość zmienia się o P/m, obrót o I^-1 (r x P)).
 void PhysicsWorld::applyImpulsePair(SolverContact& c, const SolverPoint& p, const Vec3& impulse) {
     RigidBody& A = bodies_[c.a];
     if (A.isDynamic()) {
@@ -1010,6 +1035,9 @@ void PhysicsWorld::applyPseudoImpulse(SolverContact& c, const SolverPoint& p, fl
     }
 }
 
+// Split impulse dla jednego kontaktu: osobne "pseudo-prędkości" rozsuwają przenikające się ciała. Liczymy je jak
+// zwykłe impulsy, ale używamy tylko do zmiany pozycji - po kroku znikają, więc wypchnięcie nie dodaje energii
+// (bez tego skrzynie wciśnięte w siebie wyskakiwały w górę). Kolejność punktów zmieniana co iterację.
 void PhysicsWorld::solvePseudoContact(SolverContact& c, int iteration) {
     auto pseudoAt = [&](BodyId id, const Vec3& r) {
         if (id < 0) return Vec3{};
@@ -1026,6 +1054,7 @@ void PhysicsWorld::solvePseudoContact(SolverContact& c, int iteration) {
         applyPseudoImpulse(c, p, lambda);
     }
 }
+// Wszystkie iteracje split impulse (pseudo-prędkości od zera w każdym podkroku).
 void PhysicsWorld::solvePseudoVelocities() {
     pseudoLinear_.assign(bodies_.size(), Vec3{});
     pseudoAngular_.assign(bodies_.size(), Vec3{});
@@ -1117,6 +1146,8 @@ int PhysicsWorld::findIslandRoot(int i) {
 }
 
 namespace {
+// Woła fn(a, b) dla każdej pary ciał DYNAMICZNYCH połączonych kontaktem albo przegubem - krawędzie grafu wysp
+// (ciało statyczne nie łączy wysp: dwa stosy na tej samej podłodze to osobne wyspy).
 template <class Fn>
 void forEachDynamicLink(const std::vector<RigidBody>& bodies, const auto& contacts, const auto& joints, Fn&& fn) {
     for (const auto& c : contacts) {
@@ -1345,6 +1376,7 @@ JointId PhysicsWorld::createJoint(const JointDesc& d) {
     return id;
 }
 
+// Usuwa przegub (slot do ponownego użycia); połączone nim ciała znów mogą się zderzać.
 void PhysicsWorld::destroyJoint(JointId id) {
     if (!validJoint(id)) return;
     joints_[id].alive = false;
@@ -1433,6 +1465,7 @@ void PhysicsWorld::prepareJoints(float h) {
     }
 }
 
+// Jedna iteracja przegubu: impulsy, które zbliżają prędkości obu ciał do spełnienia więzów (kolejność w środku).
 void PhysicsWorld::solveJoint(Joint& j) {
     RigidBody& A = bodies_[j.a];
     RigidBody& B = bodies_[j.b];
@@ -1481,6 +1514,7 @@ void PhysicsWorld::solveJoint(Joint& j) {
 
 }
 
+// Iteracja wszystkich żywych przegubów.
 void PhysicsWorld::solveJoints() {
     for (Joint& j : joints_) {
         if (j.alive) solveJoint(j);
@@ -1607,6 +1641,9 @@ void PhysicsWorld::addLimitRows(const Joint& j, float value, const Vec3& n, cons
     }
 }
 
+// Przygotowanie wierszy przegubu na podkrok. Wiersz = jedno ograniczenie jednego kierunku (kierunek liniowy n, ramiona
+// kątowe, masa efektywna, bias Baumgarte'a - korekta rozjechania, granice impulsu). Zawias blokuje 2 osie obrotu,
+// suwak 2 kierunki ruchu i obrót, limit i silnik to kolejne wiersze; więcej w opisach rodzajów niżej.
 void PhysicsWorld::prepareJointRows(Joint& j, float h) {
     j.rowCount = 0;
     const RigidBody& A = bodies_[j.a];
@@ -1683,6 +1720,9 @@ void PhysicsWorld::prepareJointRows(Joint& j, float h) {
     }
 }
 
+// Rozwiązanie wiersza (impulsy sekwencyjne): prędkość względna wzdłuż wiersza cdot ma być równa -bias; impuls
+// lambda = -(cdot + bias + gamma*suma) * masa, a suma impulsów zostaje w [lower, upper] (np. limit tylko pcha,
+// lina tylko ciągnie). Ciała dostają lambda z przeciwnymi znakami.
 void PhysicsWorld::solveRow(Joint& j, Row& r) {
     RigidBody& A = bodies_[j.a];
     RigidBody& B = bodies_[j.b];
@@ -1899,6 +1939,8 @@ bool insideShape(const Shape& s, const Vec3& p) {
     return false;
 }
 
+// Punkty próbne kształtu (siatka 5x5x5 w AABB, tylko wewnątrz kształtu) - wypór dla kształtów bez wzoru: część
+// zanurzona = ułamek punktów pod wodą.
 const std::vector<Vec3>& shapeSamples(const Shape& s) {
     thread_local std::vector<Vec3> samples;
     samples.clear();
@@ -1929,6 +1971,8 @@ constexpr float kPi = 3.14159265f;
 struct Polyhedron {
     float volume6 = 0.0f;
     Vec3 centroidSum{};
+    // Objętość i środek bryły z trójkątów ściany: każdy trójkąt z początkiem układu tworzy czworościan o objętości
+    // dot(a, b x c) / 6 (ze znakiem), a jego środek to (a + b + c) / 4 - sumujemy oba.
     void addTriangle(const Vec3& a, const Vec3& b, const Vec3& c) {
         const float d = dot(a, cross(b, c));
         volume6 += d;
@@ -1944,6 +1988,7 @@ struct Polyhedron {
     }
 };
 
+// Część wielokąta pod poziomem wody (obcinanie Sutherlanda-Hodgmana płaszczyzną y = level).
 bool clipBelow(const Vec3* in, int n, float level, Vec3* out, int& outN) {
     outN = 0;
     for (int i = 0; i < n; ++i) {
@@ -1959,6 +2004,8 @@ bool clipBelow(const Vec3* in, int n, float level, Vec3* out, int& outN) {
     return outN >= 3;
 }
 
+// Dokładna zanurzona część kuli (wzór na czaszę kulistą) i pudła (obcięte ściany + przekrój na poziomie wody -
+// objętość i środek wyporu z czworościanów). Inne kształty - false (wtedy punkty próbne).
 bool analyticSubmerged(const RigidBody& b, const WaterVolume& w, float& fraction, Vec3& center) {
     if (b.shape.type == ShapeType::Sphere) {
         const float r = b.shape.radius;
@@ -2035,6 +2082,7 @@ bool analyticSubmerged(const RigidBody& b, const WaterVolume& w, float& fraction
 }
 } // namespace
 
+// Ułamek objętości ciała pod wodą i środek wyporu (tam przykładamy siłę wyporu - dlatego łódź się prostuje).
 void PhysicsWorld::submergedPart(const RigidBody& b, float& fraction, Vec3& center) const {
     fraction = 0.0f;
     center = {};
@@ -2170,6 +2218,7 @@ std::vector<int> PhysicsWorld::islandIds() const {
     return out;
 }
 
+// Rzut kuli wzdłuż `motion` - pierwsze trafienie (np. kamera za postacią nie wchodzi w ściany).
 ShapeCastHit PhysicsWorld::sphereCast(const Vec3& from, float radius, const Vec3& motion, uint32_t mask,
                                       bool includeTerrain) const {
     const Shape sphere = Shape::sphere(radius);

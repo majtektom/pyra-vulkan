@@ -16,6 +16,8 @@ namespace {
 constexpr const char* kSettingsPath = "save/space_settings.json";
 }
 
+// Tworzy okna GUI raz przy starcie: menu główne (misje), pauza, ćwiczenia (starty z gotowych sytuacji), gotowe okno
+// ustawień GameSettingsWindow z silnika - z własnym, "kosmicznym" motywem kolorów. Tryby gry tylko je pokazują.
 void SpaceApp::setupMenus() {
     GuiTheme th;   // chłodny, "kosmiczny" motyw okien
     th.windowBorder = {0.22f, 0.42f, 0.58f, 0.95f};
@@ -145,6 +147,7 @@ void SpaceApp::setupMenus() {
     exercisesWindow_->setVisible(false);
 }
 
+// Ustawia okna na środku ekranu (po zmianie rozdzielczości); menu i ćwiczenia trochę niżej, pod tytułem gry.
 void SpaceApp::layoutMenus() {
     const int w = static_cast<int>(screenW_), h = static_cast<int>(screenH_);
     for (GuiWindow* win : {menuWindow_, pauseWindow_, exercisesWindow_}) win->setPosition((w - win->width()) / 2, (h - win->height()) / 2 + (win == pauseWindow_ ? 0 : h / 12));
@@ -152,11 +155,13 @@ void SpaceApp::layoutMenus() {
     s->setPosition((w - s->width()) / 2, (h - s->height()) / 2);
 }
 
+// Powrót do menu głównego: nowa partia na wyrzutni w tle (kamera powoli krąży wokół rakiety).
 void SpaceApp::showMenu() {
     newGame();
     setMode(Mode::Menu);
 }
 
+// Przełącza tryb gry (menu, lot, pauza): pokazuje właściwe okno, chowa pomoc i mapę; w menu ustawia kamerę pokazową.
 void SpaceApp::setMode(Mode m) {
     mode_ = m;
     showHelp_ = false;

@@ -116,6 +116,7 @@ struct FragmentInput
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
+// Trójkąt na cały ekran na samym końcu zakresu głębokości - niebo widać tylko tam, gdzie nic nie narysowano.
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;

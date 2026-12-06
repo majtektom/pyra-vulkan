@@ -119,6 +119,7 @@ public:
         maxEndColor_ = max;
         hasEndColor_ = true;
     }
+    // Rozmiar cząsteczki pod koniec życia (losowany z min..max) - rośnie/maleje płynnie od rozmiaru początkowego.
     void setEndSize(float min, float max) {
         minEndSize_ = min;
         maxEndSize_ = max;

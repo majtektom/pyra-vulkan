@@ -14,6 +14,7 @@
 namespace engine3d {
 
 SkydomeRenderer::SkydomeRenderer() : name_("SkydomeRenderer") {}
+// Zwalnia potoki nieba i chmur.
 SkydomeRenderer::~SkydomeRenderer() {
     if (renderer_) {
         cleanup(renderer_->device());
@@ -27,6 +28,7 @@ void SkydomeRenderer::configure(const SkydomeConfig& config, const std::string& 
     descName_ = descName;
 }
 
+// Potoki nieba (trójkąt na cały ekran za sceną) i chmur przed terenem (czytają głębokość sceny), tekstury chmur.
 void SkydomeRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     if (!enabled_) {
@@ -74,6 +76,7 @@ void SkydomeRenderer::init(Renderer* renderer) {
     }
 }
 
+// Chmury przed terenem: ten sam shader nieba w trybie chmur, z głębokością sceny (chmura zakrywa tylko to, co dalej niż ona).
 void SkydomeRenderer::renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !ready_ || cloudsPipeline_ == VK_NULL_HANDLE) return;
     const int depthIndex = static_cast<int>(renderer_->getTextureIndex("ocean_scene_depth"));
@@ -81,6 +84,7 @@ void SkydomeRenderer::renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, con
     recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, set, config_, cloudsPipeline_, depthIndex);
 }
 
+// Rysuje niebo; po przełączeniu trybu siatki odtwarza potoki.
 void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !renderer_) return;
 
@@ -112,6 +116,7 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, pipeline_, -1);
 }
 
+// Niszczy potoki nieba i chmur.
 void SkydomeRenderer::cleanup(VkDevice device) {
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
@@ -209,6 +214,8 @@ float SkydomeRenderer::sunElevationDegrees() const {
     return std::asin(std::clamp(getSunDirection().y, -1.0f, 1.0f)) * 180.0f / PI;
 }
 
+// Kierunek do słońca z godziny: kąt godzinny (6:00 - wschód, 12:00 - najwyżej, 18:00 - zachód) po okręgu nachylonym
+// o 35 stopni (słońce w południe nie stoi w zenicie).
 Vec3 SkydomeRenderer::getSunDirection() const {
     float hourAngle = (hour() - 6.0f) / 12.0f * PI;
     float tiltRad = 35.0f * PI / 180.0f;
@@ -237,6 +244,7 @@ float SkydomeRenderer::getSunIntensity() const {
     return kDayIntensity * k * (1.0f - 0.65f * getStorminess());   // gęste chmury burzowe zasłaniają słońce
 }
 
+// Siła światła otoczenia wg wysokości słońca: płynnie (smoothstep) od nocnej poświaty do dziennej wartości.
 float SkydomeRenderer::getAmbientStrength() const {
     // Światło otoczenia gaśnie, gdy słońce schodzi z +10 do -12 stopni
     float ambientFactor = std::clamp((sunElevationDegrees() + 12.0f) / 22.0f, 0.0f, 1.0f);

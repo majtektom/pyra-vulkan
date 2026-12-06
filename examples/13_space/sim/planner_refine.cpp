@@ -267,6 +267,9 @@ ManeuverNode shoot(const SolarSystem& system, const OrbitState& s, int body, dou
 
 } // namespace
 
+// Dopracowuje zapłon zaplanowany na stożkowych w pełnym modelu grawitacji. Za cel bierze punkt z toru stożkowego
+// (perycentrum przy celu albo największe zbliżenie) i metodą strzałów (shoot) poprawia Δv, aż prawdziwy tor tam trafi;
+// gdy strzał z ustalonej chwili chybia, przegląda inne chwile i siły zapłonu i strzela jeszcze raz od najlepszej próby.
 ManeuverNode Planner::refine(const OrbitState& s, int body, double t, const ManeuverNode& node, int aim, double* missOut, bool flyby) const {
     if (missOut) *missOut = 0.0;
     if (aim < 0 || aim == body || node.time < t) return node;
@@ -331,6 +334,9 @@ ManeuverNode Planner::refine(const OrbitState& s, int body, double t, const Mane
     return out;
 }
 
+// Korekta w drodze liczona od razu w pełnym modelu: składowe zapłonu tak, żeby tor minął cel w zadanej odległości
+// perycentrum, po zadanej stronie i w płaszczyźnie orbity celu (Levenberg-Marquardt). Gdy tor mija cel daleko,
+// start z najlepszej próby z siatki małych zapłonów.
 std::optional<ManeuverNode> Planner::correctionExact(const OrbitState& s, int body, double t, int target, double burnTime, double periapsis,
                                                      int turn, double* missOut) const {
     if (target == body || burnTime < t) return std::nullopt;
@@ -391,6 +397,8 @@ std::optional<ManeuverNode> Planner::correctionExact(const OrbitState& s, int bo
     return out;
 }
 
+// Ten sam kierunek zapłonu, szukamy tylko jego wielkości k, przy której perycentrum (w pełnym modelu) = radius:
+// metoda siecznych, a gdy nie zbiegnie - przegląd co 5 m/s.
 ManeuverNode Planner::refinePeriapsis(const OrbitState& s, int body, double t, const ManeuverNode& node, double radius) const {
     if (node.time < t) return node;
     const double mu = system_.body(body).mu;
@@ -438,6 +446,9 @@ ManeuverNode Planner::refinePeriapsis(const OrbitState& s, int body, double t, c
     return out;
 }
 
+// Prawdziwy koszt planu (Δv) w pełnym modelu: zapłon + korekta w drodze (taka, jaką zrobi autopilot; tańsza z dwóch
+// metod) + hamowanie przy celu na okrąg z energii względem celu: v_p = sqrt(2E + 2mu/rp), minus prędkość kołowa.
+// Służy do uczciwego porównania przelotu wprost i z asystą.
 double Planner::exactCost(const OrbitState& s, int body, double t, const ManeuverNode& node, int target, int flyby) const {
     const CelestialBody& T = system_.body(target);
     const int center = T.parent;

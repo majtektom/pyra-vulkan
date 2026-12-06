@@ -12,12 +12,14 @@
 
 namespace engine3d {
 
+// System roślinności (prosty - pojedyncze encje): siatki trawy/krzewów z kartek, rozmieszczanie losowe na terenie.
 VegetationSystem::VegetationSystem(MeshManager& meshManager, MaterialManager& materialManager,
                                    MaterialSystem& materialSystem)
     : meshManager_(meshManager), materialManager_(materialManager), materialSystem_(materialSystem) {
     rng_.seed(std::random_device{}());
 }
 
+// Nowy gatunek (siatka, materiał, gęstość, zakres wysokości terenu i nachylenia, skala).
 void VegetationSystem::addSpecies(const VegetationSpecies& species) {
     SpeciesInstance si;
     si.species = species;
@@ -28,6 +30,7 @@ void VegetationSystem::clear() {
     speciesInstances_.clear();
 }
 
+// Źdźbło trawy: jeden prostokąt (kartka z teksturą z alfą) od ziemi w górę.
 MeshData VegetationSystem::createGrassBladeMesh(float width, float height) {
     MeshData mesh;
     float hw = width * 0.5f;
@@ -46,6 +49,7 @@ MeshData VegetationSystem::createGrassBladeMesh(float width, float height) {
     return mesh;
 }
 
+// Krzew z kilku skrzyżowanych kartek na różnych wysokościach - z każdej strony wygląda na bryłę.
 MeshData VegetationSystem::createBushMesh(float radius, float height) {
     MeshData mesh;
 
@@ -73,6 +77,7 @@ MeshData VegetationSystem::createBushMesh(float radius, float height) {
     return mesh;
 }
 
+// Nachylenie terenu w stopniach z różnic wysokości o 1 jednostkę w x i z (gradient): atan(|gradient|).
 float VegetationSystem::slopeDegrees(const std::function<float(float, float)>& height, float x, float z) {
     constexpr float eps = 1.0f;
     const float hx = height(x + eps, z);
@@ -82,6 +87,7 @@ float VegetationSystem::slopeDegrees(const std::function<float(float, float)>& h
     return std::atan2(std::sqrt(dx * dx + dz * dz), 1.0f) * 180.0f / PI;
 }
 
+// Stawia jedną roślinę: encja z siatką gatunku, skalą i losowym obrotem wokół Y.
 void VegetationSystem::placeEntity(Scene& scene, const VegetationSpecies& species, const std::string& name,
                                    const Vec3& position, float scale, float rotationY) {
     Entity* entity = scene.createEntity(name);
@@ -98,6 +104,8 @@ void VegetationSystem::placeEntity(Scene& scene, const VegetationSpecies& specie
     }
 }
 
+// Rozmieszcza rośliny wszystkich gatunków: losowe punkty w obszarze świata (liczba z gęstości), odrzucane, gdy
+// wysokość lub nachylenie terenu poza zakresem gatunku.
 void VegetationSystem::generate(Scene& scene, float worldSize, float terrainCenterX,
                                  float terrainCenterZ,
                                  std::function<float(float, float)> getHeightFunc) {
@@ -132,6 +140,7 @@ void VegetationSystem::generate(Scene& scene, float worldSize, float terrainCent
     }
 }
 
+// Para gatunków w tych samych punktach (np. pień i korona jako osobne siatki) - oba warunki wysokości muszą pasować.
 void VegetationSystem::generatePaired(Scene& scene, float worldSize, float terrainCenterX, float terrainCenterZ,
                                        std::function<float(float, float)> getHeightFunc,
                                        const VegetationSpecies& speciesA, const VegetationSpecies& speciesB) {

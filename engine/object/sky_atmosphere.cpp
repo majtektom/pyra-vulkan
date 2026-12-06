@@ -15,6 +15,9 @@ D3 operator-(const D3& a, const D3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z
 double dot(const D3& a, const D3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 double length(const D3& a) { return std::sqrt(dot(a, a)); }
 
+// Funkcja Chapmana: ile razy dłuższa jest droga promienia przez atmosferę wykładniczą pod kątem (mu = cos kąta od
+// pionu) niż pionowo. x = promień planety / wysokość skali. Przybliżenie analityczne, dla promienia w dół (mu < 0)
+// z odbiciem względem najniższego punktu promienia. Z niej liczy się zaczerwienienie słońca przy horyzoncie.
 double chapman(double x, double mu) {
     const double c = std::sqrt(1.5707963 * x);
     if (mu >= 0.0) return c / ((c - 1.0) * mu + 1.0);

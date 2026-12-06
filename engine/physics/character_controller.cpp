@@ -105,6 +105,9 @@ SlideResult slide(const Context& c, Vec3 pos, Vec3 motion) {
 }
 } // namespace
 
+// Ruch postaci-kapsuły o zadane przesunięcie: 1) wypchnięcie z przenikania, 2-3) ruch poziomy ze ślizganiem po
+// ścianach i próbą wejścia na stopień, 4) ruch pionowy (grawitacja, skok) i przyklejenie do ziemi na zboczu.
+// Zwraca nową pozycję i czy postać stoi na ziemi. Kroki opisane w środku.
 CharacterMove moveCharacter(const PhysicsWorld& world, const CharacterSettings& s, const Vec3& center, const Vec3& displacement) {
     Context c{world, s, Shape::capsule(s.radius, s.halfHeight), std::cos(s.maxSlopeDegrees * 0.01745329f)};
     CharacterMove out;

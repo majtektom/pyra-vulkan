@@ -406,6 +406,7 @@ void SettlersApp::showGameOver() {
     gameStarted_ = false;
 }
 
+// Gra po zakończeniu partii: okno końca znika, mgła zostaje odkryta (można oglądać mapę i grać dalej).
 void SettlersApp::continueAfterGameOver() {
     if (!world_) return;
     // Mgła zostaje odkryta także po zamknięciu okna końca gry (oglądanie mapy / wolna gra).
@@ -585,6 +586,7 @@ float ambientStrengthOverride() {   // SETTLERS_AMBIENT=<siła> - strojenie bez 
 constexpr float kAmbientDay = 0.45f;   // 0,35 - wyraźna rzeźba, 0,55 - płaski obraz (zrzuty porównawcze)
 } // namespace
 
+// Pora dnia wolno waha się wokół południa (12:30 +- 3 h) - bez nocy, żeby było widać grę; ocean dostaje czas fal.
 void SettlersApp::updateSky(float dt) {
     (void)dt;
     const float tod = 12.5f + 3.2f * std::sin(world_->gameTime * 0.004f);

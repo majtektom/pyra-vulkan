@@ -290,6 +290,7 @@ public:
     void createAoResources();
     void destroyAoResources();
     void recordAmbientOcclusion(VkCommandBuffer cmd, const RenderView& view);
+    // GTAO: włączenie, promień w jednostkach świata (dopasować do skali gry) i siła przyciemnienia światła otoczenia.
     [[nodiscard]] bool aoActive() const { return aoEnabled_ && aoPipeline_ != VK_NULL_HANDLE; }
     void setAmbientOcclusion(bool enabled, float radius, float strength) {
         // Zmienne ENGINE_AO_* (porównania, strojenie) wygrywają z ustawieniem gry.
@@ -368,6 +369,7 @@ public:
     void setTextureFilter(TextureFilter filter);
     TextureFilter getTextureFilter() const { return textureFilter_; }
     
+    // Indeks tekstury w tablicy bindless po nazwie; 0 - tekstura domyślna (biała), gdy takiej nazwy nie ma.
     uint32_t getTextureIndex(const std::string& name) const {
         auto it = textureNameToIndex_.find(name);
         if (it != textureNameToIndex_.end()) return it->second;
@@ -392,11 +394,13 @@ public:
 
     bool getTextureInfo(TextureHandle handle, VkImageView& v, VkSampler& s) const;
 
+    // Bufor UBO danej klatki w locie (dla dodatków budujących własne deskryptory).
     VkBuffer getUniformBuffer(uint32_t frame) const {
         return frame < uniformBuffers_.size() && uniformBuffers_[frame]
             ? uniformBuffers_[frame]->handle() : VK_NULL_HANDLE;
     }
 
+    // Czeka, aż GPU skończy całą pracę (tylko przy dużych zmianach: tryb siatki, zamknięcie - nie co klatkę).
     void waitIdle() {
         if (vulkanContext_ && vulkanContext_->device()) {
             vkDeviceWaitIdle(vulkanContext_->device());
@@ -431,6 +435,7 @@ public:
     void uploadFogOfWarIfChanged();
 
     void setFogOfWar(bool enabled, float originX, float originZ, float worldSize, float exploredBrightness);
+    // Nowa mapa widoczności mgły wojny (1 bajt na komórkę); wersja +1 - wyślemy ją na GPU przy najbliższej klatce.
     void updateFogOfWar(const std::vector<uint8_t>& visibility) {
         if (visibility.size() != fowData_.size()) return;
         fowData_ = visibility;
@@ -445,6 +450,7 @@ public:
     uint32_t height() const { return platform_->height(); }
     std::array<float, 4> clearColor_ = {{0.1f, 0.1f, 0.1f, 1.0f}};
 
+    // Dodaje dodatek renderowania (niebo, GUI, cząsteczki...) - init dostaje renderer, żeby utworzyć swoje potoki.
     void addFeature(std::shared_ptr<IRenderFeature> feature, Renderer* renderer) {
         feature->init(renderer);
         features_.push_back(feature);
@@ -463,6 +469,7 @@ public:
         setShadowQuality(enabled ? lastShadowQuality_ : ShadowQuality::Off);
     }
     bool shadowsEnabled() const { return shadowQuality_ != ShadowQuality::Off; }
+    // Preset jakości cieni (liczba kaskad, cienie świateł lokalnych, miękkość PCF) - opis presetów w shadow_quality.h.
     void setShadowQuality(ShadowQuality quality) {
         const ShadowQualityPreset preset = shadowQualityPreset(quality);
         shadowQuality_ = quality;
@@ -497,6 +504,8 @@ public:
     // Gra, w której oś Y nie jest "górą" (kosmos), wyłącza regułę "słońce pod horyzontem nie rzuca cieni".
     void setSunHorizonEnabled(bool enabled) { sunHorizon_ = enabled; }
 
+    // Zasięg cieni słońca: halfSize - połowa długości obszaru z cieniami, startDistance - od jakiej odległości zaczynają się
+    // kaskady (0 - renderer sam ustali), splitLambda - podział kaskad (0 równy, 1 logarytmiczny).
     void setDirectionalShadowConfig(float halfSize, float startDistance, float splitLambda) {
         dirShadowHalfSize_ = std::max(1.0f, halfSize);
         dirShadowStart_ = std::max(0.0f, startDistance);
@@ -547,10 +556,14 @@ private:
 
     std::array<Vec3, 8> buildCameraFrustumCorners(const RenderView& view) const;
 
+    // Macierz widok-rzut jednej kaskady słońca: projekcja ortogonalna (promienie równoległe) obejmująca kulę wokół
+    // wycinka widoku kamery. Kroki opisane w środku.
     Matrix4 buildDirectionalCascadeMatrix(const std::array<Vec3, 8>& frustumCorners,
                                           const Vec3& lightDirection,
                                           float splitNear,
                                           float splitFar) const {
+        // 8 narożników wycinka widoku kamery między splitNear a splitFar (ułamki głębokości): interpolacja wzdłuż 4 krawędzi
+        // bryły widzenia od płaszczyzny bliskiej do dalekiej.
         std::array<Vec3, 8> cascadeCorners{};
         for (int i = 0; i < 4; ++i) {
             const Vec3 nearCorner = frustumCorners[i];
@@ -559,12 +572,15 @@ private:
             cascadeCorners[i + 4] = lerp(nearCorner, farCorner, splitFar);
         }
 
+        // Środek wycinka = średnia 8 narożników.
         Vec3 center{0.0f, 0.0f, 0.0f};
         for (const Vec3& corner : cascadeCorners) {
             center = center + corner;
         }
         center = center * (1.0f / static_cast<float>(cascadeCorners.size()));
 
+        // Promień kuli opisanej na wycinku - kula nie zmienia rozmiaru przy obrocie kamery, więc skala mapy cieni jest
+        // stała (zaokrąglenie do 1/16 - drobne zmiany promienia też nie zmieniają skali).
         float radius = 0.0f;
         for (const Vec3& corner : cascadeCorners) {
             const Vec3 delta = corner - center;
@@ -573,18 +589,25 @@ private:
         radius = std::max(radius, 8.0f);
         radius = std::ceil(radius * 16.0f) / 16.0f;
 
+        // Osie układu światła: przód = kierunek padania promieni, prawo i góra prostopadłe (gdy słońce prawie w zenicie,
+        // pomocnicza oś "góra" musi być inna niż Y, inaczej iloczyn wektorowy da zero).
         Vec3 up = std::abs(lightDirection.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
         const Vec3 lightForward = normalize(lightDirection * -1.0f);
         const Vec3 lightRight = normalize(cross(lightForward, up));
         const Vec3 lightUp = cross(lightRight, lightForward);
+        // Stabilizacja: środek kaskady przesuwamy tylko o całe teksele mapy cieni. Bez tego przy każdym ruchu kamery
+        // krawędzie cieni padałyby na inne teksele i "pełzały" (migotanie schodków).
         const float texelSize = (radius * 2.0f) / static_cast<float>(kShadowMapSize);
         const float snappedX = std::round(dot(center, lightRight) / texelSize) * texelSize;
         const float snappedY = std::round(dot(center, lightUp) / texelSize) * texelSize;
         center = center + (lightRight * (snappedX - dot(center, lightRight)) + lightUp * (snappedY - dot(center, lightUp)));
 
+        // "Kamera" słońca: cofnięta od środka kaskady w stronę słońca i patrząca na środek.
         const Vec3 lightPosition = center + lightDirection * (radius * 2.0f);
         const Matrix4 lightView = lookAt(lightPosition, center, up);
 
+        // Zakres głębokości w układzie światła: od najbliższego do najdalszego narożnika kaskady (plus zapas niżej -
+        // casterzy przed kaskadą, np. góra między słońcem a kamerą, też muszą trafić do mapy).
         float minZ = std::numeric_limits<float>::max();
         float maxZ = std::numeric_limits<float>::lowest();
 

@@ -62,6 +62,7 @@ Ragdoll spawnRagdoll(PhysicsWorld& world, const RagdollTemplate& tmpl, const Vec
     return r;
 }
 
+// Usuwa przeguby i ciała ragdolla (najpierw przeguby - odwołują się do ciał).
 void destroyRagdoll(PhysicsWorld& world, Ragdoll& r) {
     for (JointId j : r.joints) world.destroyJoint(j);
     for (BodyId b : r.bodies) world.destroyBody(b);

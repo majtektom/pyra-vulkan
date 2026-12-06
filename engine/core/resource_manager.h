@@ -21,6 +21,7 @@ public:
         return nullptr;
     }
 
+    // Rejestruje gotowy zasób pod nazwą (np. siatkę zbudowaną w kodzie). Trzymamy weak_ptr - zasób żyje, dopóki ktoś go używa.
     void add(const std::string& name, std::shared_ptr<T> resource) {
         std::lock_guard<std::mutex> lock(mutex_);
         resources_[name] = resource;
@@ -42,6 +43,7 @@ public:
         return resource;
     }
 
+    // Zapomina wszystkie nazwy (zasoby używane gdzie indziej żyją dalej - mają własne shared_ptr).
     void clear() {
         std::lock_guard<std::mutex> lock(mutex_);
         resources_.clear();

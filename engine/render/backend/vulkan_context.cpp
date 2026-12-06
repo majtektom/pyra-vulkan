@@ -114,6 +114,8 @@ namespace {
         return VK_FALSE; // Zwrócenie VK_FALSE oznacza, że wywołanie API, które wywołało ostrzeżenie, nie powinno zostać przerwane.
     }
 
+    // Opis "słuchacza" komunikatów warstwy walidacji: tylko ostrzeżenia i błędy, wszystkie rodzaje (ogólne, walidacja,
+    // wydajność). Ta sama struktura służy przy tworzeniu instancji (komunikaty z vkCreateInstance) i potem na stałe.
     VkDebugUtilsMessengerCreateInfoEXT debugMessengerInfo(vk::ValidationDiagnostics* diagnostics) {
         VkDebugUtilsMessengerCreateInfoEXT info{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
         info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
@@ -124,6 +126,8 @@ namespace {
         return info;
     }
 
+    // Czy warstwa walidacji udostępnia VK_EXT_layer_settings - przez nie włączamy Synchronization Validation z kodu
+    // (bez pliku vk_layer_settings.txt i zmiennych środowiskowych Vulkana).
     bool supportsLayerSettings() {
         uint32_t count = 0;
         if (vkEnumerateInstanceExtensionProperties(kValidationLayers[0], &count, nullptr) != VK_SUCCESS) return false;
@@ -158,6 +162,8 @@ namespace {
 
 VulkanContext::VulkanContext() {}
 
+// Sprzątanie w odwrotnej kolejności niż tworzenie: najpierw czekamy, aż GPU skończy pracę, potem obiekty zależne
+// od urządzenia (timeline, alokator pamięci VMA, pule poleceń), urządzenie, powierzchnia okna, a na końcu instancja.
 VulkanContext::~VulkanContext() {
     // Vulkan wymaga ręcznego niszczenia wszystkich obiektów w kolejności odwrotnej do ich tworzenia.
     if (device_) vkDeviceWaitIdle(device_);
@@ -289,6 +295,8 @@ void VulkanContext::createInstance(const std::string& appName) {
     }
 }
 
+// Rejestruje callback warstwy walidacji (funkcję rozszerzenia trzeba pobrać przez vkGetInstanceProcAddr - nie ma
+// jej w zwykłej bibliotece Vulkana).
 void VulkanContext::setupDebugMessenger() {
     auto info = debugMessengerInfo(validationDiagnostics_.get());
     auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance_, "vkCreateDebugUtilsMessengerEXT"));
@@ -409,6 +417,10 @@ void VulkanContext::pickPhysicalDevice() {
     if (!rejected.empty()) LOG_INFO("[VulkanContext] Pominięte urządzenia:{}", rejected);
 }
 
+// Urządzenie logiczne = "połączenie" z wybraną kartą: lista kolejek (grafika, prezentacja, transfer, compute - każda
+// rodzina raz) i włączone funkcje. Funkcje opcjonalne włączamy tylko, gdy karta je ma; wymagane (dynamic rendering,
+// synchronization2, bindless, push descriptors, hostImageCopy) sprawdził już wybór karty. Struktury funkcji z
+// kolejnych wersji (1.2 -> 1.3 -> 1.4) łączy się łańcuchem pNext.
 void VulkanContext::createLogicalDevice() {
     auto indices = findQueueFamilies(physicalDevice_, surface_);
     // Diagnostyczny punkt odniesienia do pomiarów na tej samej karcie.
@@ -523,6 +535,7 @@ void VulkanContext::createLogicalDevice() {
     vkGetDeviceQueue(device_, indices.presentFamily.value(), 0, &presentQueue_);
 }
 
+// Pula buforów poleceń dla kolejki graficznej (z niej przydzielane są bufory klatek i polecenia jednorazowe).
 void VulkanContext::createCommandPool() {
     auto indices = findQueueFamilies(physicalDevice_, surface_);
     VkCommandPoolCreateInfo poolInfo{};
@@ -536,6 +549,7 @@ void VulkanContext::createCommandPool() {
     }
 }
 
+// Osobna pula dla kolejki transferowej (uploady siatek) - pula jest przypisana do jednej rodziny kolejek.
 void VulkanContext::createTransferCommandPool() {
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;

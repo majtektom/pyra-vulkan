@@ -12,11 +12,13 @@ using namespace engine3d;
 
 namespace {
 
+// Wypisuje błąd testu i zwraca false (wygodne w return).
 bool fail(const std::string& message) {
     std::cerr << "[FAIL] " << message << std::endl;
     return false;
 }
 
+// Sprawdzenie warunku: przy fałszu wypisuje opis (fail).
 bool expect(bool condition, const std::string& message) {
     if (!condition) {
         return fail(message);
@@ -32,6 +34,7 @@ bool nearlyEqual(float a, float b, float eps = 0.0001f) {
     return std::fabs(a - b) <= eps;
 }
 
+// Lokalne wolumeny mgły: liczba jest ograniczona, a złe wartości poprawiane (ujemna gęstość -> 0, rozmiary dodatnie, edgeFade <= 1).
 bool testLocalFogVolumesAreBoundedAndSanitized() {
     VolumetricFogRenderer fog;
     std::vector<LocalFogVolume> volumes(VolumetricFogRenderer::kMaxLocalVolumes + 1);
@@ -52,6 +55,7 @@ bool testLocalFogVolumesAreBoundedAndSanitized() {
                   "Local fog edge fade should be clamped");
 }
 
+// Rodzic-dziecko: podpinanie, odpinanie i ochrona przed cyklem (encja nie może być własnym przodkiem).
 bool testBasicParentChildAndCycleProtection() {
     Scene scene("hierarchy_basic");
 
@@ -87,6 +91,7 @@ bool testBasicParentChildAndCycleProtection() {
     return true;
 }
 
+// Usuwanie encji z polityką "usuń całe poddrzewo" - znikają też wszystkie dzieci.
 bool testRemoveSubtreePolicy() {
     Scene scene("hierarchy_remove_subtree");
 
@@ -122,6 +127,7 @@ bool testRemoveSubtreePolicy() {
     return true;
 }
 
+// Usuwanie z polityką "dzieci do dziadka" - dzieci przechodzą do rodzica usuwanej encji.
 bool testReparentChildrenToParentPolicy() {
     Scene scene("hierarchy_reparent_children");
 
@@ -168,6 +174,7 @@ bool testReparentChildrenToParentPolicy() {
     return true;
 }
 
+// Usuwanie z polityką "odepnij dzieci" - dzieci zostają w scenie jako korzenie.
 bool testDetachChildrenPolicy() {
     Scene scene("hierarchy_detach_children");
 
@@ -198,6 +205,7 @@ bool testDetachChildrenPolicy() {
 
 } // namespace
 
+// Testy hierarchii sceny; kod wyjścia != 0 przy błędzie.
 int main() {
     bool ok = true;
 

@@ -157,6 +157,8 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
     return pipelineCache_[key];
 }
 
+// Potok, którego mogą jeszcze używać klatki w locie, nie jest niszczony od razu - czeka na wartość timeline grafiki
+// z chwili oddania (collectGarbage zniszczy go, gdy GPU ją osiągnie).
 void MaterialCompiler::retirePipeline(VulkanPipeline pipeline) {
     retiredPipelines_.push_back({pipeline,
         vk::ResourceRetirement(context_->graphicsTimeline().submittedValue())});
@@ -175,6 +177,7 @@ void MaterialCompiler::invalidatePipelinesForShader(const std::string& shaderNam
     }
 }
 
+// Tryb siatki (linie zamiast wypełnienia) to inny stan potoku - zmiana unieważnia wszystkie potoki w pamięci.
 void MaterialCompiler::setWireframe(bool enabled) {
     if (wireframe_ != enabled) {
         wireframe_ = enabled;
@@ -182,6 +185,7 @@ void MaterialCompiler::setWireframe(bool enabled) {
     }
 }
 
+// Oddaje wszystkie potoki do zniszczenia i czyści pamięć - przy następnym rysowaniu materiały zbudują je od nowa.
 void MaterialCompiler::invalidateAllPipelines() {
     for (auto& pair : pipelineCache_) retirePipeline(pair.second);
     pipelineCache_.clear();

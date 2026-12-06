@@ -8,11 +8,13 @@ GuiTabs::GuiTabs(GuiWindow* parent, const std::string& name, int x, int y, int w
                  std::vector<std::string> labels)
     : GuiWidget(parent), name_(name), x_(x), y_(y), w_(w), h_(h), labels_(std::move(labels)) {}
 
+// Wybiera kartę (indeks obcięty do istniejących).
 void GuiTabs::setSelected(int index) {
     if (labels_.empty()) return;
     selected_ = std::clamp(index, 0, static_cast<int>(labels_.size()) - 1);
 }
 
+// Karta pod kursorem (szerokość karty = szerokość paska / liczba kart); kliknięcie innej woła onChange.
 void GuiTabs::update(int mx, int my, bool leftClicked, bool, int) {
     hovered_ = -1;
     if (!labels_.empty() && my >= y_ && my <= y_ + h_ && mx >= x_ && mx <= x_ + w_) {
@@ -25,6 +27,7 @@ void GuiTabs::update(int mx, int my, bool leftClicked, bool, int) {
     }
 }
 
+// Karty obok siebie - wybrana i najechana wyróżnione kolorem.
 void GuiTabs::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     const int ax = winX + x_, ay = winY + y_;

@@ -19,6 +19,8 @@ public:
         bindings_.clear();
     }
 
+    // Przypisuje klawisz (kod SDL_Scancode) do akcji o nazwie, np. "camera.forward" - jedna akcja może mieć kilka
+    // klawiszy, a gra pyta o akcję, nie o klawisz (łatwa zmiana sterowania).
     void bindKey(std::string_view action, int scancode) {
         if (scancode < 0 || scancode > 255) {
             return;
@@ -30,6 +32,7 @@ public:
         }
     }
 
+    // Czy akcja jest teraz wciśnięta (którykolwiek z jej klawiszy).
     bool isDown(const InputSnapshot& snapshot, std::string_view action) const {
         const auto it = bindings_.find(std::string(action));
         if (it == bindings_.end()) {

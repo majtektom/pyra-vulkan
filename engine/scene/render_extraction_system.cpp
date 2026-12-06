@@ -29,6 +29,10 @@ RenderExtractionSystem::RenderExtractionSystem(
       jobs_(jobs),
       renderer_(renderer) {}
 
+// Ekstrakcja: zamienia encje sceny na listę paczek renderowania (RenderPacket - siatka, materiał, macierz, flagi),
+// z której renderer rysuje klatkę, nie dotykając encji. Kroki opisane niżej: 0 - które encje w ogóle odwiedzić
+// (komórki, kadr, zasłonięcie), 1 - paczki na wielu wątkach, 2 - encje bez materiału na jednym wątku, 3 - scalenie
+// buforów wątków w jedną listę sceny.
 void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     scene.clearRenderPackets();
     if (scene.getEntities().empty()) return;
@@ -214,6 +218,8 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     }
 }
 
+// Pierwsza klatka obiektu: z uchwytu materiału (opis w MaterialManager) robimy instancję materiału (potok GPU +
+// tekstury) - wspólną dla wszystkich encji z tym samym materiałem.
 void RenderExtractionSystem::resolveMaterialIfNeeded(MeshComponent& meshComponent) {
     if (meshComponent.materialInstance) return;
 
@@ -225,6 +231,7 @@ void RenderExtractionSystem::resolveMaterialIfNeeded(MeshComponent& meshComponen
     meshComponent.materialInstance = materialSystem_.getOrCreateMaterialInstance(*material);
 }
 
+// To samo dla terenu (ma własny komponent i materiał).
 void RenderExtractionSystem::resolveMaterialIfNeeded(TerrainComponent& tc) {
     if (!tc.materialInstance) {
         const Material* material = tc.materialHandle.isValid()
@@ -236,6 +243,8 @@ void RenderExtractionSystem::resolveMaterialIfNeeded(TerrainComponent& tc) {
     }
 }
 
+// Kopiuje do paczki uchwyty tekstur materiału (rozproszona, normalna, metal/szorstkość, AO, emisja) - shader dostanie
+// je jako indeksy w tablicy bindless.
 void RenderExtractionSystem::resolvePacketAssetHandles(RenderPacket& packet) {
     if (!packet.material) return;
 

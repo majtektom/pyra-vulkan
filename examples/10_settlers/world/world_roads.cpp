@@ -87,6 +87,7 @@ int World::createFlag(int f, const Vec3& p, int building) {
     return id;
 }
 
+// Najbliższa flaga frakcji w promieniu (-1 - brak).
 int World::flagNear(int f, const Vec3& p, float radius) const {
     int best = -1;
     float bestD = radius;
@@ -102,6 +103,7 @@ int World::flagNear(int f, const Vec3& p, float radius) const {
     return best;
 }
 
+// Czy można postawić flagę: teren przechodni i nad wodą, własne terytorium, odstęp od innych flag.
 bool World::canPlaceFlag(int f, const Vec3& p, std::string* reason) const {
     auto fail = [&](const char* r) {
         if (reason) *reason = r;
@@ -120,6 +122,7 @@ bool World::flagConnected(int fl) const {
     return fl >= 0 && fl < static_cast<int>(flags.size()) && flags[fl].alive && flags[fl].connected;
 }
 
+// Czy budynek jest połączony drogami z siecią (magazyn - z zamkiem), czyli czy dostanie towary.
 bool World::buildingLinked(const Building& b) const {
     if (b.flag < 0 || b.flag >= static_cast<int>(flags.size()) || !flags[b.flag].alive) return false;
     // Magazyn sam jest magazynem - liczy się, czy drogi łączą go z resztą sieci (z zamkiem).
@@ -147,6 +150,7 @@ void World::removeFlag(int id) {
     routingDirty_ = true;
 }
 
+// Flaga przechodzi do innej frakcji (zmiana granic): rezerwacje znikają, towary zostają albo przepadają.
 void World::transferFlag(int id, int faction, bool keepGoods) {
     if (id < 0 || id >= static_cast<int>(flags.size()) || !flags[id].alive) return;
     Flag& fl = flags[id];
@@ -185,6 +189,8 @@ int World::createRoad(int f, int a, int b, const std::vector<Vec3>& points) {
     return id;
 }
 
+// Usuwa drogę: wypisanie z obu flag, model i siatka drogi znikają, slot do puli, graf dróg i mapa komórek dróg
+// do przeliczenia.
 void World::removeRoad(int id) {
     if (id < 0 || id >= static_cast<int>(roads.size()) || !roads[id].alive) return;
     Road& r = roads[id];
@@ -264,6 +270,7 @@ void World::buildRoadMesh(int id) {
     }
 }
 
+// Mapa "która droga leży w komórce" (numer + 1, 0 - brak) z punktów wszystkich dróg - do szybkiego wskazania drogi myszą.
 void World::rebuildRoadCells() const {
     roadCellsDirty_ = false;
     roadCells_.assign(static_cast<size_t>(nav_.width()) * nav_.height(), 0);
@@ -276,6 +283,7 @@ void World::rebuildRoadCells() const {
     }
 }
 
+// Droga w punkcie świata (-1 - brak); mapę przebudowuje przy pierwszym pytaniu po zmianie.
 int World::roadAtCell(float x, float z) const {
     int cx, cz;
     if (roadCellsDirty_) rebuildRoadCells();

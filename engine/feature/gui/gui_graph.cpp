@@ -9,6 +9,7 @@
 namespace engine3d {
 
 namespace {
+// Liczba na osi wykresu: od 1000 skrótem "1.5k".
 std::string formatValue(float v) {
     char buf[32];
     if (v >= 1000.0f) std::snprintf(buf, sizeof(buf), "%.1fk", v / 1000.0f);
@@ -16,6 +17,7 @@ std::string formatValue(float v) {
     return buf;
 }
 
+// Odcinek z małych kwadratów 2x2 px (GuiRenderer ma tylko prostokąty) - krok co piksel wzdłuż dłuższej osi.
 void drawLine(GuiRenderer& r, int x0, int y0, int x1, int y1, std::array<float, 4> color, float sw, float sh) {
     const int dx = std::abs(x1 - x0), dy = std::abs(y1 - y0);
     const int steps = std::max(dx, dy);

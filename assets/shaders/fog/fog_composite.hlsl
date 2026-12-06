@@ -19,6 +19,8 @@ struct VertexOutput
     float2 uv : TEXCOORD0;
 };
 
+// Trójkąt na cały ekran bez bufora wierzchołków: z numeru wierzchołka 0,1,2 powstają UV (0,0), (2,0), (0,2) -
+// jeden trójkąt większy niż ekran, przycięty do niego (tańszy niż dwa trójkąty prostokąta).
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;
@@ -27,6 +29,8 @@ VertexOutput vertexMain(uint vid : SV_VertexID)
     return o;
 }
 
+// Mgła dla piksela: odległość do sceny z bufora głębokości -> plaster froxeli -> rozproszone światło i
+// przepuszczalność zsumowane do tego miejsca; wynik mieszany z obrazem (kolor * przepuszczalność + światło).
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Load zamiast Sample: bez filtrowania głębi (nie każdy format depth wspiera filtr liniowy).

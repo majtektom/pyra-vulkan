@@ -46,6 +46,7 @@ bool GameSettings::load(const std::string& path) {
     }
 }
 
+// Zapis ustawień do JSON (czytelny, z wcięciami). Błąd zapisu to tylko ostrzeżenie - gra działa dalej.
 bool GameSettings::save(const std::string& path) const {
     const nlohmann::json j = {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
@@ -74,6 +75,7 @@ void GameSettings::applyAudio(AudioSystem* audio) const {
     if (!musicOn) audio->stopMusic(0.6f);
 }
 
+// Tryb VSync z listy w oknie ustawień: 0 FIFO (VSync), 1 IMMEDIATE (bez czekania), 2 MAILBOX (bez rozrywania obrazu).
 void GameSettings::applyPresentMode(Engine& engine) const {
     static const PresentMode modes[] = {PresentMode::Fifo, PresentMode::Immediate, PresentMode::Mailbox};
     engine.setPresentMode(modes[std::clamp(presentMode, 0, 2)]);
@@ -160,6 +162,7 @@ std::string GameSettings::resolutionLabel(int width, int height) {
     return std::to_string(width) + " x " + std::to_string(height) + " (" + ratio + ")";
 }
 
+// Nazwy presetów cieni do listy wyboru (indeks = shadowQuality).
 const std::vector<std::string>& GameSettings::shadowQualityNames() {
     static const std::vector<std::string> names = {"Wyłączone", "Niskie", "Średnie", "Wysokie"};
     return names;

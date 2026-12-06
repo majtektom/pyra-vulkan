@@ -336,6 +336,7 @@ const Color kPanelWarn{1.0f, 0.75f, 0.4f, 1.0f};
 const Color kPanelBad{1.0f, 0.5f, 0.35f, 1.0f};
 } // namespace
 
+// Panel zaznaczonej flagi: budynek przy niej, towary leżące na fladze z liczbami, drogi i połączenie z magazynem.
 void SettlersApp::drawFlagPanel(float px, float py) {
     const World& w = *world_;
     const Flag& fl = w.flags[selectedFlag_];
@@ -521,6 +522,7 @@ void SettlersApp::describeBuildingGoods(const Building& b, PanelText& status, Pa
     }
 }
 
+// Panel zaznaczonej jednostki: nazwa, pasek i liczby PŻ, stan (co robi), praca osadnika albo atak i zasięg żołnierza.
 void SettlersApp::drawUnitPanel(float px, float py) {
     const World& w = *world_;
     const Unit& u = w.units[selectedUnits_[0]];

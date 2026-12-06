@@ -6,6 +6,8 @@
 
 namespace engine3d {
 
+// DrawBindCache pamięta, co już jest podpięte w buforze poleceń - kolejne paczki z tym samym potokiem/buforem nie
+// nagrywają tego samego polecenia drugi raz (licznik `skipped` mówi, ile zaoszczędziliśmy).
 void DrawBindCache::bindPipeline(VkCommandBuffer cmd, VkPipeline p) {
     if (p == pipeline) { ++skipped; return; }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
@@ -19,6 +21,7 @@ void DrawBindCache::bindGlobalSet(VkCommandBuffer cmd, VkPipelineLayout l, VkDes
     set0 = set;
 }
 
+// Bufor wierzchołków w danym slocie (0 - wierzchołki, 1 - dane kości / instancji), tylko gdy inny niż ostatnio.
 void DrawBindCache::bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer) {
     if (vertex[slot] == buffer) { ++skipped; return; }
     const VkDeviceSize offset = 0;
@@ -26,6 +29,7 @@ void DrawBindCache::bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffe
     vertex[slot] = buffer;
 }
 
+// Bufor indeksów (32-bitowe), tylko gdy inny niż ostatnio.
 void DrawBindCache::bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer) {
     if (index == buffer) { ++skipped; return; }
     vkCmdBindIndexBuffer(cmd, buffer, 0, VK_INDEX_TYPE_UINT32);

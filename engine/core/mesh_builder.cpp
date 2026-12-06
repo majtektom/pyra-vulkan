@@ -8,6 +8,7 @@ namespace engine3d {
 
 namespace {
 
+// Wierzchołek siatki z pozycji, normalnej, koloru i współrzędnych tekstury (pola Vertex to tablice float, nie Vec3).
 Vertex makeVertex(const Vec3& p, const Vec3& n, const Vec3& c, float u, float v) {
     Vertex vert{};
     vert.position = {p.x, p.y, p.z};
@@ -263,6 +264,7 @@ MeshData MeshBuilder::makeBox(const Vec3& size, const Vec3& color) {
     return b.build();
 }
 
+// Gotowa siatka płaskiego pierścienia w płaszczyźnie XZ (np. znacznik zaznaczenia pod jednostką).
 MeshData MeshBuilder::makeRing(float innerRadius, float outerRadius, int segments, const Vec3& color) {
     MeshBuilder b;
     b.ring({0.0f, 0.0f, 0.0f}, innerRadius, outerRadius, segments, color);

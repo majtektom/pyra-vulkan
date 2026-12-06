@@ -6,6 +6,8 @@
 
 namespace engine3d {
 
+// Tworzy wszystko, czego potrzebuje renderer: swapchain, G-Buffer, mapy cieni, deskryptory, potoki przebiegów,
+// tekstury domyślne, profiler GPU. Błąd - false i wpis w logu.
 bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableValidationLayers) {
     if (!vulkanContext_) {
         LOG_ERROR("brak kontekstu Vulkan przy inicjalizacji renderera");
@@ -63,6 +65,10 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
     }
 }
 
+// Jedna klatka: 1) czekanie na wolny slot klatki, 2) pobranie obrazu swapchaina, 3) UBO i przygotowanie,
+// 4) nagranie przebiegów: cienie -> (mgła po cieniach) -> G-Buffer -> GTAO -> oświetlenie deferred -> kopia sceny ->
+// kafle głębokości (test zasłonięcia następnej klatki) -> przezroczyste -> nakładki/GUI, 5) wysłanie i prezentacja.
+// Dzięki kMaxFrames slotom CPU nagrywa klatkę N, a GPU w tym czasie liczy wcześniejsze.
 void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& view) {
     if (!vulkanContext_ || !vulkanContext_->device()) return;
 
@@ -83,12 +89,15 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     if (!swapchain_) return;
     Profiler::get().lap("render.paczki (renderFrame)");
 
+    // Czekamy, aż GPU skończy klatkę, która używała tego slotu 3 klatki temu - dopiero wtedy wolno nadpisać jej UBO,
+    // bufor poleceń i deskryptory. Tu CPU czeka, gdy GPU nie nadąża ("czekanie na GPU" w profilu).
     vulkanContext_->graphicsTimeline().wait(timelineCounters_[currentFrame_]);
     Profiler::get().lap("render.czekanie na GPU");
     if (gpuProfiler_ && gpuProfiler_->enabled())
         gpuProfiler_->collect(vulkanContext_->graphicsTimeline().completedValue());
     applyDescriptorWrites();   // timeline potwierdza zakończenie użycia setu tej klatki - zaległe podmiany tekstur
 
+    // Obraz swapchaina do rysowania; nieaktualny swapchain (zmiana okna) - odtwarzamy go i pomijamy klatkę.
     uint32_t imageIndex = 0;
     try {
         imageIndex = swapchain_->acquireNextImage(imageAvailableSemaphores_[currentFrame_]);
@@ -181,6 +190,8 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     vkEndCommandBuffer(cmd);
     Profiler::get().lap("render.deferred+przezr.+GUI (nagrywanie)");
 
+    // Wysłanie: GPU czeka na semafor "obraz pobrany" dopiero przed zapisem koloru (wcześniejsze przebiegi - cienie,
+    // G-Buffer - mogą ruszyć od razu), sygnalizuje "gotowy do pokazania" i nową wartość timeline tej klatki.
     VkSemaphoreSubmitInfo acquired{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     acquired.semaphore = imageAvailableSemaphores_[currentFrame_];
     acquired.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -197,6 +208,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     currentFrame_ = (currentFrame_ + 1) % kMaxFrames;
 }
 
+// Sprzątanie przy zamknięciu: czekamy na GPU i niszczymy zasoby w odwrotnej kolejności do tworzenia.
 void Renderer::RendererImpl::cleanup() {
     if (cleanedUp_ || !vulkanContext_ || !vulkanContext_->device()) return;
     VkDevice device = vulkanContext_->device();
@@ -250,6 +262,8 @@ void Renderer::RendererImpl::cleanup() {
     cleanedUp_ = true;
 }
 
+// VSync: FIFO (czeka na odświeżenie monitora), Mailbox (bez rwania obrazu, najnowsza klatka), Immediate (bez
+// czekania - może rwać obraz). Zmiana wymaga nowego swapchaina.
 void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
     if (std::getenv("ENGINE_NOVSYNC")) mode = PresentMode::Immediate;   // pomiary: wygrywa z ustawieniami gry
     if (presentMode_ == mode) return;
@@ -263,6 +277,7 @@ void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
     }
 }
 
+// Tryb siatki: potoki G-Buffera z innym polygonMode - niszczymy stare (po waitIdle) i budujemy nowe.
 void Renderer::RendererImpl::setWireframeEnabled(bool enabled) {
     if (wireframeEnabled_ != enabled) {
         wireframeEnabled_ = enabled;
@@ -294,6 +309,8 @@ void Renderer::RendererImpl::setWireframeEnabled(bool enabled) {
     }
 }
 
+// Przepisuje światła sceny (najwyżej kMaxLights) do formatu tablicy świateł w UBO. Mapy cieni (kaskady słońca,
+// ćwiartki atlasu dla świateł lokalnych) przydziela potem co klatkę assignShadowSlots.
 void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
     // Renderer otrzymuje gotowy batch swiatel z ECS i konwertuje go
     // do formatu UBO wykorzystywanego przez deferred/PBR pass.
@@ -343,6 +360,7 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
     }
 }
 
+// Dodatek renderowania (niebo, GUI, cząsteczki...) po nazwie; nullptr - nie ma takiego.
 IRenderFeature* Renderer::RendererImpl::getFeature(const std::string& name) {
     for (auto& f : features_) {
         if (f->getName() == name) return f.get();
@@ -350,6 +368,7 @@ IRenderFeature* Renderer::RendererImpl::getFeature(const std::string& name) {
     return nullptr;
 }
 
+// Usuwa dodatek renderowania po nazwie (wzorzec erase-remove).
 void Renderer::RendererImpl::removeFeature(const std::string& name) {
     auto it = std::remove_if(features_.begin(), features_.end(),
         [&name](const std::shared_ptr<IRenderFeature>& f) {
@@ -358,6 +377,7 @@ void Renderer::RendererImpl::removeFeature(const std::string& name) {
     features_.erase(it, features_.end());
 }
 
+// Bufory na klatkę w locie: UBO (stałe klatki) i macierze instancji - w pamięci widocznej dla CPU, zapis wprost.
 void Renderer::RendererImpl::createUniformBuffers() {
     const VkDeviceSize bufferSize = sizeof(GlobalUBO);
     uniformBuffers_.resize(kMaxFrames);
@@ -378,6 +398,7 @@ void Renderer::RendererImpl::createUniformBuffers() {
     screenshotStartTicks_ = SDL_GetTicks();
 }
 
+// Czy w tej klatce zrobić zrzut ekranu (ENGINE_SCREENSHOT): ścieżka podana, jeszcze nie zrobiony, minął czas startu.
 bool Renderer::RendererImpl::screenshotDue() const {
     if (screenshotPath_.empty() || screenshotDone_ || screenshotBuffer_) return false;
     return static_cast<double>(SDL_GetTicks() - screenshotStartTicks_) / 1000.0 >= screenshotTime_;
@@ -431,6 +452,8 @@ void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
     screenshotBuffer_.reset();
 }
 
+// Miejsce na `count` macierzy w buforze instancji tej klatki; `base` - numer pierwszej (shader czyta
+// instances[base + SV_InstanceID]). nullptr - bufor pełny, paczki rysuje się wtedy pojedynczo.
 Matrix4* Renderer::RendererImpl::allocateInstances(uint32_t count, uint32_t& base) {
     if (count > kMaxInstancesPerFrame - instancesUsed_) return nullptr;
     auto* mapped = static_cast<Matrix4*>(instanceBuffers_[currentFrame_]->map());
@@ -440,6 +463,8 @@ Matrix4* Renderer::RendererImpl::allocateInstances(uint32_t count, uint32_t& bas
     return mapped + base;
 }
 
+// Wypełnia UBO klatki (GlobalUBO, w shaderach `globals.hlsl`): kamera, macierze kaskad cieni, światła, mgła, niebo,
+// ustawienia AO. Zapis do bufora slotu tej klatki - GPU skończyło go czytać (czekaliśmy na timeline).
 void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     GlobalUBO ubo{};
     ubo.view = view.view;
@@ -653,6 +678,8 @@ void Renderer::RendererImpl::reuseFarCascade(uint32_t lightIndex, LightData& l, 
     cache.direction = shadowDir;
 }
 
+// Pula i zestawy deskryptorów klatki (set 0): UBO, tablica tekstur bindless (UPDATE_AFTER_BIND - wolno podmieniać
+// tekstury, gdy set jest podpięty), mapa cieni i bufor macierzy instancji. Jeden set na klatkę w locie.
 void Renderer::RendererImpl::createDescriptorResources() {
     VkDevice device = vulkanContext_->device();
     
@@ -712,6 +739,8 @@ void Renderer::RendererImpl::createDescriptorResources() {
     }
 }
 
+// Nowy rozmiar okna / tryb prezentacji: czekamy na GPU, niszczymy zasoby zależne od rozdzielczości (G-Buffer, kopia
+// sceny), odtwarzamy swapchain i tworzymy je od nowa w nowym rozmiarze.
 void Renderer::RendererImpl::recreateSwapChain() {
     VkDevice device = vulkanContext_->device();
     vkDeviceWaitIdle(device);
@@ -732,6 +761,8 @@ void Renderer::RendererImpl::endSingleTimeCommands(VkCommandBuffer cmd) {
     vk::endOneTimeCommands(vulkanContext_->device(), vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(), cmd);
 }
 
+// Semafory "obraz pobrany ze swapchaina" (jeden na klatkę w locie) i liczniki timeline - wartość timeline zapisana
+// przy wysłaniu klatki mówi potem CPU, kiedy GPU skończyło z jej zasobami.
 void Renderer::RendererImpl::createSyncObjects() {
     VkDevice device = vulkanContext_->device();
 
@@ -746,6 +777,8 @@ void Renderer::RendererImpl::createSyncObjects() {
     createPresentSemaphores();
 }
 
+// Semafor "obraz gotowy do pokazania" - jeden na OBRAZ swapchaina, nie na klatkę: prezentacja może trzymać
+// semafor dłużej niż trwa nasza klatka, więc ponowne użycie wg klatki mogłoby zasygnalizować zajęty semafor.
 void Renderer::RendererImpl::createPresentSemaphores() {
     VkDevice device = vulkanContext_->device();
     VkSemaphoreCreateInfo semaphoreInfo{};
@@ -758,12 +791,14 @@ void Renderer::RendererImpl::createPresentSemaphores() {
     }
 }
 
+// Niszczy semafory prezentacji (przy zmianie swapchaina może zmienić się liczba obrazów).
 void Renderer::RendererImpl::destroyPresentSemaphores() {
     VkDevice device = vulkanContext_->device();
     for (VkSemaphore sem : presentReadySemaphores_) if (sem) vkDestroySemaphore(device, sem, nullptr);
     presentReadySemaphores_.clear();
 }
 
+// Jeden bufor poleceń na klatkę w locie (kMaxFrames) - klatka N nagrywa swój, gdy GPU wykonuje jeszcze N-1 i N-2.
 void Renderer::RendererImpl::createCommandBuffers() {
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;

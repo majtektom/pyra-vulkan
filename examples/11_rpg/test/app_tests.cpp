@@ -25,6 +25,7 @@ namespace rpg {
 using namespace engine3d;
 
 namespace {
+// Test UI: wstrzyknięcie naciśnięcia/puszczenia klawisza do kolejki zdarzeń SDL (gra widzi je jak prawdziwe).
 void pushKey(SDL_Scancode sc, bool down) {
     SDL_Event ev{};
     ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
@@ -33,6 +34,7 @@ void pushKey(SDL_Scancode sc, bool down) {
     SDL_PushEvent(&ev);
 }
 
+// Test UI: ruch kursora do (x, y).
 void pushMouseMove(float x, float y) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_MOTION;
@@ -41,6 +43,7 @@ void pushMouseMove(float x, float y) {
     SDL_PushEvent(&ev);
 }
 
+// Test UI: lewy przycisk myszy w dół / w górę.
 void pushMouseButton(bool down) {
     SDL_Event ev{};
     ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
@@ -49,6 +52,7 @@ void pushMouseButton(bool down) {
     SDL_PushEvent(&ev);
 }
 
+// Test UI: względny ruch myszy (obrót kamery).
 void pushMouseDelta(float dx, float dy) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_MOTION;
@@ -57,6 +61,7 @@ void pushMouseDelta(float dx, float dy) {
     SDL_PushEvent(&ev);
 }
 
+// Koniec testu - zamknięcie gry.
 void requestQuit() {
     SDL_Event ev{};
     ev.type = SDL_EVENT_QUIT;
@@ -97,6 +102,7 @@ bool fightEnemy(World& w, int i, float maxSeconds) {
     return w.enemies[i].state == ActorState::Dead;
 }
 
+// Pierwszy luźny obiekt danego rodzaju z ciałem fizyki (-1 - brak).
 int firstLoose(const World& w, LooseKind kind) {
     for (size_t i = 0; i < w.loose.size(); ++i) {
         if (w.loose[i].kind == kind && w.looseBody(i)) return static_cast<int>(i);
@@ -117,6 +123,7 @@ bool ragdollLying(const World& w, const Enemy& e, float& chestRatio, float& join
     return chestRatio < 0.5f && jointError < 0.6f;
 }
 
+// Klika "dalej" w rozmowie, aż się skończy (najwyżej 20 razy).
 void advanceDialogue(World& w) {
     for (int i = 0; i < 20 && w.dialogue.active(); ++i) {
         HeroCommand cmd;
@@ -242,6 +249,7 @@ void RpgApp::runPhysicsTests() {
     }
 }
 
+// Wynik sprawdzenia w teście UI do logu; błąd zwiększa licznik (na końcu "koniec, błędów: N").
 void RpgApp::uiCheck(const char* name, bool ok) {
     if (!ok) ++uiErrors_;
     LOG_INFO("[uitest] {}: {}", name, ok ? "OK" : "BŁĄD");
@@ -804,6 +812,7 @@ HeroCommand RpgApp::autoplayCommand() {
     return cmd;
 }
 
+// Bot przechodzi misję (RPG_AUTOPLAY): co 10 s log stanu, sterowanie bohaterem jak gracz (HeroCommand).
 void RpgApp::updateAutoplay(float dt) {
     autoplayLog_ += dt;
     if (autoplayLog_ >= 10.0f) {

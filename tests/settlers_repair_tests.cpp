@@ -9,6 +9,7 @@ void expect(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+// Ułamek HP z zaokrągleń w starym zapisie to nie uszkodzenie - pełny budynek nie zgłasza naprawy.
 void roundingResidueFromOldSaveIsNotDamage() {
     Building house;
     house.alive = house.constructed = true;
@@ -20,6 +21,7 @@ void roundingResidueFromOldSaveIsNotDamage() {
     expect(!house.repairBlocked && !buildingNeedsRepair(house), "pełny dom nie wymaga desek na naprawę");
 }
 
+// Prawdziwe uszkodzenie (wyraźnie mniej HP) zachowuje prośbę o naprawę po normalizacji stanu.
 void actualDamageKeepsRepairRequest() {
     Building house;
     house.alive = house.constructed = true;
@@ -40,6 +42,7 @@ void actualDamageKeepsRepairRequest() {
 }
 }
 
+// Testy stanu napraw budynków Osadników (wczytane zapisy).
 int main() {
     try {
         roundingResidueFromOldSaveIsNotDamage();

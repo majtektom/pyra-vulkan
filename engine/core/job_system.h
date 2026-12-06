@@ -45,6 +45,8 @@ public:
         }
     }
 
+    // Zatrzymanie puli: flaga `stopping_` pod muteksem, budzimy wszystkie wątki i czekamy, aż skończą (join) -
+    // zadania już w kolejce zostaną jeszcze wykonane (workerLoop kończy dopiero przy pustej kolejce).
     ~JobSystem() {
         {
             std::unique_lock<std::mutex> lock(mutex_);
@@ -168,6 +170,8 @@ private:
         return true;
     }
 
+    // Pętla wątku roboczego: śpi na zmiennej warunkowej, dopóki nie ma zadań, bierze jedno z kolejki (pod muteksem)
+    // i wykonuje je już bez blokady - inne wątki mogą w tym czasie brać kolejne.
     void workerLoop() {
         while (true) {
             std::function<void()> job;

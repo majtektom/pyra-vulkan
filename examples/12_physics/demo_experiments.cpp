@@ -71,6 +71,7 @@ void ensureRopeMesh(Engine& engine, std::vector<std::string>& builtMeshes) {
 
 } // namespace
 
+// Strefa doświadczeń z wynikami do porównania ze wzorami: rzut ukośny, wahadło, sprężyna, trzy odbicia (sprężystość).
 void PhysicsDemo::createExperiments() {
     for (Entity* e : labVisualEntities_) scene_->removeEntity(e);
     labVisualEntities_.clear();

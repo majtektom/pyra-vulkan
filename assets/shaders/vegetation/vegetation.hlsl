@@ -23,12 +23,15 @@ struct VertexOutput
     [[vk::location(4)]] float3 worldNormal : TEXCOORD3;
 };
 
+// UWAGA: tylko część 3x3 macierzy modelu (bez odwracania) - poprawne przy skali równej we wszystkich osiach.
 float3x3 inverseTranspose3x3(float4x4 m)
 {
     float3x3 a = float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
     return a;
 }
 
+// Kołysanie roślin na wietrze: przesunięcie sinusem zależnym od czasu i pozycji (sąsiednie rośliny nie w fazie),
+// rosnące z wysokością wierzchołka - podstawa stoi w miejscu.
 VertexOutput vertexMain(VertexInput input)
 {
     float3 pos = input.position;
@@ -49,6 +52,7 @@ VertexOutput vertexMain(VertexInput input)
     return output;
 }
 
+// Roślina do G-Buffera: alpha-test liści, potem zwykła powierzchnia PBR.
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Kolor bazowy (tekstura x kolor wierzchołka x kolor materiału); poniżej progu alfy - piksel odrzucony.

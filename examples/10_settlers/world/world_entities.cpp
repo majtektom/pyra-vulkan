@@ -10,6 +10,8 @@
 
 namespace settlers {
 
+// Pusty świat: rezerwacja wektorów z zapasem (indeksy są identyfikatorami - nie mogą się przesuwać przy realokacji
+// w trakcie przechodzenia po nich).
 World::World(Engine& engine, const GameMaterials& materials) : engine_(engine), materials_(materials) {
     // Rezerwacja z zapasem - indeksy do wektorów są używane jako identyfikatory obiektów.
     units.reserve(2048);
@@ -81,6 +83,7 @@ void World::pushMessage(const std::string& text, MsgKind kind) {
     while (messages.size() > 6) messages.pop_front();
 }
 
+// Czy minęło `interval` sekund od ostatniego takiego komunikatu (wtedy zapisuje nowy czas) - bez zalewania gracza powtórkami.
 bool World::messageDue(float& lastTime, float interval) {
     if (gameTime - lastTime <= interval) return false;
     lastTime = gameTime;

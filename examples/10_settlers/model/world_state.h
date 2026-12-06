@@ -352,6 +352,7 @@ enum class MsgKind {
     Danger,    // strata albo zagrożenie: atak, zniszczenie, brak dojścia (czerwony)
     Neutral,   // potwierdzenie bez oceny: usunięto flagę (szary)
 };
+// Kolor komunikatu wg rodzaju (informacja, sukces, ostrzeżenie, zagrożenie).
 [[nodiscard]] inline std::array<float, 4> messageColor(MsgKind kind) {
     switch (kind) {
     case MsgKind::Info: return {0.8f, 0.9f, 1.0f, 1.0f};

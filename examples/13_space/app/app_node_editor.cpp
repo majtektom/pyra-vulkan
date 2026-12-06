@@ -125,6 +125,8 @@ SpaceApp::NodeSpot SpaceApp::nodeSpot(int node) const {
     return spot;
 }
 
+// Indeks wybranego węzła manewru albo -1. Wybór pamiętamy po czasie węzła (nie po indeksie), bo po dodaniu
+// albo usunięciu innych węzłów indeksy się przesuwają.
 int SpaceApp::selectedNode() const {
     if (sim_.nodes.empty()) return -1;
     for (size_t i = 0; i < sim_.nodes.size(); ++i) {
@@ -133,11 +135,14 @@ int SpaceApp::selectedNode() const {
     return 0;   // wybrany już wykonany (albo plan od planisty) - następny w kolejce
 }
 
+// Wybiera węzeł manewru (zapamiętuje jego czas).
 void SpaceApp::selectNode(int node) {
     if (node < 0 || node >= static_cast<int>(sim_.nodes.size())) return;
     selectedNodeTime_ = sim_.nodes[static_cast<size_t>(node)].time;
 }
 
+// Nowy węzeł manewru w chwili time, wstawiony tak, żeby lista została posortowana po czasie (upper_bound).
+// Kliknięcie bliżej niż 2 s od istniejącego tylko go wybiera.
 int SpaceApp::addNode(double time) {
     // Tuż obok istniejącego (< 2 s) - tylko go wybieramy.
     for (size_t i = 0; i < sim_.nodes.size(); ++i) {
@@ -156,6 +161,7 @@ int SpaceApp::addNode(double time) {
     return index;
 }
 
+// Usuwa wybrany węzeł i wybiera sąsiedni. Pierwszy węzeł usuwa FlightSim::removeNode (zdejmuje też blokadę kierunku zapłonu).
 void SpaceApp::removeSelectedNode() {
     const int i = selectedNode();
     if (i < 0) return;
@@ -337,6 +343,9 @@ void SpaceApp::nodeHandles(const MapPoint& p, const OrbitState& at, const DVec3&
     if (overCenter || nodeHandle_ == 6) text("przeciągnij - przesuń węzeł po orbicie", p.x + 14.0f * u, p.y + 26.0f * u, 14.0f, kDimColor);
 }
 
+// Panel "Planowanie manewru" na mapie: wybór manewru z listy, gotowe manewry wokół jednego ciała (okrąg w Pe/Ap,
+// Hohmann, ustaw Ap/Pe, nachylenie - liczone od obecnej orbity albo od miejsca świeżo klikniętego węzła), przelot,
+// korekta, asysta, spotkanie ze stopniem oraz ręczna edycja Δv i chwili wybranego zapłonu (+/- z powtarzaniem).
 void SpaceApp::drawNodeEditor() {
     const float u = ui_;
     const float x = 12 * u, w = 330 * u, h = 434 * u, y = screenH_ - h - 12 * u;

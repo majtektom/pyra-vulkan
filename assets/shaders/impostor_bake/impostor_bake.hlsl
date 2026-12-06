@@ -39,6 +39,8 @@ struct BakeOutput
     float4 normal : SV_Target1;
 };
 
+// Wypiekanie impostora: rzut prostokątny modelu na płaszczyznę jednego kierunku patrzenia (osie right/up klatki),
+// normalna zapisana w układzie klatki - impostor odtworzy z niej oświetlenie.
 VertexOutput vertexMain(VertexInput input)
 {
     const float3 p = input.position - origin.xyz;
@@ -53,6 +55,7 @@ VertexOutput vertexMain(VertexInput input)
     return output;
 }
 
+// Kolor (alpha-test jak liście w grze) i normalna klatki do dwóch tekstur atlasu.
 BakeOutput fragmentMain(VertexOutput input)
 {
     const float4 base = baseColorTexture.Sample(baseColorSampler, input.texCoord) * float4(input.color, 1.0) * colorFactor;

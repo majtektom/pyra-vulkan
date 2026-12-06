@@ -12,6 +12,7 @@ namespace {
 
 int failures = 0;
 
+// Wynik sprawdzenia - przy błędzie wypisuje opis i liczy błędy.
 void check(bool ok, const char* what) {
     if (!ok) {
         std::printf("BŁĄD: %s\n", what);
@@ -47,6 +48,7 @@ MeshData leafCloud() {
     return m;
 }
 
+// Przerzedzanie kartek liści (buildMeshLod): zostaje zadana część kartek; mała siatka (poniżej minCardsToThin) bez zmian.
 void cardThinning() {
     const MeshData leaves = leafCloud();
     MeshLodStats stats;
@@ -66,6 +68,7 @@ void cardThinning() {
     check(few.cardsKept == 2000 && few.trianglesAfter == 4000, "poniżej minCardsToThin siatka bez zmian");
 }
 
+// Upraszczanie przez grupowanie wierzchołków w komórkach: mniej trójkątów, a granice bryły prawie te same.
 void clustering() {
     // Gęsta kula (jeden duży kawałek): grupowanie w komórkach zmniejsza liczbę trójkątów, granice prawie te same.
     MeshBuilder b;
@@ -102,6 +105,7 @@ void lodChoice() {
 
 } // namespace
 
+// Testy poziomów szczegółów siatek (core/mesh_lod).
 int main() {
     cardThinning();
     clustering();

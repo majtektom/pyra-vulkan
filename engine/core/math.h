@@ -161,6 +161,8 @@ struct Matrix4 {
     return degrees * PI / 180.0f;
 }
 
+// Kwaternion o długości 1. Obrót opisuje tylko kwaternion jednostkowy; po wielu mnożeniach błędy zaokrągleń
+// rozciągają go - normalizacja przywraca długość 1 (zerowy zostawiamy jako "brak obrotu").
 [[nodiscard]] inline Quaternion normalize(const Quaternion& quaternion) {
     const float length = std::sqrt(
         quaternion.x * quaternion.x +
@@ -184,6 +186,8 @@ struct Matrix4 {
     return {-quaternion.x, -quaternion.y, -quaternion.z, quaternion.w};
 }
 
+// Złożenie obrotów: multiply(a, b) = najpierw b, potem a (jak przy macierzach - prawy działa pierwszy).
+// Wzór to iloczyn Hamiltona: część skalarna w = wa*wb - ua.ub, wektorowa = wa*ub + wb*ua + ua x ub.
 [[nodiscard]] inline Quaternion multiply(const Quaternion& left, const Quaternion& right) {
     return {
         left.w * right.x + left.x * right.w + left.y * right.z - left.z * right.y,
@@ -193,6 +197,8 @@ struct Matrix4 {
     };
 }
 
+// Obrót o kąt wokół osi: kwaternion (oś * sin(kąt/2), cos(kąt/2)). Połowa kąta, bo wektor obracamy wzorem
+// q * v * q^-1 - kwaternion "działa" na wektor dwa razy.
 [[nodiscard]] inline Quaternion quaternionFromAxisAngle(const Vec3& axis, float angleRadians) {
     const Vec3 unitAxis = normalize(axis);
     const float halfAngle = angleRadians * 0.5f;
@@ -372,6 +378,8 @@ struct Matrix3 {
     return matrix;
 }
 
+// Rzut prostokątny (bez perspektywy - daleko nie znaczy mniejsze), używany do kaskad cieni słońca: prostopadłościan
+// left..right, bottom..top, near..far przechodzi w przestrzeń clip Vulkana (x, y od -1 do 1, Y w dół, z od 0 do 1).
 [[nodiscard]] inline Matrix4 ortho(float left, float right, float bottom, float top, float nearPlane, float farPlane) {
     Matrix4 matrix = Matrix4::identity();
     matrix.values[0] = 2.0f / (right - left);
@@ -399,6 +407,9 @@ struct Matrix3 {
     return matrix;
 }
 
+// Macierz odwrotna 4x4 (cofa przekształcenie: świat -> widok -> z powrotem świat). Metoda: wyznaczniki 2x2 z dwóch
+// pierwszych (s) i dwóch ostatnich (c) kolumn - z nich wyznacznik całej macierzy i dopełnienia algebraiczne
+// (rozwinięcie Laplace'a). Macierz osobliwa (wyznacznik ~0, np. skala 0) nie ma odwrotnej - zwracamy jednostkową.
 [[nodiscard]] inline Matrix4 inverse(const Matrix4& m) {
     const auto& v = m.values;
     float s[6];
@@ -441,6 +452,7 @@ struct Matrix3 {
     return r;
 }
 
+// Ta sama macierz bez przesunięcia (np. widok nieba - niebo "jedzie" z kamerą, obraca się tylko z nią).
 [[nodiscard]] inline Matrix4 removeTranslation(const Matrix4& matrix) {
     Matrix4 result = matrix;
     result.values[12] = 0.0f;
@@ -449,6 +461,7 @@ struct Matrix3 {
     return result;
 }
 
+// Punkt razy macierz (w = 1 - punkt, przesunięcie działa; w = 0 - kierunek, tylko obrót i skala).
 [[nodiscard]] inline Vec3 transformPoint(const Matrix4& matrix, const Vec3& point, float w = 1.0f) {
     return {
         matrix.values[0] * point.x + matrix.values[4] * point.y + matrix.values[8] * point.z + matrix.values[12] * w,
@@ -457,6 +470,7 @@ struct Matrix3 {
     };
 }
 
+// Punkt przez macierz rzutu z dzieleniem perspektywicznym (x/w, y/w, z/w) - wynik w przestrzeni NDC.
 [[nodiscard]] inline Vec3 projectPoint(const Matrix4& matrix, const Vec3& point, float w = 1.0f) {
     const float clipX = matrix.values[0] * point.x + matrix.values[4] * point.y + matrix.values[8] * point.z + matrix.values[12] * w;
     const float clipY = matrix.values[1] * point.x + matrix.values[5] * point.y + matrix.values[9] * point.z + matrix.values[13] * w;

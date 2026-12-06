@@ -57,6 +57,9 @@ bool check(const Case& c, bool verbose) {
 
 } // namespace
 
+// Sprawdzenie planisty bez okna: dla celów (Rdza, Żar, Iskra, Szron), orbity zwykłej i wstecznej i kilku chwil startu
+// robi plan "O" i symuluje lot. Wypisuje "dociera: N / M"; kod wyjścia 0 tylko, gdy dotarły wszystkie
+// (-v - szczegóły wszystkich, "cel nachylenie start" - jeden przypadek).
 int main(int argc, char** argv) {
     bool verbose = false;
     std::vector<Case> cases;

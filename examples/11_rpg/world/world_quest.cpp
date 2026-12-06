@@ -20,11 +20,13 @@ std::string directionName(const Vec3& from, const Vec3& to) {
 }
 } // namespace
 
+// Zaczyna rozmowę od pierwszej linii.
 void World::startDialogue(std::vector<std::string> lines) {
     dialogue.lines = std::move(lines);
     dialogue.index = 0;
 }
 
+// Nowy etap zadania: komunikat z celem i zdarzenie (dźwięk) - poza pierwszym etapem.
 void World::setStage(QuestStage stage) {
     quest = stage;
     if (stage != QuestStage::TalkToElder) events.push_back({EventKind::QuestStep, hero.pos, 0.0f});
@@ -40,6 +42,7 @@ void World::setStage(QuestStage stage) {
     }
 }
 
+// Ilu obrońców obozu jeszcze żyje.
 int World::campGoblinsLeft() const {
     int n = 0;
     for (const auto& e : enemies) n += e.inCamp && e.alive && e.state != ActorState::Dead ? 1 : 0;
@@ -57,12 +60,14 @@ void World::updateQuest() {
     if (quest == QuestStage::DestroyPowder && powderLeft() == 0) setStage(QuestStage::ReportPowder);
 }
 
+// Czy bohater stoi przy kimś/czymś do interakcji (starszy, zamknięta skrzynia).
 bool World::canInteract() const {
     if (hero.state == ActorState::Dead) return false;
     if (distanceXZ(hero.pos, elder.pos) < kInteractRange) return true;
     return chest >= 0 && !props[chest].open && distanceXZ(hero.pos, props[chest].pos) < kInteractRange;
 }
 
+// Podpowiedź klawisza interakcji na ekranie.
 std::string World::interactHint() const {
     if (dialogue.active()) return "[E] dalej";
     if (distanceXZ(hero.pos, elder.pos) < kInteractRange) return "[E] Porozmawiaj ze starszym";
@@ -175,6 +180,7 @@ Vec3 World::objectivePos() const {
     return camp;
 }
 
+// Opis bieżącego celu (z kierunkiem do celu albo liczbą wrogów).
 std::string World::objectiveText() const {
     switch (quest) {
     case QuestStage::TalkToElder: return "Porozmawiaj ze starszym wioski";

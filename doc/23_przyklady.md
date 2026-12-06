@@ -41,7 +41,7 @@ package "Silnik" {
 | `09_vegetation` | roślinność, wiatr, teren | robisz lasy/trawę |
 | `10_settlers` | RTS: ekonomia, AI, transport, mgła wojny | robisz grę strategiczną |
 | `11_rpg` | RPG akcji: kamera z trzeciej osoby, postać glTF z animacjami zgranymi z ruchem (`GltfAnimator`), walka, misja | robisz grę akcji z jedną postacią |
-| `12_physics` | plac zabaw silnika fizyki: stosy, przeguby, ragdoll, CCD, woda, wyzwalacze, pojazd, debuger | uczysz się fizyki i chcesz ją przetestować |
+| `12_physics` | plac zabaw silnika fizyki: stosy, przeguby, ragdoll, CCD, woda, wyzwalacze, pojazd, liny i tkaniny (chwyt prawym przyciskiem), rozpad brył, debuger | uczysz się fizyki i chcesz ją przetestować; lekcja: [33_fizyka.md](33_fizyka.md) |
 | `13_space` | mechanika orbitalna i lot na silniku fizyki: start, orbita, przelot między planetami, lądowanie; planety LOD, atmosfera, mapa orbit, autopilot | robisz grę kosmiczną, duży świat (double + ruchomy układ fizyki) albo lot z ciągiem i oporem; równania, mapa obliczeń i podręcznik pilota: [examples/13_space/doc](../examples/13_space/doc/README.md) |
 
 ### 01 — minimalna aplikacja
@@ -143,7 +143,7 @@ Mapa plików jest w komentarzu na górze `main.cpp`, a opisy klas w
 ### 1. Katalog i CMake
 
 ```text
-examples/11_moja_gra/
+examples/14_moja_gra/
   main.cpp
   CMakeLists.txt
 ```
@@ -153,7 +153,7 @@ add_executable(moja_gra main.cpp)
 target_link_libraries(moja_gra PRIVATE engine3d)
 ```
 
-Dopisz `add_subdirectory(11_moja_gra)` w `examples/CMakeLists.txt`.
+Dopisz `add_subdirectory(14_moja_gra)` w `examples/CMakeLists.txt`.
 
 ### 2. Inicjalizacja
 

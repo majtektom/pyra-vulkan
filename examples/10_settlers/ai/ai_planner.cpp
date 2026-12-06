@@ -62,6 +62,7 @@ bool AiPlanner::knows(int f, const Vec3& p) const {
     return !w_.aiFogOfWar || w_.exploredBy(f, p) || w_.territoryOwnerAt(p) == f;
 }
 
+// Podsumowanie gospodarki frakcji dla AI: własne budynki wg typu, znane (spoza mgły) budynki wroga, zapasy, ludność.
 AiPlanner::Economy AiPlanner::economyOf(int f) const {
     Economy e;
     for (size_t i = 0; i < w_.buildings.size(); ++i) {

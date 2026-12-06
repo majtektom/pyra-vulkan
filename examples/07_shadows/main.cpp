@@ -157,6 +157,7 @@ struct SceneLights {
     std::array<bool, 3> enabled{true, true, true};   // klawisze 1, 2, 3
 };
 
+// Trzy rodzaje świateł z cieniami: kierunkowe (słońce), punktowe (żarówka) i stożkowe (latarka) - każde z kolorowym znacznikiem.
 SceneLights createLights(Scene* scene, MaterialHandle material) {
     SceneLights lights;
     // Kierunkowe (słońce): bez pozycji, wszystkie promienie równoległe; kierunek, kolor (czerwony), natężenie.
@@ -191,6 +192,7 @@ void animateLights(SceneLights& lights, float time) {
     if (lights.enabled[2]) lights.spot->getComponent<LightComponent>()->direction = normalize(spot * -1.0f);
 }
 
+// L - oświetlenie, K - cienie, 1/2/3 - włączenie poszczególnych świateł.
 void handleToggleKeys(Engine& e, SceneLights& lights) {
     if (e.keyPressed(SDL_SCANCODE_L)) e.setLightingEnabled(!e.isLightingEnabled());
     if (e.keyPressed(SDL_SCANCODE_K)) e.setShadowsEnabled(!e.shadowsEnabled());
@@ -200,6 +202,7 @@ void handleToggleKeys(Engine& e, SceneLights& lights) {
     }
 }
 
+// Napisy: FPS i stan każdego światła (kolor: włączone/wyłączone).
 void drawHud(Engine& e, const SceneLights& lights) {
     using Color = std::array<float, 4>;
     const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.35f, 0.35f, 0.35f, 1.0f};
@@ -231,6 +234,7 @@ void drawHud(Engine& e, const SceneLights& lights) {
 
 } // namespace
 
+// Pokaz świateł i cieni: kierunkowe, punktowe i stożkowe nad prostą sceną.
 int main() {
     Engine engine;
     if (!engine.initialize("engine3d: directional + point + spot lights", 1280, 800)) return 1;

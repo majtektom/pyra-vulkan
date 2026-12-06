@@ -101,6 +101,7 @@ void Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const Render
     }
 }
 
+// Czy jakiś włączony dodatek rysuje na danym etapie (inaczej przebieg można pominąć).
 bool Renderer::RendererImpl::hasActiveFeature(IRenderFeature::Stage stage) const {
     for (const auto& feature : features_) {
         if (feature->isActive() && feature->getStage() == stage) return true;
@@ -108,6 +109,7 @@ bool Renderer::RendererImpl::hasActiveFeature(IRenderFeature::Stage stage) const
     return false;
 }
 
+// Rysuje dodatki danego etapu. Nakładki w odwrotnej kolejności dodania (dodany później - pod spodem, np. GUI gry nad HUD silnika).
 void Renderer::RendererImpl::executeFeatures(VkCommandBuffer cmd, const RenderView& view, IRenderFeature::Stage stage) {
     if (stage == IRenderFeature::Stage::Overlay) {
         auto rit = features_.rbegin();

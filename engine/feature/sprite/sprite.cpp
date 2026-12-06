@@ -13,6 +13,7 @@ namespace engine3d {
 
 namespace {
 
+// Dane jednej instancji sprite'a dla shadera: pozycja, rozmiar, kolor i wycinek UV klatki w arkuszu.
 SpriteInstanceData buildInstanceData(const SpriteSystem::Sprite& s) {
     SpriteInstanceData inst;
     inst.posX = s.position.x;
@@ -46,6 +47,7 @@ int SpriteSystem::addSprite(const Sprite& sprite) {
     return id;
 }
 
+// Usuwa wszystkie sprite'y i grupy (siatki i encje usuwa scena przy zmianie).
 void SpriteSystem::clear() {
     spriteCount_ = 0;
     groups_.clear();
@@ -81,6 +83,7 @@ void SpriteSystem::setAnim(int id, int framesX, int framesY, float timePerFrame,
     }
 }
 
+// Wycinek UV klatki w arkuszu framesX x framesY: klatka n leży w kolumnie n % framesX i wierszu n / framesX.
 void SpriteSystem::applyFrameUV(int id) {
     auto& s = sprites_[id];
     s.uvScaleU = 1.0f / static_cast<float>(s.framesX);
@@ -89,6 +92,8 @@ void SpriteSystem::applyFrameUV(int id) {
     s.uvOffsetV = static_cast<float>(s.currentFrame / s.framesX) * s.uvScaleV;
 }
 
+// Odlicza czas klatki animacji i przechodzi do następnej (w zakresie startFrame..endFrame, z zapętleniem albo
+// zatrzymaniem na ostatniej).
 void SpriteSystem::advanceAnimation(int id, float dt) {
     auto& s = sprites_[id];
     if (!s.playing) return;
@@ -117,6 +122,8 @@ void SpriteSystem::advanceAnimation(int id, float dt) {
     }
 }
 
+// Grupa sprite'ów z tego samego arkusza tekstury: jedna siatka (prostokąt) rysowana instancingiem - wszystkie
+// sprite'y grupy jednym poleceniem rysowania.
 void SpriteSystem::createSheetGroup(TextureHandle texHandle,
                                     const std::vector<int>& indices, int groupIdx) {
     int count = static_cast<int>(indices.size());
@@ -152,6 +159,7 @@ void SpriteSystem::createSheetGroup(TextureHandle texHandle,
     groups_.push_back(group);
 }
 
+// Sprite z sekwencji osobnych obrazów (każda klatka - inna tekstura): własna encja i materiał na każdą klatkę.
 void SpriteSystem::createSequenceEntity(int spriteId) {
     auto& s = sprites_[spriteId];
     std::string meshName = "spriteSeqMesh_" + std::to_string(spriteId);
@@ -244,6 +252,7 @@ void SpriteSystem::initialize(Scene& scene,
     initialized_ = true;
 }
 
+// Co klatkę: dane instancji aktywnych sprite'ów każdej grupy do jej bufora instancji.
 void SpriteSystem::updateSheetInstances() {
     for (size_t gi = 0; gi < groups_.size(); ++gi) {
         const auto& group = groups_[gi];
@@ -269,6 +278,7 @@ void SpriteSystem::updateSheetInstances() {
     }
 }
 
+// Co klatkę: encja sprite'a sekwencji dostaje materiał bieżącej klatki i pozycję/rozmiar.
 void SpriteSystem::updateSequenceEntities() {
     for (int i = 0; i < spriteCount_; ++i) {
         auto& s = sprites_[i];

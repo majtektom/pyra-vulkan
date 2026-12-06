@@ -14,6 +14,9 @@ MeshComponent::MeshComponent(const std::string& meshName)
 MeshComponent::MeshComponent(const MeshData& meshData)
     : Component("Mesh"), meshData(meshData) {}
 
+// Wybór poziomu szczegółów wg odległości: poziom k zaczyna się od lods[k].fromDistance (razy lodScale). Wokół każdej
+// granicy jest strefa przejścia (lodFadeFraction granicy) - w niej `fade` rośnie 0..1 i shader miesza dwa poziomy
+// ditheringiem (część pikseli z jednego, część z drugiego) zamiast nagłego przeskoku.
 MeshComponent::LodChoice MeshComponent::chooseLod(float distance, float lodScale, bool allowFade) const {
     LodChoice choice;
     for (size_t k = 0; k < lods.size(); ++k) {

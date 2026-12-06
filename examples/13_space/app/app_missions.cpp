@@ -19,6 +19,8 @@ namespace {
 struct BodyNames {
     const char *to, *of, *on;
 };
+// Polskie formy nazw ciał do komunikatów: biernik ("Kurs na Rdzę"), dopełniacz ("Orbita Rdzy"), miejscownik
+// ("Lądowanie na Rdzy"). Kolejność jak indeksy ciał w układzie.
 const BodyNames& bodyNames(int body) {
     static const BodyNames names[] = {{"Zorzę", "Zorzy", "Zorzy"}, {"Modrą", "Modrej", "Modrej"}, {"Perłę", "Perły", "Perle"},
                                       {"Rdzę", "Rdzy", "Rdzy"},    {"Żar", "Żaru", "Żarze"},      {"Popiół", "Popiołu", "Popiele"},
@@ -27,6 +29,8 @@ const BodyNames& bodyNames(int body) {
 }
 } // namespace
 
+// Nowa partia: statek na wyrzutni, cel misji i lista celów (Objective) zależna od rodzaju misji - główne odhacza się
+// po kolei, dodatkowe (optional) w dowolnej chwili.
 void SpaceApp::newGame(MissionKind mission) {
     autopilot_.stop();
     sim_.resetToPad();
@@ -215,6 +219,8 @@ bool SpaceApp::goalReached(const Objective& o, bool orbit) const {
     return false;
 }
 
+// Co klatkę sprawdza, czy spełniony jest następny cel główny (orbita = zamknięta, ponad atmosferą i terenem,
+// wewnątrz strefy wpływu) albo któryś dodatkowy; za wykonany cel - komunikat i dźwięk.
 void SpaceApp::updateObjectives() {
     if (objectives_.empty() || sim_.destroyed()) return;
     const OrbitElements el = computeElements(sim_.state(), sim_.ref().mu);

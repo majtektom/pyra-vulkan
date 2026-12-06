@@ -55,6 +55,9 @@ float bayer4(uint2 p)
 }
 
 [numthreads(8, 8, 1)]
+// GTAO dla jednego piksela (połowa rozdzielczości): w kilku kierunkach na ekranie szukamy "horyzontu" - najwyższego
+// kąta, pod którym widać geometrię w promieniu aoRadius. Im wyżej horyzont po obu stronach, tym mniej nieba widzi
+// punkt i tym ciemniej (całka z cosinusem po łuku między horyzontami). Wynik: widoczność 0..1 i głębokość do rozmycia.
 void mainAo(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= aoW || id.y >= aoH) return;
@@ -158,6 +161,8 @@ void mainAo(uint3 id : SV_DispatchThreadID)
 
 // Uśrednienie kwadratu 4 x 4 (okres szumu) z wagą podobieństwa odległości - nie miesza obiektu z tłem.
 [numthreads(8, 8, 1)]
+// Rozmycie 4x4 z wagą głębokości: sąsiad o bardzo innej odległości (inny obiekt) prawie się nie liczy - szum AO
+// znika, a krawędzie obiektów zostają ostre.
 void mainBlur(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= aoW || id.y >= aoH) return;

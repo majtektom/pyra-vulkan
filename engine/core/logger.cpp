@@ -17,6 +17,8 @@ namespace {
     std::atomic<unsigned> g_recentNext{0};
 }
 
+// Ostatnie wpisy logu w buforze kołowym o stałym rozmiarze (bez alokacji) - raport awarii wypisze je z obsługi
+// sygnału, gdzie nie wolno używać malloc.
 void Logger::remember(std::string_view message) {
     const unsigned slot = g_recentNext.fetch_add(1, std::memory_order_relaxed) % kRecentLines;
     const size_t n = std::min(message.size(), static_cast<size_t>(kRecentLineSize - 1));
@@ -37,6 +39,7 @@ void Logger::writeRecentLines(int fd) {
 }
 
 namespace {
+    // Nazwa poziomu logu do wypisania w nawiasie.
     std::string levelToString(LogLevel level) {
         switch (level) {
             case LogLevel::Trace:    return "TRACE";
@@ -48,6 +51,7 @@ namespace {
         }
     }
 
+    // Data i godzina z milisekundami - do porównywania, co działo się w tej samej chwili.
     std::string getTimestamp() {
         // Pobieranie aktualnego czasu systemowego z wysoką precyzją (milisekundy).
         // W silnikach graficznych precyzyjny czas jest kluczowy do analizy opóźnień (latency).
@@ -70,6 +74,7 @@ namespace {
     }
 }
 
+// Wypisanie na konsolę: błędy na stderr, reszta na stdout.
 void ConsoleBackend::log(LogLevel level, std::string_view message) {
     // Rozdzielenie strumieni: błędy trafiają na stderr, zwykłe info na stdout.
     // Pozwala to systemowi operacyjnemu na odpowiednie przekierowanie potoków.
@@ -80,12 +85,14 @@ void ConsoleBackend::log(LogLevel level, std::string_view message) {
     }
 }
 
+// Log do pliku (dopisywany na końcu - kolejne uruchomienia nie kasują poprzednich).
 FileBackend::FileBackend(const std::string& filename) {
     // Otwieranie pliku w trybie 'app' (append) zapewnia, że nowe logi 
     // nie nadpisują poprzedniej sesji silnika.
     file_.open(filename, std::ios::app);
 }
 
+// Zapis wpisu do pliku (od razu flush - przy awarii nic nie zginie w buforze).
 void FileBackend::log(LogLevel level, std::string_view message) {
     if (file_.is_open()) {
         file_ << formatLog(level, message) << std::flush;
@@ -96,6 +103,7 @@ void MultiBackend::addBackend(std::shared_ptr<LogBackend> backend) {
     backends_.push_back(std::move(backend));
 }
 
+// Ten sam wpis do wszystkich wyjść (konsola + plik).
 void MultiBackend::log(LogLevel level, std::string_view message) {
     for (auto& backend : backends_) {
         backend->log(level, message);
@@ -106,6 +114,7 @@ Logger::Logger() {
     backend_ = std::make_unique<ConsoleBackend>();
 }
 
+// Jeden wspólny logger (singleton) - makra LOG_INFO/WARN/ERROR piszą przez niego.
 Logger& Logger::getInstance() {
     static Logger instance;
     return instance;
@@ -115,6 +124,7 @@ void Logger::setLevel(LogLevel level) {
     minLevel_ = level;
 }
 
+// Podmiana wyjścia logu (pod muteksem - inny wątek może właśnie pisać).
 void Logger::setBackend(std::unique_ptr<LogBackend> backend) {
     std::lock_guard<std::mutex> lock(mutex_);
     backend_ = std::move(backend);
@@ -128,6 +138,7 @@ void Logger::useFileBackend(const std::string& filename) {
     setBackend(std::make_unique<FileBackend>(filename));
 }
 
+// Log jednocześnie na konsolę i do pliku.
 void Logger::useBothBackends(const std::string& filename) {
     auto multi = std::make_unique<MultiBackend>();
     multi->addBackend(std::make_shared<ConsoleBackend>());

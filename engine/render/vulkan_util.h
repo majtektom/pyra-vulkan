@@ -47,6 +47,7 @@ namespace vk {
     const VkVertexInputAttributeDescription* attributes,
     size_t attributeCount);
 
+// Wersja dla tablicy/wektora atrybutów: zostawia tylko atrybuty, które shader wierzchołków (SPIR-V) naprawdę czyta.
 template <typename Container>
 [[nodiscard]] std::vector<VkVertexInputAttributeDescription> filterVertexAttributes(
     const std::vector<char>& vertexSpirv, const Container& attributes) {

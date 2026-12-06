@@ -414,6 +414,7 @@ void SettlersApp::trainSelected(UnitType type) {
     }
 }
 
+// Koszary: włącza/wyłącza samoczynne szkolenie (proporcja mieczników do łuczników liczona od nowa).
 void SettlersApp::toggleAutoTrainSelected() {
     if (selectedBuilding_ < 0 || spectator_) return;
     Building& b = world_->buildings[selectedBuilding_];
@@ -423,6 +424,7 @@ void SettlersApp::toggleAutoTrainSelected() {
     b.autoTrainTimer = 0.0f;
 }
 
+// Koszary: zmienia udział mieczników w samoczynnym szkoleniu (0..100%).
 void SettlersApp::changeSwordShareSelected(int delta) {
     if (selectedBuilding_ < 0 || spectator_) return;
     Building& b = world_->buildings[selectedBuilding_];
@@ -466,6 +468,7 @@ void SettlersApp::toggleSleepSelected() {
     world_->setBuildingSleeping(selectedBuilding_, !b.sleeping);
 }
 
+// Wieża gracza: załoga wychodzi (np. żeby obsadzić inną wieżę).
 void SettlersApp::releaseGarrisonSelected() {
     if (selectedBuilding_ < 0 || spectator_) return;
     const Building& b = world_->buildings[selectedBuilding_];
@@ -573,6 +576,7 @@ void SettlersApp::beginRoad(int fromFlag) {
     dragging_ = false;
 }
 
+// Koniec trybu rysowania drogi bez budowy.
 void SettlersApp::cancelRoad() {
     roadMode_ = false;
     roadStart_ = -1;
@@ -683,6 +687,7 @@ void SettlersApp::changeCarriers(int delta) {
     fs.carrierTarget = std::clamp(fs.carrierTarget + delta, 0, 80);
 }
 
+// Limit zapasu towaru (krok kStockLimitStep): powyżej maksimum - "bez limitu", z "bez limitu" w dół - maksimum.
 void SettlersApp::changeStockLimit(CarryType good, int delta) {
     int& lim = world_->factions[kPlayer].stockLimit[static_cast<int>(good)];
     if (lim >= kNoStockLimit) {
@@ -695,6 +700,7 @@ void SettlersApp::changeStockLimit(CarryType good, int delta) {
 }
 
 
+// Tragarze: tryb automatyczny (gra sama dobiera liczbę) albo ręczny - zaczyna od obecnej automatycznej liczby.
 void SettlersApp::toggleCarrierAuto() {
     if (spectator_) return;
     FactionState& fs = world_->factions[kPlayer];

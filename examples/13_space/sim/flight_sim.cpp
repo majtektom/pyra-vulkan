@@ -16,6 +16,7 @@ constexpr double kSurfaceLeave = 6000.0;   // wyżej - spada swobodnie (różne 
 constexpr float kMaxLocal = 800.0f;        // tak daleko statek może odlecieć od początku bańki przy powierzchni
 } // namespace
 
+// Krótka nazwa trybu stabilizacji (SAS) na HUD.
 const char* sasModeName(SasMode m) {
     switch (m) {
     case SasMode::Off: return "wył.";
@@ -48,11 +49,13 @@ Quaternion rotationBetween(const Vec3& from, const Vec3& to) {
 
 Quaternion rotationTo(const DVec3& dir) { return rotationBetween({0.0f, 1.0f, 0.0f}, toFloat(dir)); }
 
+// Teren każdego ciała (wspólny dla fizyki i grafiki) i statek na wyrzutni.
 FlightSim::FlightSim() {
     for (const CelestialBody& b : system_.bodies()) terrains_.push_back(std::make_shared<PlanetTerrain>(b));
     resetToPad();
 }
 
+// Nowy, pusty świat fizyki i wyzerowany stan lotu (szczątki, wyrzutnia, kafle kolizji, przyspieszenie, nagrzewanie...).
 void FlightSim::createWorld() {
     nodeCacheValid_ = false;
     physics_ = PhysicsWorld{};
@@ -208,6 +211,8 @@ const std::vector<double>& FlightSim::warpRates() {
     return rates;
 }
 
+// Czy wolno włączyć przyspieszenie czasu "na szynach" (sam ruch po orbicie, bez fizyki): silniki wyłączone,
+// statek nad atmosferą i górami, tor nie schodzi w atmosferę. Na ziemi - zawsze. Powód odmowy trafia do why.
 bool FlightSim::canUseRails(std::string* why) const {
     auto no = [&](const char* text) {
         if (why) *why = text;
@@ -226,6 +231,7 @@ bool FlightSim::canUseRails(std::string* why) const {
     return true;
 }
 
+// Ustawia mnożnik czasu. Powyżej x4 potrzebne są szyny - gdy nie wolno, zostajemy na x4 (fizyka) i ostrzegamy.
 void FlightSim::setWarpIndex(int i) {
     i = std::clamp(i, 0, static_cast<int>(warpRates().size()) - 1);
     if (warpRates()[static_cast<size_t>(i)] > 4.0) {
@@ -359,6 +365,8 @@ void FlightSim::recenterFreeFall() {
     physics_.shiftOrigin(dp, dv);   // nowy początek i układ odniesienia: statek w (0,0,0) i w spoczynku
 }
 
+// Przejście w swobodny lot: bez kolizji z terenem i wyrzutni, grawitacja silnika fizyki = 0, bo cała bańka
+// spada razem ze statkiem po orbicie (w jej układzie nic nie "ciąży").
 void FlightSim::enterFreeFall() {
     clearTerrainColliders();
     destroyPad();
@@ -367,6 +375,8 @@ void FlightSim::enterFreeFall() {
     recenterFreeFall();
 }
 
+// Przejście w lot przy powierzchni: prędkość bańki przechodzi na ciała (układ bańki przestaje się ruszać),
+// fizyka dostaje zwykłą grawitację w dół; przy wyrzutni Modrej odtwarzamy wyrzutnię.
 void FlightSim::enterSurface() {
     despawnParked();
     mode_ = MotionMode::Surface;
@@ -393,6 +403,8 @@ void FlightSim::setRefBody(int body, const OrbitState& s) {
     event(FlightEventType::SoiChange, "Strefa wpływu: " + ref().name);
 }
 
+// Zmiana strefy wpływu: wyjście poza sferę obecnego ciała - do rodzica; wejście w sferę jednego z jego dzieci
+// (księżyca) - do niego. Stan statku przeliczamy do nowego układu odniesienia.
 void FlightSim::checkSoi() {
     const OrbitState s = state();
     if (ref().parent >= 0 && length(s.r) > ref().soi) {
@@ -418,6 +430,8 @@ void FlightSim::computeRailsLimits() {
     if (!nodes.empty() && nodes.front().time > time_) railsStopTime_ = std::min(railsStopTime_, nodeBurnStart() - 20.0);
 }
 
+// Krok na szynach: grzanie tylko stygnie; na ziemi płynie sam czas; w locie ruch po orbicie zaburzonej
+// i czekający stopień, z zatrzymaniem 20 s przed zapłonem.
 void FlightSim::advanceRails(double dt) {
     // Na szynach (poza atmosferą) poszycie tylko stygnie - promieniowaniem, jak w zwykłym locie.
     heat_ = stepHeat(heat_, 0.0, 0.0, 1.0, 0.0, dt);
@@ -434,6 +448,7 @@ void FlightSim::advanceRails(double dt) {
 // Najniższa wysokość lotu na szynach: nad atmosferą i z zapasem nad najwyższymi górami.
 double FlightSim::railsFloor() const { return std::max(ref().atmosphere.height, ref().maxTerrain + 1500.0) + 200.0; }
 
+// Wyłącza przyspieszenie czasu (powrót do x1, bez szyn).
 void FlightSim::stopRails() {
     warpIndex_ = 0;
     warpStop_ = 0.0;

@@ -11,6 +11,7 @@ namespace {
 
 int failures = 0;
 
+// Wynik sprawdzenia - przy błędzie wypisuje opis i liczy błędy.
 void check(bool ok, const char* what) {
     if (!ok) {
         std::printf("BŁĄD: %s\n", what);
@@ -25,6 +26,7 @@ struct Setup {
     std::vector<float> tiles;
     HiZFrame frame;
 
+    // Buduje sztuczne kafle głębokości: ściana na odległości wall w kolumnach < skyFrom, dalej niebo (głębokość 1).
     Setup(float wall, uint32_t skyFrom) {
         frame.width = 320;
         frame.height = 160;
@@ -46,6 +48,8 @@ struct Setup {
     }
 };
 
+// Obiekt za ścianą jest zasłonięty; przed ścianą, przecinający ją, za kamerą albo poza ekranem - widoczny. Przy dużym
+// ruchu kamery (paralaksa) test się poddaje i obiekt uznaje za widoczny.
 void occlusionTest() {
     Setup s(20.0f, 1000);   // ściana na cały ekran
     check(std::abs(hizLinearDepth(s.frame, projectPoint(s.frame.viewProj, Vec3{0, 0, -20}).z) - 20.0f) < 0.01f,
@@ -60,6 +64,7 @@ void occlusionTest() {
     check(!hizOccluded(s.frame, Vec3{-1, -1, -42}, Vec3{1, 1, -40}, 5.0f), "duży ruch kamery - paralaksa, widoczne");
 }
 
+// Obiekt na tle nieba (kafle z głębokością 1) nigdy nie jest uznany za zasłonięty.
 void skyTest() {
     Setup s(20.0f, 12);   // kafle x >= 12 to niebo
     // Pudełko na środku ekranu (kafle ~9-10), poszerzenie o kafel nie sięga nieba.
@@ -70,6 +75,7 @@ void skyTest() {
 
 } // namespace
 
+// Testy zasłaniania obiektów kaflami głębokości (render/hiz_occlusion.h) bez GPU.
 int main() {
     occlusionTest();
     skyTest();

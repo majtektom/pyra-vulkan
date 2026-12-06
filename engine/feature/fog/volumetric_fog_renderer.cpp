@@ -25,17 +25,21 @@ struct GpuLocalFogVolume {
 
 VolumetricFogRenderer::VolumetricFogRenderer() : name_("VolumetricFogRenderer") {}
 
+// Zwalnia potoki i obrazy mgły (jeśli dodatek został zainicjalizowany).
 VolumetricFogRenderer::~VolumetricFogRenderer() {
     if (renderer_) {
         cleanup(renderer_->device());
     }
 }
 
+// Katalog shaderów; mgła zaczyna wyłączona - włącza ją mapa (Engine::setVolumetricFogEnabled).
 void VolumetricFogRenderer::configure(const std::string& shaderDir) {
     shaderDir_ = shaderDir;
     enabled_ = false;
 }
 
+// Lokalne obłoki mgły (pudła z gęstością, np. opar nad bagnem) - najwyżej kMaxLocalVolumes, wartości poprawiane do
+// sensownych (gęstość >= 0, wymiary > 0). Wersja +1 - bufory klatek dostaną nowe dane.
 void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes) {
     if (volumes.size() > kMaxLocalVolumes) {
         volumes.resize(kMaxLocalVolumes);
@@ -51,6 +55,8 @@ void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes)
     ++localVolumesVersion_;
 }
 
+// Tworzy zasoby mgły: obraz 3D froxeli (komórki bryły widzenia: kolumny x wiersze ekranu x plastry głębokości),
+// bufory obłoków, potok compute liczący mgłę i potok nakładający ją na obraz.
 void VolumetricFogRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     if (const char* v = std::getenv("ENGINE_FOG_SHADOWS")) sunShadows_ = v[0] != '0';
@@ -68,6 +74,7 @@ void VolumetricFogRenderer::init(Renderer* renderer) {
     LOG_INFO("Mgła wolumetryczna gotowa (siatka {}x{}x{})", kFroxelX, kFroxelY, kFroxelZ);
 }
 
+// Niszczy potoki, układy deskryptorów, obraz froxeli i bufory.
 void VolumetricFogRenderer::cleanup(VkDevice device) {
     if (computePipeline_) { vkDestroyPipeline(device, computePipeline_, nullptr); computePipeline_ = VK_NULL_HANDLE; }
     if (computePipelineLayout_) { vkDestroyPipelineLayout(device, computePipelineLayout_, nullptr); computePipelineLayout_ = VK_NULL_HANDLE; }
@@ -88,6 +95,7 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
 }
 
 
+// Obraz 3D froxeli: w każdej komórce rozproszone światło (RGB) i przepuszczalność (A) zsumowane od kamery do niej.
 void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
     // Musi odpowiadać formatowi storage image w fog_volume.hlsl (RWTexture3D<float4> -> Rgba32f).
     const VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -104,6 +112,7 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
 }
 
+// Bufor obłoków na każdą klatkę w locie (zapis z CPU bez czekania na GPU).
 void VolumetricFogRenderer::createLocalVolumeBuffers() {
     const VkDeviceSize size = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
     for (auto& buffer : localVolumeBuffers_) {
@@ -113,6 +122,8 @@ void VolumetricFogRenderer::createLocalVolumeBuffers() {
     }
 }
 
+// Potok compute wypełniający froxele: dla każdej kolumny ekranu idzie plastrami od kamery w głąb, sumuje gęstość
+// (pas przy ziemi + obłoki), światło słońca z mapy cieni (promienie) i przepuszczalność exp(-gęstość * droga).
 void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     VkDescriptorSetLayoutBinding storageBinding{};
     storageBinding.binding = 0;
@@ -153,6 +164,8 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     }
 }
 
+// Potok nakładający mgłę: trójkąt na cały ekran, dla piksela czyta froxel na głębokości sceny i miesza
+// kolor = scena * przepuszczalność + rozproszone światło.
 void VolumetricFogRenderer::createCompositePipeline(VkDevice device) {
     VkDescriptorSetLayoutBinding volumeBinding{};
     volumeBinding.binding = 0;
@@ -185,6 +198,7 @@ void VolumetricFogRenderer::createCompositePipeline(VkDevice device) {
         .build(device, compositePipelineLayout_, "fog_composite");
 }
 
+// Set z obrazem froxeli do próbkowania w potoku nakładania (z interpolacją między komórkami).
 void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     VkDescriptorPoolSize poolSizes[1] = {};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -224,6 +238,8 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 }
 
+// Przed rysowaniem: wysłanie obłoków do bufora tej klatki, jeśli się zmieniły. Same froxele liczy afterShadows
+// (po mapach cieni tej klatki).
 void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
 
@@ -318,6 +334,7 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
                            .mipCount = 1, .layerCount = 1});
 }
 
+// Nakłada mgłę na gotowy obraz sceny (etap AfterTransparent - po obiektach przezroczystych, przed nakładkami).
 void VolumetricFogRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
 

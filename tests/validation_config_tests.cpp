@@ -6,6 +6,7 @@
 
 using namespace engine3d::vk;
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+// Test wyboru walidacji: Debug włącza zwykłą i synchronizacji, Release żadnej, a zmienne środowiskowe wygrywają.
 int main() {
     try {
         auto debug = ValidationConfig::resolve(true, true, nullptr, nullptr);

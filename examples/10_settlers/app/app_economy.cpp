@@ -48,6 +48,7 @@ void stockHits(int width, std::vector<StockHit>& out) {
 }
 
 struct CarrierHit { int x, y, w, h; int action; };   // action: -1/+1, 2 = auto
+// Prostokąty kliknięć w karcie tragarzy panelu ekonomii (-1 / +1 do docelowej liczby, przełącznik "automatycznie").
 void carrierHits(int height, std::vector<CarrierHit>& out) {
     out.clear();
     const int y = height - 56;
@@ -61,6 +62,7 @@ EconomyPanelWidget::EconomyPanelWidget(engine3d::GuiWindow* parent, const std::s
                                        SettlersApp& app)
     : GuiWidget(parent), app_(app), x_(x), y_(y), w_(w), h_(h) {}
 
+// Kliknięcia w panelu ekonomii: karta zapasów - zmiana limitów towarów, karta tragarzy - liczba i tryb automatyczny.
 void EconomyPanelWidget::update(int mx, int my, bool leftClicked, bool, int) {
     if (!app_.world_ || app_.spectator_) return;
     const int lx = mx - x_, ly = my - y_;
@@ -93,6 +95,7 @@ void EconomyPanelWidget::update(int mx, int my, bool leftClicked, bool, int) {
     }
 }
 
+// Rysuje bieżącą kartę panelu ekonomii: zapasy z limitami albo tragarzy i transport.
 void EconomyPanelWidget::draw(engine3d::GuiRenderer& r, engine3d::TextDrawFn textFn, int winX, int winY, float sw,
                               float sh) const {
     if (!app_.world_) return;

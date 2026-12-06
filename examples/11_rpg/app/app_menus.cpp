@@ -20,6 +20,7 @@ using namespace engine3d;
 namespace {
 constexpr const char* kSettingsPath = "save/rpg_settings.json";
 
+// Zamknięcie gry jak krzyżykiem okna (zdarzenie SDL_EVENT_QUIT).
 void pushQuitEvent() {
     SDL_Event ev{};
     ev.type = SDL_EVENT_QUIT;
@@ -27,6 +28,7 @@ void pushQuitEvent() {
 }
 } // namespace
 
+// Przycisk menu z dźwiękiem kliknięcia przed akcją.
 GuiButton* RpgApp::makeButton(GuiWindow* w, const std::string& name, int x, int y, int bw, const std::string& text,
                               std::function<void()> fn) {
     auto* b = new GuiButton(w, name, x, y, bw, 36);
@@ -89,6 +91,7 @@ void RpgApp::loadSettings() {
     settings_.load(kSettingsPath);
 }
 
+// Zapis ustawień gracza (nie w trybach testowych).
 void RpgApp::saveSettings() {
     if (uiTest_ || autoplaySeconds_ > 0.0f) return;
     settings_.fullscreen = engine_.isFullscreen();
@@ -106,6 +109,7 @@ void RpgApp::applyAudioSettings() {
     }
 }
 
+// Otwiera podokno (ustawienia, sterowanie) w miejscu okna, do którego wróci "Wstecz".
 void RpgApp::openSubWindow(GuiWindow* window, GuiWindow* returnTo) {
     if (returnTo) returnTo->setVisible(false);
     subReturn_ = returnTo;
@@ -141,6 +145,7 @@ void RpgApp::setMode(Mode mode) {
     if (mode == Mode::Paused) gui_->setActive(pauseWindow_->name());
 }
 
+// Nowa gra z menu (pierwsza używa świata z uruchomienia, kolejne tworzą nowy).
 void RpgApp::startNewGame() {
     if (gameStarted_) newGame();   // pierwsza partia startuje na świecie utworzonym przy starcie
     gameStarted_ = true;

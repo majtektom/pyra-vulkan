@@ -40,11 +40,13 @@ public:
         }
     };
 
+    // Nowy graf dróg; wersja +1 unieważnia zapamiętane odległości (liczone od nowa przy pierwszym pytaniu).
     void replaceGraph(Graph graph) {
         graph_ = std::move(graph);
         ++version_;
     }
 
+    // Odległości od węzła `source` do wszystkich innych - z pamięci, gdy graf się nie zmienił, inaczej liczone.
     [[nodiscard]] const Distances& from(int source) const {
         auto& result = cache_[source];
         if (result.version != version_ || result.dist.size() != graph_.size()) result = calculate(source);
@@ -55,6 +57,8 @@ private:
     static constexpr float kUnreachableDistance = 1e9f;
     static constexpr float kReachableDistance = 1e8f;
 
+    // Algorytm Dijkstry: kolejka priorytetowa węzłów wg odległości; zdejmujemy najbliższy i poprawiamy odległości
+    // jego sąsiadów. `prev[węzeł]` = droga, którą do niego dotarliśmy - z niej odtwarza się trasę od końca.
     [[nodiscard]] Distances calculate(int source) const {
         Distances result;
         result.version = version_;

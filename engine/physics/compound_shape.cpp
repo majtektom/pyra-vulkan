@@ -22,6 +22,8 @@ float convexVolume(const Shape& s) {
     return 0.0f;
 }
 
+// Moment bezwładności części na 1 kg względem jej środka (osie główne): kula 2/5 r^2, pudło (b^2+c^2)/3 dla
+// półwymiarów itd. Kształt złożony sumuje je potem przesunięte twierdzeniem Steinera.
 Vec3 convexInertiaPerMass(const Shape& s) {
     switch (s.type) {
     case ShapeType::Sphere: {

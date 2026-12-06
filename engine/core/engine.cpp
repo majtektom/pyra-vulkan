@@ -204,6 +204,8 @@ const Scene* Engine::activeScene() const {
     return sceneManager.activeScene();
 }
 
+// Dokłada scenie systemy silnika w ustalonej kolejności (transformacje na wątkach -> kamera -> ekstrakcja paczek ->
+// światła...) - gra tworzy tylko encje, a o kolejność systemów dba silnik.
 void Engine::configureScene(Scene& scene) {
     if (auto* transforms = dynamic_cast<TransformSystem*>(scene.getSystem("TransformSystem"))) {
         transforms->setJobSystem(&jobSystem_);
@@ -225,6 +227,8 @@ void Engine::configureScene(Scene& scene) {
     }
 }
 
+// Logika jednej klatki (przed rysowaniem): sprzątanie zasobów GPU, które GPU już skończyło używać, proporcje kamer,
+// callback gry (onUpdate), animacje modeli (równolegle), komponenty encji i systemy sceny.
 void Engine::update(TimeDelta deltaTime) {
     float dtSeconds = std::chrono::duration<float>(deltaTime).count();
 
@@ -303,6 +307,8 @@ void Engine::update(TimeDelta deltaTime) {
     }
 }
 
+// Rysowanie klatki: ekstrakcja paczek aktywnej sceny (RenderScene), widok kamery, napisy HUD i przekazanie wszystkiego
+// rendererowi. Renderer nie czyta encji - tylko paczki z tej klatki.
 void Engine::renderFrame() {
     renderScene.clear();
     renderScene.setCollectShadows(renderer && renderer->shadowsEnabled());   // cienie wyłączone - bez listy cieni
@@ -351,6 +357,8 @@ void Engine::renderFrame() {
     renderer->render(renderScene, renderView);
 }
 
+// Czas od poprzedniej klatki (zegar monotoniczny steady_clock - nie cofa się przy zmianie czasu systemu) i licznik
+// FPS uśredniany co pół sekundy.
 Engine::TimeDelta Engine::calculateDeltaTimeMs() {
     const auto now = std::chrono::steady_clock::now();
     deltaTimeMs = std::chrono::duration<double, std::milli>(now - lastFrameTime_);
@@ -368,6 +376,7 @@ Engine::TimeDelta Engine::calculateDeltaTimeMs() {
     return deltaTimeMs;
 }
 
+// Wczytuje czcionkę do atlasu glifów (po utworzeniu potoku tekstu) i zapamiętuje ją w menedżerze czcionek.
 void Engine::loadFont(const std::string& name, const std::string& path, uint32_t pixelHeight) {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isPipelineReady()) return;
     FontAsset asset{name, path, pixelHeight};
@@ -375,6 +384,7 @@ void Engine::loadFont(const std::string& name, const std::string& path, uint32_t
     if (fontManager) fontManager->add(asset);
 }
 
+// Dodaje napis HUD na tę klatkę (pozycja w pikselach, skala, kolor RGBA, głębokość - mniejsza = bliżej).
 void Engine::setTextLabel(const std::string& text, const std::string&, float x, float y, float scale,
                           const std::array<float, 4>& color, float depth) {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isReady()) return;
@@ -388,6 +398,8 @@ float Engine::measureText(const std::string& text, float scale) const {
     return textOverlayRenderer_->measureText(text, scale);
 }
 
+// Po zmianie shadera (hot reload, tryb siatki, teselacja): każdej encji odbudowujemy instancję materiału - dostanie
+// nowy potok GPU.
 void Engine::reloadShader(const std::string&) {
     if (!materialSystem) return;
 
@@ -414,6 +426,8 @@ void Engine::reloadShader(const std::string&) {
     }
 }
 
+// Hot reload: obserwator plików assets/shaders - zmieniony shader jest kompilowany od nowa, a materiały z nim
+// dostają nowe potoki bez restartu gry.
 void Engine::enableShaderHotReload(bool enable) {
     if (enable) {
         shaderHotReload_ = std::make_unique<ShaderHotReload>(
@@ -471,6 +485,7 @@ bool Engine::shadowsEnabled() const {
     return renderer ? renderer->shadowsEnabled() : false;
 }
 
+// Tryb siatki (wireframe): potoki z rysowaniem samych krawędzi trójkątów.
 void Engine::setWireframeEnabled(bool enabled) {
     if (renderer) renderer->setWireframeEnabled(enabled);
     if (materialSystem) materialSystem->setWireframe(enabled);
@@ -481,6 +496,7 @@ bool Engine::isWireframeEnabled() const {
     return materialSystem ? materialSystem->isWireframe() : false;
 }
 
+// Teselacja terenu wł./wył. (potoki terenu z shaderami teselacji albo bez).
 void Engine::setTessellationEnabled(bool enabled) {
     if (renderer) renderer->setTessellationEnabled(enabled);
     if (materialSystem) materialSystem->setTessellationEnabled(enabled);
@@ -495,6 +511,7 @@ bool Engine::isTessellationSupported() const {
     return renderer ? renderer->isTessellationSupported() : false;
 }
 
+// Gęstość teselacji terenu (mnożnik podziału krawędzi).
 void Engine::setTessellationLevel(float level) {
     tessellationLevel_ = level;
     if (renderer) {
@@ -551,6 +568,7 @@ bool Engine::isFogEnabled() const {
     return renderer ? renderer->isFogEnabled() : false;
 }
 
+// Kolor mgły odległościowej i wolumetrycznej (ta sama barwa - inaczej obie mgły nie pasowałyby do siebie).
 void Engine::setFogColor(float r, float g, float b) {
     if (renderer) renderer->setFogColor(r, g, b);
     // Mgła wolumetryczna z mapy ma ten sam kolor co mgła sceny - gra przyciemnia go w nocy (08_game: z siły światła otoczenia),

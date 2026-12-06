@@ -21,6 +21,7 @@ struct AoPush {
 };
 static_assert(sizeof(AoPush) == 112);
 
+// Potok compute z pliku .spv; `entry` - nazwa funkcji HLSL (jeden plik może mieć kilka punktów wejścia).
 VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const std::string& path, const char* entry) {
     const vk::ShaderModule comp(device, path);
     VkComputePipelineCreateInfo info{};
@@ -37,6 +38,7 @@ VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const
     return pipeline;
 }
 
+// Opis jednego obrazu dla push descriptors (binding + typ: obraz do próbkowania albo do zapisu z compute).
 VkWriteDescriptorSet imageWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info) {
     VkWriteDescriptorSet w{};
     w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -74,6 +76,7 @@ void Renderer::RendererImpl::createAoResources() {
     aoBlurPipeline_ = createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao_blur.comp.spv", "mainBlur");
 }
 
+// Niszczy obrazy GTAO (surowy i rozmyty, po jednym na klatkę), sampler i potoki compute.
 void Renderer::RendererImpl::destroyAoResources() {
     VkDevice device = vulkanContext_->device();
     for (int f = 0; f < kMaxFrames; ++f) {

@@ -7,6 +7,9 @@
 
 namespace engine3d {
 
+// Bufor z pamięcią od VMA. Rodzaj pamięci wynika z `properties`: trzy przypadki niżej - odczyt przez CPU (z cache),
+// zapis przez CPU (bufory co klatkę i pośrednie) albo VRAM tylko dla GPU. Pamięć hosta jest od razu zmapowana
+// (MAPPED) - CPU pisze do niej zwykłym memcpy.
 VulkanBuffer::VulkanBuffer(std::shared_ptr<VulkanContext> context, 
                            VkDeviceSize size, 
                            VkBufferUsageFlags usage, 
@@ -72,6 +75,7 @@ std::unique_ptr<VulkanBuffer> VulkanBuffer::createDeviceLocal(
     return buffer;
 }
 
+// Wskaźnik CPU do pamięci bufora: zmapowany na stałe przy tworzeniu albo mapowany teraz (wtedy trzeba unmap).
 void* VulkanBuffer::map() {
     VmaAllocationInfo info;
     vmaGetAllocationInfo(context_->allocator(), allocation_, &info);

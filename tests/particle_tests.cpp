@@ -12,12 +12,15 @@ using namespace engine3d::particles;
 
 namespace {
 int failures = 0;
+// Wynik sprawdzenia - przy błędzie wypisuje opis i liczy błędy.
 void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "[ OK ]" : "[BŁĄD]", what);
     if (!ok) ++failures;
 }
 } // namespace
 
+// Testy emitera cząsteczek: wyrzut (burst) w zakresie i limicie, wygaszanie koloru i rozmiaru, przyspieszenie (parabola),
+// źródło ciągłe w punkcie świata i opis emitera przez EmitterSettings.
 int main() {
     seedRandom(7);
     {   // Wyrzut: tyle, ile prosimy (do limitu), w okolicy punktu, z prędkością w zakresie promieniowym.

@@ -28,6 +28,7 @@ struct Texel {
     float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
 };
 
+// Piksele RGBA 8 bit -> float 0..1 (uśrednianie mipmap liczymy w float, bez błędów zaokrągleń).
 std::vector<Texel> toFloat(const std::vector<uint8_t>& rgba) {
     std::vector<Texel> out(rgba.size() / 4);
     for (size_t i = 0; i < out.size(); ++i)
@@ -35,6 +36,7 @@ std::vector<Texel> toFloat(const std::vector<uint8_t>& rgba) {
     return out;
 }
 
+// Odwrotnie: float 0..1 -> bajty (z zaokrągleniem i obcięciem zakresu).
 std::vector<uint8_t> toBytes(const std::vector<Texel>& texels) {
     std::vector<uint8_t> out(texels.size() * 4);
     auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
@@ -89,6 +91,7 @@ std::vector<Texel> halve(const std::vector<Texel>& src, const std::vector<float>
     return out;
 }
 
+// Zmniejszenie mapy wag (krycia) `factor` razy: średnia z bloku factor x factor - wagi do mipmap uśrednianych wg krycia.
 std::vector<float> halveWeights(const std::vector<float>& w0, uint32_t w, uint32_t h, uint32_t factor) {
     const uint32_t nw = w / factor, nh = h / factor;
     std::vector<float> out(size_t{nw} * nh, 0.0f);
@@ -141,6 +144,8 @@ void dilate(std::vector<Texel>& texels, const std::vector<float>& weights, uint3
     }
 }
 
+// Krycie kafla atlasu: ułamek pikseli z alfą (razy scale) powyżej progu alpha-testu. Mipmapy dobierają skalę alfy tak,
+// żeby krycie było jak na pełnym poziomie - inaczej dalekie drzewo "łysieje" (uśrednione liście spadają pod próg).
 float coverage(const std::vector<Texel>& t, uint32_t w, uint32_t fs, uint32_t col, uint32_t row, float cutoff,
                float scale) {
     uint32_t hit = 0;
@@ -150,6 +155,8 @@ float coverage(const std::vector<Texel>& t, uint32_t w, uint32_t fs, uint32_t co
     return static_cast<float>(hit) / static_cast<float>(fs * fs);
 }
 
+// Liczba mipmap dla kafla frameSize: aż do 1 piksela (128 -> 8 poziomów). Mipmapy liczone w obrębie kafla, nie całego
+// atlasu - kolor sąsiedniego kafla nie przecieka.
 uint32_t mipCountForFrame(uint32_t frameSize) {
     uint32_t n = 1;
     while ((frameSize >> (n - 1)) > 1) ++n;

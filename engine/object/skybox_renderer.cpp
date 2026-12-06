@@ -9,6 +9,7 @@
 namespace engine3d {
 
 SkyboxRenderer::SkyboxRenderer() : name_("SkyboxRenderer") {}
+// Zwalnia zasoby skyboxa (sześcian z teksturami nieba).
 SkyboxRenderer::~SkyboxRenderer() {
     if (renderer_) {
         cleanup(renderer_->device());

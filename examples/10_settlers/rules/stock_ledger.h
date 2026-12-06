@@ -19,6 +19,7 @@ template <class T> class StockLedgerT;
 
 namespace settlers {
 
+// Ile sztuk towaru leży na fladze bez rezerwacji (wolne do wzięcia).
 [[nodiscard]] inline int unreservedGoods(const Flag& flag, CarryType good) {
     return static_cast<int>(std::count(flag.goods.begin(), flag.goods.end(), good)) -
            flag.reserved[static_cast<size_t>(good)];
@@ -33,6 +34,7 @@ struct StockPolicy {
     static constexpr int kGoodCount = kGoodTypeCount;
     static constexpr CarryType kPlanks = CarryType::Planks;
 
+    // Czy budynek jest ukończonym magazynem tej frakcji (ma pojemność).
     static bool isStore(const Building& building, int faction) {
         return building.alive && building.constructed && building.faction == faction &&
                storageCapacity(building.type) > 0;

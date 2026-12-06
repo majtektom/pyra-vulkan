@@ -15,6 +15,8 @@ struct GBufferOutput
     float4 worldPosition : SV_Target3;      // XYZ = pozycja świata, W = 1 (maska: w pikselu jest geometria)
 };
 
+// Zapis powierzchni do 4 tekstur G-Buffera: kolor + metaliczność, normalna (z -1..1 do 0..1) + chropowatość,
+// zasłonięcie + świecenie, pozycja w świecie (pełny float - precyzja cieni).
 GBufferOutput packGBuffer(SurfaceData s)
 {
     GBufferOutput o;

@@ -13,6 +13,7 @@ void require(bool value, const char* message) { if (!value) throw std::runtime_e
 }
 // Minimalny kontekst bez GPU. Testujemy rzeczywistego właściciela i kontrakt API VMA/Vulkan.
 namespace engine3d {
+// Kontekst bez GPU: tylko sztuczne uchwyty urządzenia i alokatora (atrapy funkcji niżej udają Vulkana i VMA).
 VulkanContext::VulkanContext() {
     device_ = reinterpret_cast<VkDevice>(1);
     allocator_ = reinterpret_cast<VmaAllocator>(1);
@@ -20,6 +21,7 @@ VulkanContext::VulkanContext() {
 VulkanContext::~VulkanContext() { ++contextsDestroyed; }
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice, VkSemaphore, const VkAllocationCallbacks*) {}
+// Atrapa VMA: sprawdza parametry obrazu, liczy żywe obrazy; imageResult pozwala zasymulować błąd alokacji.
 VkResult vmaCreateImage(VmaAllocator, const VkImageCreateInfo* info, const VmaAllocationCreateInfo* allocationInfo,
                        VkImage* image, VmaAllocation* allocation, VmaAllocationInfo*) {
     require(info->extent.width > 0 && info->mipLevels > 0 && info->arrayLayers > 0, "complete image create info");
@@ -29,10 +31,12 @@ VkResult vmaCreateImage(VmaAllocator, const VkImageCreateInfo* info, const VmaAl
     *allocation = reinterpret_cast<VmaAllocation>(1);
     return VK_SUCCESS;
 }
+// Atrapa zwolnienia: wolno zwolnić tylko własny obraz; kolejność zwolnień zapisywana w destruction ('i').
 void vmaDestroyImage(VmaAllocator, VkImage image, VmaAllocation allocation) {
     require(image && allocation && liveImages > 0, "destroy only owned VMA allocations");
     destruction.push_back('i'); --liveImages;
 }
+// Atrapa widoku obrazu; viewResult pozwala zasymulować błąd w trakcie tworzenia kilku widoków.
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice, const VkImageViewCreateInfo* info,
     const VkAllocationCallbacks*, VkImageView* view) {
     require(info->image != VK_NULL_HANDLE, "view has an image");
@@ -46,6 +50,8 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice, VkImageView view, const 
 VKAPI_ATTR void VKAPI_CALL vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*) {
     require(sampler && liveSamplers > 0, "destroy only owned samplers"); --liveSamplers;
 }
+// Testy RAII VulkanImage: przeniesienie (move) przekazuje własność raz, przypisanie zwalnia poprzedni obraz, widoki
+// giną przed obrazem, a nieudana alokacja albo widok nie zostawiają wycieków.
 int main() {
     static_assert(!std::is_copy_constructible_v<VulkanImage> && std::is_nothrow_move_constructible_v<VulkanImage>);
     try {

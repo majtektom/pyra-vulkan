@@ -12,6 +12,7 @@
 
 namespace engine3d {
 
+// Śledzenie zmian plików shaderów (inotify, Linux): po zapisie pliku .hlsl gra kompiluje go i przeładowuje potoki bez restartu.
 ShaderHotReload::ShaderHotReload(const std::string& shaderDir, const std::string& outputDir)
     : shaderDir_(shaderDir), outputDir_(outputDir) {
     // Inicjalizacja inotify w trybie nieblokującym (IN_NONBLOCK).
@@ -24,6 +25,7 @@ ShaderHotReload::ShaderHotReload(const std::string& shaderDir, const std::string
     scanDirectory();
 }
 
+// Zamyka deskryptory inotify.
 ShaderHotReload::~ShaderHotReload() {
     if (watchFd_ >= 0) close(watchFd_);
     if (inotifyFd_ >= 0) close(inotifyFd_);

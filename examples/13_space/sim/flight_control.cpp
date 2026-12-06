@@ -13,11 +13,15 @@ namespace {
 constexpr double kAxialDrag = 0.35, kTailFactor = 2.2;   // opór czołowy; tyłem (płaskie dno) większy
 } // namespace
 
+// Efektywna powierzchnia oporu lądownika lecącego dnem do przodu: Cd * S, gdzie S = pi r^2 (przekrój), a Cd
+// to opór czołowy razy współczynnik "tyłem" (płaskie dno hamuje mocniej niż dziób).
 double FlightSim::landerDragArea() {
     const double r = stageDefs()[kLanderStage].radius;
     return kAxialDrag * kTailFactor * kPi * r * r;
 }
 
+// Czy na tym ciele sam spadochron wystarczy do lądowania. Prędkość graniczna pod czaszą: ciężar = opór
+// => m g = 1/2 rho v^2 CdS => v = sqrt(2 m g / (rho CdS)); poniżej 8 m/s przyziemienie jest bezpieczne.
 bool FlightSim::chuteLands(int body) const {
     const CelestialBody& b = system_.body(body);
     if (b.atmosphere.height <= 0.0) return false;
@@ -146,12 +150,15 @@ BrakePrediction FlightSim::predictBrake(bool landerOnly, double thrustFactor, bo
 
 double FlightSim::baseDistance() const { return baseDistance(up()); }
 
+// Odległość od bazy po powierzchni (długość łuku): kąt między kierunkami (acos iloczynu skalarnego) razy promień.
 double FlightSim::baseDistance(const DVec3& dir) const {
     const PlanetTerrain& terr = terrain(refBody_);
     if (!terr.hasBase()) return 1e30;
     return std::acos(std::clamp(dot(normalize(dir), terr.baseDir()), -1.0, 1.0)) * ref().radius;
 }
 
+// Prognoza hamowania silnikiem: symuluje opadanie krokami 0,25 s (grawitacja, ciąg wstecz, opcjonalnie opór
+// i odrzucenie stopnia) aż do zatrzymania albo uderzenia w grunt. Wynik: czy się zatrzyma, na jakiej wysokości, z jaką prędkością uderzy.
 BrakePrediction FlightSim::predictBrakeFrom(OrbitState s, Vessel v, double thrustFactor, bool drag, double dropHeight) const {
     BrakePrediction out;
     const CelestialBody& b = ref();
@@ -228,6 +235,8 @@ void FlightSim::applyForces(double dt) {
     applyAerodynamics(dt);
 }
 
+// Po zużyciu paliwa albo odrzuceniu stopnia: nowa masa i tensor bezwładności ciała fizyki (bezwładność na
+// jednostkę masy kształtu razy masa) - lżejsza rakieta szybciej przyspiesza i obraca się.
 void FlightSim::updateMass() {
     RigidBody& b = physics_.body(ship_);
     const double m = vessel_.mass();

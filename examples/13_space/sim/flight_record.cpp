@@ -97,6 +97,8 @@ bool flightRecordFromJson(const std::string& text, FlightRecord& out) {
     }
 }
 
+// Zrzut całego stanu lotu do FlightRecord (czas, ciało odniesienia, statek, stopnie, czekający stopień, węzły...) -
+// zwykłe wartości, które da się zapisać do JSON i potem odtworzyć przez restore.
 FlightRecord FlightSim::record() const {
     FlightRecord r;
     r.time = time_;

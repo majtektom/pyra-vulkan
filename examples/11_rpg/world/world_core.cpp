@@ -16,11 +16,13 @@ constexpr float kTwoPi = 6.2831853f;
 Vec3 forwardOf(float yaw) { return {std::sin(yaw), 0.0f, std::cos(yaw)}; }
 } // namespace
 
+// Liczba pseudolosowa 0..1 z generatora liniowego (x = a*x + c) - powtarzalna dla danego ziarna.
 float World::random01() {
     rng_ = rng_ * 1664525u + 1013904223u;   // generator liniowy - wystarczy do wędrówki goblinów
     return static_cast<float>(rng_ >> 8) / static_cast<float>(1u << 24);
 }
 
+// Komunikat na ekranie (najwyżej 5 ostatnich).
 void World::pushMessage(const std::string& text) {
     messages.push_back({text, time});
     while (messages.size() > 5) messages.pop_front();
@@ -302,6 +304,7 @@ void World::spawnEnemies() {
 
 float World::hourOfDay() const { return std::fmod(clockHours, 24.0f); }
 
+// Zegar gry jako "Dzień N, gg:mm".
 std::string World::clockText() const {
     const int minutes = static_cast<int>(hourOfDay() * 60.0f);
     char buf[48];
@@ -309,6 +312,7 @@ std::string World::clockText() const {
     return buf;
 }
 
+// Krok symulacji: zegar, bohater, gobliny, rozsuwanie postaci, fizyka, zadanie, wygaszanie starych komunikatów.
 void World::update(float dt, const HeroCommand& cmd) {
     time += dt;
     clockHours += dt * 24.0f / kDayLengthSeconds * clockSpeed;

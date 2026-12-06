@@ -41,6 +41,7 @@ void Transport::releaseCarrierJob(Unit& u) {
     u.carryCount = 0;
 }
 
+// Tragarz odkłada niesiony towar na flagę (np. gdy jego trasa zniknęła); flaga martwa - towar przepada.
 void Transport::dropCarriedGoods(Unit& u, int flag) {
     if (u.carryCount > 0 && u.carry != CarryType::None && flag >= 0 && flag < static_cast<int>(w_.flags.size()) && w_.flags[flag].alive) {
         for (int k = 0; k < u.carryCount; ++k) w_.flags[flag].goods.push_back(u.carry);

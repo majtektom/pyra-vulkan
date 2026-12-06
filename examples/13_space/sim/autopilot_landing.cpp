@@ -15,6 +15,7 @@ constexpr double kBrakeMargin = 260.0;       // hamowanie celuje w zatrzymanie t
 constexpr double kBaseTrackWidth = 3000.0;   // baza tak blisko pod torem orbity - celujemy w nią
 } // namespace
 
+// Czy orbita przechodzi nad bazą: odległość bazy od płaszczyzny orbity (rzut na normalną h) mniejsza niż kBaseTrackWidth.
 bool Autopilot::baseUnderTrack() const {
     const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
     if (!aimAtBase || !terr.hasBase()) return false;
@@ -59,6 +60,9 @@ bool Autopilot::landingPoint(const ManeuverNode& node, DVec3& where, bool exact)
     return p.stops;
 }
 
+// Początek lądowania: wybór kroku zależnie od stanu (stoi, tor już przecina grunt, spadochron, zostawienie stopnia).
+// Z orbity szuka chwili zapłonu zejścia (48 prób w ciągu obiegu): najlepiej z końcem toru przy bazie, inaczej nad
+// oświetlonym i równym terenem.
 void Autopilot::startDescent() {
     const OrbitState s = sim_.state();
     const CelestialBody& b = sim_.ref();
@@ -190,6 +194,8 @@ double Autopilot::entryPeriapsis(int body) const {
     return b.radius + b.atmosphere.height * 0.4;   // Modra: ok. 13 km - jeden przelot przez powietrze wystarcza
 }
 
+// Symulacja wejścia w atmosferę (kroki 0,5 s, grawitacja + opór lądownika): true, gdy statek opadnie do 2 km nad
+// teren (dalej spadochron), false - gdy wyleci z powrotem w kosmos. dir = kierunek punktu przyziemienia.
 bool Autopilot::predictEntry(const OrbitState& start, DVec3& dir, double startTime) const {
     const CelestialBody& b = sim_.ref();
     const PlanetTerrain& terr = sim_.terrain(sim_.refBody());
@@ -281,6 +287,8 @@ double Autopilot::brakeStopHeight(double& stopTime) const {
     return p.stops ? p.height : -1000.0;
 }
 
+// Hamowanie silnikiem przed lądowaniem: dziób wstecz, zapłon dopiero, gdy prognoza (brakeStopHeight) mówi, że
+// dłużej czekać nie można; po drodze odrzucenie stopnia 2, nogi, a przy małej prędkości - wybór miejsca przyziemienia.
 void Autopilot::updateBraking() {
     const OrbitState s = sim_.state();
     const double speed = length(s.v);

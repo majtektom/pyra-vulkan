@@ -42,6 +42,7 @@ struct Shape {
     std::shared_ptr<const ConvexHull> hull;         // ShapeType::Convex
     std::shared_ptr<const CompoundShape> compound;  // ShapeType::Compound
 
+    // Kula o promieniu r.
     static Shape sphere(float r) {
         Shape s;
         s.type = ShapeType::Sphere;
@@ -50,6 +51,7 @@ struct Shape {
         s.halfExtents = {r, r, r};
         return s;
     }
+    // Kapsuła wzdłuż osi Y: odcinek o połowie długości halfSegment otoczony promieniem r (całkowita wysokość 2*(halfSegment + r)).
     static Shape capsule(float r, float halfSegment) {
         Shape s;
         s.type = ShapeType::Capsule;
@@ -58,6 +60,7 @@ struct Shape {
         s.halfExtents = {r, halfSegment + r, r};
         return s;
     }
+    // Pudło (prostopadłościan) o połowach wymiarów `half`.
     static Shape box(const Vec3& half) {
         Shape s;
         s.type = ShapeType::Box;

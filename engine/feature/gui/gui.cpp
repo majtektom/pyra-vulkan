@@ -6,6 +6,7 @@
 
 namespace engine3d {
 
+// Domyślny motyw kolorów GUI (jeden wspólny obiekt).
 const GuiTheme& GuiTheme::defaults() {
     static const GuiTheme theme;
     return theme;
@@ -35,18 +36,21 @@ GuiMgr::~GuiMgr() {
     if (renderer_) guiRenderer_.cleanup();
 }
 
+// Przygotowanie rysowania GUI (potok prostokątów i obrazków w GuiRenderer).
 void GuiMgr::init(Renderer* renderer) {
     renderer_ = renderer;
     guiRenderer_.init(renderer_->context(),
                       renderer_->colorFormat(), renderer_->depthFormat());
 }
 
+// Rysuje GUI zebrane w tej klatce: wierzchołki do bufora klatki, potem polecenia rysowania.
 void GuiMgr::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView&) {
     if (!isGuiReady()) return;
     guiRenderer_.build(frameIndex);
     guiRenderer_.recordDrawCommands(cmd, frameIndex);
 }
 
+// Nowe okno (nazwa musi być unikalna - inaczej nullptr); okno dodane później leży wyżej.
 GuiWindow* GuiMgr::addWindow(const std::string& name, int x, int y, int w, int h) {
     if (windows_.count(name)) return nullptr;
     auto win = std::make_unique<GuiWindow>(name, x, y, w, h);
@@ -57,11 +61,13 @@ GuiWindow* GuiMgr::addWindow(const std::string& name, int x, int y, int w, int h
     return ptr;
 }
 
+// Okno po nazwie; nullptr - nie ma.
 GuiWindow* GuiMgr::getWindow(const std::string& name) {
     auto it = windows_.find(name);
     return it != windows_.end() ? it->second.get() : nullptr;
 }
 
+// Aktywuje okno (na wierzch): pozostałe tracą aktywność i zamykają rozwinięte listy.
 void GuiMgr::setActive(const std::string& name) {
     for (auto& [k, w] : windows_) {
         if (k != name) {
@@ -82,6 +88,8 @@ void GuiMgr::setActive(const std::string& name) {
     }
 }
 
+// Obsługa wejścia GUI w klatce: kliknięcie trafia do najwyższego okna pod kursorem (przeciąganie, widgety), stan
+// "kursor nad GUI" mówi grze, żeby nie traktowała kliknięcia jako rozkazu w świecie.
 void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW, float screenH) {
     screenW_ = screenW;
     screenH_ = screenH;
@@ -150,6 +158,7 @@ void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW
     }
 }
 
+// Prostokąt HUD w pikselach ekranu (tryb immediate - dodawany co klatkę); depth: mniejsza = bliżej.
 void GuiMgr::addOverlayRect(float x, float y, float w, float h, std::array<float, 4> color, float depth) {
     if (w <= 0.0f || h <= 0.0f) return;
     overlayRects_.push_back({x, y, w, h, color, depth});
@@ -194,11 +203,13 @@ void GuiMgr::addOverlayTextCentered(const std::string& text, float cx, float y, 
     addOverlayText(text, cx - measureText(text, scale) * 0.5f, y, scale, color, depth);
 }
 
+// Szerokość napisu w pikselach (funkcja czcionki z gry; bez niej - przybliżenie 22 px na znak).
 float GuiMgr::measureText(const std::string& text, float scale) const {
     if (measureFn_) return measureFn_(text, scale);
     return static_cast<float>(text.size()) * 22.0f * scale;   // przybliżenie bez czcionki
 }
 
+// Składa geometrię GUI klatki: prostokąty i obrazki HUD (przeliczone z pikseli na -1..1), okna od najniższego, kursor.
 void GuiMgr::renderGui() {
     // Prostokąty HUD (pod oknami)
     for (const auto& r : overlayRects_) {
@@ -232,6 +243,7 @@ void GuiMgr::renderGui() {
     drawCursor();
 }
 
+// Własny kursor (krzyżyk), gdy gra wybrała CursorMode::Custom.
 void GuiMgr::drawCursor() {
     if (!cursorEnabled_ || cursorMode_ != CursorMode::Custom) return;
     int mx = mouseX_, my = mouseY_;
@@ -250,17 +262,21 @@ GuiWindow::GuiWindow(const std::string& name, int x, int y, int w, int h)
 
 GuiWindow::~GuiWindow() = default;
 
+// Dodaje widget do okna (bez duplikatów).
 void GuiWindow::addWidget(GuiWidget* w) {
     if (!w) return;
     auto it = std::find(widgets_.begin(), widgets_.end(), w);
     if (it == widgets_.end()) widgets_.push_back(w);
 }
 
+// Usuwa widget z listy okna (sam obiekt należy do wołającego).
 void GuiWindow::removeWidget(GuiWidget* w) {
     auto it = std::find(widgets_.begin(), widgets_.end(), w);
     if (it != widgets_.end()) widgets_.erase(it);
 }
 
+// Rysuje okno: ramkę i pasek tytułu (jeśli widoczne), tło, potem widgety - rozwinięta lista na końcu i wyżej, żeby
+// przykrywała inne widgety.
 void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) const {
     const GuiTheme& t = theme();
     float baseZ = r.getDepth();
@@ -301,6 +317,7 @@ void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) co
     r.setDepth(baseZ);
 }
 
+// Przeciąganie okna za pasek tytułu i zmiana rozmiaru za prawy dolny róg.
 void GuiWindow::handleMouse(int mx, int my, bool leftDown, bool leftUp) {
     if (leftDown && !dragging_ && !resizing_ && chromeVisible_) {
         // Sprawdź pasek tytułu (przeciąganie)
@@ -326,6 +343,8 @@ void GuiWindow::handleMouse(int mx, int my, bool leftDown, bool leftUp) {
     if (leftUp) { dragging_ = false; resizing_ = false; }
 }
 
+// Wejście dla widgetów: gdy jakaś lista jest rozwinięta, tylko ona dostaje kliknięcia (inaczej klik w jej pozycję
+// trafiłby też w widget pod spodem). Współrzędne myszy względem okna.
 void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, int wheelDelta) {
     GuiWidget* openWidget = nullptr;
     for (auto* w : widgets_) {
@@ -351,6 +370,7 @@ void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, i
     }
 }
 
+// Czy punkt ekranu leży w rozwiniętej liście okna (wystaje poza okno - też "kursor nad GUI").
 bool GuiWindow::isPointInOpenWidget(int gx, int gy) const {
     for (auto* w : widgets_) {
         if (w->isVisible() && w->isOpen()) {
@@ -362,6 +382,7 @@ bool GuiWindow::isPointInOpenWidget(int gx, int gy) const {
     return false;
 }
 
+// Zwija wszystkie rozwinięte listy okna.
 void GuiWindow::closeWidgets() {
     for (auto* w : widgets_) {
         w->close();

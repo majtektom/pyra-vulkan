@@ -45,6 +45,7 @@ void put(int fd, const char* s) {
         n -= static_cast<size_t>(w);
     }
 }
+// Liczba szesnastkowo (adres) bez printf - w obsłudze sygnału wolno wołać tylko funkcje "async-signal-safe".
 void putHex(int fd, uintptr_t v) {
     char buf[2 + 16 + 1];
     buf[0] = '0';
@@ -53,6 +54,7 @@ void putHex(int fd, uintptr_t v) {
     buf[18] = '\0';
     put(fd, buf);
 }
+// Liczba dziesiętnie bez printf: cyfry od końca bufora (reszta z dzielenia przez 10).
 void putInt(int fd, long v) {
     char buf[24];
     int i = 23;
@@ -67,6 +69,7 @@ void putInt(int fd, long v) {
     put(fd, buf + i);
 }
 
+// Opis sygnału po polsku - co zwykle oznacza dla programisty.
 const char* signalDescription(int sig) {
     switch (sig) {
     case SIGSEGV: return "SIGSEGV - odwołanie do niedozwolonej pamięci (np. zły wskaźnik, indeks poza tablicą)";
@@ -134,6 +137,8 @@ void writeSourceLine(int fd, void* address, bool returnAddress, bool inlines = f
     }
 }
 
+// Raport awarii: przyczyna i adres, dokładne miejsce (plik:linia instrukcji, która zawiodła), stos surowy (zawsze
+// działa) i czytelny (addr2line w osobnym procesie), na końcu ostatnie wpisy logu.
 void writeReport(int fd, const char* reason, const siginfo_t* info, void* faultPc) {
     put(fd, "=== Awaria programu ");
     put(fd, g_program);
@@ -184,6 +189,8 @@ void writeReport(int fd, const char* reason, const siginfo_t* info, void* faultP
     put(fd, "\nJak czytać: pierwsza ramka spoza libc/obsługi awarii to zwykle miejsce błędu w naszym kodzie.\n");
 }
 
+// Funkcja obsługi sygnału (SIGSEGV, SIGABRT...): adres instrukcji awarii bierzemy z rejestrów procesora zapisanych
+// przez system (kontekst sygnału), zapisujemy raport i ponawiamy sygnał, żeby system zakończył program jak zwykle.
 void onSignal(int sig, siginfo_t* info, void* context) {
     void* faultPc = nullptr;
 #if defined(__x86_64__)

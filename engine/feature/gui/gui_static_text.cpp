@@ -1,5 +1,6 @@
 #include "feature/gui/gui_static_text.h"
 namespace engine3d {
+// Napis w oknie (bez obsługi myszy).
 GuiStaticText::GuiStaticText(GuiWindow* parent, const std::string& name, int x, int y)
     : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {
     color_ = theme().text;

@@ -11,6 +11,7 @@ namespace {
 
 int failures = 0;
 
+// Wynik sprawdzenia - przy błędzie wypisuje opis i liczy błędy (kod wyjścia programu).
 void check(bool ok, const char* what) {
     if (!ok) {
         std::printf("BŁĄD: %s\n", what);
@@ -93,6 +94,7 @@ void mipsTest() {
 
 } // namespace
 
+// Testy impostorów bez GPU: kierunki kart atlasu, siatka impostora i mipmapy z zachowaniem pokrycia alfa.
 int main() {
     cardsTest();
     meshTest();

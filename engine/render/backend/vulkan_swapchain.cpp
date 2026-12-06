@@ -7,6 +7,8 @@
 
 namespace engine3d {
 
+// Pierwszy format z listy (w kolejności preferencji), który karta obsługuje z wymaganymi funkcjami `f` przy danym
+// układzie pikseli (tiling). Nie każda karta ma każdy format głębokości - stąd lista do wyboru.
 static VkFormat findSupportedFormat(VkPhysicalDevice d, const std::vector<VkFormat>& fmt, VkImageTiling t, VkFormatFeatureFlags f) {
     for (auto& format : fmt) {
         VkFormatProperties props;
@@ -17,11 +19,14 @@ static VkFormat findSupportedFormat(VkPhysicalDevice d, const std::vector<VkForm
     throw std::runtime_error("karta nie obsługuje żadnego formatu głębokości");
 }
 
+// Format bufora głębokości: najlepiej 32-bitowy float (dokładny daleko od kamery), w ostateczności 24-bitowy.
 static VkFormat findDepthFormat(VkPhysicalDevice d) {
     return findSupportedFormat(d, {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT},
                                VK_IMAGE_TILING_OPTIMAL, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
 }
 
+// Swapchain = kolejka obrazów wyświetlanych w oknie: renderer rysuje do jednego, a ekran pokazuje inny. Przy błędzie
+// w trakcie tworzenia sprzątamy częściowo utworzone obiekty i przekazujemy wyjątek dalej.
 VulkanSwapchain::VulkanSwapchain(std::shared_ptr<VulkanContext> ctx, uint32_t w, uint32_t h, VkPresentModeKHR mode)
     : context_(std::move(ctx)), presentMode_(mode) {
     try { recreate(w, h); } catch (...) { cleanup(); throw; }
@@ -37,6 +42,7 @@ void VulkanSwapchain::recreate(uint32_t w, uint32_t h) {
     createDepthResources();
 }
 
+// Niszczy wszystko, co zależy od rozmiaru okna (obrazy głębokości, widoki, sam swapchain) - przed odtworzeniem.
 void VulkanSwapchain::cleanup() {
     VkDevice d = context_->device();
     depthImages_.clear();
@@ -47,6 +53,9 @@ void VulkanSwapchain::cleanup() {
     images_.clear();
 }
 
+// Tworzy swapchain dla bieżącej powierzchni okna: rozmiar (zwykle narzucony przez okno), format koloru (sRGB -
+// karta sama zamienia kolory liniowe na sRGB przy zapisie), liczbę obrazów i tryb prezentacji (FIFO = VSync,
+// MAILBOX/IMMEDIATE = bez czekania na odświeżenie monitora; gdy karta nie ma wybranego - FIFO, który jest zawsze).
 void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
     VkPhysicalDevice pd = context_->physicalDevice();
     VkSurfaceKHR surf = context_->surface();
@@ -111,6 +120,7 @@ void VulkanSwapchain::createSwapchain(uint32_t w, uint32_t h) {
     vkGetSwapchainImagesKHR(dev, swapchain_, &imgCount, images_.data());
 }
 
+// Widok koloru dla każdego obrazu swapchaina (obrazy należą do swapchaina - tworzymy tylko widoki).
 void VulkanSwapchain::createImageViews() {
     VkDevice dev = context_->device();
     imageViews_.reserve(images_.size());
@@ -127,6 +137,7 @@ void VulkanSwapchain::createImageViews() {
     }
 }
 
+// Bufor głębokości dla każdego obrazu swapchaina (SAMPLED - czytają go potem m.in. przebiegi przezroczystości i AO).
 void VulkanSwapchain::createDepthResources() {
     VkDevice dev = context_->device();
     VkPhysicalDevice pd = context_->physicalDevice();

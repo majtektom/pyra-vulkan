@@ -15,6 +15,8 @@
 
 namespace engine3d {
 
+// Sześć płaszczyzn bryły widzenia (lewa, prawa, dół, góra, blisko, daleko) wyjętych wprost z macierzy widok*rzut.
+// Każda płaszczyzna (a, b, c, d): punkt p jest po jej wewnętrznej stronie, gdy a*x + b*y + c*z + d >= 0.
 ViewFrustum ViewFrustum::fromViewProjection(const Matrix4& m) {
     // Płaszczyzny z wierszy macierzy (metoda Gribba-Hartmanna): punkt jest w kadrze, gdy -w <= x <= w i -w <= y <= w
     // w przestrzeni clip. Wiersz i macierzy (kolumnowej) to m[i], m[4+i], m[8+i], m[12+i].
@@ -115,6 +117,10 @@ void RenderCells::update(Scene& scene, MeshManager& meshes) {
     if (moved || builtVersion_ != scene.structureVersion()) rebuild(scene, meshes);
 }
 
+// Przebudowa podziału sceny (po zmianie układu encji): nieruchome modele trafiają do komórek siatki kCellSize x kCellSize
+// wg środka swoich granic, a komórka zbiera granice wszystkich swoich obiektów - ekstrakcja sprawdza wtedy jedną
+// komórkę zamiast setek encji. Reszta (ruchome, animowane, teren) idzie na listę `dynamic_`, odwiedzaną co klatkę.
+// Klucz komórki: dwa 32-bitowe numery (x, z) złożone w jedną liczbę 64-bitową.
 void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
     builtVersion_ = scene.structureVersion();
     scene.noteRenderCellsRebuilt();   // zmienią się flagi inRenderCells (TransformSystem - lista nieruchomych)

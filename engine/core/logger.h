@@ -69,6 +69,8 @@ public:
     void useFileBackend(const std::string& filename);
     void useBothBackends(const std::string& filename);
 
+    // Wpis logu z formatowaniem jak std::format ("{} ms", x). Poniżej minimalnego poziomu nic nie robi; błąd formatu
+    // (zły argument) zamienia się w czytelny komunikat zamiast wyjątku, który przerwałby grę.
     template<typename... Args>
     void log(LogLevel level, std::string_view fmt, Args&&... args) {
         if (level >= minLevel_) {

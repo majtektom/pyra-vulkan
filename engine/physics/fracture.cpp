@@ -95,6 +95,7 @@ bool sourcePlanes(const Shape& shape, std::vector<Plane>& planes, Polyhedron& po
     return false;
 }
 
+// Czy punkt leży wewnątrz bryły (po wewnętrznej stronie wszystkich płaszczyzn) z zapasem `margin` od brzegu.
 bool insidePlanes(const std::vector<Plane>& planes, const Vec3& p, float margin) {
     for (const Plane& pl : planes)
         if (dot(pl.n, p) > pl.d - margin) return false;

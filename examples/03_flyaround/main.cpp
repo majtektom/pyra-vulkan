@@ -124,6 +124,7 @@ void createFloorMesh(MeshManager* meshes) {
     meshes->loadMesh("floor", floor);
 }
 
+// Sześcian z 6 ścian: każda ma własne 4 wierzchołki (z normalną ściany - ostre krawędzie oświetlenia) i 2 trójkąty.
 void createCubeMesh(MeshManager* meshes) {
     MeshData cube;
     const float s = 0.75f;   // pół boku
@@ -223,6 +224,7 @@ void add3dsModel(SceneContext& ctx, const std::string& path, const std::string& 
     }
 }
 
+// Kilka modeli 3DS (broń, drzewa, trawa) w różnych miejscach sceny.
 void add3dsModels(SceneContext& ctx) {
     add3dsModel(ctx, "assets/models/3ds/bronie/M4.3DS", "m4", {-20.0f, 10.0f, 0.0f}, true, "assets/models/3ds/bronie/m4.dds");
     add3dsModel(ctx, "assets/models/3ds/drzewko5.3DS", "DRZEWKO", {20.0f, 0.0f, 10.0f});
@@ -240,6 +242,7 @@ struct Md2Character {
     Md2AnimationState animation;
 };
 
+// Goblin z MD2 (animacja wierzchołkowa): wczytanie, siatka zmieniana co klatkę przez animateMd2 i updateMesh.
 void addGoblins(SceneContext& ctx, Md2Character& goblin) {
     goblin.model = loadMd2Model("assets/models/md2/goblin/goblin.md2");
     if (goblin.model.frames.empty()) {
@@ -323,12 +326,14 @@ void addStaticGltf(SceneContext& ctx, const std::string& path, const std::string
     }
 }
 
+// Samochodzik z glTF (model statyczny z teksturami osadzonymi w pliku .glb).
 void addToyCar(SceneContext& ctx, TextureHandle fallbackTexture) {
     // ToyCar.glb ma węzły w milimetrach (scale 0.0001), więc skalujemy go w scenie do ~15 jednostek.
     addStaticGltf(ctx, "assets/models/gLTF/toycar/bin/ToyCar.glb", "toycar",
                   {-190.0f, 3.25f, 20.0f}, {600.0f, 600.0f, 600.0f}, fallbackTexture);
 }
 
+// Sofa z glTF: materiał PBR z transformacją UV i teksturami WebP.
 void addSofa(SceneContext& ctx) {
     // SheenWoodLeatherSofa.glb: statyczny model PBR z KHR_texture_transform i teksturami WebP.
     addStaticGltf(ctx, "assets/models/gLTF/SheenWoodLeatherSofa.glb", "sofa",
@@ -372,6 +377,7 @@ struct ClipPlaylist {
     float time = 0.0f;
     float speed = 1.0f;
 
+    // Następny klip animacji o niezerowej długości (pomija klipy jednoklatkowe, np. T-pose).
     void nextClip(int count) {
         for (int i = 0; i < count; ++i) {
             clip = (clip + 1) % count;
@@ -383,6 +389,7 @@ struct ClipPlaylist {
         time = 0.0f;
     }
 
+    // Odtwarzanie bieżącego klipu: czas rośnie, po końcu klipu - następny klip; poza kości do instancji.
     void update(float dt) {
         if (!instance || !model || model->animations.empty()) return;
         const int count = static_cast<int>(model->animations.size());
@@ -427,6 +434,7 @@ void setupCamera(SceneContext& ctx) {
     ctx.engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, camera->target);
 }
 
+// Klawisz przełącza oświetlenie i cienie (widok samych kolorów materiałów).
 void toggleLighting(Engine& e) {
     if (!e.actionPressed(kActionToggleLighting)) return;
     const bool enabled = !e.isLightingEnabled();
@@ -461,6 +469,7 @@ void drawHud(Engine& e) {
 
 } // namespace
 
+// Scena do swobodnego latania: modele 3DS, MD2 i glTF (także animowane), teren, niebo. Budowa sceny w funkcjach-krokach.
 int main() {
     Engine engine;
     if (!engine.initialize("engine3d: flyaround", 1024, 768)) return 1;

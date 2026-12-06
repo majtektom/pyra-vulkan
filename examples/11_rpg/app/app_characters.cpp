@@ -30,6 +30,7 @@ bool makeView(Engine& engine, Scene* scene, GltfSkinnedModel& model, const GltfR
 }
 } // namespace
 
+// Modele postaci glTF ze szkieletem (bohater, goblin) - wspólne dla wszystkich ich instancji.
 bool RpgApp::loadCharacterModels() {
     for (auto [model, path] : {std::pair{&heroModel_, kHeroModel}, std::pair{&goblinModel_, kGoblinModel}}) {
         if (!model->load(engine_.getRenderer(), engine_.getMeshManager(), engine_.getMaterialManager(),
@@ -181,6 +182,7 @@ bool RpgApp::syncRagdoll(CharacterView& view, const Actor& a) {
     return true;
 }
 
+// Co klatkę: modele postaci dostają pozycję i stan z symulacji (animacja wg stanu, ragdoll po śmierci).
 void RpgApp::syncCharacters(float dt) {
     if (heroView_) syncCharacter(*heroView_, world_.hero, true, false, dt);
     if (elderView_) syncCharacter(*elderView_, world_.elder, true, false, dt);

@@ -42,6 +42,8 @@ void Crowd::syncBody(int index, const Agent& a) {
 // Odwrotność masy agenta: im mniejsza, tym mniej ustępuje (pracujący 0 - wcale).
 float Crowd::inverseMass(const Agent& a) { return a.fixed ? 0.0f : (a.walking ? 1.0f / kWalkerMass : 1.0f); }
 
+// Agent stojący w komórce zablokowanej (np. postawiono na nim budynek) zostaje przeniesiony do najbliższej wolnej
+// komórki (szukanie do 10 komórek wokół) - inaczej utknąłby na zawsze.
 void Crowd::releaseTrapped(float dt, const std::vector<Agent>& agents) {
     for (const Agent& a : agents) {
         if (!a.pos || a.trappedExempt || a.walking) continue;

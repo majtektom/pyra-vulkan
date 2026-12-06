@@ -32,6 +32,7 @@ constexpr float kExplosionSpeed = 14.0f;
 constexpr float kWalkSpeed = 5.0f, kJumpSpeed = 5.5f;
 } // namespace
 
+// Start: silnik z fizyką na wspólnej puli wątków, czcionka, światło, kamera, materiały, scena.
 bool PhysicsDemo::initialize() {
     if (!engine_.initialize("engine3d: fizyka - plac zabaw", 1440, 900)) return false;
     engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 32);
@@ -86,6 +87,7 @@ bool PhysicsDemo::initialize() {
     return true;
 }
 
+// Pętla gry: onUpdate woła update (wejście, fizyka, modele, HUD) - w teście ze stałym krokiem 1/60 s na klatkę.
 void PhysicsDemo::run() {
     engine_.onUpdate = [this](float dt, Engine& e) {
         (void)e;
@@ -98,6 +100,7 @@ void PhysicsDemo::run() {
     engine_.run();
 }
 
+// Ustawia kamerę (i jej kontroler) w punkcie, patrzącą na cel.
 void PhysicsDemo::lookAt(const Vec3& eye, const Vec3& target) {
     camera_->getOwner()->transform().position = eye;
     camera_->target = target;
@@ -244,11 +247,13 @@ void PhysicsDemo::updateGrab(float dt) {
     b.angularVelocity = b.angularVelocity * 0.9f;
 }
 
+// Puszcza trzymaną tkaninę.
 void PhysicsDemo::releaseCloth() {
     if (heldCloth_ >= 0 && heldCloth_ < static_cast<int>(cloths_.size())) cloths_[static_cast<size_t>(heldCloth_)].cloth.release();
     heldCloth_ = -1;
 }
 
+// Rzuca trzymane ciało w kierunku celownika.
 void PhysicsDemo::throwHeld() {
     if (held_ == kInvalidBody) return;
     physics_.setVelocity(held_, aimDirection() * kThrowSpeed);
@@ -328,6 +333,7 @@ void PhysicsDemo::toggleCharacter() {
     }
 }
 
+// Tryb postaci: mysz obraca, WASD - ruch kapsuły kontrolerem postaci (ślizg po ścianach, stopnie, skok), kamera za głową.
 void PhysicsDemo::updateCharacter(float dt) {
     const InputSnapshot& in = engine_.input();
     characterYaw_ -= static_cast<float>(in.mouseDeltaX) * 0.003f;

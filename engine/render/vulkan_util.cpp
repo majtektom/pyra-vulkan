@@ -146,6 +146,7 @@ VkCommandBuffer beginOneTimeCommands(VkDevice device, VkCommandPool pool) {
     return cmd;
 }
 
+// Kończy jednorazowy bufor poleceń, wysyła go i czeka na wykonanie (tylko przy tworzeniu zasobów - zatrzymuje CPU).
 void endOneTimeCommands(VkDevice device, VkCommandPool pool, VkQueue queue, VkCommandBuffer cmd) {
     vkEndCommandBuffer(cmd);
     QueueTimeline completion(device, queue);
@@ -159,6 +160,7 @@ void endOneTimeCommands(VkDevice device, VkCommandPool pool, VkQueue queue, VkCo
 
 namespace {
 
+// Poziom anizotropii, który karta naprawdę obsługuje (1 - wyłączona, gdy funkcja niedostępna).
 float supportedAnisotropy(VkPhysicalDevice physicalDevice, float requestedLevel) {
     if (physicalDevice == VK_NULL_HANDLE || requestedLevel <= 1.0f) {
         return 1.0f;
@@ -175,6 +177,7 @@ float supportedAnisotropy(VkPhysicalDevice physicalDevice, float requestedLevel)
     return std::max(1.0f, std::min(requestedLevel, properties.limits.maxSamplerAnisotropy));
 }
 
+// Poziom anizotropii z ustawienia filtra (2x..16x; inne filtry - 1).
 float requestedAnisotropy(TextureFilter filter) {
     switch (filter) {
         case TextureFilter::Anisotropic2x:

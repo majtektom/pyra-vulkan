@@ -3,6 +3,7 @@
 
 namespace engine3d {
 
+// Pole wyboru z napisem obok.
 GuiCheckBox::GuiCheckBox(GuiWindow* parent, const std::string& name, int x, int y)
     : GuiWidget(parent), name_(name), text_(name), x_(x), y_(y) {
     color_ = theme().controlBg;
@@ -12,12 +13,14 @@ GuiCheckBox::~GuiCheckBox() = default;
 
 bool GuiCheckBox::isHovered(int mx, int my) const { return mx >= x_ && mx <= x_ + w() && my >= y_ && my <= y_ + 20; }
 
+// Kliknięcie przełącza zaznaczenie i woła onToggle z nowym stanem.
 void GuiCheckBox::update(int mx, int my, bool leftClicked, bool, int) {
     bool h = isHovered(mx, my);
     if (h != hovered_) { hovered_ = h; color_ = h ? theme().controlHover : theme().controlBg; }
     if (hovered_ && leftClicked) { checked_ = !checked_; if (onToggle_) onToggle_(checked_); }
 }
 
+// Kwadrat 18x18 (zaznaczony - z mniejszym kwadratem w środku) i napis po prawej.
 void GuiCheckBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     int ax = winX + x_, ay = winY + y_;

@@ -17,6 +17,7 @@ void addChevron(GuiRenderer& r, int cx, int cy, float sw, float sh, std::array<f
 }
 } // namespace
 
+// Lista rozwijana: pole z wybraną pozycją, po kliknięciu rozwija się lista pod nim.
 GuiComboBox::GuiComboBox(GuiWindow* parent, const std::string& name, int x, int y, int w)
     : GuiWidget(parent), name_(name), x_(x), y_(y), w_(w) {
     color_ = theme().controlBg;
@@ -28,6 +29,7 @@ bool GuiComboBox::isHovered(int mx, int my) const {
     return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h();
 }
 
+// Obszar widgetu - rozwinięta lista sięga niżej niż samo pole.
 bool GuiComboBox::isInside(int mx, int my) const {
     if (open_) {
         return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h() + (int)items_.size() * kItemHeight;
@@ -35,6 +37,7 @@ bool GuiComboBox::isInside(int mx, int my) const {
     return mx >= x_ && mx <= x_ + w_ && my >= y_ && my <= y_ + h();
 }
 
+// Klik w pole rozwija/zwija listę, klik w pozycję wybiera ją (onSelect) i zwija listę.
 void GuiComboBox::update(int mx, int my, bool leftClicked, bool, int) {
     hovered_ = isHovered(mx, my);
     color_ = hovered_ ? theme().controlHover : theme().controlBg;
@@ -61,6 +64,7 @@ void GuiComboBox::update(int mx, int my, bool leftClicked, bool, int) {
     }
 }
 
+// Pole z wybraną pozycją i strzałką; rozwinięta lista rysowana bliżej (mniejsza głębokość) - nad innymi widgetami.
 void GuiComboBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float sw, float sh) const {
     const GuiTheme& t = theme();
     const int ax = winX + x_, ay = winY + y_;

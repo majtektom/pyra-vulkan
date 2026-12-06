@@ -135,6 +135,7 @@ bool GuiToolbar::contains(float x, float y) const {
     return visible_ && x >= x_ && x <= x_ + w_ && y >= y_ && y <= y_ + h_;
 }
 
+// Id przycisku paska pod punktem ekranu (kNone - żaden).
 int GuiToolbar::itemAt(float x, float y) const {
     if (!visible_) return kNone;
     for (const auto& s : slots_) {
@@ -143,6 +144,7 @@ int GuiToolbar::itemAt(float x, float y) const {
     return kNone;
 }
 
+// Środek przycisku o danym id (np. dla testów UI, które w niego klikają).
 bool GuiToolbar::itemCenter(int id, float& x, float& y) const {
     for (const auto& s : slots_) {
         if (s.id != id) continue;

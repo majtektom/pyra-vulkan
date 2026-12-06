@@ -22,6 +22,7 @@ static_assert(sizeof(BakePush) == 96, "BakePush musi odpowiadać blokowi w impos
 constexpr VkFormat kBakeColorFormat = VK_FORMAT_R8G8B8A8_UNORM;   // jak tekstury z pamięci (loadTextureFromRgba8)
 constexpr VkFormat kBakeDepthFormat = VK_FORMAT_D32_SFLOAT;
 
+// Zapis Vec3 + czwarta składowa do tablicy float[4] (pola UBO mają wyrównanie vec4).
 void setVec(float out[4], const Vec3& v, float w) {
     out[0] = v.x;
     out[1] = v.y;
@@ -31,6 +32,9 @@ void setVec(float out[4], const Vec3& v, float w) {
 
 } // namespace
 
+// Wypieka impostor: rysuje siatki modelu z wielu kierunków (request.views) do kafli jednego atlasu (kolumny x wiersze)
+// - kolor i normalna. Daleki model zastępuje potem prostokąt z kaflem najbliższym kierunkowi patrzenia.
+// Robione raz przy ładowaniu: osobny bufor poleceń, czekanie na wynik, wynik jako nowe tekstury.
 bool Renderer::RendererImpl::bakeImpostor(const ImpostorBakeRequest& request, ImpostorBakeResult& result) {
     if (request.views.empty() || request.meshes.empty() || request.frameSize == 0 ||
         request.views.size() > size_t{request.columns} * request.rows) {

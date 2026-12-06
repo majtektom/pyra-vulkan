@@ -115,6 +115,7 @@ Legenda:
 | `BaseMaterialInstance` | Konkretna instancja materiału | Trzyma `Material` i pyta `MaterialCompiler` o potok | `render/base_material_instance.h` |
 | `MaterialSystem` | Cache instancji materiałów | `getOrCreateMaterialInstance`, unieważnianie potoków przy hot reload | `render/material_system.h` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline`; tworzy potoki przez builder | `render/material_compiler.h` |
+| GTAO (`renderer_ao.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.hlsl` |
 | `PipelineKey` (wewnętrzna) | Klucz cache potoku | Shader + blend + depth test/write + cull + colorWrite | `render/material_compiler.h` |
 
 ### Czym jest `GraphicsPipelineBuilder`?
@@ -358,3 +359,26 @@ Nie ma już `ShaderManager` ani `TextureManager`. Tekstury ładuje `Renderer::lo
 | planista potrzeb (`AiPlanner`) | reguły wyboru rozbudowy na podstawie stanu gospodarki, wojska i odkrytej mapy |
 
 Wyprowadzenie, przykłady i ograniczenia: [28_settlers_algorytmy.md](28_settlers_algorytmy.md).
+
+## 18. Fizyka
+
+Lekcja od podstaw: [33_fizyka.md](33_fizyka.md); szczegóły implementacji: [29_algorytmy_silnika.md](29_algorytmy_silnika.md) rozdz. 11.
+
+| Nazwa | Co to jest | Plik |
+|---|---|---|
+| `PhysicsWorld` | Świat fizyki: ciała, przeguby, krok `step(dt)` (stałe 1/60 s, 4 podkroki), zapytania (`raycast`, `overlapSphere`, `shapeCast`) | `physics/physics_world.h` |
+| `BodyDesc`, `RigidBody`, `BodyId` | Opis nowego ciała (pola po nazwach), stan ciała (położenie, obrót, prędkości, odwrotności masy i bezwładności), numer ciała | `physics/physics_types.h` |
+| `Shape` | Kształt kolizji: kula, kapsuła, pudło, siatka trójkątów, otoczka wypukła, kształt złożony | `physics/physics_types.h` |
+| manifold | Wynik testu pary: normalna kontaktu i do 4 punktów z głębokością przenikania | `physics/collision.h` |
+| faza szeroka / wąska | Tanie odrzucanie par po AABB (drzewo) / dokładny test pary kształtów | `aabb_tree.h` / `collision.cpp` |
+| SAT, GJK, EPA | Testy kolizji brył wypukłych: oś rozdzielająca; najbliższe punkty przez różnicę Minkowskiego; głębokość przenikania | `collision.cpp`, `gjk.h` |
+| Sequential Impulses | Solver: impulsy kontaktów i przegubów poprawiane po kolei, suma obcinana (kontakt tylko pcha) | `physics_world.cpp` |
+| ciepły start | Solver zaczyna od impulsów z poprzedniego kroku - szybciej się uspokaja | `physics_world.cpp` |
+| split impulse | Rozsuwanie przenikania pseudo-prędkością, która nie zostaje w ruchu ciała (bez "odskoku") | `physics_world.cpp` |
+| wyspa | Grupa ciał połączonych kontaktami/przegubami - zasypia razem, może iść na osobny wątek | `physics_world.cpp` |
+| CCD | Ciągłe wykrywanie kolizji - szybkie ciało nie przeskoczy cienkiej ściany | `physics_world.cpp` |
+| `Cloth` | Lina albo tkanina XPBD: cząstki + więzy odległości, sprzężenie z bryłami, chwyt myszą | `physics/cloth.h` |
+| XPBD, podatność (`compliance`) | Poprawianie położeń zamiast sił; podatność = odwrotność sztywności, niezależna od kroku | `physics/cloth.h` |
+| `voronoiFracture`, `fractureBody` | Rozpad bryły na komórki Voronoi (otoczki wypukłe) z zachowaniem masy i ruchu | `physics/fracture.h` |
+| `Vehicle` | Pojazd na promieniach (koła to promienie z zawieszeniem, nie ciała) | `physics/vehicle.h` |
+| `moveCharacter` | Kontroler postaci "zderz się i ślizgaj" (stopnie, zbocza) | `physics/character_controller.h` |

@@ -51,12 +51,14 @@ void World::requestInputs(int id) {
     }
 }
 
+// Towary na fladze minus zarezerwowane (do wzięcia przez nowe zlecenia).
 int World::flagAvailableGoods(const Flag& fl) const {
     int reserved = 0;
     for (int r : fl.reserved) reserved += r;
     return static_cast<int>(fl.goods.size()) - reserved;
 }
 
+// Towary "w drodze do magazynu": zapasy plus to, co niosą tragarze - do porównania z limitem zapasów.
 Resources World::storeBound(int faction) const {
     Resources r = factions[faction].res;
     for (const auto& u : units) {
@@ -67,6 +69,7 @@ Resources World::storeBound(int faction) const {
     return r;
 }
 
+// Ile towarów z flagi warto zanieść do magazynu (pomija towary, których zapas osiągnął już limit).
 int World::pickupableGoods(const Flag& fl, const Resources& bound) const {
     int n = 0;
     for (int t = 1; t <= kGoodTypeCount; ++t) {
@@ -209,6 +212,7 @@ int World::carrierTargetOf(int faction) const {
     return std::clamp(2 + producers + pending / 3 + waiting / 4, 2, 80);   // duże osady potrzebują wielu tragarzy
 }
 
+// Statystyka transportu frakcji (tragarze: ilu, ilu wolnych, ilu niesie; zlecenia) - do HUD i logu autoplay.
 TransportStats World::transportStats(int faction) const {
     TransportStats s;
     s.target = carrierTargetOf(faction);
@@ -232,6 +236,7 @@ TransportStats World::transportStats(int faction) const {
     return s;
 }
 
+// Zlecenie skończone: slot wraca do puli (ponowne użycie po kwarantannie).
 void World::releaseOrder(TransportOrder& o) {
     if (!o.alive) return;
     o.alive = false;

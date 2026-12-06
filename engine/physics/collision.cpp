@@ -138,6 +138,7 @@ float sphereBoxContact(const Vec3& c, float r, const WorldBox& b, Vec3& normal, 
     return r + best;
 }
 
+// Kula-pudło: najbliższy kuli punkt pudła; kontakt, gdy jest bliżej niż promień (jeden punkt, głębokość r - odległość).
 bool sphereBox(const Vec3& c, float r, const WorldBox& b, Manifold& out) {
     Vec3 n, p;
     const float depth = sphereBoxContact(c, r, b, n, p);
@@ -228,6 +229,7 @@ float projectBox(const WorldBox& b, const Vec3& L) {
            std::abs(dot(b.axis[2], L)) * b.half[2];
 }
 
+// 8 narożników pudła w świecie: środek +- półwymiary wzdłuż osi pudła (bit 0/1/2 numeru = znak na osi x/y/z).
 void boxVertices(const WorldBox& b, Vec3 out[8]) {
     for (int i = 0; i < 8; ++i) {
         const float sx = (i & 1) ? 1.0f : -1.0f, sy = (i & 2) ? 1.0f : -1.0f, sz = (i & 4) ? 1.0f : -1.0f;
@@ -760,6 +762,7 @@ struct CoreStore {
     Vec3 pts[8];
 };
 
+// Rdzeń kształtu dla GJK (punkty + promień zaokrąglenia) - GJK potrzebuje tylko funkcji podparcia.
 ConvexCore makeCore(const ShapeInstance& s, CoreStore& st) {
     ConvexCore c;
     c.position = s.position;
@@ -803,6 +806,9 @@ struct FacePoly {
     int count = 0;
 };
 
+// Ściana kształtu najbardziej zwrócona w kierunku dir (pudło - jedna z 6 ścian, otoczka - ściana o największym
+// dot(normalna, dir)). Z dwóch takich ścian obcinanie (clipContacts) robi kilka punktów kontaktu - skrzynia leżąca
+// płasko na drugiej dostaje 4 punkty, nie 1, i nie kołysze się.
 void supportFace(const ShapeInstance& s, const Vec3& dir, FacePoly& f) {
     f.count = 0;
     const Vec3 local = rotateVector(conjugate(s.orientation), dir);
@@ -923,6 +929,7 @@ struct Polytope {
     std::vector<Vec3> edgeDirs;
     std::vector<std::array<int, 2>> edges;
     std::vector<int> edgeDirOf;
+    // Czyści listy, zostawiając zarezerwowaną pamięć (wielościan jest używany ponownie w kolejnych testach).
     void clear() {
         verts.clear();
         faceN.clear();
@@ -932,6 +939,7 @@ struct Polytope {
     }
 };
 
+// Wielościan do SAT w świecie: wierzchołki, normalne ścian, kierunki krawędzi (pudło - 3 osie, otoczka - z jej danych).
 void makePolytope(const ShapeInstance& s, Polytope& p) {
     p.clear();
     auto world = [&](const Vec3& v) { return s.position + rotateVector(s.orientation, v); };
@@ -959,6 +967,7 @@ void makePolytope(const ShapeInstance& s, Polytope& p) {
     p.edgeDirOf = hull.edgeDirectionOf();
 }
 
+// Trójkąt (np. z siatki terenu) jako płaski wielościan do SAT: 3 wierzchołki, jedna normalna, 3 krawędzie.
 void makeTriangle(const Vec3& A, const Vec3& B, const Vec3& C, const Vec3& fn, Polytope& p) {
     p.clear();
     p.verts = {A, B, C};
@@ -978,6 +987,9 @@ struct SatResult {
     int dirA = -1, dirB = -1;
 };
 
+// SAT (twierdzenie o osi rozdzielającej): dwie bryły wypukłe NIE stykają się, jeśli istnieje oś, na której ich rzuty
+// (przedziały [lo, hi]) się nie nakładają. Osie do sprawdzenia: normalne ścian obu brył i iloczyny wektorowe par
+// krawędzi. Oś z najmniejszym nałożeniem to normalna kontaktu, a nałożenie - głębokość.
 bool polytopeSat(const Polytope& A, const Polytope& B, float margin, SatResult& r) {
     auto project = [](const Polytope& P, const Vec3& L, float& lo, float& hi) {
         lo = hi = dot(P.verts[0], L);
@@ -1115,6 +1127,8 @@ bool roundHull(const ShapeInstance& round, const ShapeInstance& hullInst, float 
     return true;
 }
 
+// Kontakt dwóch kształtów wypukłych: zaokrąglone (kula, kapsuła) przez GJK na rdzeniu + promień, wielościany przez SAT
+// i obcinanie ścian (wiele punktów kontaktu).
 bool convexPair(const ShapeInstance& a, const ShapeInstance& b, Manifold& out, float margin) {
     const ShapeType ta = a.shape->type, tb = b.shape->type;
     const bool roundA = ta == ShapeType::Sphere || ta == ShapeType::Capsule;
@@ -1184,6 +1198,7 @@ int collideMulti(const ShapeInstance& a, const ShapeInstance& b, Manifold* out, 
     return collideShapes(a, b, out[0], margin) ? 1 : 0;
 }
 
+// Kontakty kształtu z terenem (kształt złożony - każda część osobno); zwraca liczbę zapisanych manifoldów.
 int collideTerrainMulti(const ShapeInstance& a, const HeightFunction& height, Manifold* out, int maxOut, float margin) {
     if (maxOut <= 0) return 0;
     if (a.shape->type == ShapeType::Compound) {
@@ -1767,6 +1782,8 @@ bool castShape(const ShapeInstance& a, const Vec3& motion, const ShapeInstance& 
     }, true, out);
 }
 
+// Rzut kształtu wzdłuż `motion` na teren: pierwsza chwila t (0..1), w której zaczyna się styk (castGeneric - wyszukiwanie
+// wzdłuż ruchu krokami nie większymi niż grubość kształtu).
 bool castShapeTerrain(const ShapeInstance& a, const Vec3& motion, const HeightFunction& height, CastResult& out) {
     if (!height) return false;
     return castGeneric(motion, shapeThickness(*a.shape), [&](float t, Manifold& m) {

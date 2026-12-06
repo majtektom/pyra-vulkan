@@ -9,6 +9,7 @@ namespace engine3d {
 TerrainSystem::TerrainSystem(MeshManager& meshManager, MaterialManager& materialManager, MaterialSystem& materialSystem)
     : meshManager_(meshManager), materialManager_(materialManager), materialSystem_(materialSystem) {}
 
+// Co klatkę: każdy teren wybiera poziomy szczegółów węzłów wg pozycji aktywnej kamery.
 void TerrainSystem::update(Scene& scene, float) {
     CameraComponent* camera = scene.activeCamera();
     if (!camera) return;

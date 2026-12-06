@@ -6,6 +6,8 @@
 
 namespace space {
 
+// Silniczki manewrowe (RCS) w stronę brakującej prędkości: różnicę obracamy do układu statku i skalujemy tak,
+// że pełny ciąg idzie, gdy do wyrównania brakuje więcej niż pół sekundy; bardzo małe komendy zerujemy (bez drgań).
 void Autopilot::translateTo(const DVec3& wantVelocity, const DVec3& velocity) {
     const DVec3 dv = wantVelocity - velocity;
     const double aMax = FlightSim::kRcsForce / sim_.vessel().mass();

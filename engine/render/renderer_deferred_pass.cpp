@@ -78,6 +78,8 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
     vkCmdEndRendering(cmd);
 }
 
+// Potok oświetlenia deferred: trójkąt na cały ekran, który dla każdego piksela czyta G-Buffer (pozycja, normalna,
+// kolor, materiał) i liczy światła raz na piksel - koszt nie zależy od liczby obiektów na ekranie.
 void Renderer::RendererImpl::createDeferredPipeline() {
     VkDevice device = vulkanContext_->device();
 

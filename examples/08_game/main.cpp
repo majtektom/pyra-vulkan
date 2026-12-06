@@ -559,6 +559,7 @@ private:
         }
     }
 
+    // Menu główne: scena menu, widoczne tylko okno menu głównego, kursor GUI.
     void showMainMenu() {
         uiMode_ = UiMode::MenuMain;
         sceneManager_->setActiveScene("menu");
@@ -572,6 +573,7 @@ private:
         guiMgr_->enableCursor(true);
     }
 
+    // Pauza: scena menu z oknem pauzy (gra stoi w tle).
     void showPauseMenu() {
         uiMode_ = UiMode::MenuPause;
         sceneManager_->setActiveScene("menu");
@@ -585,6 +587,7 @@ private:
         guiMgr_->enableCursor(true);
     }
 
+    // Okno ustawień - zapamiętujemy, skąd przyszliśmy (menu główne albo pauza), żeby "Wstecz" tam wróciło.
     void showSettings() {
         modeBeforeSettings_ = uiMode_;
         uiMode_ = UiMode::Settings;
@@ -598,6 +601,7 @@ private:
         guiMgr_->enableCursor(true);
     }
 
+    // Okno wyboru mapy (lista plików .map).
     void showMapSelection() {
         menuMainWindow_->setVisible(false);
         menuPauseWindow_->setVisible(false);
@@ -620,6 +624,7 @@ private:
         }
     }
 
+    // Powrót z ustawień do menu, z którego je otwarto.
     void backFromSettings() {
         if (modeBeforeSettings_ == UiMode::MenuPause) {
             showPauseMenu();
@@ -738,6 +743,7 @@ private:
         }
     }
 
+    // Klawisz "wstecz" (ESC): z ustawień do menu, z gry do pauzy, z pauzy do gry.
     void updateMenuFlow(Engine& e) {
         if (!e.actionPressed(kActionMenuBack)) {
             return;
@@ -791,6 +797,7 @@ private:
                        12.0f, h - 50.0f, 0.42f, {0.85f, 0.85f, 0.85f, 1.0f});
     }
 
+    // GUI (wejście i rysowanie) oraz napisy HUD: komunikat stanu (np. "zapisano"), FPS, pora dnia.
     void updateGuiAndHud(Engine& e, const InputSnapshot& snap) {
         guiMgr_->update(snap, *e.getPlatform(),
                         static_cast<float>(e.getRenderer()->width()),
@@ -902,6 +909,7 @@ private:
 
     }
 
+    // Wektor z obiektu JSON {"x", "y", "z"} (brakujące pola - z wartości domyślnej).
     Vec3 vec3FromJson(const nlohmann::json& node, const Vec3& fallback) {
         Vec3 result = fallback;
         if (node.is_object()) {
@@ -912,6 +920,8 @@ private:
         return result;
     }
 
+    // Zapis stanu gry do JSON: czas świata, mapa, przełączniki grafiki (mgła, światło, cienie), kamera i encje sceny
+    // (nazwa, aktywność, położenie).
     bool saveGameScene(const std::string& filePath) {
         if (!gameSceneReady_ || !gameScene_) {
             LOG_ERROR("Gra nie została jeszcze uruchomiona.");
@@ -957,6 +967,7 @@ private:
         return out.good();
     }
 
+    // Wczytanie zapisu: odtworzenie czasu, kamery i obiektów z JSON.
     bool loadGameScene(const std::string& filePath) {
         std::ifstream in(filePath);
         if (!in.is_open()) {
@@ -1103,6 +1114,7 @@ private:
 
 } // namespace
 
+// Gra 08: menu, wybór mapy, świat z mapy JSON (teren, las, niebo, mgła), ustawienia grafiki i zapis.
 int main() {
     GameApp app;
     if (!app.initialize()) {

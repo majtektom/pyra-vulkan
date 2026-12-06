@@ -23,6 +23,7 @@ struct EconomySnapshot {
     int soldiers = 0;           // żołnierze frakcji (załogi wież)
     std::vector<int> knownEnemyBuildings;   // budynki wroga na terenie odkrytym przez AI
 
+    // Czy można stawiać kolejnego producenta tego typu: żaden nie jest w budowie, nie rozgrzewa się, nie stoi i nie ma zaległości.
     [[nodiscard]] int count(BuildingType type) const { return total[static_cast<size_t>(type)]; }
     [[nodiscard]] int completed(BuildingType type) const { return count(type) - inProgress[static_cast<size_t>(type)]; }
     [[nodiscard]] bool producerReady(BuildingType type) const {

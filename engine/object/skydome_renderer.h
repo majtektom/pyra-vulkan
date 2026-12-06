@@ -139,6 +139,7 @@ public:
     void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override {
         if (auto sky = sky_.lock()) sky->renderClouds(cmd, frameIndex, view);
     }
+    // Przebieg chmur działa tylko razem z niebem (słabe odwołanie - usunięte niebo wyłącza też chmury).
     bool isActive() const override {
         auto sky = sky_.lock();
         return sky && sky->isActive();

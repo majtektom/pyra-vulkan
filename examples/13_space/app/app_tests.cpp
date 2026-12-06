@@ -16,6 +16,7 @@
 namespace space {
 
 namespace {
+// Wstrzykuje do kolejki SDL wciśnięcie albo puszczenie klawisza - test steruje grą jak gracz.
 void pushKey(SDL_Scancode sc, bool down) {
     SDL_Event ev{};
     ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
@@ -24,6 +25,7 @@ void pushKey(SDL_Scancode sc, bool down) {
     SDL_PushEvent(&ev);
 }
 
+// Wstrzykuje ruch myszy do punktu (x, y) ekranu.
 void pushMouseMove(float x, float y) {
     SDL_Event ev{};
     ev.type = SDL_EVENT_MOUSE_MOTION;
@@ -32,6 +34,7 @@ void pushMouseMove(float x, float y) {
     SDL_PushEvent(&ev);
 }
 
+// Wstrzykuje wciśnięcie / puszczenie lewego przycisku myszy.
 void pushMouseButton(bool down) {
     SDL_Event ev{};
     ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
@@ -41,6 +44,7 @@ void pushMouseButton(bool down) {
 }
 } // namespace
 
+// Wynik jednego sprawdzenia testu w logu ("[test] nazwa: OK/BŁĄD"); błędy liczymy do podsumowania na końcu.
 void SpaceApp::check(const char* name, bool ok) {
     LOG_INFO("[test] {}: {}", name, ok ? "OK" : "BŁĄD");
     if (!ok) ++testErrors_;

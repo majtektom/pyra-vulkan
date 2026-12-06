@@ -16,6 +16,7 @@ const Color kGold{1.0f, 0.85f, 0.4f, 1.0f};
 const Color kGrey{0.8f, 0.8f, 0.85f, 1.0f};
 const Color kPanel{0.05f, 0.05f, 0.08f, 0.72f};
 
+// Nazwa trybu podglądu fizyki (F3 / PHYS_DEBUG).
 const char* debugModeName(int mode) {
     switch (mode) {
     case 1: return "kształty, kontakty, przeguby";
@@ -110,6 +111,7 @@ void PhysicsDemo::drawHud() {
     gui_->addOverlayLine(cx, cy + 3.0f, cx, cy + 10.0f, 2.0f, c);
 }
 
+// Okno pomocy z listą klawiszy.
 void PhysicsDemo::drawHelp() {
     static const std::pair<const char*, const char*> kControls[] = {
         {"WASD + mysz", "lot kamerą (Shift - szybciej, spacja / Ctrl - góra / dół)"},

@@ -17,6 +17,7 @@ struct OverlayVertex {
         return {0, sizeof(OverlayVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     }
 
+    // Układ wierzchołka nakładki 2D dla potoku: location 0 pozycja (x, y, głębokość), 1 UV, 2 kolor RGBA.
     static std::array<VkVertexInputAttributeDescription, 3> attributeDescriptions() {
         return {{
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(OverlayVertex, pos)},

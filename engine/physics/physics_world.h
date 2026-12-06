@@ -251,6 +251,7 @@ public:
     // Równoległość jest wstrzykiwana przez właściciela wątków (engine3d::JobSystem implements TaskSystem).
     // Bez TaskSystem fizyka liczy na jednym wątku (tak działają testy bez okna).
     void setTaskSystem(TaskSystem* system) { taskSystem_ = system; }
+    // Rozdziela pracę [0, count) na kawałki po chunkSize między wątki puli (TaskSystem); bez puli - wszystko na tym wątku.
     [[nodiscard]] bool parallel() const { return taskSystem_ != nullptr; }
     void runParallel(int count, int chunkSize, const std::function<void(int, int)>& fn) const {
         if (taskSystem_) taskSystem_->run(count, chunkSize, fn);

@@ -5,6 +5,8 @@
 
 namespace engine3d::particles {
 
+// Zdarzenie zaczyna się w cząsteczce: zamiast skoku wartości liczymy krok na sekundę (cel - obecna) / czas trwania,
+// a cząsteczka dodaje go co klatkę przez ten czas (płynne przejście rozmiaru, koloru, prędkości...). Czas bliski 0 - od razu wartość docelowa.
 void ParticleEvent::RunEvent(Particle* p) {
     float d = randomFloat(min_duration, max_duration);
     if (d > 0.001f) {

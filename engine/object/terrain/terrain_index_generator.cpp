@@ -35,6 +35,8 @@ constexpr StitchEdges kStitchTable[16] = {
 TerrainIndexGenerator::TerrainIndexGenerator(int gridResolution)
     : gridRes_(gridResolution) {}
 
+// Numer wariantu siatki indeksów węzła (0..15) wg tego, które krawędzie graniczą z rzadszym sąsiadem - na tych
+// krawędziach co drugi wierzchołek jest pomijany ("zszycie"), żeby nie było szczelin między poziomami LOD.
 int TerrainIndexGenerator::computeStitchConfig(bool needLeftStitch, bool needRightStitch,
                                                bool needBottomStitch, bool needTopStitch) {
     for (int config = 0; config < 16; ++config) {

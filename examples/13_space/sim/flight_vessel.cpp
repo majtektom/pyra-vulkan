@@ -70,6 +70,8 @@ void addStageParts(std::vector<CompoundShape::Child>& out, int stage, double bas
 }
 } // namespace
 
+// Kształt kolizji całego stosu od aktywnego stopnia w górę: części kolejnych stopni ustawione jeden na drugim
+// w kształcie złożonym. offset = przesunięcie środka masy od podstawy (ciało fizyki stoi w środku masy).
 Shape FlightSim::stackShape(int activeStage, bool legs, Vec3& offset) const {
     std::vector<CompoundShape::Child> parts;
     double base = 0.0;
@@ -82,6 +84,7 @@ Shape FlightSim::stackShape(int activeStage, bool legs, Vec3& offset) const {
     return Shape::compoundOf(c);
 }
 
+// Kształt jednego stopnia (odrzucony szczątek albo czekający stopień 2), z jego przesunięciem środka masy.
 Shape FlightSim::stageShape(int stage, Vec3& offset) const {
     std::vector<CompoundShape::Child> parts;
     addStageParts(parts, stage, 0.0, false);
@@ -90,6 +93,8 @@ Shape FlightSim::stageShape(int stage, Vec3& offset) const {
     return Shape::compoundOf(c);
 }
 
+// Bryła statku: kształt stosu, masa i bezwładność, bez usypiania i bez tłumienia ruchu (w kosmosie nic nie hamuje).
+// Pozycja ciała = podstawa + obrócone przesunięcie środka masy, względem środka bańki (origin_).
 void FlightSim::createShip(const DVec3& basePosition, const Quaternion& q, const Vec3& velocity, const Vec3& angular) {
     BodyDesc d;
     d.shape = stackShape(vessel_.activeStage(), vessel_.legsDeployed, shipOffset_);
@@ -110,6 +115,8 @@ void FlightSim::createShip(const DVec3& basePosition, const Quaternion& q, const
     holdValid_ = false;
 }
 
+// Podmiana bryły po zmianie kształtu (odrzucenie stopnia, nogi): zapamiętuje podstawę, orientację i prędkości,
+// usuwa stare ciało i tworzy nowe w tym samym miejscu.
 void FlightSim::rebuildShip() {
     const RigidBody old = physics_.body(ship_);
     const DVec3 base = origin_ + toDouble(old.position - engine3d::rotateVector(old.orientation, shipOffset_));
@@ -168,6 +175,7 @@ void FlightSim::stage() {
     event(FlightEventType::Stage, vessel_.def(dropped).name + " odrzucony", base, 1.0f);
 }
 
+// Wysuwa / chowa nogi lądownika (zmienia kształt kolizji - przebudowa bryły). Na ziemi nóg nie chowamy.
 void FlightSim::toggleLegs() {
     if (destroyed_ || !physics_.valid(ship_)) return;
     if (vessel_.activeStage() != kLanderStage) {
@@ -180,6 +188,7 @@ void FlightSim::toggleLegs() {
     event(FlightEventType::LegsDeployed, vessel_.legsDeployed ? "Nogi wysunięte" : "Nogi schowane");
 }
 
+// Otwiera / odcina spadochron lądownika - tylko w dość gęstym powietrzu i przy niezbyt dużym ciśnieniu dynamicznym.
 void FlightSim::deployChute() {
     if (destroyed_ || vessel_.activeStage() != kLanderStage) {
         event(FlightEventType::Warning, "Spadochron ma tylko lądownik");
@@ -263,6 +272,7 @@ void FlightSim::createPad() {
     armHinge_ = physics_.createJoint(j);
 }
 
+// Usuwa wyrzutnię z fizyki: zaczepy, przegub ramienia wieży i bryły platformy.
 void FlightSim::destroyPad() {
     for (const JointId j : clamps_) {
         if (physics_.validJoint(j)) physics_.destroyJoint(j);
@@ -299,6 +309,8 @@ void FlightSim::createClamps() {
     }
 }
 
+// Start: gdy ciąg zerwie choć jeden zaczep (przegub przekroczył breakForce), zwalniamy wszystkie - rakieta nie
+// przechyli się na pozostałych; ramię wieży odjeżdża silnikiem przegubu.
 void FlightSim::updateClamps() {
     if (launched_ || clamps_.empty()) return;
     bool broken = false;
@@ -392,6 +404,8 @@ void FlightSim::clearDebris() {
     debris_.clear();
 }
 
+// Szczątki: opór powietrza (w bańce wieje wiatr -frameVel_, bo powietrze stoi względem planety), usuwanie zbyt
+// dalekich, zbyt starych (4 min) i tych, które wpadły pod teren.
 void FlightSim::updateDebris(double dt) {
     for (size_t i = 0; i < debris_.size();) {
         Debris& d = debris_[i];

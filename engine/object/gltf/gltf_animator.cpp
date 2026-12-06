@@ -6,6 +6,7 @@
 
 namespace engine3d {
 
+// Podpina animator do postaci (instancja + model z klipami) i zeruje stan: bez bieżącego klipu i przejścia.
 void GltfAnimator::bind(GltfSkinnedInstance* instance, const GltfModel* model) {
     instance_ = instance;
     model_ = model;

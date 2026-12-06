@@ -161,6 +161,7 @@ void Terrain::uploadTo(MeshManager& mgr) {
     }
 }
 
+// Przesunięcie terenu w świecie: środek mapy wysokości w (0, 0) - lewy dolny róg w (-pół rozmiaru, -pół rozmiaru).
 Vec3 Terrain::worldOffset() const {
     const float halfWorld = (hmSize_ * 0.5f) * scaleXZ_;
     return Vec3{-halfWorld, 0.0f, -halfWorld};
@@ -241,6 +242,7 @@ Terrain::Node* Terrain::findNodeAt(Node* node, float cx, float cz) {
 // --- Aktualizacja co klatkę ---
 
 namespace {
+// Zbiera liście drzewa czwórkowego (węzły bez dzieci) rekurencyjnie.
 void collectLeaves(Terrain::Node* node, std::vector<Terrain::Node*>& leaves) {
     if (!node) return;
     if (node->children[0]) {
@@ -565,6 +567,7 @@ void Terrain::collectRenderPackets(
 }
 
 
+// Zwalnia drzewo węzłów (listy widocznych węzłów najpierw - wskazują na węzły drzewa).
 Terrain::~Terrain() {
     visibleNodes_.clear();
     shadowNodes_.clear();
@@ -737,6 +740,7 @@ done:
 }
 
 namespace {
+    // Liczba liści poddrzewa (diagnostyka).
     int countLeavesHelper(const Terrain::Node* n) {
         if (!n) return 0;
         if (n->children[0]) {

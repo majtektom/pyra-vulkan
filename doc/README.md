@@ -2,7 +2,8 @@
 
 `engine3d` to edukacyjny silnik 3D w C++20 oparty na **Vulkanie 1.4** i **SDL3**.
 Repo zawiera bibliotekę `libengine3d.so`, komplet shaderów HLSL, zestaw przykładów
-(01–10) oraz pełną grę strategiczną `10_settlers`.
+(01–13): m.in. grę strategiczną `10_settlers`, RPG akcji `11_rpg`, plac zabaw fizyki `12_physics`
+i grę kosmiczną `13_space`.
 
 Dokumentacja zawiera **rozdziały modułów oraz lekcje przekrojowe**. Gdy nie wiesz, czym
 jest dana struktura lub klasa (`RenderPacket`, `GraphicsPipelineBuilder`,
@@ -65,6 +66,7 @@ albo na <https://www.plantuml.com/plantuml>.
 | [30_audyt_dokumentacji.md](30_audyt_dokumentacji.md) | Zakres przeglądu, mapa pokrycia, poprawione nieścisłości, kolejność nauki |
 | [31_settlers_architektura_ekonomii.md](31_settlers_architektura_ekonomii.md) | SOLID w praktyce: księgowanie, planowanie produkcji, graf dróg, adaptery świata i rozszerzanie AI |
 | [32_settlers_przeplyw_klatki.md](32_settlers_przeplyw_klatki.md) | Osadnicy krok po kroku: co dzieje się w jednej klatce (simulate / present), budynki, tragarze, granice, komunikaty, testy |
+| [33_fizyka.md](33_fizyka.md) | Fizyka od podstaw: ciało sztywne, stały krok i podkroki, kolizje (SAT, GJK), impulsy, liny i tkaniny XPBD, rozpad Voronoi, ćwiczenia |
 
 Dodatkowo:
 
@@ -81,7 +83,7 @@ Dodatkowo:
   hostImageCopy, dynamic rendering, VMA i RAII obrazów/samplerów/buforów, osobna
   kolejka transferowa, swapchain i bufor głębokości.
 * **Deferred PBR** — G-Buffer, oświetlenie Cook–Torrance, cienie PCF,
-  4 kaskady słońca i atlas świateł lokalnych.
+  4 kaskady słońca i atlas świateł lokalnych, GTAO (zasłonięcie światła otoczenia).
 * **Materiały i tekstury** — cache potoków, bindless (1024 sloty), normal
   mapping, BMP/TGA/DDS (DXT1/3/5), KTX2 przez opcjonalny libktx, PNG/JPG przez
   SDL3_image, hot reload shaderów.
@@ -99,6 +101,9 @@ Dodatkowo:
   `StatsTracker` (pełna historia próbek), `Crowd` (rozpychanie jednostek),
   `RoadNetwork` (ważony graf i Dijkstra), `StockViewT`/`StockLedgerT`
   (zapasy i płatności przez politykę gry).
+* **Fizyka** (`engine3d_physics`, [33](33_fizyka.md)) — ciała sztywne, kształty wypukłe i złożone, siatki
+  trójkątów, przeguby, ragdoll, pojazd, kontroler postaci, CCD, woda, solver SIMD i na wątkach, liny i tkaniny
+  XPBD, rozpad brył Voronoi.
 * **Dźwięk** — efekty WAV/OGG z wariantami i limitami, dźwięk 3D,
   strumieniowana muzyka z przenikaniem.
 * **Narzędzia** — `JobSystem`, `GameSettings`, `Logger`, `Profiler` i `GpuProfiler`

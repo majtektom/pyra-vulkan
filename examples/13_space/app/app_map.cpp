@@ -28,6 +28,7 @@ int SpaceApp::mapFrame() const {
     return f;
 }
 
+// Czy ciało leży w układzie "frame" - idziemy w górę po rodzicach (księżyc -> planeta -> gwiazda) aż do korzenia.
 bool SpaceApp::insideFrame(int body, int frame) const {
     for (int b = body; b >= 0; b = sim_.system().body(b).parent) {
         if (b == frame) return true;
@@ -61,6 +62,9 @@ void SpaceApp::drawGhost(int body, double time) {
     if (soi > 14.0f * ui_ && soi < 4000.0f) shapes_->circle(p.x, p.y, soi, 1.0f, {b.color.x, b.color.y, b.color.z, 0.18f}, 72);
 }
 
+// Rzut perspektywiczny punktu (współrzędne bezwzględne, double) na ekran mapy. Kamera mapy krąży wokół środka
+// (mapYaw_/mapPitch_/mapDist_); budujemy jej bazę (przód f, prawo r, góra u) i dzielimy przez głębokość z.
+// Wszystko w double, bo odległości mapy sięgają setek milionów metrów - float zgubiłby szczegóły przy statku.
 SpaceApp::MapPoint SpaceApp::mapProject(const DVec3& absolute) const {
     const DVec3 dir{std::cos(mapPitch_) * std::cos(mapYaw_), std::sin(mapPitch_), std::cos(mapPitch_) * std::sin(mapYaw_)};
     const DVec3 eye = mapFocusTarget() + mapFocusOffset_ + mapPan_ + dir * mapDist_;
@@ -83,6 +87,8 @@ DVec3 SpaceApp::mapFocusTarget() const {
     return sim_.system().absoluteState(sim_.refBody(), sim_.time()).r + sim_.state().r;
 }
 
+// Zmiana środka mapy na ciało (albo statek: -1). Różnicę położeń zapamiętujemy w mapFocusOffset_, która potem
+// zanika - widok dojeżdża płynnie zamiast skakać.
 void SpaceApp::focusMap(int focus) {
     const DVec3 old = mapFocusTarget() + mapFocusOffset_ + mapPan_;
     mapFocus_ = focus;
@@ -93,6 +99,7 @@ void SpaceApp::focusMap(int focus) {
     else mapDistTarget_ = sim_.refBody() == kStar ? 1.2e7 : std::max(6.0e5, length(sim_.state().r) * 2.6);
 }
 
+// Otwarcie mapy: od razu nowa prognoza toru; jeśli gracz nie ustawił widoku sam, środkiem jest ciało, wokół którego lecimy.
 void SpaceApp::openMap() {
     pathTimer_ = 0.0f;
     mapFocusOffset_ = {};
@@ -102,6 +109,8 @@ void SpaceApp::openMap() {
     mapDist_ = mapDistTarget_ = sim_.refBody() == kStar ? 1.6e8 : std::max(6.0e5, length(sim_.state().r) * 3.2);
 }
 
+// Co klatkę: odświeża prognozę toru (z mapą częściej, dla HUD rzadziej; czas liczenia ograniczony do ok. 10% czasu gry)
+// i zbliżenia do celu, a na otwartej mapie - przesuwanie (prawy przycisk), obrót, oddalanie i płynne dojazdy kamery.
 void SpaceApp::updateMap(float dt) {
     // Prognoza toru kilka razy na sekundę (na mapie i dla HUD: zbliżenie do celu).
     pathTimer_ -= dt;
@@ -152,6 +161,7 @@ void SpaceApp::updateMap(float dt) {
     mapDist_ *= std::pow(mapDistTarget_ / mapDist_, 1.0 - std::exp(-dt * 8.0));
 }
 
+// Znacznik na mapie: kropka i podpis nad nią (pomijany, gdy punkt jest za kamerą).
 void SpaceApp::mapMarker(const DVec3& absolute, const std::string& label, const Color& color, float size) {
     const MapPoint p = mapProject(absolute);
     if (!p.visible) return;
@@ -196,6 +206,9 @@ void SpaceApp::drawMapPlanet(int body, float cx, float cy, float rad, const DVec
     }
 }
 
+// Rysuje odcinek prognozowanego toru jako łamaną: z próbek toru zaburzonego (co któraś, najwyżej ok. 600) albo
+// z elipsy stożkowej. Każdy punkt (czas, położenie względem ciała odcinka) przechodzi przez segmentPoint na mapę;
+// tor gaśnie z dala od statku, a linia przerywana (plan) liczy fazę kresek wzdłuż całej długości w pikselach.
 void SpaceApp::drawOrbitPath(const TrajectorySegment& seg, bool first, const Color& color, bool dashed) {
     std::vector<std::pair<double, DVec3>> points;
     if (seg.samples.size() >= 2) {
@@ -250,6 +263,8 @@ void SpaceApp::drawOrbitPath(const TrajectorySegment& seg, bool first, const Col
     }
 }
 
+// Orbita planety/księżyca jako łamana z prawdziwych położeń z ostatniego obiegu (efemeryda), przesuniętych do
+// obecnego położenia rodzica - orbita w pełnej grawitacji nie jest idealną elipsą.
 void SpaceApp::drawBodyOrbit(int body, const Color& color) {
     const CelestialBody& b = sim_.system().body(body);
     const DVec3 center = sim_.system().absoluteState(b.parent, sim_.time()).r;
@@ -272,6 +287,8 @@ float SpaceApp::mapButtonSlot() const {
     return std::min(98.0f * ui_, (screenW_ - 560.0f * ui_) / static_cast<float>(sim_.system().count() + 2));
 }
 
+// Mapa układu: tło z gwiazdami, orbity ciał, ciała z podpisami, tor statku (obecny i po zaplanowanych zapłonach),
+// punkty zbliżenia do celu, węzły manewrów i edytor zapłonu.
 void SpaceApp::drawMap() {
     const float u = ui_;
     shapes_->rect(0, 0, screenW_, screenH_, {0.0008f, 0.0016f, 0.005f, 0.99f});

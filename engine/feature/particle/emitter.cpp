@@ -15,6 +15,7 @@ struct EventCompare {
     }
 };
 
+// Emiter z ustawieniami domyślnymi (1 cząsteczka, 1 na sekundę, życie 3 s) - właściwe wartości z pliku albo EmitterSettings.
 ParticleEmitter::ParticleEmitter() {
     numParticles_ = 1;
     emitRate_ = 1;
@@ -48,6 +49,7 @@ void ParticleEmitter::configure(const EmitterSettings& s) {
     createParticles();
 }
 
+// Tablica cząsteczek o stałym rozmiarze (RecyclingArray - martwe miejsca używane ponownie, bez alokacji w trakcie gry).
 bool ParticleEmitter::createParticles() {
     newPartsExcess_ = 0;
     delete particles_;   // ponowne wywołanie (np. po zmianie limitu) nie gubi starej tablicy
@@ -56,6 +58,7 @@ bool ParticleEmitter::createParticles() {
     return true;
 }
 
+// Zwalnia cząsteczki i zdarzenia emitera.
 bool ParticleEmitter::destroy() {
     delete particles_;
     particles_ = nullptr;
@@ -63,6 +66,7 @@ bool ParticleEmitter::destroy() {
     return true;
 }
 
+// Zdarzenia (zmiany koloru/rozmiaru w czasie życia) posortowane wg czasu - cząsteczka przechodzi je po kolei.
 void ParticleEmitter::sortEvents() {
     std::sort(events_.begin(), events_.end(), EventCompare{});
     beginEvents_ = events_.begin();
@@ -220,6 +224,7 @@ void ParticleEmitter::clear() {
 
 int ParticleEmitter::aliveCount() const { return particles_ ? particles_->GetNumUsedElements() : 0; }
 
+// Krok emitera na jednym wątku: ruch cząsteczek, usunięcie martwych, nowe wg tempa emisji.
 void ParticleEmitter::update(float time) {
     if (!particles_) return;
     stepRange(0, static_cast<size_t>(particles_->GetTotalElements()), time);
@@ -247,6 +252,7 @@ static ParticleInstanceData instanceOf(const Particle& p) {
     return {p.pos.x, p.pos.y, p.pos.z, p.size, p.color[0], p.color[1], p.color[2], p.color[3]};
 }
 
+// Dane instancji (pozycja, rozmiar, kolor) żywych cząsteczek do bufora rysowania.
 void ParticleEmitter::fillInstanceData(std::vector<ParticleInstanceData>& out) {
     out.clear();
     if (!particles_) return;
@@ -256,6 +262,8 @@ void ParticleEmitter::fillInstanceData(std::vector<ParticleInstanceData>& out) {
     }
 }
 
+// To samo na wątkach (od 1000 cząsteczek): najpierw (jeden wątek) lista indeksów żywych cząsteczek - pozycja na
+// liście to miejsce w wyniku; potem wątki przeliczają kawałki tej listy i każdy pisze tylko do swoich miejsc.
 void ParticleEmitter::fillInstanceDataParallel(std::vector<ParticleInstanceData>& out, JobSystem* jobs) {
     out.clear();
     if (!particles_) return;

@@ -11,6 +11,8 @@
 
 namespace {
 
+// Czy plik tekstury ma kanał alfa - z nagłówka, bez wczytywania obrazu (DDS: flagi formatu, TGA: typ obrazu i 32 bity
+// na piksel). Model z alfą (liście) dostaje materiał z progiem alfy.
 bool textureHasAlpha(const std::string& path) {
     if (path.empty()) {
         return false;
@@ -315,12 +317,14 @@ enum M3D_ENUM {
     KEYFRAME_NODEID             = 0xB030
 };
 
+// Zeruje liczby bliskie 0 (szum zapisu w pliku - np. -0.0000001 w osi obrotu).
 static float roundFloat(float number) {
     if (number > 0 && number < 0.001f) number = 0;
     if (number < 0 && number > -0.001f) number = 0;
     return number;
 }
 
+// Pusty model; bufor nagłówka pomocniczych chunków na własność obiektu.
 Model3ds::Model3ds() {
     ray = 1.0f;
     modelLoaded = false;
@@ -332,6 +336,7 @@ Model3ds::~Model3ds() {
     unload();
 }
 
+// Zapomina wczytane materiały i obiekty (siatki GPU zwalnia MeshManager).
 bool Model3ds::unload() {
     if (modelLoaded) {
         materialList.clear();
@@ -341,6 +346,9 @@ bool Model3ds::unload() {
     return true;
 }
 
+// Wczytuje plik .3ds. Format to drzewo "chunków": każdy ma 2 bajty ID i 4 bajty długości (z nagłówkiem), a w środku
+// dane albo kolejne chunki. Czytamy rekurencyjnie (processNextChunk); nieznane chunki przeskakujemy po długości.
+// Po wczytaniu: ścieżki tekstur, normalne i siatki dla GPU.
 bool Model3ds::load(const std::string& name) {
     ray = 1.0f;
     if (name.empty()) {
@@ -388,6 +396,8 @@ bool Model3ds::load(const std::string& name) {
     return true;
 }
 
+// Pliki tekstur: nazwa z 3DS (często WIELKIMI literami, w formacie 8.3 z czasów DOS) szukana małymi literami obok
+// modelu i we wspólnym katalogu ../../textures/, z kolejnymi rozszerzeniami (.dds, .bmp, .tga, .png, .jpg).
 void Model3ds::resolveTexturePaths(const std::string& modelPath) {
     size_t slashPos = modelPath.find_last_of("/\\");
     std::string dir = (slashPos != std::string::npos)
@@ -435,6 +445,7 @@ void Model3ds::resolveTexturePaths(const std::string& modelPath) {
     }
 }
 
+// Siatka dla silnika z danych obiektu 3DS: wierzchołki (pozycja, normalna, UV) i indeksy trójkątów.
 void Model3ds::buildMeshData(t3DObject* object) {
     auto& mesh = object->mesh;
     mesh.vertices.resize(object->numOfVerts);
@@ -470,6 +481,7 @@ void Model3ds::buildMeshData(t3DObject* object) {
     }
 }
 
+// Zamyka plik po wczytaniu.
 void Model3ds::cleanUp() {
     if (filePointer) {
         fclose(filePointer);
@@ -488,11 +500,13 @@ void Model3ds::readChunkString(tChunk* chunk, char* buffer) {
     chunk->bytesRead += static_cast<unsigned int>(getString(buffer));
 }
 
+// Nagłówek chunka: ID (2 bajty) i długość (4 bajty); bytesRead liczy, ile chunka już przeczytano.
 void Model3ds::readChunk(tChunk* chunk) {
     chunk->bytesRead = static_cast<unsigned int>(fread(&chunk->ID, 1, 2, filePointer));
     readChunkBytes(chunk, &chunk->length, 4);
 }
 
+// Czyta napis zakończony bajtem 0 (nazwy obiektów i materiałów); zwraca liczbę bajtów.
 int Model3ds::getString(char* buffer) {
     int index = 0;
     fread(buffer, 1, 1, filePointer);
@@ -502,6 +516,7 @@ int Model3ds::getString(char* buffer) {
     return static_cast<int>(strlen(buffer)) + 1;
 }
 
+// Kolor materiału: chunk z 3 bajtami RGB (0..255) -> float 0..1.
 void Model3ds::readColorChunk(std::array<float, 4>& color, tChunk* chunk) {
     readChunk(tempChunk);
     unsigned char c[3];
@@ -513,6 +528,7 @@ void Model3ds::readColorChunk(std::array<float, 4>& color, tChunk* chunk) {
     chunk->bytesRead += tempChunk->bytesRead;
 }
 
+// Procent (np. przezroczystość, połysk) - jako liczba całkowita albo float, zależnie od ID chunka.
 void Model3ds::readPercentageChunk(float& value, tChunk* chunk) {
     readChunk(tempChunk);
     char buffer[64] = {};
@@ -532,6 +548,8 @@ void Model3ds::readPercentageChunk(float& value, tChunk* chunk) {
     chunk->bytesRead += tempChunk->bytesRead;
 }
 
+// Główna pętla po chunkach jednego poziomu: wersja, informacje o scenie, materiały, obiekty (siatki), klatki
+// kluczowe animacji. Chunk z dziećmi - rekurencja; nieznany - przeskok jego reszty.
 void Model3ds::processNextChunk(tChunk* previousChunk) {
     auto chunkStorage = std::make_unique<tChunk>();
     int version = 0;
@@ -593,6 +611,7 @@ void Model3ds::processNextChunk(tChunk* previousChunk) {
     currentChunk = previousChunk;
 }
 
+// Chunki obiektu-siatki: wierzchołki, ściany (indeksy), UV, przypisanie materiału do ścian, macierz lokalna.
 void Model3ds::processNextObjectChunk(t3DObject* object, tChunk* previousChunk) {
     auto chunkStorage = std::make_unique<tChunk>();
     int buffer[50000] = {0};
@@ -652,6 +671,7 @@ void Model3ds::processNextObjectChunk(t3DObject* object, tChunk* previousChunk) 
     currentChunk = previousChunk;
 }
 
+// Chunki materiału: nazwa, kolory (otoczenia, rozproszony, odbłysku), przezroczystość, plik tekstury, kafelkowanie UV.
 void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
     auto chunkStorage = std::make_unique<tChunk>();
     char buffer[50000] = {0};
@@ -744,6 +764,7 @@ void Model3ds::processNextMaterialChunk(tChunk* previousChunk) {
     currentChunk = previousChunk;
 }
 
+// Lista wierzchołków: liczba (2 bajty) i po 3 float na wierzchołek. 3DS ma oś Z w górę - (x, y, z) z pliku staje się (x, z, -y) (silnik: Y w górę, układ prawoskrętny zostaje).
 void Model3ds::readVertices(t3DObject* object, tChunk* previousChunk) {
     readChunkBytes(previousChunk, &(object->numOfVerts), 2);
     object->pVerts.assign(object->numOfVerts, Vec3{});
@@ -758,6 +779,7 @@ void Model3ds::readVertices(t3DObject* object, tChunk* previousChunk) {
     }
 }
 
+// Lista ścian: liczba, potem 3 indeksy wierzchołków + flagi na trójkąt (flagi pomijamy).
 void Model3ds::readVertexIndices(t3DObject* object, tChunk* previousChunk) {
     unsigned short index = 0;
     readChunkBytes(previousChunk, &object->numOfFaces, 2);
@@ -773,6 +795,7 @@ void Model3ds::readVertexIndices(t3DObject* object, tChunk* previousChunk) {
     }
 }
 
+// Współrzędne tekstury: liczba i po 2 float na wierzchołek.
 void Model3ds::readUVCoordinates(t3DObject* object, tChunk* previousChunk) {
     readChunkBytes(previousChunk, &object->numTexVertex, 2);
     object->pTexVerts.assign(object->numTexVertex, {});
@@ -786,6 +809,7 @@ void Model3ds::readUVCoordinates(t3DObject* object, tChunk* previousChunk) {
     }
 }
 
+// Nazwa materiału i lista ścian, które go używają - obiekt pamięta numer materiału.
 void Model3ds::readObjectMaterial(t3DObject* object, tChunk* previousChunk) {
     char strMaterial[255] = {0};
     int buffer[50000] = {0};
@@ -801,6 +825,7 @@ void Model3ds::readObjectMaterial(t3DObject* object, tChunk* previousChunk) {
     readChunkBytes(previousChunk, buffer, previousChunk->length - previousChunk->bytesRead);
 }
 
+// Ścieżka animacji położenia obiektu (pozycja na klatkę kluczową).
 void Model3ds::readKeyFramePositions(tChunk* previousChunk) {
     short frameNumber = 0, ignored = 0;
     long lunknown = 0;
@@ -834,6 +859,8 @@ void Model3ds::readKeyFramePositions(tChunk* previousChunk) {
     }
 }
 
+// Ścieżka obrotu: kąt i oś na klatkę kluczową. W pliku obroty są przyrostowe (każdy względem poprzedniego klucza) -
+// rozkładamy kąt klucza równo na klatki między kluczami (kąt / liczba klatek), więc obrót w kolejnych klatkach się sumuje.
 void Model3ds::readKeyFrameRotations(tChunk* previousChunk) {
     short frameNumber = 0, ignored = 0;
     long lunknown = 0;
@@ -899,6 +926,7 @@ void Model3ds::readKeyFrameRotations(tChunk* previousChunk) {
     }
 }
 
+// Ścieżka skali obiektu (skala XYZ na klatkę kluczową).
 void Model3ds::readKeyFrameScales(tChunk* previousChunk) {
     short frameNumber = 0, ignore = 0;
     long lunknown = 0;
@@ -932,6 +960,8 @@ void Model3ds::readKeyFrameScales(tChunk* previousChunk) {
     }
 }
 
+// Sekcja animacji (keyframer): węzły hierarchii (nazwa obiektu, rodzic, punkt obrotu - pivot) i ich ścieżki
+// położenia, obrotu i skali. Instancje (ten sam obiekt użyty kilka razy) tworzą kopie obiektu.
 void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
     auto chunkStorage = std::make_unique<tChunk>();
     int buffer[50000] = {0};
@@ -1037,6 +1067,7 @@ void Model3ds::processNextKeyFrameChunk(tChunk* previousChunk) {
     currentChunk = previousChunk;
 }
 
+// Łączy obiekty w hierarchię wg numerów węzłów z sekcji animacji (dziecko -> rodzic).
 void Model3ds::applyTrackHierarchy() {
     for (int i = 0; i < keyNumberOfNodes; i++) {
         if (nodeHash[i] >= objectList.size()) continue;
@@ -1074,6 +1105,7 @@ void Model3ds::applyTrackHierarchy() {
     }
 }
 
+// Obiekt, którego dotyczą następne chunki animacji - szukany po nazwie.
 void Model3ds::setCurrentObject(char* strObjectName) {
     if (!strObjectName) {
         currentObject = nullptr;
@@ -1097,6 +1129,7 @@ void Model3ds::setCurrentObject(char* strObjectName) {
     currentObject = nullptr;
 }
 
+// Pusty obiekt-grupa (węzeł hierarchii bez siatki, tylko transformacja).
 void Model3ds::createGroupObject() {
     numOfObjects++;
     objectList.push_back(std::make_unique<t3DObject>());
@@ -1111,6 +1144,7 @@ void Model3ds::createGroupObject() {
     nodeHash[keyNumberOfNodes - 1] = numOfObjects - 1;
 }
 
+// Kopia obiektu pod nazwą instancji (ten sam kształt w innym miejscu sceny).
 void Model3ds::createInstanceObject(char* InstanceName) {
     if (keyGroupToggle) {
         currentObject->strName = InstanceName;
@@ -1139,6 +1173,8 @@ void Model3ds::createInstanceObject(char* InstanceName) {
     nodeHash[keyNumberOfNodes - 1] = numOfObjects - 1;
 }
 
+// Normalne wierzchołków: normalna każdej ściany (iloczyn wektorowy krawędzi), potem dla wierzchołka średnia normalnych
+// ścian, do których należy - gładkie cieniowanie.
 void Model3ds::computeNormals(t3DObject* object) {
     if (!object || object->numOfFaces <= 0)
         return;

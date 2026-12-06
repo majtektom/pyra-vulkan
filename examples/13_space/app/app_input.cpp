@@ -20,6 +20,7 @@ constexpr const char *kPitchUp = "ship.pitch_up", *kPitchDown = "ship.pitch_down
 const Color kInfo{0.75f, 0.88f, 1.0f, 1.0f}, kWarn{1.0f, 0.78f, 0.30f, 1.0f}, kGood{0.5f, 1.0f, 0.6f, 1.0f};
 } // namespace
 
+// Przypisanie klawiszy do nazwanych akcji (kod gry pyta o akcję, nie o klawisz - łatwo zmienić układ).
 void SpaceApp::setupInput() {
     auto& m = engine_.inputActions();
     m.bindKey(kPitchUp, SDL_SCANCODE_S);
@@ -38,6 +39,8 @@ void SpaceApp::setupInput() {
     m.bindKey(kCamOut, SDL_SCANCODE_PAGEDOWN);
 }
 
+// Włącza zadanie autopilota albo je wyłącza, gdy to samo już działa. Przed startem przekazuje ustawienia gracza
+// (zachowanie stopnia, nachylenie orbity startowej w radianach).
 void SpaceApp::toggleAutopilot(AutoTask task) {
     if (autopilot_.task() == task) {
         autopilot_.stop();
@@ -51,6 +54,7 @@ void SpaceApp::toggleAutopilot(AutoTask task) {
     if (autopilot_.active()) message("Autopilot: " + autopilot_.status(), kGood);
 }
 
+// Następne ciało jako cel (Tab): po kolei, z pominięciem gwiazdy (indeks 0) i ciała, wokół którego lecimy.
 void SpaceApp::cycleTarget() {
     int t = sim_.targetBody;
     do {
@@ -62,6 +66,8 @@ void SpaceApp::cycleTarget() {
     message("Cel: " + sim_.system().body(t).name, kInfo);
 }
 
+// Planuje przelot do celu w tle (startPlanJob). Misja L1 ma własny plan: dwa zapłony do punktu albo, blisko niego,
+// korekta utrzymania. Zwykły przelot: plan ze stożkowych dopracowany w pełnym modelu grawitacji (refine).
 void SpaceApp::planTransfer() {
     if (sim_.landed() || sim_.destroyed()) {
         message("Przelot planuje się z orbity", kWarn);
@@ -86,6 +92,7 @@ void SpaceApp::planTransfer() {
         });
         return;
     }
+    // Zadanie wątku: przelot ze stożkowych + refine. Działa na kopiach (s, t) - nie dotyka sim_.
     startPlanJob([this, s, body, t, target, name] {
         PlanResult r;
         std::string why;
@@ -98,10 +105,13 @@ void SpaceApp::planTransfer() {
     });
 }
 
+// Korekta toru w tle - próbuje metod od najdokładniejszej: wokół celu - ustawienie perycentrum;
+// w drodze - korekta w pełnym modelu, przez przelot obok ciała, a na końcu ze stożkowych + refine.
 void SpaceApp::planCorrection() {
     const OrbitState s = sim_.state();
     const int body = sim_.refBody(), target = sim_.targetBody;
     const double t = sim_.time();
+    // Zadanie wątku: pierwsza metoda, która da wynik, wygrywa (kolejność ifów = kolejność prób).
     startPlanJob([this, s, body, t, target] {
         const double peri = planner_.safePeriapsis(target);
         PlanResult r;
@@ -134,11 +144,13 @@ void SpaceApp::startPlanJob(std::function<PlanResult()> job) {
     planJob_ = std::async(std::launch::async, std::move(job));
 }
 
+// Co klatkę: gdy wątek skończył liczyć plan (wait_for(0) - sprawdzenie bez czekania), przyjmuje wynik.
 void SpaceApp::pollPlan() {
     if (!planJob_.valid() || planJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     applyPlan(planJob_.get());
 }
 
+// Wstawia policzony plan jako węzły manewru. Odrzuca plan, którego zapłon minął w trakcie liczenia.
 void SpaceApp::applyPlan(const PlanResult& r) {
     if (!r.node) {
         message(r.text, kWarn);
@@ -193,12 +205,15 @@ void SpaceApp::pollAssist() {
     message(assistText_, kGood);
 }
 
+// Asysta ma sens tylko między ciałami o wspólnym rodzicu (np. z planety na planetę wokół gwiazdy).
 bool SpaceApp::assistPossible() const {
     const SolarSystem& sys = sim_.system();
     const int body = sim_.refBody();
     return sys.body(body).parent >= 0 && sys.body(sim_.targetBody).parent == sys.body(body).parent && sim_.targetBody != body;
 }
 
+// Sterowanie lotem z klawiatury: obrót (W/S, A/D, Q/E), przepustnica, w trybie cumowania - przesuwanie RCS.
+// Ruch sterem przejmuje kontrolę od autopilota. Dalej: skróty zapłonu, stopni, nóg, spadochronu, mapy i przyspieszenia.
 void SpaceApp::handleFlightInput(float dt) {
     FlightControls& c = sim_.controls;
     auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };

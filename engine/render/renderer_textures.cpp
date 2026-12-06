@@ -5,6 +5,8 @@ namespace engine3d {
 
 namespace {
 
+// Czy format jest skompresowany blokowo (BC1-BC7, bloki 4x4 pikseli) - takich tekstur GPU nie przeskaluje do mipmap,
+// muszą przyjść z gotowymi poziomami z pliku.
 bool isBlockCompressedFormat(VkFormat format) {
     switch (format) {
         case VK_FORMAT_BC1_RGB_UNORM_BLOCK: case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
@@ -23,11 +25,13 @@ bool isBlockCompressedFormat(VkFormat format) {
 
 }  // namespace
 
+// Tekstura z pliku (BMP/TGA/DDS/KTX2/PNG/JPG - wybór wg rozszerzenia w TextureAssetLoader) wysłana na GPU.
 TextureHandle Renderer::RendererImpl::loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat, bool disableAlpha) {
     TextureUploadData uploadData = TextureAssetLoader::load(path, vulkanContext_->physicalDevice());
     return uploadTexture(name, uploadData, mirroredRepeat, disableAlpha);
 }
 
+// Tekstura jednokanałowa z tablicy float (wartości 0..255) - mapy wysokości, maski warstw terenu.
 TextureHandle Renderer::RendererImpl::loadTextureFromMemory(const std::string& name, const std::vector<float>& data, uint32_t width, uint32_t height, bool mirroredRepeat) {
     // Dane 0..255 (mapa wysokości, maski) -> 16-bit UNORM z zaokrągleniem. Wcześniej było 8 bit z obcięciem:
     // teren przesuwany na GPU leżał w "schodkach" do 1 jednostki mapy niżej niż siatka CPU, która rzuca cienie
@@ -52,6 +56,7 @@ TextureHandle Renderer::RendererImpl::loadTextureFromMemory(const std::string& n
     return uploadTexture(name, uploadData, mirroredRepeat, false);
 }
 
+// Tekstura z pikseli RGBA 8 bit w pamięci (np. obraz osadzony w glTF).
 TextureHandle Renderer::RendererImpl::loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
                                                           uint32_t width, uint32_t height, bool mirroredRepeat) {
     TextureUploadData uploadData = TextureAssetLoader::fromRgbaPixels(width, height, std::move(pixels));
@@ -174,6 +179,8 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     return {};
 }
 
+// Daje teksturze numer w tablicy bindless i wpisuje ją do setów wszystkich klatek. Ponowne użycie nazwy (podmiana
+// tekstury) - zapis odkładamy dla klatek, które mogą jeszcze czytać stary deskryptor.
 void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, VkImageView imageView, VkSampler sampler,
                                                       VkImageLayout layout) {
     const bool reused = textureNameToIndex_.find(name) != textureNameToIndex_.end();
@@ -200,6 +207,7 @@ void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, 
     }
 }
 
+// Numer w tablicy bindless dla nazwy - istniejący albo kolejny wolny (limit kMaxBindlessTextures - wyjątek).
 uint32_t Renderer::RendererImpl::ensureBindlessIndex(const std::string& name) {
     auto it = textureNameToIndex_.find(name);
     if (it != textureNameToIndex_.end()) return it->second;
@@ -212,6 +220,7 @@ uint32_t Renderer::RendererImpl::ensureBindlessIndex(const std::string& name) {
     return index;
 }
 
+// Wpisuje obraz + sampler pod danym numerem tablicy bindless w secie jednej klatki.
 void Renderer::RendererImpl::writeBindlessImage(uint32_t frameIndex, uint32_t index, VkImageView view, VkSampler sampler,
                                                 VkImageLayout layout, uint32_t binding) {
     VkDescriptorImageInfo imageInfo{};
@@ -230,6 +239,7 @@ void Renderer::RendererImpl::writeBindlessImage(uint32_t frameIndex, uint32_t in
     vkUpdateDescriptorSets(vulkanContext_->device(), 1, &write, 0, nullptr);
 }
 
+// Filtrowanie tekstur (dwuliniowe, trójliniowe, anizotropowe) - nowe samplery dla wszystkich tekstur.
 void Renderer::RendererImpl::setTextureFilter(TextureFilter filter) {
     if (textureFilter_ == filter) return;
     textureFilter_ = filter;
@@ -305,6 +315,7 @@ void Renderer::RendererImpl::applyDescriptorWrites() {
     });
 }
 
+// Numer bindless po uchwycie tekstury; 0 (biała domyślna), gdy uchwyt nieznany.
 uint32_t Renderer::RendererImpl::getTextureIndex(TextureHandle handle) const {
     if (!handle.isValid()) {
         return 0;
@@ -315,6 +326,8 @@ uint32_t Renderer::RendererImpl::getTextureIndex(TextureHandle handle) const {
     return 0;
 }
 
+// Ustala, którym przebiegiem idzie paczka (G-Buffer, G-Buffer potokiem materiału, forward) i tłumaczy nazwy tekstur
+// materiału na numery bindless. Wołane równolegle dla wielu paczek - nie zmienia wspólnego stanu.
 void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
     packet.forwardOpaquePass = false;
     packet.gbufferMaterialPass = false;
@@ -376,6 +389,7 @@ void Renderer::RendererImpl::resolveTerrainSurface(TerrainSurface& t) const {
     t.heightmapTextureIndex = t.heightmapTextureHandle.isValid() ? getTextureIndex(t.heightmapTextureHandle) : 0;
 }
 
+// Numery tekstur warstw terenu - raz na teren (wspólny TerrainSurface wielu paczek), jeden wątek.
 void Renderer::RendererImpl::resolveTerrainSurfaces(const RenderScene& scene) {
     const TerrainSurface* last = nullptr;   // kolejne paczki zwykle mają ten sam teren
     scene.forEachPacket([&](const RenderPacket& p) {
@@ -385,6 +399,7 @@ void Renderer::RendererImpl::resolveTerrainSurfaces(const RenderScene& scene) {
     });
 }
 
+// Widok obrazu i sampler tekstury po nazwie (dla dodatków, które podpinają ją same).
 bool Renderer::RendererImpl::getTextureInfo(const std::string& name, VkImageView& v, VkSampler& s) const {
     auto it = textures_.find(name);
     if (it == textures_.end()) return false;
@@ -393,6 +408,7 @@ bool Renderer::RendererImpl::getTextureInfo(const std::string& name, VkImageView
     return v != VK_NULL_HANDLE && s != VK_NULL_HANDLE;
 }
 
+// To samo po uchwycie (uchwyt -> nazwa przez rejestr zasobów).
 bool Renderer::RendererImpl::getTextureInfo(TextureHandle handle, VkImageView& v, VkSampler& s) const {
     if (!handle.isValid() || !assetRegistry_) {
         return false;
@@ -425,6 +441,8 @@ void Renderer::RendererImpl::destroySolidTexture(SolidTexture& t) {
     t = {};
 }
 
+// Tekstury 1x1 używane, gdy materiał nie ma swojej: biała (kolor), płaska normalna, ORM (bez zasłonięcia, szorstka,
+// niemetaliczna), czarna.
 void Renderer::RendererImpl::createDefaultTextures() {
     VkDevice device = vulkanContext_->device();
     const uint8_t white[4] = {255, 255, 255, 255};

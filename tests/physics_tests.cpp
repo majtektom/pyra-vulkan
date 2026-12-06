@@ -32,16 +32,19 @@ using namespace engine3d::physics;
 namespace {
 int failures = 0;
 
+// Wynik sprawdzenia - przy błędzie wypisuje opis i liczy błędy (kod wyjścia programu).
 void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "[ OK ]" : "[BŁĄD]", what);
     if (!ok) ++failures;
 }
 
+// Symulacja przez zadany czas stałymi krokami 1/60 s (jak w grze).
 void simulate(PhysicsWorld& w, float seconds) {
     const int steps = static_cast<int>(seconds / PhysicsWorld::kFixedStep + 0.5f);
     for (int i = 0; i < steps; ++i) w.step(PhysicsWorld::kFixedStep);
 }
 
+// Statyczna płyta 100 x 100 m jako podłoże, górna ściana na y = 0.
 BodyId addGroundBox(PhysicsWorld& w) {
     BodyDesc g;
     g.type = BodyType::Static;
@@ -973,6 +976,8 @@ BodyId addMeshBody(PhysicsWorld& w, std::shared_ptr<const TriangleMesh> mesh, co
     return w.createBody(d);
 }
 
+// Testy siatek trójkątów (statycznych): kula, kapsuła i skrzynia leżą na siatce, przejazd po szwach bez podskoków,
+// rowek V, obrócona rampa, raycast, kule w misie, nic nie przelatuje przez dużą siatkę.
 void triangleMeshes() {
     const auto flat = gridMesh(20, 40.0f, [](float, float) { return 0.0f; });
     {
@@ -1129,6 +1134,8 @@ std::vector<Vec3> cubePoints(float h, const Vec3& center = {}) {
     return p;
 }
 
+// Testy otoczek wypukłych: budowa z punktów (ściany, objętość, bezwładność, odrzucenie punktów płaskich), GJK i EPA,
+// przewracanie i stabilne leżenie, raycast, toczenie po siatce i leżenie na terenie.
 void convexHulls() {
     {
         // Sześcian z punktów (+ punkty w środku i na ścianach, które otoczka ma pominąć).
@@ -1252,6 +1259,8 @@ void convexHulls() {
     }
 }
 
+// Testy kształtów złożonych: środek masy i objętość z części, stół na 4 nogach (każda noga z własnym podparciem),
+// skrzynia i hantla na blacie (kolizja część-część), raycast w części.
 void compoundShapes() {
     // Stół: blat 2 x 0,1 x 1 na wysokości 1 m, 4 nogi 0,1 x 1 x 0,1.
     std::vector<CompoundShape::Child> parts;
@@ -1333,6 +1342,7 @@ Vehicle makeCar(PhysicsWorld& w, const Vec3& pos, const Quaternion& q = {0, 0, 0
     return Vehicle(chassis, VehicleDesc{}, wheels);
 }
 
+// Jazda pojazdem przez zadany czas z ustalonym gazem, skrętem i hamulcem (Vehicle::update przed każdym krokiem).
 void drive(PhysicsWorld& w, Vehicle& car, float seconds, float throttle, float steer, float brake = 0.0f, bool handbrake = false) {
     car.setInput(throttle, steer, brake, handbrake);
     const int steps = static_cast<int>(seconds * 60.0f + 0.5f);
@@ -1342,6 +1352,8 @@ void drive(PhysicsWorld& w, Vehicle& car, float seconds, float throttle, float s
     }
 }
 
+// Testy pojazdu na promieniach: stanie na zawieszeniu, przyspieszanie prosto, skręt bez przewrócenia, hamowanie,
+// hamulec ręczny i luz na pochylni, przejazd przez wyboje.
 void vehicles() {
     {
         PhysicsWorld w;
@@ -1778,6 +1790,8 @@ void bounceRestitution() {
     }
 }
 
+// Testy drzewa AABB: zapytania zgodne z przeglądem wszystkich, zbalansowanie, przesuwanie i usuwanie, promienie,
+// szeroka kopia SIMD (te same wyniki co drzewo binarne, unieważnianie po zmianach).
 void aabbTree() {
     std::vector<std::pair<Vec3, Vec3>> boxes;
     unsigned seed = 12345;
@@ -2036,6 +2050,7 @@ void boxEdgeEdgeContact() {
 class TestTasks : public engine3d::TaskSystem {
 public:
     explicit TestTasks(int threads) : threads_(threads) {}
+    // Dzieli zakres [0, count) na kawałki po chunkSize; wątki biorą kolejne kawałki atomowym licznikiem (fetch_add).
     void run(int count, int chunkSize, const std::function<void(int, int)>& fn) override {
         std::atomic<int> next{0};
         auto worker = [&]() {
@@ -2439,6 +2454,8 @@ void clothGrabTests() {
     check(rh.hit && std::abs(rh.distance - 3.0f) < 0.1f && std::abs(rope.position(rh.particle).y - 3.5f) < 0.2f, "chwyt: promień trafia w linę");
 }
 
+// Testy lin i tkanin XPBD: lina wisi i się nie rozciąga, trzyma skrzynię, tkanina nie przenika kuli ani podłogi,
+// hamak łapie skrzynię, flaga odchyla się z wiatrem.
 void clothTests() {
     // Lina przypięta za koniec opada i wisi pionowo, nie rozciąga się.
     {
@@ -2532,6 +2549,7 @@ void clothTests() {
     }
 }
 
+// Wszystkie testy fizyki po kolei; na końcu liczba błędów (kod wyjścia != 0 przy błędzie).
 int main() {
     sphereRestsOnTerrain();
     boxRestsStable();

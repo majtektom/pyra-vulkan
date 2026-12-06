@@ -6,6 +6,8 @@ using engine3d::vk::ResourceRetirement;
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+// Test kolejki zwalniania zasobów: zasób wolno zwolnić dopiero, gdy GPU ukończy jego wartość timeline -
+// nie po liczbie klatek CPU.
 int main() {
     try {
         ResourceRetirement buffer(12);

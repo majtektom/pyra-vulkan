@@ -8,6 +8,7 @@
 
 using namespace engine3d;
 
+// Najprostszy program na silniku: okno, trójkąt i obrót w onUpdate. Kolejne kroki opisane w środku.
 int main() {
     // 1. Tworzymy główny obiekt silnika. Odpowiada on za zarządzanie cyklem życia aplikacji.
     Engine engine;

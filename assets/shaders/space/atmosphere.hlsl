@@ -32,6 +32,7 @@ struct VertexOutput
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
+// Trójkąt na cały ekran (z numeru wierzchołka).
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;
@@ -55,6 +56,8 @@ AtmosphereLayer layer(int k)
     return a;
 }
 
+// Atmosfera planet dla piksela: promień z kamery, przecięcie z kulą atmosfery każdej planety, rozpraszanie światła
+// słońca na odcinku do sceny (albo do końca atmosfery); wynik nakładany na obraz.
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Kierunek promienia: punkt tego piksela na bliskiej płaszczyźnie minus kamera.

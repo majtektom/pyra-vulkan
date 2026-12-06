@@ -39,6 +39,8 @@ struct CpuFeatures {
 };
 
 namespace detail {
+// Rozszerzenia procesora (SSE4.1, AVX, AVX2, FMA, AVX-512) sprawdzane w chwili działania programu - jedna binarka
+// wybiera szybszy wariant kodu na nowym procesorze i bezpieczny na starszym.
 inline CpuFeatures detectCpuFeatures() {
     CpuFeatures f;
 #if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))

@@ -46,6 +46,7 @@ const Vec3 kMillDoor{0.0f, 1.2f, 4.6f};
 const Vec3 kMineEntrance{0.0f, 1.5f, 4.8f};
 } // namespace
 
+// Emitery efektów pracy warsztatów (wióry, dym z komina, iskry z kowadła, pył...) - opisane polami EmitterSettings.
 void SettlersApp::setupParticles() {
     particles_ = std::make_unique<particles::ParticleSystem>();
     particles::ParticleSystem& ps = *particles_;
@@ -221,6 +222,7 @@ void SettlersApp::emitParticles(const char* emitter, float perSecond, float dt, 
     if (n > 0) e->burst(n, pos);
 }
 
+// Efekty tylko przy pracujących warsztatach blisko kamery i poza mgłą wojny; punkty efektów z układu modelu do świata.
 void SettlersApp::updateParticles(float dt) {
     if (!particles_ || !world_) return;
     if (camera_) particles_->setCameraPosition(camera_->getOwner()->transform().position);

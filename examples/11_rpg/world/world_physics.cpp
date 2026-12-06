@@ -199,6 +199,7 @@ void World::syncActorBody(const Actor& a) {
     physics.setVelocity(a.body, v);
 }
 
+// Krok fizyki: ciała postaci za postaciami (kinematyczne), krok świata, potem ragdolle i luźne obiekty z powrotem do gry.
 void World::updatePhysics(float dt) {
     std::vector<Actor*> actors{&hero, &elder};
     for (auto& e : enemies) actors.push_back(&e);
@@ -399,6 +400,7 @@ void World::dropPotion(const Vec3& pos) {
     b.angularVelocity = {random01() * 4.0f, 0.0f, random01() * 4.0f};
 }
 
+// Bohater podnosi mikstury leżące blisko (nie od razu po wypadnięciu - 0,5 s).
 void World::pickUpPotions() {
     if (hero.state == ActorState::Dead) return;
     for (LooseObject& o : loose) {
@@ -429,6 +431,7 @@ void World::actorPose(const Actor& a, Vec3& feet, Quaternion& orientation) const
     orientation = yawRotation(a.yaw);
 }
 
+// Ile beczek prochu zostało (misja 2).
 int World::powderLeft() const {
     int n = 0;
     for (const LooseObject& o : loose) n += o.alive && o.kind == LooseKind::PowderBarrel ? 1 : 0;
@@ -446,6 +449,7 @@ void World::lightFuse(LooseObject& o, float seconds) {
     o.fuse = o.fuse < 0.0f ? seconds : std::min(o.fuse, seconds);
 }
 
+// Beczki prochu: zamoknięte w wodzie są stracone, zapalony lont odlicza do wybuchu.
 void World::updatePowder(float dt) {
     for (size_t i = 0; i < loose.size(); ++i) {
         LooseObject& o = loose[i];
@@ -505,6 +509,7 @@ void World::explode(size_t index) {
     }
 }
 
+// Ciało fizyki luźnego obiektu (nullptr - obiekt zniknął).
 const RigidBody* World::looseBody(size_t index) const {
     if (index >= loose.size() || !loose[index].alive || !physics.valid(loose[index].body)) return nullptr;
     return &physics.body(loose[index].body);

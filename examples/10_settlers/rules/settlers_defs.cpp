@@ -18,6 +18,7 @@ struct GoodInfo {
     std::array<float, 4> color;
 };
 
+// Opis towaru: nazwa, dopełniacz ("brak drewna"), skrót na żetonach kosztu i kolor.
 const GoodInfo& goodInfo(CarryType t) {
     static const GoodInfo infos[kResourceSlots] = {
         {"", "", "", {1, 1, 1, 1}},
@@ -52,6 +53,7 @@ std::array<float, 4> goodColor(CarryType t) {
     return goodInfo(t).color;
 }
 
+// Koszt jako krótki tekst, np. "20De 10K".
 std::string costText(const Resources& cost) {
     std::string out;
     for (int t = 1; t < kResourceSlots; ++t) {
@@ -76,6 +78,7 @@ std::string missingText(const Resources& cost, const Resources& have) {
     return out;
 }
 
+// Tabela budynków: koszt, czas budowy, PŻ, rozmiar, zasięg terytorium, pracownik, ludność, walka, opis do karty.
 const BuildingDef& buildingDef(BuildingType type) {
     //                         name               mesh            cost       time   hp    half  terr   worker pop  workR  atkR   dmg  cd    h
     static const std::array<BuildingDef, kBuildingTypeCount> defs = {{
@@ -121,6 +124,7 @@ const BuildingDef& buildingDef(BuildingType type) {
     return defs[static_cast<int>(type)];
 }
 
+// Tabela produkcji warsztatów: rodzaj pracy, wyrób, zużywane towary i czas cyklu.
 const ProductionDef& productionDef(BuildingType type) {
     using C = CarryType;
     using K = WorkKind;
@@ -168,6 +172,7 @@ bool producesGoods(BuildingType type) {
     return productionDef(type).output != CarryType::None;
 }
 
+// Tabela jednostek: PŻ, prędkość, obrażenia, zasięg, czas między ciosami, zasięg wykrywania wroga, koszt i czas szkolenia.
 const UnitDef& unitDef(UnitType type) {
     using C = CarryType;
     //                       name        hp     spd    dmg    range  cd    aggro  cost                                       train  rad   h     ranged
@@ -207,6 +212,7 @@ int defaultStockLimit(CarryType t) {
     }
 }
 
+// Domyślne limity zapasów w magazynach dla każdego towaru (gracz może je zmienić).
 StockLimits defaultStockLimits() {
     StockLimits l{};
     for (int t = 0; t < kResourceSlots; ++t) l[t] = defaultStockLimit(static_cast<CarryType>(t));

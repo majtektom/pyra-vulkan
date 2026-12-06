@@ -76,6 +76,7 @@ bool wouldCreateCycle(Entity* child, Entity* parent) {
 
 } // namespace
 
+// Nowa scena ma od razu TransformSystem (macierze świata) - bez niego nic by się nie narysowało w dobrym miejscu.
 Scene::Scene(std::string sceneName) : name_(std::move(sceneName)) {
     // Każda nowo utworzona scena domyślnie posiada TransformSystem.
     // Jest on odpowiedzialny za obliczanie macierzy transformacji świata (World Matrices)
@@ -372,6 +373,7 @@ Entity* Scene::createDirectionalLight(const std::string& name, const Vec3& direc
     return entity;
 }
 
+// Encja ze światłem punktowym (świeci we wszystkie strony; `range` - odległość połowy jasności).
 Entity* Scene::createPointLight(const std::string& name, const Vec3& position,
                                 const Vec3& color, float intensity, float range) {
     auto* entity = createEntity(name);
@@ -384,6 +386,8 @@ Entity* Scene::createPointLight(const std::string& name, const Vec3& position,
     return entity;
 }
 
+// Encja z reflektorem: stożek światła w kierunku `direction`, pełna jasność wewnątrz kąta innerAngle, zanik do
+// zera przy outerAngle.
 Entity* Scene::createSpotLight(const std::string& name, const Vec3& position,
                                const Vec3& direction, const Vec3& color,
                                float intensity, float range,
@@ -406,6 +410,7 @@ void Scene::addSystem(std::unique_ptr<ISceneSystem> system) {
     systems_.push_back(std::move(system));
 }
 
+// Czy scena ma system o tej nazwie (np. żeby nie dodać drugiego).
 bool Scene::hasSystem(const std::string& systemName) const {
     for (const auto& system : systems_) {
         if (system && systemName == system->name()) {
@@ -415,6 +420,7 @@ bool Scene::hasSystem(const std::string& systemName) const {
     return false;
 }
 
+// System po nazwie (nullptr - brak); wersja const niżej.
 ISceneSystem* Scene::getSystem(const std::string& systemName) {
     for (auto& system : systems_) {
         if (system && systemName == system->name()) {
@@ -424,6 +430,7 @@ ISceneSystem* Scene::getSystem(const std::string& systemName) {
     return nullptr;
 }
 
+// System po nazwie, wersja tylko do odczytu.
 const ISceneSystem* Scene::getSystem(const std::string& systemName) const {
     for (const auto& system : systems_) {
         if (system && systemName == system->name()) {

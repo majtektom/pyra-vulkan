@@ -26,11 +26,14 @@ double Vessel::mass() const {
     return m;
 }
 
+// Impuls właściwy aktywnego silnika przy ciśnieniu (w atmosferach): liniowo od próżni (p = 0) do poziomu morza (p = 1) -
+// w powietrzu dysza pracuje gorzej.
 double Vessel::isp(double pressure) const {
     const StageDef& d = def(active_);
     return d.ispVac + (d.ispSea - d.ispVac) * std::clamp(pressure, 0.0, 1.0);
 }
 
+// Ciąg maksymalny przy ciśnieniu: ciąg = przepływ masy * Isp * g0, a przepływ jest stały - więc ciąg skaluje się jak Isp.
 double Vessel::maxThrust(double pressure) const {
     // Przepływ paliwa jest stały, więc ciąg maleje razem z Isp.
     return def(active_).thrustVac * isp(pressure) / def(active_).ispVac;

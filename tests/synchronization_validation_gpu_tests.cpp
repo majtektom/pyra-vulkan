@@ -18,6 +18,7 @@ namespace {
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+// Najprostsza siatka testowa - jeden trójkąt.
 MeshData triangle() {
     MeshData mesh;
     mesh.vertices = {
@@ -28,6 +29,8 @@ MeshData triangle() {
     mesh.indices = {0, 1, 2};
     return mesh;
 }
+// Podmienia zasoby w trakcie renderowania (siatka, siatka tylko wysłana i od razu usunięta, tekstura, filtr) -
+// warstwa synchronizacji Vulkana zgłosi błąd, jeśli coś zwolnimy, zanim GPU skończy z tego korzystać.
 void reloadResources(Engine& engine, const MeshData& mesh, unsigned iteration) {
     auto* meshes = engine.getMeshManager();
     meshes->removeMesh("sync-triangle");
@@ -42,6 +45,8 @@ void reloadResources(Engine& engine, const MeshData& mesh, unsigned iteration) {
 }
 }
 
+// Test na prawdziwym GPU z walidacją synchronizacji (ENGINE_VALIDATION=1 ENGINE_SYNC_VALIDATION=1): renderuje scenę
+// z cieniami i mgłą wolumetryczną, podmieniając zasoby w kolejnych klatkach; błąd = komunikat walidacji w raporcie.
 int main() {
     std::shared_ptr<const vk::ValidationDiagnostics> report;
     bool success = false;

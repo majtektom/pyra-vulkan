@@ -38,6 +38,7 @@ const Vec3 kRagdollColor{0.9f, 0.75f, 0.55f};
 const Vec3 kSweeperColor{0.95f, 0.75f, 0.1f};
 } // namespace
 
+// Materiały: wspólny dla brył (kolor w wierzchołkach), ziemia, półprzezroczysta woda i strefa wyzwalacza.
 void PhysicsDemo::createMaterials() {
     Material solid;
     solid.name = "phys_solid";
@@ -151,6 +152,7 @@ std::string PhysicsDemo::meshFor(const Shape& s, const Vec3& color) {
     return name;
 }
 
+// Ciało fizyki + encja z siatką jego kształtu (BodyView łączy je - syncEntities przepisuje pozycję co klatkę).
 BodyId PhysicsDemo::addBody(const BodyDesc& desc, const Vec3& color) {
     const BodyId id = physics_.createBody(desc);
     static int counter = 0;
@@ -161,6 +163,7 @@ BodyId PhysicsDemo::addBody(const BodyDesc& desc, const Vec3& color) {
     return id;
 }
 
+// Nieruchome ciało (podłoga, słup, rampa) z modelem.
 void PhysicsDemo::addStatic(const Shape& shape, const Vec3& pos, const Quaternion& q, const Vec3& color) {
     BodyDesc d;
     d.type = BodyType::Static;
@@ -212,6 +215,7 @@ void PhysicsDemo::buildScene() {
     syncEntities();
 }
 
+// Usuwa całą scenę (ciała, przeguby, encje, tkaniny, pojazd) - przed budową od nowa (klawisz R).
 void PhysicsDemo::clearScene() {
     removeVehicle();
     clearCloths();
@@ -1045,6 +1049,7 @@ void PhysicsDemo::createWaterZone() {
     triggerZoneEntity_->addComponent<MeshComponent>("phys_trigger")->materialHandle = triggerMaterial_;
 }
 
+// Liczniki stref do HUD: ciała w wyzwalaczu, wejścia do niego, ciała w wodzie.
 void PhysicsDemo::updateZoneStats() {
     if (physics_.valid(waterTrigger_)) {
         triggerInside_ = static_cast<int>(physics_.triggerOverlaps(waterTrigger_).size());
@@ -1071,6 +1076,7 @@ void PhysicsDemo::updateZoneStats() {
     }
 }
 
+// Modele za ciałami: pozycja i obrót każdej encji z jej ciała (usunięte ciało - model ukryty).
 void PhysicsDemo::syncEntities() {
     syncCloths();
     for (const BodyView& v : views_) {

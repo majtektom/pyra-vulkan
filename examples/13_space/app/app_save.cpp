@@ -17,6 +17,8 @@ using nlohmann::json;
 // W trybach testowych osobny plik - test nie nadpisuje zapisu gracza.
 std::string SpaceApp::savePath() const { return test_ ? "save/space_test_save.json" : "save/space_save.json"; }
 
+// Zapis lotu do JSON: stan symulacji (FlightRecord - orbita, statek, stopnie, czas) i stan aplikacji (misja,
+// wykonane cele, krok samouczka...). Zniszczonego statku nie zapisujemy.
 bool SpaceApp::saveFlight() {
     if (sim_.destroyed()) return false;
     json done = json::array();
@@ -44,6 +46,7 @@ bool SpaceApp::saveFlight() {
 }
 
 // Wczytanie: najpierw misja od nowa (cele, ustawienia), potem stan lotu i odhaczone cele z pliku.
+// Wczytanie zapisu (odwrotność saveFlight). Zwraca false, gdy pliku nie ma albo JSON jest uszkodzony.
 bool SpaceApp::loadFlight() {
     std::ifstream f(savePath());
     if (!f) return false;

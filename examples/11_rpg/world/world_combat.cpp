@@ -13,6 +13,7 @@ constexpr float kDegToRad = 0.01745329f;
 Vec3 forwardOf(float yaw) { return {std::sin(yaw), 0.0f, std::cos(yaw)}; }
 } // namespace
 
+// Czy cel jest w zasięgu ciosu: bliżej niż zasięg i w stożku przed atakującym (kąt z iloczynu skalarnego z kierunkiem patrzenia).
 bool inStrikeCone(const Actor& attacker, const AttackDef& atk, const Vec3& target) {
     const float dx = target.x - attacker.pos.x, dz = target.z - attacker.pos.z;
     const float d = std::sqrt(dx * dx + dz * dz);
@@ -77,6 +78,7 @@ void World::softAim(Actor& a) {
     a.yaw = std::atan2(p.x - a.pos.x, p.z - a.pos.z);
 }
 
+// Najbliższy żywy goblin w zasięgu (-1 - brak).
 int World::nearestEnemy(const Vec3& p, float range) const {
     int best = -1;
     float bestD = range;
@@ -104,6 +106,7 @@ static void knockBack(Actor& a, const Vec3& from, float amount, const std::funct
     }
 }
 
+// Obrażenia goblina: zdarzenie trafienia (dźwięk, efekt), odrzut; śmierć - ragdoll z pchnięciem.
 void World::damageEnemy(int index, float amount, const Vec3& from, float knockback, float deathPush) {
     Enemy& e = enemies[index];
     e.hp -= amount;
@@ -125,6 +128,7 @@ void World::damageEnemy(int index, float amount, const Vec3& from, float knockba
     if (e.def == &kChief) pushMessage("Herszt goblinów pada! Skrzynia jest wolna.");
 }
 
+// Obrażenia bohatera (zero w trybie nieśmiertelności testu), odrzut, śmierć - ragdoll i odrodzenie później.
 void World::damageHero(float amount, const Vec3& from, float knockback, float deathPush) {
     if (heroInvulnerable) amount = 0.0f;
     hero.hp -= amount;

@@ -28,6 +28,7 @@ float unitSight(UnitType t) {
     default: return 45.0f;
     }
 }
+// Zasięg wzroku budynku: w budowie mały, zamek i wieże - promień terytorium + 25, inne - rozmiar + 35.
 float buildingSight(const Building& b) {
     const BuildingDef& def = buildingDef(b.type);
     if (!b.constructed) return def.halfSize + 20.0f;
@@ -37,6 +38,7 @@ float buildingSight(const Building& b) {
 
 } // namespace
 
+// Komórka mgły wojny dla punktu świata (-1 - poza mapą).
 int World::fowCellOf(float x, float z) const {
     const int cx = static_cast<int>((x + kWorldHalf) / kFowCell);
     const int cz = static_cast<int>((z + kWorldHalf) / kFowCell);
@@ -52,12 +54,14 @@ bool World::exploredByPlayer(const Vec3& p) const {
     return !fogOfWar || exploredBy(kPlayer, p);
 }
 
+// Czy frakcja kiedykolwiek widziała to miejsce.
 bool World::exploredBy(int faction, const Vec3& p) const {
     const FactionFog& fog = fog_[static_cast<size_t>(faction)];
     const int c = fowCellOf(p.x, p.z);
     return c >= 0 && !fog.explored.empty() && fog.explored[static_cast<size_t>(c)] != 0;
 }
 
+// Czy frakcja widzi to miejsce teraz (ktoś z jej jednostek/budynków jest w zasięgu).
 bool World::visibleTo(int faction, const Vec3& p) const {
     const FactionFog& fog = fog_[static_cast<size_t>(faction)];
     const int c = fowCellOf(p.x, p.z);
@@ -68,6 +72,7 @@ float World::exploredFraction(int faction) const {
     return static_cast<float>(fog_[static_cast<size_t>(faction)].exploredCells) / static_cast<float>(kFowSize * kFowSize);
 }
 
+// Mgła od nowa: nic odkryte, nic widoczne, liczniki obserwatorów zerowe.
 void World::resetFog(FactionFog& fog) {
     const size_t cells = static_cast<size_t>(kFowSize) * kFowSize;
     fog.explored.assign(cells, 0);
@@ -228,6 +233,7 @@ std::string World::fogExploredRle(int faction) const {
     return out;
 }
 
+// Odkryty obszar z zapisu gry w kodowaniu RLE "wartość:ile," (długie ciągi tych samych komórek - krótki tekst).
 void World::setFogExploredRle(int faction, const std::string& rle) {
     const size_t cells = static_cast<size_t>(kFowSize) * kFowSize;
     if (fowTexture_.size() != cells) {
