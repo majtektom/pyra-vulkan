@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/job_system.h"
+#include "render/hiz_occlusion.h"
 #include "scene/render_cells.h"
 #include "scene/scene.h"
 
@@ -53,7 +54,10 @@ private:
     const class Renderer& renderer_;
     std::vector<std::vector<RenderPacket>> localBuffers_;   // paczki z każdego wątku (pamięć między klatkami)
     RenderCells cells_;                                     // komórki nieruchomych obiektów (render_cells.h)
+    std::vector<std::vector<size_t>> pending_;              // na wątek: encje (indeksy visits_) bez materiału
     std::vector<RenderVisit> visits_;                       // obiekty do odwiedzenia w tej klatce
+    HiZFrame hizFrame_;                                     // kafle głębokości ukończonej klatki (test zasłonięcia)
+    std::vector<float> hizTiles_;
 };
 
 } // namespace engine3d

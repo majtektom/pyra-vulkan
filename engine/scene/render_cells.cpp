@@ -1,5 +1,6 @@
 // Komórki renderu: odrzucanie całych grup nieruchomych obiektów (opis w render_cells.h).
 #include "scene/render_cells.h"
+#include "render/hiz_occlusion.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,6 +117,7 @@ void RenderCells::update(Scene& scene, MeshManager& meshes) {
 
 void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
     builtVersion_ = scene.structureVersion();
+    scene.noteRenderCellsRebuilt();   // zmienią się flagi inRenderCells (TransformSystem - lista nieruchomych)
     cells_.clear();
     dynamic_.clear();
     std::unordered_map<int64_t, size_t> cellIndex;
@@ -157,35 +159,107 @@ void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
         cell.entities.push_back(e);
         t.inRenderCells = true;
     }
+    buildBlocks();
     stats_.cells = static_cast<uint32_t>(cells_.size());
     stats_.dynamicEntities = static_cast<uint32_t>(dynamic_.size());
     stats_.cellEntities = static_cast<uint32_t>(scene.getEntities().size() - dynamic_.size());
 }
 
+// Komórki ułożone blokami (sortowanie po numerze bloku), potem granice bloków.
+void RenderCells::buildBlocks() {
+    const float blockSize = kCellSize * static_cast<float>(kBlockCells);
+    auto blockKey = [blockSize](const Cell& c) {
+        const auto bx = static_cast<int64_t>(std::floor((c.min.x + c.max.x) * 0.5f / blockSize));
+        const auto bz = static_cast<int64_t>(std::floor((c.min.z + c.max.z) * 0.5f / blockSize));
+        return (bx << 32) ^ (bz & 0xffffffff);
+    };
+    std::vector<std::pair<int64_t, uint32_t>> order(cells_.size());
+    for (uint32_t i = 0; i < cells_.size(); ++i) order[i] = {blockKey(cells_[i]), i};
+    std::sort(order.begin(), order.end());
+    std::vector<Cell> sorted;
+    sorted.reserve(cells_.size());
+    for (const auto& [key, index] : order) sorted.push_back(std::move(cells_[index]));
+    cells_ = std::move(sorted);
+
+    blocks_.clear();
+    for (uint32_t i = 0; i < order.size(); ++i) {
+        const Cell& c = cells_[i];
+        if (i == 0 || order[i].first != order[i - 1].first) {
+            blocks_.push_back({c.min, c.max, c.maxDrawDistance, c.anyShadows, i, i + 1});
+            continue;
+        }
+        Block& b = blocks_.back();
+        b.min = {std::min(b.min.x, c.min.x), std::min(b.min.y, c.min.y), std::min(b.min.z, c.min.z)};
+        b.max = {std::max(b.max.x, c.max.x), std::max(b.max.y, c.max.y), std::max(b.max.z, c.max.z)};
+        b.maxDrawDistance = std::max(b.maxDrawDistance, c.maxDrawDistance);
+        b.anyShadows = b.anyShadows || c.anyShadows;
+        b.endCell = i + 1;
+    }
+}
+
 void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frustum, const Vec3& camera,
-                         const Matrix4* view, const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled) {
+                         const Matrix4* view, const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled,
+                         const HiZFrame* hiz, float hizCameraMove) {
     out.clear();
     for (Entity* e : dynamic_) out.push_back({e, false});
-    stats_.cameraCells = stats_.shadowCells = 0;
+    stats_.cameraCells = stats_.shadowCells = stats_.occludedCells = 0;
     const bool useReceivers = view && shadows.receiversUsable(*view);
-    for (const Cell& cell : cells_) {
+    // Za daleko na wszystkie poziomy LOD (najbliższy punkt pudełka dalej niż najdalej rysowany obiekt).
+    auto tooFar = [&](const Vec3& mn, const Vec3& mx, float maxDrawDistance) {
+        if (!lodEnabled || !std::isfinite(maxDrawDistance)) return false;
+        const Vec3 nearest{std::clamp(camera.x, mn.x, mx.x), std::clamp(camera.y, mn.y, mx.y), std::clamp(camera.z, mn.z, mx.z)};
+        const float reach = maxDrawDistance * lodScale;
+        return lengthSq(nearest - camera) > reach * reach;
+    };
+    if (debugOut_) debugOut_->clear();
+    auto debugBox = [&](const Vec3& mn, const Vec3& mx, RenderCellDebugState state, bool block) {
+        if (debugOut_) debugOut_->push_back({mn, mx, state, block});
+    };
+    for (const Block& block : blocks_) {
+        bool blockInView = true;   // false - blok poza kadrem (komórki mogą jeszcze rzucać cień)
         if (frustum) {
-            // Odległość od kamery do najbliższego punktu komórki - dalej niż najdalszy poziom LOD: nic do rysowania.
-            if (lodEnabled && std::isfinite(cell.maxDrawDistance)) {
-                const Vec3 nearest{std::clamp(camera.x, cell.min.x, cell.max.x), std::clamp(camera.y, cell.min.y, cell.max.y),
-                                   std::clamp(camera.z, cell.min.z, cell.max.z)};
-                const float reach = cell.maxDrawDistance * lodScale;
-                if (lengthSq(nearest - camera) > reach * reach) continue;
-            }
-            if (!frustum->intersects(cell.min, cell.max)) {
-                if (!cell.anyShadows || !castsIntoShadowVolumes(cell.min, cell.max, shadows, useReceivers)) continue;
-                ++stats_.shadowCells;
-                for (Entity* e : cell.entities) out.push_back({e, true});
-                continue;
+            // Komórka leży w pudełku bloku, więc odrzucenie bloku odrzuca każdą jego komórkę.
+            if (tooFar(block.min, block.max, block.maxDrawDistance)) continue;
+            // Poza kadrem albo w kadrze, ale zasłonięty w całości - na ekranie go nie ma.
+            const bool outside = !frustum->intersects(block.min, block.max);
+            const bool occluded = !outside && hiz && hizOccluded(*hiz, block.min, block.max, hizCameraMove);
+            if (outside || occluded) {
+                const bool casts = block.anyShadows && castsIntoShadowVolumes(block.min, block.max, shadows, useReceivers);
+                if (occluded || casts)
+                    debugBox(block.min, block.max, occluded ? RenderCellDebugState::Occluded : RenderCellDebugState::ShadowOnly, true);
+                if (!casts) {
+                    stats_.occludedCells += occluded ? block.endCell - block.firstCell : 0;
+                    continue;
+                }
+                blockInView = false;
+            } else {
+                debugBox(block.min, block.max, RenderCellDebugState::InView, true);
             }
         }
-        ++stats_.cameraCells;
-        for (Entity* e : cell.entities) out.push_back({e, false});
+        for (uint32_t ci = block.firstCell; ci < block.endCell; ++ci) {
+            const Cell& cell = cells_[ci];
+            if (frustum) {
+                if (tooFar(cell.min, cell.max, cell.maxDrawDistance)) continue;
+                bool hidden = !blockInView || !frustum->intersects(cell.min, cell.max);
+                bool occluded = false;
+                if (!hidden && hiz && hizOccluded(*hiz, cell.min, cell.max, hizCameraMove)) {
+                    hidden = occluded = true;
+                    ++stats_.occludedCells;
+                }
+                if (hidden) {
+                    const bool casts = cell.anyShadows && castsIntoShadowVolumes(cell.min, cell.max, shadows, useReceivers);
+                    if (occluded || casts)
+                        debugBox(cell.min, cell.max, occluded ? RenderCellDebugState::Occluded : RenderCellDebugState::ShadowOnly, false);
+                    if (!casts) continue;
+                    ++stats_.shadowCells;
+                    for (Entity* e : cell.entities) out.push_back({e, true});
+                    continue;
+                }
+            }
+            debugBox(cell.min, cell.max, RenderCellDebugState::InView, false);
+            ++stats_.cameraCells;
+            for (Entity* e : cell.entities) out.push_back({e, false});
+        }
     }
 }
 

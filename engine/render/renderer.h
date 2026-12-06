@@ -166,6 +166,9 @@ public:
     bool isTessellationEnabled() const;
     // Obszary rzucania cieni z ostatniej klatki (ShadowCullVolumes).
     const ShadowCullVolumes& shadowCullVolumes() const;
+    // Kafle głębokości najnowszej UKOŃCZONEJ klatki (test zasłonięcia, render/hiz_occlusion.h) - kopia do `tiles`,
+    // frame.tiles wskazuje na nią. false: test wyłączony (ENGINE_OCCLUSION=0) albo jeszcze brak danych.
+    bool depthTilesSnapshot(struct HiZFrame& frame, std::vector<float>& tiles) const;
     bool isTessellationSupported() const;
     void setTessellationLevel(float level);
     float getTessellationLevel() const;

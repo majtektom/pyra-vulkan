@@ -13,7 +13,7 @@ void TerrainSystem::update(Scene& scene, float) {
     CameraComponent* camera = scene.activeCamera();
     if (!camera) return;
 
-    for (const auto& entity : scene.getEntities()) {
+    for (Entity* entity : scene.entitiesWith<TerrainComponent>()) {
         if (!entity->isActive()) continue;
         
         auto* tc = entity->getComponent<TerrainComponent>();

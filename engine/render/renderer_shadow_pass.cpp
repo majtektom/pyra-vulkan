@@ -33,6 +33,8 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
         if (caster.atlasSlot >= 0) continue;
         const LightData& l = storedLights_[caster.lightIndex];
         for (uint32_t cascade = 0; cascade < caster.cascadeCount && shadowCullTaskCount_ < shadowCullTasks_.size(); ++cascade) {
+            // Najdalsza kaskada użyta ponownie (reuseFarCascade): jej warstwa zostaje z poprzedniej klatki.
+            if (cascade + 1 == caster.cascadeCount && farCascadeReused_[caster.lightIndex]) continue;
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
             task.lightViewProj = &l.lightViewProj[cascade];
             // ENGINE_SHADOW_RECEIVER_CULL=0 - tylko kwadrat kaskady (porównania).
@@ -44,6 +46,10 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             task.cullCenter = {};
             task.cullRadius = 0.0f;
             task.sun = true;
+            // Daleka kaskada rysowana z myślą o ponownym użyciu (reuseFarCascade) - casterzy z większym zapasem.
+            task.extraMargin = cascade + 1 == caster.cascadeCount && farCascade_[caster.lightIndex].valid
+                                   ? kFarCascadeReuseMargin : 0.0f;
+            task.depthSlack = task.extraMargin > 0.0f ? farCascadeDepthSlack(l.lightViewProj[cascade]) : 0.0f;
             task.layer = caster.layer + cascade;
             task.atlasSlot = -1;
         }
@@ -69,6 +75,8 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             task.cullRadius = l.params[2] * kLightReachFactor;
             task.sun = false;
             task.layer = kLocalShadowLayer;
+            task.extraMargin = 0.0f;
+            task.depthSlack = 0.0f;
             task.atlasSlot = caster.atlasSlot;
             task.cubeFace = point ? face : -1;
         }
@@ -241,7 +249,7 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
     task.draws.clear();
     if (!task.lightViewProj) return;
     const float cullR2 = (task.cullRadius + 30.0f) * (task.cullRadius + 30.0f);
-    const float receiverMargin = kReceiverMarginTexels * 2.0f / static_cast<float>(kShadowMapSize);
+    const float receiverMargin = kReceiverMarginTexels * 2.0f / static_cast<float>(kShadowMapSize) + task.extraMargin;
     for (const ShadowDraw& draw : shadowOrder_) {
         const RenderPacket& packet = *draw.packet;
         if (task.cullRadius > 0.0f) {
@@ -251,7 +259,7 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
         }
         if (!shadowBoundsVisible(packet, draw.center, draw.extent, *task.lightViewProj)) continue;
         if (task.receivers && packet.hasBounds && !shadowReachesReceivers(draw.center, draw.extent, *task.lightViewProj, *task.receivers,
-                                                      receiverMargin)) {
+                                                      receiverMargin, task.depthSlack)) {
             continue;
         }
         task.draws.push_back(&draw);

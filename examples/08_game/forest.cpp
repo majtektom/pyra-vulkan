@@ -118,6 +118,13 @@ bool spawnPlant(Scene& scene, const Plant& p, const std::string& name, const Vec
 
 ForestSettings forestSettingsFromEnv() {
     ForestSettings s;
+    if (const char* v = std::getenv("GAME08_FOREST_ALL"); v && v[0] == '1') {
+        s.wholeTerrain = true;
+        s.trees = s.wholeTerrainTrees;
+        s.bushes = s.wholeTerrainBushes;
+        s.grass = s.wholeTerrainGrass;
+        s.treeClump = 0.05f;
+    }
     if (const char* v = std::getenv("GAME08_FOREST")) {
         const float k = std::max(0.0f, static_cast<float>(std::atof(v)));
         s.trees = static_cast<int>(static_cast<float>(s.trees) * k);
@@ -128,6 +135,8 @@ ForestSettings forestSettingsFromEnv() {
 }
 
 int spawnForest(Engine& engine, Scene& scene, const Terrain& terrain, const ForestSettings& settings) {
+    const float half = terrain.worldSizeXZ() * 0.5f - 2.0f;   // połowa boku terenu (z marginesem)
+    if (settings.wholeTerrain) LOG_INFO("Las na całym terenie: {:.0f} x {:.0f} jednostek", 2.0f * half, 2.0f * half);
     if (settings.trees + settings.bushes + settings.grass <= 0) return 0;
     const std::vector<Plant> trees = loadTrees(engine);
     const std::vector<Plant> bushes = loadBushes(engine);
@@ -146,8 +155,15 @@ int spawnForest(Engine& engine, Scene& scene, const Terrain& terrain, const Fore
     // brzeg kępy rzadszy (smoothstep). Odrzucany nad wodą, na stromym zboczu i na placu przy początku układu i przy kamerze startowej.
     auto spot = [&](float minDensity, Vec3& out) {
         for (int attempt = 0; attempt < 64; ++attempt) {
-            const float a = rnd() * 6.2831853f, r = std::sqrt(rnd()) * settings.radius;
-            const float x = settings.centerX + std::cos(a) * r, z = settings.centerZ + std::sin(a) * r;
+            float x = 0.0f, z = 0.0f;
+            if (settings.wholeTerrain) {   // równomiernie na kwadracie terenu
+                x = (rnd() * 2.0f - 1.0f) * half;
+                z = (rnd() * 2.0f - 1.0f) * half;
+            } else {                       // równomiernie w kole (sqrt - bez zagęszczenia przy środku)
+                const float a = rnd() * 6.2831853f, r = std::sqrt(rnd()) * settings.radius;
+                x = settings.centerX + std::cos(a) * r;
+                z = settings.centerZ + std::sin(a) * r;
+            }
             if (x * x + z * z < settings.clearRadius * settings.clearRadius) continue;
             const float cx = x - settings.cameraX, cz = z - settings.cameraZ;
             if (cx * cx + cz * cz < settings.cameraClear * settings.cameraClear) continue;
@@ -165,7 +181,7 @@ int spawnForest(Engine& engine, Scene& scene, const Terrain& terrain, const Fore
     Vec3 p;
     // Drzewa tylko w kępach, krzewy też na ich skraju, trawa prawie wszędzie (polany).
     for (int i = 0; i < settings.trees; ++i) {
-        if (!spot(-0.05f, p)) continue;
+        if (!spot(settings.treeClump, p)) continue;
         const Plant& m = trees[static_cast<size_t>(rnd() * static_cast<float>(trees.size())) % trees.size()];
         planted += spawnPlant(scene, m, "forest_t" + std::to_string(i), p, rnd() * 6.28f, 0.75f + rnd() * 0.5f, true);
     }

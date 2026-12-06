@@ -54,6 +54,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createFogOfWarResources();
         createGBufferResources();
         createSceneColorResources();
+        createOcclusionResources();
         LOG_INFO("Renderer deferred PBR gotowy");
         return true;
     } catch (const std::exception& e) {
@@ -100,6 +101,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     resolveTerrainSurfaces(scene);
     if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
     updateUniformBuffer(view);
+    prepareOcclusion(view);
     Profiler::get().lap("render.przygotowanie");
 
     VkCommandBuffer cmd = commandBuffers_[currentFrame_];
@@ -140,6 +142,10 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kopia sceny");
             copySceneColor(cmd, imageIndex);
+        }
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kafle głębokości");
+            recordDepthTiles(cmd, imageIndex, view);
         }
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "przezroczystość");
@@ -197,6 +203,7 @@ void Renderer::RendererImpl::cleanup() {
     transparentPass_.reset();
 
     destroySceneColorResources();
+    destroyOcclusionResources();
     cleanupGBuffer();
     destroyFogOfWarResources();
     shadowMapLayerViews_.clear();
@@ -508,6 +515,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             // Kierunek mapy cieni = bieżący kierunek światła (płynny ruch cieni razem ze słońcem).
             const Vec3 shadowDir = normalize(lDir);
             float previousSplit = depthToT(dirShadowSplitStart_);
+            float lastReceiverNear = 0.0f, lastSplitFar = 1.0f;
             for (uint32_t cascade = 0; cascade < activeShadowCascades_; ++cascade) {
                 const float splitFar = depthToT(dirShadowSplitDepths_[cascade]);
                 l.lightViewProj[cascade] = buildDirectionalCascadeMatrix(frustumCorners, shadowDir, previousSplit, splitFar);
@@ -520,8 +528,12 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
                 }
                 buildCascadeReceivers(cascadeReceivers_[i][cascade], frustumCorners, receiverNear, splitFar,
                                       l.lightViewProj[cascade], shadowDir);
+                lastReceiverNear = receiverNear;
+                lastSplitFar = splitFar;
                 previousSplit = splitFar;
             }
+            reuseFarCascade(i, l, frustumCorners, lastReceiverNear, lastSplitFar, shadowDir);
+            Profiler::get().count("daleka kaskada z poprzedniej klatki (procent)", farCascadeReused_[i] ? 100.0 : 0.0);
         } else if (type == 3) { // Spot
             Vec3 target = lPos + lDir;
             Vec3 up = std::abs(lDir.y) > 0.99f ? Vec3{1,0,0} : Vec3{0,1,0};
@@ -556,7 +568,10 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
         const LightData& l = storedLights_[caster.lightIndex];
         if (caster.atlasSlot < 0) {
             for (uint32_t c = 0; c < caster.cascadeCount; ++c) {
-                shadowCullVolumes_.sunCascades.push_back(l.lightViewProj[c]);
+                // Kaskada użyta ponownie: komórki dostają macierz, jaką miałaby w tej klatce (następne rysowanie
+                // będzie z nowego widoku), nie starą z mapy.
+                const bool reused = c + 1 == caster.cascadeCount && farCascadeReused_[caster.lightIndex];
+                shadowCullVolumes_.sunCascades.push_back(reused ? farCascadeFresh_[caster.lightIndex] : l.lightViewProj[c]);
                 // ENGINE_SHADOW_RECEIVER_CULL=0 (renderer_shadow_pass.cpp) - bez odbiorców także w komórkach.
                 static const bool receiverCull = [] {
                     const char* v = std::getenv("ENGINE_SHADOW_RECEIVER_CULL");
@@ -569,6 +584,57 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             shadowCullVolumes_.localLights.push_back({{l.position[0], l.position[1], l.position[2]}, l.params[2] * kLightReachFactor});
         }
     }
+}
+
+// Najdalsza kaskada słońca co farCascadeInterval_ klatek (FarCascadeCache w renderer_impl.h). Daleka kaskada
+// obejmuje duży obszar w małej rozdzielczości: przesunięcie kamery albo słońca o klatkę zmienia w niej mniej niż
+// teksel, a jej rysowanie (wszystkie dalekie drzewa) to sporo pracy GPU. Ponownie używamy mapy tylko, gdy wszyscy
+// odbiorcy tej kaskady z nowego widoku leżą w obszarze, dla którego ją rysowano - inaczej na jej skraju zabrakłoby
+// casterów. l.lightViewProj[ostatnia] dostaje wtedy starą macierz (shader czyta mapę tak, jak ją narysowano).
+void Renderer::RendererImpl::reuseFarCascade(uint32_t lightIndex, LightData& l, const std::array<Vec3, 8>& frustumCorners,
+                                             float receiverNear, float splitFar, const Vec3& shadowDir) {
+    static const uint32_t interval = [] {
+        const char* v = std::getenv("ENGINE_SHADOW_FAR_INTERVAL");
+        const int n = v ? std::atoi(v) : 2;
+        return static_cast<uint32_t>(std::max(1, n));
+    }();
+    const uint32_t last = activeShadowCascades_ - 1;
+    FarCascadeCache& cache = farCascade_[lightIndex];
+    farCascadeReused_[lightIndex] = false;
+    farCascadeFresh_[lightIndex] = l.lightViewProj[last];
+    if (interval <= 1 || activeShadowCascades_ < 2 || !shadowsEnabled()) {
+        cache.valid = false;
+        return;
+    }
+    // Słońce przesunięte o więcej niż 0,1 stopnia (przyspieszony czas) - cienie zmieniłyby kierunek skokiem.
+    constexpr float kMaxSunTurnCos = 0.9999985f;
+    if (cache.valid && cache.cascadeCount == activeShadowCascades_ && cache.age + 1 < interval &&
+        dot(cache.direction, shadowDir) > kMaxSunTurnCos) {
+        // Odbiorcy z nowego widoku w przestrzeni starej mapy: w obszarze, dla którego zebrano casterów (zapas
+        // kFarCascadeReuseMargin + połowa zwykłego marginesu 16 tekseli), i w kwadracie mapy.
+        CascadeReceivers now;
+        buildCascadeReceivers(now, frustumCorners, receiverNear, splitFar, cache.matrix, shadowDir);
+        const float texel = 2.0f / static_cast<float>(kShadowMapSize);
+        bool inSquare = now.count >= 3;
+        for (int k = 0; k < now.count; ++k)
+            inSquare = inSquare && std::abs(now.hull[2 * k]) <= 1.0f - 2.0f * texel && std::abs(now.hull[2 * k + 1]) <= 1.0f - 2.0f * texel;
+        // Głębokość: casterów zebrano z zapasem farCascadeDepthSlack (cullShadowCasters) - nowi odbiorcy mogą
+        // sięgać o połowę tego zapasu dalej od słońca.
+        CascadeReceivers deeper = cache.receivers;
+        deeper.minLightDistance -= 0.5f * farCascadeDepthSlack(cache.matrix);
+        if (inSquare && receiversInside(now, deeper, kFarCascadeReuseMargin + 8.0f * texel)) {
+            l.lightViewProj[last] = cache.matrix;
+            ++cache.age;
+            farCascadeReused_[lightIndex] = true;
+            return;
+        }
+    }
+    cache.valid = true;
+    cache.cascadeCount = activeShadowCascades_;
+    cache.age = 0;
+    cache.matrix = l.lightViewProj[last];
+    cache.receivers = cascadeReceivers_[lightIndex][last];
+    cache.direction = shadowDir;
 }
 
 void Renderer::RendererImpl::createDescriptorResources() {
@@ -756,6 +822,9 @@ bool Renderer::isWireframeEnabled() const { return impl_->isWireframeEnabled(); 
 void Renderer::setTessellationEnabled(bool enabled) { impl_->setTessellationEnabled(enabled); }
 bool Renderer::isTessellationEnabled() const { return impl_->isTessellationEnabled(); }
 const ShadowCullVolumes& Renderer::shadowCullVolumes() const { return impl_->shadowCullVolumes_; }
+bool Renderer::depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const {
+    return impl_->depthTilesSnapshot(frame, tiles);
+}
 bool Renderer::isTessellationSupported() const { return impl_->isTessellationSupported(); }
 void Renderer::setTessellationLevel(float level) { impl_->setTessellationLevel(level); }
 float Renderer::getTessellationLevel() const { return impl_->getTessellationLevel(); }

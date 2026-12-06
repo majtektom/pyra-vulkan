@@ -53,7 +53,9 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
     toDraw[kGBufferAttachments] = {.image = swapchain_->depthImage(imageIndex),
                                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                    .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                                   .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                   // + compute: poprzednia klatka tego obrazu czytała głębokość do kafli (renderer_occlusion.cpp)
+                                   .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                    .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                                    .dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                                    .dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -105,9 +107,12 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
     const auto& packets = scene.getOpaquePackets();
     gbufferOrder_.clear();
     gbufferOrder_.reserve(packets.size());
+    uint32_t occluded = 0;
     for (const auto& packet : packets) {
         if (packet.vertexBuffer == VK_NULL_HANDLE || packet.forwardOpaquePass) continue;
         if (packet.gbufferMaterialPass && !packet.material) continue;
+        // Zasłonięte w ostatniej ukończonej klatce (hiz_occlusion.h) - nie do G-Buffera (cień rysuje osobny przebieg).
+        if (occludedInGBuffer(packet)) { ++occluded; continue; }
         GBufferDraw d;
         d.packet = &packet;
         d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
@@ -117,6 +122,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         d.ring = static_cast<int>(std::sqrt(std::max(packet.distanceToCamera, 0.0f)) / kGBufferRing);
         gbufferOrder_.push_back(d);
     }
+    Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
     std::sort(gbufferOrder_.begin(), gbufferOrder_.end(), [](const GBufferDraw& a, const GBufferDraw& b) {
         if (a.group != b.group) return a.group < b.group;
         if (a.pipeline != b.pipeline) return a.pipeline < b.pipeline;

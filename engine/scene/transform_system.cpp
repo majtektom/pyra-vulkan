@@ -1,5 +1,7 @@
 #include "scene/transform_system.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <unordered_map>
 
@@ -52,9 +54,10 @@ void TransformSystem::update(Scene& scene, float /*deltaTime*/) {
     // Korzenie (encje bez aktywnego rodzica) - każdy z całym poddrzewem; encja z aktywnym rodzicem zostanie
     // odwiedzona z rodzica. Rodzic nieaktywny lub brak rodzica oznacza korzeń - liczymy go od macierzy lokalnej.
     // Duże sceny równolegle: koszt to głównie skoki po pamięci (encja -> komponent -> hierarchia), nie arytmetyka.
-    auto visit = [&](size_t begin, size_t end) {
+    if (builtLayout_ != scene.layoutVersion() || builtCells_ != scene.renderCellsVersion()) rebuildLists(scene);
+    auto visitList = [&](const Entity* const* list, size_t begin, size_t end) {
         for (size_t i = begin; i < end; ++i) {
-            Entity* entity = entities[i].get();
+            Entity* entity = const_cast<Entity*>(list[i]);
             if (!entity->isActive()) continue;
             const auto* hierarchy = entity->hierarchy();
             const bool hasActiveParent = hierarchy && hierarchy->parent && hierarchy->parent->isActive();
@@ -62,8 +65,63 @@ void TransformSystem::update(Scene& scene, float /*deltaTime*/) {
             resolve(resolve, entity, nullptr);
         }
     };
-    if (jobs_ && entities.size() >= 2048) jobs_->parallelFor(entities.size(), visit, 256);
-    else visit(0, entities.size());
+    // Nieruchome korzenie: w tej klatce tylko kolejny wycinek (wykrycie przesunięcia z opóźnieniem).
+    const size_t staticCount = staticRoots_.size();
+    const size_t staticSlice = staticCount == 0 ? 0 : (staticCount + staticCheckFrames_ - 1) / staticCheckFrames_;
+    if (staticCursor_ >= staticCount) staticCursor_ = 0;
+    const size_t sliceBegin = staticCursor_;
+    const size_t sliceEnd = std::min(staticCount, sliceBegin + staticSlice);
+    staticCursor_ = sliceEnd;
+    const size_t otherCount = others_.size();
+    const size_t total = otherCount + (sliceEnd - sliceBegin);
+    auto visit = [&](size_t begin, size_t end) {
+        if (begin < otherCount) visitList(others_.data(), begin, std::min(end, otherCount));
+        if (end > otherCount) {
+            const size_t b = std::max(begin, otherCount) - otherCount + sliceBegin;
+            const size_t e = end - otherCount + sliceBegin;
+            visitList(staticRoots_.data(), b, e);
+        }
+    };
+    if (jobs_ && total >= 2048) jobs_->parallelFor(total, visit, 256);
+    else visit(0, total);
+}
+
+namespace {
+
+// Czy encja i całe jej poddrzewo siedzą w komórkach renderu (nieruchome modele).
+bool wholeTreeInRenderCells(const Entity* entity) {
+    if (!entity->transform().inRenderCells) return false;
+    if (const auto* hierarchy = entity->hierarchy()) {
+        for (const Entity* child : hierarchy->children)
+            if (child && !wholeTreeInRenderCells(child)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void TransformSystem::rebuildLists(Scene& scene) {
+    builtLayout_ = scene.layoutVersion();
+    builtCells_ = scene.renderCellsVersion();
+    if (const char* v = std::getenv("ENGINE_STATIC_CHECK")) staticCheckFrames_ = std::max(1, std::atoi(v));
+    others_.clear();
+    staticRoots_.clear();
+    const auto& entities = scene.getEntities();
+    others_.reserve(entities.size());
+    for (const auto& owned : entities) {
+        Entity* entity = owned.get();
+        const auto* hierarchy = entity->hierarchy();
+        if (hierarchy && hierarchy->parent) {
+            // Dziecko: odwiedzane z rodzica; na liście co klatkę tylko, gdy jego korzeń nie jest nieruchomy
+            // (gdyby rodzica wyłączono, dziecko liczy się wtedy jako korzeń).
+            const Entity* root = entity;
+            while (root->hierarchy() && root->hierarchy()->parent) root = root->hierarchy()->parent;
+            if (!wholeTreeInRenderCells(root)) others_.push_back(entity);
+            continue;
+        }
+        if (staticCheckFrames_ > 1 && wholeTreeInRenderCells(entity)) staticRoots_.push_back(entity);
+        else others_.push_back(entity);
+    }
 }
 
 } // namespace engine3d

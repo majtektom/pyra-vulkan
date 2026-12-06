@@ -16,6 +16,10 @@ namespace engine3d {
 class GuiMgr;
 class CameraComponent;
 
+// Dopisuje 12 krawędzi prostopadłościanu (min, max) w kolorze `color` (podgląd granic, komórek renderu itp.).
+void appendBoxLines(std::vector<physics::DebugLine>& out, const Vec3& min, const Vec3& max,
+                    const std::array<float, 4>& color);
+
 // Zwraca liczbę narysowanych odcinków (po odrzuceniu tych za kamerą i poza ekranem).
 int drawDebugLines3D(GuiMgr& gui, const CameraComponent& camera, float screenW, float screenH,
                      const std::vector<physics::DebugLine>& lines, float thickness = 1.5f);

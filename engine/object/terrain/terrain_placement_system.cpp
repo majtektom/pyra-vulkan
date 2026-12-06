@@ -9,7 +9,7 @@ namespace engine3d {
 void TerrainPlacementSystem::update(Scene& scene, float) {
     // Znajdź TerrainComponent na scenie
     TerrainComponent* tc = nullptr;
-    for (const auto& entity : scene.getEntities()) {
+    for (Entity* entity : scene.entitiesWith<TerrainComponent>()) {
         if (entity->isActive()) {
             tc = entity->getComponent<TerrainComponent>();
             if (tc && tc->terrain) {
@@ -23,7 +23,7 @@ void TerrainPlacementSystem::update(Scene& scene, float) {
     }
 
     // Dopasuj wysokość wszystkich encji posiadających TerrainPlacementComponent
-    for (const auto& entity : scene.getEntities()) {
+    for (Entity* entity : scene.entitiesWith<TerrainPlacementComponent>()) {
         if (!entity->isActive()) continue;
         
         if (auto* tpc = entity->getComponent<TerrainPlacementComponent>()) {

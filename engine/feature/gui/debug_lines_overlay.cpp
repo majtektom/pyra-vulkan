@@ -10,6 +10,17 @@
 
 namespace engine3d {
 
+void appendBoxLines(std::vector<physics::DebugLine>& out, const Vec3& min, const Vec3& max,
+                    const std::array<float, 4>& color) {
+    auto corner = [&](int i) {
+        return Vec3{(i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z};
+    };
+    // Krawędź łączy rogi różniące się jednym bitem (jedną osią).
+    for (int i = 0; i < 8; ++i)
+        for (int bit = 1; bit < 8; bit <<= 1)
+            if (!(i & bit)) out.push_back({corner(i), corner(i | bit), color});
+}
+
 int drawDebugLines3D(GuiMgr& gui, const CameraComponent& camera, float screenW, float screenH,
                      const std::vector<physics::DebugLine>& lines, float thickness) {
     const Vec3 eye = camera.getOwner()->transform().position;

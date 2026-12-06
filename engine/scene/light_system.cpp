@@ -10,11 +10,10 @@ void LightSystem::update(Scene& scene, float /*deltaTime*/) {
     scene.clearFrameLights();
     auto& frameLights = scene.mutableFrameLights();
     
-    // Optymalizacja rezerwacji pamięci w wektorze w celu uniknięcia kosztownych realokacji.
-    frameLights.reserve(scene.getEntities().size());
-
-    // Krok 2: Iterujemy po wszystkich encjach na scenie.
-    for (const auto& entity : scene.getEntities()) {
+    // Krok 2: Iterujemy po encjach ze światłem (indeks sceny - nie po wszystkich encjach, las ma ich 200 tys.).
+    const auto& withLight = scene.entitiesWith<LightComponent>();
+    frameLights.reserve(withLight.size());
+    for (Entity* entity : withLight) {
         if (!entity->isActive()) {
             continue; // Pomijamy nieaktywne obiekty.
         }

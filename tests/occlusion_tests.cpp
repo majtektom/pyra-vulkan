@@ -1,0 +1,78 @@
+// Testy testu zasłonięcia (render/hiz_occlusion.h): kafle głębokości "ściany" przed kamerą, pudełka za nią,
+// przed nią, poza ekranem i paralaksa po ruchu kamery.
+#include "render/hiz_occlusion.h"
+
+#include <cstdio>
+#include <vector>
+
+using namespace engine3d;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::printf("BŁĄD: %s\n", what);
+        ++failures;
+    }
+}
+
+// Kamera w (0,0,0) patrzy w -Z, ekran 320 x 160 (20 x 10 kafli). Ściana na odległości `wall` zasłania cały
+// ekran poza kolumnami kafli [skyFrom, ...) - tam widać niebo (głębokość 1).
+struct Setup {
+    Matrix4 proj = perspective(1.0f, 2.0f, 0.5f, 1000.0f);
+    std::vector<float> tiles;
+    HiZFrame frame;
+
+    Setup(float wall, uint32_t skyFrom) {
+        frame.width = 320;
+        frame.height = 160;
+        frame.tilesX = 20;
+        frame.tilesY = 10;
+        frame.viewProj = multiply(proj, lookAt(Vec3{0, 0, 0}, Vec3{0, 0, -1}, Vec3{0, 1, 0}));
+        frame.projA = -proj.values[10];
+        frame.projB = -proj.values[14];
+        frame.focalPixels = proj.values[5] < 0 ? -proj.values[5] * 80.0f : proj.values[5] * 80.0f;
+        const float wallDepth = projectPoint(frame.viewProj, Vec3{0, 0, -wall}).z;
+        tiles.resize(2u * frame.tilesX * frame.tilesY);
+        for (uint32_t y = 0; y < frame.tilesY; ++y)
+            for (uint32_t x = 0; x < frame.tilesX; ++x) {
+                const float d = x >= skyFrom ? 1.0f : wallDepth;
+                tiles[2 * (y * frame.tilesX + x)] = d;
+                tiles[2 * (y * frame.tilesX + x) + 1] = d;
+            }
+        frame.tiles = tiles.data();
+    }
+};
+
+void occlusionTest() {
+    Setup s(20.0f, 1000);   // ściana na cały ekran
+    check(std::abs(hizLinearDepth(s.frame, projectPoint(s.frame.viewProj, Vec3{0, 0, -20}).z) - 20.0f) < 0.01f,
+          "głębokość z bufora -> odległość");
+    check(hizOccluded(s.frame, Vec3{-1, -1, -42}, Vec3{1, 1, -40}, 0.0f), "pudełko za ścianą zasłonięte");
+    check(!hizOccluded(s.frame, Vec3{-1, -1, -12}, Vec3{1, 1, -10}, 0.0f), "pudełko przed ścianą widoczne");
+    check(!hizOccluded(s.frame, Vec3{-1, -1, -25}, Vec3{1, 1, -15}, 0.0f), "pudełko przecinające ścianę widoczne");
+    check(!hizOccluded(s.frame, Vec3{-1, -1, 5}, Vec3{1, 1, 6}, 0.0f), "pudełko za kamerą - bez testu");
+    check(!hizOccluded(s.frame, Vec3{200, -1, -42}, Vec3{202, 1, -40}, 0.0f), "pudełko poza starym ekranem - widoczne");
+    // Mały ruch kamery: ściana 20, obiekt 40 - przesunięcie 0,1 to ~0,2 px różnicy, 5 jednostek - kilkadziesiąt px.
+    check(hizOccluded(s.frame, Vec3{-1, -1, -42}, Vec3{1, 1, -40}, 0.1f), "mały ruch kamery - nadal zasłonięte");
+    check(!hizOccluded(s.frame, Vec3{-1, -1, -42}, Vec3{1, 1, -40}, 5.0f), "duży ruch kamery - paralaksa, widoczne");
+}
+
+void skyTest() {
+    Setup s(20.0f, 12);   // kafle x >= 12 to niebo
+    // Pudełko na środku ekranu (kafle ~9-10), poszerzenie o kafel nie sięga nieba.
+    check(hizOccluded(s.frame, Vec3{-0.5f, -0.5f, -42}, Vec3{0.5f, 0.5f, -40}, 0.0f), "środek - zasłonięte");
+    // Pudełko w prawo od środka zahacza o kafle nieba.
+    check(!hizOccluded(s.frame, Vec3{6.0f, -0.5f, -42}, Vec3{7.0f, 0.5f, -40}, 0.0f), "kafel z niebem - widoczne");
+}
+
+} // namespace
+
+int main() {
+    occlusionTest();
+    skyTest();
+    std::printf("occlusion_tests: %s (błędów: %d)\n", failures == 0 ? "OK" : "BŁĘDY", failures);
+    return failures == 0 ? 0 : 1;
+}

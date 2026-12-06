@@ -27,6 +27,7 @@
 namespace engine3d {
 
 class Entity;
+struct HiZFrame;
 class MeshManager;
 class Scene;
 struct ShadowCullVolumes;
@@ -46,10 +47,24 @@ struct RenderVisit {
     bool shadowOnly = false;
 };
 
+// Podgląd odrzucania (tryb debug): stan bloku/komórki w ostatnim gather. Bloki i komórki za daleko na wszystkie
+// poziomy LOD oraz bloki poza kadrem bez cieni nie są zapisywane (byłoby ich kilkadziesiąt tysięcy).
+enum class RenderCellDebugState : uint8_t {
+    InView,       // w kadrze - obiekty rysowane
+    ShadowOnly,   // poza kadrem, ale cień może paść na coś widocznego
+    Occluded,     // w kadrze, ale zasłonięte (kafle głębokości) - tylko cienie albo wcale
+};
+struct RenderCellDebugBox {
+    Vec3 min{}, max{};
+    RenderCellDebugState state = RenderCellDebugState::InView;
+    bool block = false;   // blok 8 x 8 komórek (false - komórka)
+};
+
 struct RenderCellStats {
     uint32_t cells = 0;          // wszystkie komórki
     uint32_t cameraCells = 0;    // w kadrze
     uint32_t shadowCells = 0;    // tylko do cieni
+    uint32_t occludedCells = 0;  // w kadrze, ale zasłonięte (test kafli głębokości) - też tylko do cieni albo wcale
     uint32_t cellEntities = 0;   // obiekty w komórkach
     uint32_t dynamicEntities = 0;
 };
@@ -62,9 +77,16 @@ public:
     void update(Scene& scene, MeshManager& meshes);
     // Lista obiektów do odwiedzenia w tej klatce. frustum = nullptr: bez odrzucania (wszystko normalnie).
     // view - macierz widoku kamery tej klatki (czy obszar odbiorców cieni z poprzedniej jeszcze pasuje).
+    // hiz - kafle głębokości ukończonej klatki (hiz_occlusion.h; nullptr - bez testu zasłonięcia): blok/komórka
+    // w kadrze, ale w całości za tą głębokością (np. za wzgórzem), jest traktowana jak poza kadrem - jej obiekty
+    // idą tylko do cieni (jeśli cień może paść na coś widocznego) albo wcale. hizCameraMove - przesunięcie kamery
+    // od tamtej klatki (limit paralaksy).
     void gather(std::vector<RenderVisit>& out, const ViewFrustum* frustum, const Vec3& camera, const Matrix4* view,
-                const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled);
+                const ShadowCullVolumes& shadows, float lodScale, bool lodEnabled, const HiZFrame* hiz = nullptr,
+                float hizCameraMove = 0.0f);
     [[nodiscard]] const RenderCellStats& stats() const { return stats_; }
+    // Tryb debug: gather zapisuje stany bloków i komórek do `out` (nullptr - nie zapisuje).
+    void setDebugOutput(std::vector<RenderCellDebugBox>* out) { debugOut_ = out; }
 
 private:
     struct Cell {
@@ -73,9 +95,22 @@ private:
         bool anyShadows = false;        // czy któryś obiekt rzuca cień
         std::vector<Entity*> entities;
     };
+    // Drugi poziom siatki: blok kBlockCells x kBlockCells komórek z granicami i zasięgiem wszystkich swoich komórek.
+    // Blok poza zasięgiem LOD albo poza kadrem i obszarem cieni odrzuca wszystkie swoje komórki jednym testem
+    // (las na całym terenie 08_game: 44 tys. komórek, z czego w kadrze kilka tysięcy).
+    static constexpr int kBlockCells = 8;
+    struct Block {
+        Vec3 min{}, max{};
+        float maxDrawDistance = 0.0f;
+        bool anyShadows = false;
+        uint32_t firstCell = 0, endCell = 0;   // komórki bloku: cells_[firstCell, endCell)
+    };
     void rebuild(Scene& scene, MeshManager& meshes);
+    void buildBlocks();
 
     std::vector<Cell> cells_;
+    std::vector<Block> blocks_;
+    std::vector<RenderCellDebugBox>* debugOut_ = nullptr;
     std::vector<Entity*> dynamic_;      // odwiedzane co klatkę (poza komórkami)
     uint64_t builtVersion_ = UINT64_MAX;
     RenderCellStats stats_;

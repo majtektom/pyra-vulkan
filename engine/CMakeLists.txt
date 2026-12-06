@@ -63,6 +63,7 @@ add_library(engine3d SHARED
     render/renderer_overlay_pass.cpp
     render/renderer_textures.cpp
     render/renderer_impostor_bake.cpp
+    render/renderer_occlusion.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
@@ -257,6 +258,11 @@ add_shader_bundle(
     shape_overlay
     shape_overlay.vert.hlsl=shape_overlay.hlsl@vertexMain
     shape_overlay.frag.hlsl=shape_overlay.hlsl@fragmentMain
+)
+
+add_shader_bundle(
+    occlusion
+    depth_tiles.comp.hlsl=occlusion/depth_tiles.hlsl@main
 )
 
 add_shader_bundle(

@@ -62,7 +62,10 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
   zwykłą walidację razem z `validate_sync`. Po zmianach w renderze uruchomić z `ENGINE_VALIDATION=1` (albo w Release
   z `ENGINE_SYNC_VALIDATION=1`) i sprawdzić log pod kątem `Validation`. Raport: `Engine::validationDiagnostics()`.
-- Odrzucanie w ekstrakcji: komórki nieruchomych modeli (`scene/render_cells.h`, `MeshComponent::stationary` - ustawia
+- Duże sceny: systemy przechodzą listy `Scene::entitiesWith<T>()` (typy z szybkich slotów), nie `getEntities()` co klatkę;
+  `updateEntities` woła tylko encje z komponentem nadpisującym `update`. Nieruchome modele w komórkach renderu
+  `TransformSystem` sprawdza po kolei (1/16 na klatkę, `ENGINE_STATIC_CHECK`) - przesunięcie widać z opóźnieniem.
+- Odrzucanie w ekstrakcji: komórki nieruchomych modeli (bloki 8 x 8 komórek odrzucane jednym testem) (`scene/render_cells.h`, `MeshComponent::stationary` - ustawia
   `spawnStaticModel`; obiekt w komórce nie może zmieniać `meshName`/`lods`, przesunięcie jest wykrywane) i paczki
   poza kadrem jako `shadowOnly`. `ENGINE_RENDER_CELLS=0`, `ENGINE_FRUSTUM_CULL=0` - porównania. Encja z
   `spawnStaticModel` to korzeń z pierwszą częścią modelu, dalsze części - dzieci.
@@ -70,7 +73,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   cieni/G-Buffer, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
   `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Czasy GPU mierzyć z `ENGINE_NOVSYNC=1` (wygrywa z
   ustawieniami gry) - z VSync karta czeka na monitor, obniża zegary i mniej pracy często nie skraca czasu przebiegu. W kodzie CPU: `PROFILE_SCOPE("nazwa")` lub
-  `Profiler::get().lap()`.
+  `Profiler::get().lap()`. Daleka kaskada słońca co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, `reuseFarCascade`);
+  test zasłonięcia (kafle głębokości ukończonej klatki, `render/hiz_occlusion.h`) - całe komórki w ekstrakcji
+  (`RenderCells::gather`) i paczki przed G-Bufferem; `ENGINE_OCCLUSION=0` wyłącza.
   Osadnicy: `SETTLERS_NOVSYNC=1`, `SETTLERS_SLOWAT=<s>` (autoplay zwalnia do x1), `SETTLERS_STRESS=<n>`.
 
 ## Układ silnika (`engine/`)
@@ -117,7 +122,9 @@ Dokumentacja architektury: `doc/README.md` … `doc/24_rozwiazywanie_problemow.m
   (Osadnicy dopasowują go do kamery co klatkę). Gdy gra nie poda `startDistance`, renderer sam zaczyna kaskady
   przy najbliższej widocznej geometrii (granice siatek i węzłów terenu) i liczy zasięg od niej.
   `08_game`: `GAME08_MAP=demo.map GAME08_HOUR=12 GAME08_CAMY=900 GAME08_NOLIGHT=1 GAME08_NOFOG=1`; widok do pomiarów
-  `GAME08_CAM=-110,290,-110,400,180,400` (x,y,z,cel), gęsty las (`forest.cpp`, modele 11_rpg) - `GAME08_FOREST=<mnożnik>`, 0 wyłącza
+  `GAME08_CAM=-110,290,-110,400,180,400` (x,y,z,cel), gęsty las (`forest.cpp`, modele 11_rpg) - `GAME08_FOREST=<mnożnik>`, 0 wyłącza,
+  `GAME08_FOREST_ALL=1` - las na całym terenie (150 tys. roślin, test odrzucania), podgląd bloków/komórek odrzucania F4
+  (`GAME08_CELLS=1`, F5 - zamrożenie; silnik: `Scene::setRenderCellsDebug`)
   (użytkownik ogląda cienie z wyłączonym światłem i mgłą - tryb `lightingEnabled == 0` w deferred.hlsl).
 - Shadery - jedno miejsce na każdą rzecz (`assets/shaders/shared/`):
   `globals.hlsl` (UBO klatki + tablica tekstur bindless + mapa cieni; nowe pole UBO = tu i w `GlobalUBO` w

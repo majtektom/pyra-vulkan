@@ -63,4 +63,25 @@ struct CascadeReceivers {
     return true;
 }
 
+// Czy odbiorcy `inner` mieszczą się w obszarze `outer` (oba w przestrzeni tej samej macierzy światła): każdy
+// wierzchołek otoczki inner leży w otoczce outer poszerzonej o margin (jednostki clip) i inner nie sięga głębiej od
+// słońca niż outer. Prawda = mapa cieni zrobiona dla outer ma już casterów wszystkich odbiorców inner - można jej
+// użyć jeszcze raz (dalekie kaskady odświeżane co kilka klatek, renderer_core.cpp).
+[[nodiscard]] inline bool receiversInside(const CascadeReceivers& inner, const CascadeReceivers& outer, float margin) {
+    if (inner.count < 3 || outer.count < 3) return false;
+    if (inner.minLightDistance < outer.minLightDistance) return false;
+    for (int i = 0; i < inner.count; ++i) {
+        const float px = inner.hull[2 * i], py = inner.hull[2 * i + 1];
+        for (int k = 0; k < outer.count; ++k) {
+            const int n = (k + 1) % outer.count;
+            const float ax = outer.hull[2 * k], ay = outer.hull[2 * k + 1];
+            const float nx = outer.hull[2 * n + 1] - ay, ny = -(outer.hull[2 * n] - ax);   // normalna zewnętrzna
+            const float len = std::sqrt(nx * nx + ny * ny);
+            if (len < 1e-9f) continue;
+            if ((nx * (px - ax) + ny * (py - ay)) / len > margin) return false;
+        }
+    }
+    return true;
+}
+
 } // namespace engine3d

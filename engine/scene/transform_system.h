@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #include "scene/scene.h"
 
 namespace engine3d {
@@ -13,6 +16,12 @@ namespace engine3d {
  * (World Matrix / Model Matrix), która definiuje ich ostateczną pozycję w przestrzeni globalnej.
  *
  * TransformSystem przetwarza drzewo hierarchii (Scene Graph) i wyznacza te macierze przed renderingiem.
+ *
+ * Duże nieruchome sceny (las: 200 tys. encji): drzewa encji, które w całości siedzą w komórkach renderu
+ * (TransformComponent::inRenderCells - modele z spawnStaticModel), nie są sprawdzane co klatkę, tylko po kolei
+ * - co klatkę 1/kStaticCheckFrames z nich (ENGINE_STATIC_CHECK=<n>, 1 = wszystkie co klatkę). Przesunięcie
+ * takiego modelu widać więc z opóźnieniem do kilkunastu klatek, a potem jest on zwykłym obiektem (wypada
+ * z komórek). Modele, które mają się ruszać, nie powinny być "stationary".
  */
 class JobSystem;
 
@@ -33,7 +42,16 @@ public:
     const char* name() const override { return "TransformSystem"; }
 
 private:
+    // Listy encji przebudowywane po zmianie układu sceny albo komórek renderu (nie co klatkę).
+    void rebuildLists(Scene& scene);
+
     JobSystem* jobs_ = nullptr;
+    uint64_t builtLayout_ = ~uint64_t{0};
+    uint64_t builtCells_ = ~uint64_t{0};
+    std::vector<Entity*> others_;        // encje sprawdzane co klatkę (korzenie - z poddrzewem; dzieci są pomijane)
+    std::vector<Entity*> staticRoots_;   // korzenie drzew w całości w komórkach renderu - sprawdzane po kolei
+    size_t staticCursor_ = 0;
+    uint32_t staticCheckFrames_ = 16;
 };
 
 } // namespace engine3d

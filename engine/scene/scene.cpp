@@ -99,8 +99,10 @@ Entity* Scene::createEntity(EntityId id, const std::string& name) {
     // Rejestrujemy wskaźnik roboczy w mapach szybkiego wyszukiwania (O(1)).
     entityIdMap_[ptr->id()] = ptr;
     entityMap_[name] = ptr;
+    ptr->setLayoutCounter(&layoutVersion_);
     entities_.push_back(std::move(entity));
     ++structureVersion_;
+    ++layoutVersion_;
 
     // Aktualizujemy licznik kolejnego ID, aby zapobiec konfliktom identyfikatorów
     // w przypadku wczytywania encji o konkretnych ID z plików.
@@ -224,6 +226,7 @@ bool Scene::removeEntity(const std::string& name, HierarchyRemovalPolicy policy)
             entities_.erase(eit);
             entityMap_.erase(it);
             ++structureVersion_;
+            ++layoutVersion_;
             return true;
         }
     }
@@ -253,6 +256,7 @@ bool Scene::setParent(Entity* child, Entity* parent) {
 
     // Przypisujemy nowego rodzica.
     childHierarchy->parent = parent;
+    ++layoutVersion_;
 
     // Dodajemy dziecko do listy dzieci nowego rodzica.
     if (parent) {
@@ -293,6 +297,7 @@ bool Scene::clearParent(Entity* child) {
     // Usuwamy link z listy dzieci rodzica i zerujemy rodzica u dziecka.
     eraseChildLink(childHierarchy->parent, child);
     childHierarchy->parent = nullptr;
+    ++layoutVersion_;
     return true;
 }
 
@@ -440,9 +445,24 @@ void Scene::updateSystems(float deltaTime) {
 }
 
 void Scene::updateEntities(TimeDelta deltaTime) {
-    // Aktualizujemy logikę każdego pojedynczego obiektu na scenie.
-    for (auto& entity : entities_) {
+    // Logika komponentów - tylko encje, które mają komponent z własnym update (Entity::hasUpdate). Kopia listy:
+    // update może dodać komponent albo encję (zmiana układu przebudowuje indeks).
+    updating_ = entitiesWithUpdate();
+    for (Entity* entity : updating_) {
         entity->update(deltaTime);
+    }
+}
+
+void Scene::refreshComponentIndex() {
+    if (indexVersion_ == layoutVersion_) return;
+    indexVersion_ = layoutVersion_;
+    for (auto& list : withComponent_) list.clear();
+    withUpdate_.clear();
+    for (const auto& owned : entities_) {
+        Entity* e = owned.get();
+        for (int s = 0; s < detail::kFastComponentSlots; ++s)
+            if (e->fastComponent(s)) withComponent_[s].push_back(e);
+        if (e->hasUpdate()) withUpdate_.push_back(e);
     }
 }
 

@@ -8,8 +8,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/entity.h"
 #include "core/light_component.h"
 #include "render/render_types.h"
+#include "scene/render_cells.h"
 
 namespace engine3d {
 
@@ -182,6 +184,40 @@ public:
     // zbudować od nowa. Wołane z wielu wątków naraz (atomowa flaga).
     void markRenderCellsMoved() { renderCellsMoved_.store(true, std::memory_order_relaxed); }
     bool takeRenderCellsMoved() { return renderCellsMoved_.exchange(false, std::memory_order_relaxed); }
+    // RenderCells::rebuild - zmieniły się flagi TransformComponent::inRenderCells (TransformSystem odświeża wtedy
+    // listę nieruchomych korzeni).
+    void noteRenderCellsRebuilt() { ++renderCellsVersion_; }
+    uint64_t renderCellsVersion() const { return renderCellsVersion_; }
+
+    // Tryb debug odrzucania: ekstrakcja zapisuje co klatkę stany bloków i komórek renderu (render_cells.h) -
+    // gra rysuje je np. liniami (appendBoxLines + drawDebugLines3D, 08_game: F4).
+    void setRenderCellsDebug(bool enabled) {
+        renderCellsDebug_ = enabled;
+        if (!enabled) renderCellsDebugBoxes_.clear();
+    }
+    bool renderCellsDebug() const { return renderCellsDebug_; }
+    std::vector<RenderCellDebugBox>& renderCellsDebugBoxes() { return renderCellsDebugBoxes_; }
+
+    // Licznik zmian układu sceny: encja dodana/usunięta, nowy komponent, zmiana rodzica. Systemy trzymające listy
+    // encji (entitiesWith, TransformSystem) po jego zmianie budują je od nowa - zamiast przeglądać co klatkę
+    // wszystkie encje (las 08_game: 210 tys. encji, z czego światło ma jedna).
+    uint64_t layoutVersion() const { return layoutVersion_; }
+
+    // Encje z komponentem typu T (tylko typy z szybkich slotów - detail::FastComponentTypes: siatka, teren,
+    // światło, przyklejenie do terenu, kamera). Lista zawiera też encje/komponenty nieaktywne - sprawdza wołający.
+    // Ważna do następnej zmiany układu sceny (nie usuwać encji w trakcie przeglądania).
+    template <class T>
+    const std::vector<Entity*>& entitiesWith() {
+        constexpr int slot = detail::FastSlot<T, detail::FastComponentTypes>::value;
+        static_assert(slot >= 0, "entitiesWith: typ spoza detail::FastComponentTypes");
+        refreshComponentIndex();
+        return withComponent_[slot];
+    }
+    // Encje z komponentem, który nadpisuje Component::update (tylko je woła updateEntities).
+    const std::vector<Entity*>& entitiesWithUpdate() {
+        refreshComponentIndex();
+        return withUpdate_;
+    }
 
 private:
     std::string name_;                                            // Nazwa sceny.
@@ -196,6 +232,16 @@ private:
     RenderView frameView_{};                                      // Wyekstrahowany widok kamery dla renderera.
     bool hasFrameView_ = false;                                   // Flaga poprawności widoku kamery.
     uint64_t structureVersion_ = 0;                               // structureVersion()
+    uint64_t layoutVersion_ = 0;                                  // layoutVersion() (zwiększa też Entity::addComponent)
+    uint64_t renderCellsVersion_ = 0;                             // renderCellsVersion()
+    bool renderCellsDebug_ = false;                               // setRenderCellsDebug
+    std::vector<RenderCellDebugBox> renderCellsDebugBoxes_;
+    // Indeks encji wg komponentów (entitiesWith), zbudowany dla layoutVersion_ == indexVersion_.
+    void refreshComponentIndex();
+    uint64_t indexVersion_ = ~uint64_t{0};
+    std::vector<Entity*> withComponent_[detail::kFastComponentSlots];
+    std::vector<Entity*> withUpdate_;
+    std::vector<Entity*> updating_;   // kopia withUpdate_ na czas updateEntities
     std::atomic<bool> renderCellsMoved_{false};                   // markRenderCellsMoved()
 };
 

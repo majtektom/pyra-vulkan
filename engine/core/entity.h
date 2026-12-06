@@ -105,6 +105,10 @@ public:
             if (!hierarchy_) hierarchy_ = componentPtr;
         }
         rememberFastSlots(componentPtr, detail::FastComponentTypes{});
+        // Czy klasa T (albo jej baza między nią a Component) nadpisuje update - jeśli nie, &T::update to wprost
+        // Component::update. Encje bez takich komponentów scena pomija w updateEntities (las: 200 tys. pustych wywołań).
+        if constexpr (!std::is_same_v<decltype(&T::update), void (Component::*)(TimeDelta)>) hasUpdate_ = true;
+        if (layoutCounter_) ++*layoutCounter_;   // listy encji wg typów komponentów w scenie (Scene::entitiesWith)
         components_.push_back(std::move(component));
         componentPtr->initialize();
         return componentPtr;
@@ -135,6 +139,13 @@ public:
         return nullptr;
     }
 
+    // Komponent z szybkiego slotu numer `slot` (kolejność detail::FastComponentTypes) - dla indeksu sceny.
+    Component* fastComponent(int slot) const { return fast_[slot]; }
+    // Ma komponent z własnym update (Scene::updateEntities woła tylko takie encje).
+    bool hasUpdate() const { return hasUpdate_; }
+    // Licznik sceny zwiększany przy addComponent (Scene::layoutVersion) - ustawia Scene::createEntity.
+    void setLayoutCounter(uint64_t* counter) { layoutCounter_ = counter; }
+
 private:
     // Wpisuje nowy komponent do slotów typów, którymi jest (is_base_of - klasa pochodna też się liczy). Późniejszy
     // komponent tego samego typu nadpisuje slot - jak getComponent, które szuka od końca listy.
@@ -151,6 +162,8 @@ private:
     HierarchyComponent* hierarchy_ = nullptr;
     std::vector<std::unique_ptr<Component>> components_;
     Component* fast_[detail::kFastComponentSlots] = {};
+    bool hasUpdate_ = false;
+    uint64_t* layoutCounter_ = nullptr;
 };
 
 } // namespace engine3d

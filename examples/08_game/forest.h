@@ -31,13 +31,22 @@ struct ForestSettings {
     float cameraX = -110.0f, cameraZ = -110.0f; // kamera startowa - wokół niej też wolno (widok na plac)
     float cameraClear = 70.0f;
     float waterLevel = 20.0f;                   // poniżej (+ zapas) nic nie rośnie
+    // GAME08_FOREST_ALL=1: las na CAŁYM terenie (kwadrat terenu zamiast koła wokół centerX/Z) - do testów
+    // odrzucania obiektów (komórki, kaskady cieni, zasłanianie - ENGINE_OCCLUSION=1). Teren demo.map ma ok. 20 km
+    // boku: zwykła gęstość dałaby 1,5 mln roślin, więc liczby są stałe (wholeTerrain* razy GAME08_FOREST), a kępy
+    // drzew rzadsze i przez to gęste w środku.
+    bool wholeTerrain = false;
+    int wholeTerrainTrees = 60000;
+    int wholeTerrainBushes = 30000;
+    int wholeTerrainGrass = 60000;
+    float treeClump = -0.05f;                   // próg szumu kęp drzew (większy = mniej kęp, a w nich gęściej)
 };
 
 // Wczytuje modele roślin i sadzi las w scenie. Zwraca liczbę posadzonych roślin.
 int spawnForest(engine3d::Engine& engine, engine3d::Scene& scene, const engine3d::Terrain& terrain,
                 const ForestSettings& settings);
 
-// Ustawienia z GAME08_FOREST (mnożnik liczby roślin).
+// Ustawienia z GAME08_FOREST (mnożnik liczby roślin) i GAME08_FOREST_ALL (las na całym terenie).
 ForestSettings forestSettingsFromEnv();
 
 } // namespace game08

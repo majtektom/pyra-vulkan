@@ -66,11 +66,16 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
         PROFILE_SCOPE("ekstrakcja.komórki");
         if (cellsEnabled) {
             cells_.update(scene, meshManager_);
+            cells_.setDebugOutput(scene.renderCellsDebug() ? &scene.renderCellsDebugBoxes() : nullptr);
+            // Test zasłonięcia komórek kaflami głębokości ukończonej klatki (renderer_occlusion.cpp).
+            const bool hizReady = cullFrustum && renderer_.depthTilesSnapshot(hizFrame_, hizTiles_);
+            const float hizMove = hizReady ? length(viewPoint - hizFrame_.cameraPosition) : 0.0f;
             cells_.gather(visits_, cullFrustum, viewPoint, hasView ? &scene.frameView().view : nullptr,
-                          renderer_.shadowCullVolumes(), lodScale, lodEnabled);
+                          renderer_.shadowCullVolumes(), lodScale, lodEnabled, hizReady ? &hizFrame_ : nullptr, hizMove);
             const RenderCellStats& st = cells_.stats();
             Profiler::get().count("komórki w kadrze", st.cameraCells);
             Profiler::get().count("komórki tylko cieni", st.shadowCells);
+            Profiler::get().count("komórki zasłonięte", st.occludedCells);
             Profiler::get().count("komórki pominięte", st.cells - st.cameraCells - st.shadowCells);
         } else {
             visits_.clear();
@@ -81,112 +86,123 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     const size_t visitCount = visits_.size();
 
     // ------------------------------------------------------------------
-    // Krok 1 (single-thread): Rozwiązywanie materiałów.
-    // resolveMaterialIfNeeded() modyfikuje MeshComponent::materialInstance.
-    // Musi być sekwencyjne – shared_ptr assignment nie jest thread-safe.
-    // ------------------------------------------------------------------
-    {
-        PROFILE_SCOPE("ekstrakcja.materiały");
-        for (const RenderVisit& visit : visits_) {
-            Entity* entity = visit.entity;
-            if (!entity->isActive()) continue;
-            if (auto* mc = entity->getComponent<MeshComponent>()) {
-                resolveMaterialIfNeeded(*mc);
-                // Poziomy LOD z własnym materiałem (impostor).
-                for (MeshLod& lod : mc->lods)
-                    if (lod.material.isValid() && !lod.materialInstance)
-                        if (const Material* m = materialManager_.get(lod.material))
-                            lod.materialInstance = materialSystem_.getOrCreateMaterialInstance(*m);
-            }
-            if (auto* tc = entity->getComponent<TerrainComponent>()) {
-                resolveMaterialIfNeeded(*tc);
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Krok 2 (multi-thread): Równoległa ekstrakcja paczek renderowania.
+    // Krok 1 (wiele wątków): paczki renderowania - każdy wątek do własnego bufora (localBuffers_[currentSlot]).
     //
-    // Każdy wątek roboczy JobSystem ma STAŁY indeks (0..N-1) przypisany raz
-    // przy starcie puli. JobSystem::currentWorkerIndex() zwraca ten indeks.
-    // To eliminuje wszelkie wyścigi przy przypisywaniu buforów lokalnych.
+    // Materiał encji (MeshComponent::materialInstance, też poziomów LOD) jest rozwiązywany raz - przy pierwszej
+    // klatce obiektu. Przypisanie shared_ptr nie jest bezpieczne dla wątków, więc wątki tylko sprawdzają, czy
+    // materiał już jest; encję bez materiału odkładają do listy `pending_`, a tę obsługuje krok 2 na jednym
+    // wątku. Dawniej osobna jednowątkowa pętla sprawdzała co klatkę wszystkie encje (las 08_game: 0,31 ms).
     //
-    // Bezpieczeństwo wątkowe:
-    //  a) localBuffers[i] – wyłącznie wątek i pisze do swojego bufora.
-    //  b) getMesh() – tylko odczyt z mapy (brak zapisu w tym czasie).
-    //  c) getWorldMatrix() – tylko odczyt (TransformSystem zakończył).
-    //  d) materialInstance – tylko odczyt (Krok 1 zakończył).
-    //  e) registerTexture() – thread-safe (shared_mutex w AssetRegistry).
+    // Bezpieczeństwo wątkowe: getMesh() i getWorldMatrix() tylko czytają (TransformSystem skończył), materiały
+    // tylko czytane, registerTexture() ma własną blokadę (AssetRegistry).
     // ------------------------------------------------------------------
     // Bufor na każdy wątek roboczy + jeden dla wątku wywołującego (on też przetwarza kawałki) - JobSystem::currentSlot.
     // Wektory są polem systemu: pamięć zostaje między klatkami (clear nie zwalnia pojemności).
     const size_t nSlots = jobs_.threadCount() + 1;
     auto& localBuffers = localBuffers_;
     localBuffers.resize(nSlots);
+    pending_.resize(nSlots);
     {
         const size_t estPerBuf = std::max<size_t>(4, visitCount / nSlots + 4);
         for (auto& buf : localBuffers) {
             buf.clear();
             buf.reserve(estPerBuf);
         }
+        for (auto& p : pending_) p.clear();
     }
+
+    // Paczki jednej encji do bufora `out`.
+    auto collectEntity = [&](const RenderVisit& visit, std::vector<RenderPacket>& out) {
+        Entity* entity = visit.entity;
+        if (auto* mc = entity->getComponent<MeshComponent>()) {
+            // Komórka tylko do cieni: obiekt bez cienia nie ma tu nic do zrobienia.
+            if (mc->isActive() && (!visit.shadowOnly || mc->castShadows)) {
+                const size_t prevCount = out.size();
+                mc->collectRenderPackets(out, meshManager_, lodView, lodScale, lodFade);
+                for (size_t pi = prevCount; pi < out.size(); ++pi) {
+                    RenderPacket& packet = out[pi];
+                    // Poza kadrem kamery: paczka tylko do map cieni (G-Buffer jej nie rysuje; renderer sam
+                    // odrzuci ją w kaskadach, w które nie trafia). Bez cienia RenderScene ją pominie.
+                    if (visit.shadowOnly ||
+                        (cullFrustum && packet.hasBounds && !cullFrustum->intersects(packet.boundsMin, packet.boundsMax))) {
+                        packet.shadowOnly = true;
+                    }
+                    resolvePacketAssetHandles(packet);   // materialHandle ustawia już paczka (poziom LOD)
+                    renderer_.prepareRenderPacket(packet);
+                }
+            }
+        }
+        if (auto* tc = entity->getComponent<TerrainComponent>()) {
+            if (tc->isActive()) {
+                const size_t prevCount = out.size();
+                const bool tessActive = renderer_.isTessellationEnabled() && renderer_.isTessellationSupported();
+                const float tessLevel = renderer_.getTessellationLevel();
+                tc->collectRenderPackets(out, meshManager_, tessActive, tessLevel);
+                for (size_t pi = prevCount; pi < out.size(); ++pi) {
+                    // Paczki debug mają już własny materialHandle (ramka); główna paczka terenu - materiał terenu.
+                    if (out[pi].materialHandle.isValid()) out[pi].materialHandle = tc->materialHandle;
+                    resolvePacketAssetHandles(out[pi]);
+                    renderer_.prepareRenderPacket(out[pi]);
+                }
+            }
+        }
+    };
+    // Czy encja czeka na rozwiązanie materiału (komponent, poziom LOD z własnym materiałem albo teren).
+    auto needsMaterial = [](Entity* entity) {
+        if (auto* mc = entity->getComponent<MeshComponent>()) {
+            if (!mc->materialInstance && mc->materialHandle.isValid()) return true;
+            for (const MeshLod& lod : mc->lods)
+                if (lod.material.isValid() && !lod.materialInstance) return true;
+        }
+        if (auto* tc = entity->getComponent<TerrainComponent>())
+            if (!tc->materialInstance && tc->materialHandle.isValid()) return true;
+        return false;
+    };
 
     {
     PROFILE_SCOPE("ekstrakcja.równoległa");
     jobs_.parallelFor(visitCount, [&](size_t begin, size_t end) {
         // Bufor tego wątku: indeks wątku roboczego albo ostatni (wątek wywołujący) - stały dla wątku.
-        auto& myBuf = localBuffers[jobs_.currentSlot()];
-
+        const size_t slot = jobs_.currentSlot();
+        auto& myBuf = localBuffers[slot];
         for (size_t i = begin; i < end; ++i) {
             const RenderVisit& visit = visits_[i];
-            Entity* entity = visit.entity;
-            if (!entity->isActive()) continue;
-
-            if (auto* mc = entity->getComponent<MeshComponent>()) {
-                // Komórka tylko do cieni: obiekt bez cienia nie ma tu nic do zrobienia.
-                if (mc->isActive() && (!visit.shadowOnly || mc->castShadows)) {
-                    const size_t prevCount = myBuf.size();
-                    mc->collectRenderPackets(myBuf, meshManager_, lodView, lodScale, lodFade);
-
-                    for (size_t pi = prevCount; pi < myBuf.size(); ++pi) {
-                        RenderPacket& packet = myBuf[pi];
-                        // Poza kadrem kamery: paczka tylko do map cieni (G-Buffer jej nie rysuje; renderer sam
-                        // odrzuci ją w kaskadach, w które nie trafia). Bez cienia RenderScene ją pominie.
-                        if (visit.shadowOnly ||
-                            (cullFrustum && packet.hasBounds && !cullFrustum->intersects(packet.boundsMin, packet.boundsMax))) {
-                            packet.shadowOnly = true;
-                        }
-                        resolvePacketAssetHandles(packet);   // materialHandle ustawia już paczka (poziom LOD)
-                        renderer_.prepareRenderPacket(packet);
-                    }
-                }
+            if (!visit.entity->isActive()) continue;
+            if (needsMaterial(visit.entity)) {
+                pending_[slot].push_back(i);
+                continue;
             }
-
-            if (auto* tc = entity->getComponent<TerrainComponent>()) {
-                if (tc->isActive()) {
-                    const size_t prevCount = myBuf.size();
-                    const bool tessActive = renderer_.isTessellationEnabled() && renderer_.isTessellationSupported();
-                    const float tessLevel = renderer_.getTessellationLevel();
-                    tc->collectRenderPackets(myBuf, meshManager_, tessActive, tessLevel);
-
-                    for (size_t pi = prevCount; pi < myBuf.size(); ++pi) {
-                        // Paczki debug: nie nadpisujemy materialHandle, chyba że to główna paczka terenu
-                        if (!myBuf[pi].materialHandle.isValid()) {
-                            // ustawione już w collectRenderPackets (ramka debug)
-                        } else {
-                            myBuf[pi].materialHandle = tc->materialHandle;
-                        }
-                        resolvePacketAssetHandles(myBuf[pi]);
-                        renderer_.prepareRenderPacket(myBuf[pi]);
-                    }
-                }
-            }
+            collectEntity(visit, myBuf);
         }
     });
     }
 
     // ------------------------------------------------------------------
-    // Krok 3 (single-thread): Scalanie lokalnych buforów wątków.
+    // Krok 2 (jeden wątek): encje bez materiału - rozwiązanie i paczki (zwykle tylko w pierwszej klatce obiektu).
+    // ------------------------------------------------------------------
+    {
+        PROFILE_SCOPE("ekstrakcja.materiały");
+        size_t pendingCount = 0;
+        for (const auto& list : pending_) {
+            for (size_t i : list) {
+                const RenderVisit& visit = visits_[i];
+                if (auto* mc = visit.entity->getComponent<MeshComponent>()) {
+                    resolveMaterialIfNeeded(*mc);
+                    for (MeshLod& lod : mc->lods)
+                        if (lod.material.isValid() && !lod.materialInstance)
+                            if (const Material* m = materialManager_.get(lod.material))
+                                lod.materialInstance = materialSystem_.getOrCreateMaterialInstance(*m);
+                }
+                if (auto* tc = visit.entity->getComponent<TerrainComponent>()) resolveMaterialIfNeeded(*tc);
+                collectEntity(visit, localBuffers[0]);
+                ++pendingCount;
+            }
+        }
+        if (pendingCount > 0) Profiler::get().count("encje z nowym materiałem", static_cast<double>(pendingCount));
+    }
+
+    // ------------------------------------------------------------------
+    // Krok 3 (jeden wątek): Scalanie lokalnych buforów wątków.
     // ------------------------------------------------------------------
     PROFILE_SCOPE("ekstrakcja.scalanie");
     auto& packets = scene.mutableRenderPackets();

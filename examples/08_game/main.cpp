@@ -38,6 +38,7 @@
 #include "object/terrain/terrain_loader.h"
 #include "render/renderer.h"
 #include "forest.h"
+#include "feature/gui/debug_lines_overlay.h"
 
 using namespace engine3d;
 
@@ -52,6 +53,8 @@ constexpr const char* kActionMoveRight = "move.right";
 constexpr const char* kActionMoveUp = "move.up";
 constexpr const char* kActionMoveDown = "move.down";
 constexpr const char* kActionToggleDebug = "debug.toggle_overlay";
+constexpr const char* kActionToggleCells = "debug.render_cells";   // F4: podgląd bloków i komórek odrzucania
+constexpr const char* kActionFreezeCells = "debug.freeze_cells";   // F5: zamrożenie podglądu (obejrzenie z boku)
 
 /**
  * @brief Stany maszyny UI / przepływu gry (UI Mode State Machine).
@@ -179,6 +182,8 @@ private:
         map.bindKey(kActionMoveUp, SDL_SCANCODE_SPACE);
         map.bindKey(kActionMoveDown, SDL_SCANCODE_LCTRL);
         map.bindKey(kActionToggleDebug, SDL_SCANCODE_F2);
+        map.bindKey(kActionToggleCells, SDL_SCANCODE_F4);
+        map.bindKey(kActionFreezeCells, SDL_SCANCODE_F5);
     }
 
     /**
@@ -633,6 +638,11 @@ private:
         if (e.actionPressed(kActionToggleDebug)) {
             debugOverlayEnabled_ = !debugOverlayEnabled_;
         }
+        if (e.actionPressed(kActionToggleCells)) {
+            cellsDebug_ = !cellsDebug_;
+            cellsFrozen_ = false;
+        }
+        if (e.actionPressed(kActionFreezeCells) && cellsDebug_) cellsFrozen_ = !cellsFrozen_;
 
         if (uiMode_ == UiMode::Game) {
             updateGameplay(dt, e, snap);
@@ -741,6 +751,43 @@ private:
     /**
      * @brief Aktualizacja okien GUI oraz rysowanie tekstowego HUD diagnostycznego.
      */
+    /**
+     * @brief Podgląd odrzucania obiektów (F4): bloki 8 x 8 komórek (grube linie) i komórki renderu (cienkie)
+     * z ostatniej klatki ekstrakcji. Kolory: zielony - w kadrze, niebieski - poza kadrem, tylko cienie,
+     * czerwony/fioletowy - w kadrze, ale zasłonięte (test kafli głębokości). Linie widać przez teren - zasłonięte
+     * komórki za wzgórzem są więc widoczne. F5 zamraża obraz: kamerą można odlecieć i obejrzeć go z boku
+     * (samo odrzucanie dalej liczy się dla bieżącej kamery).
+     */
+    void drawRenderCellsDebug(Engine& e) {
+        if (gameScene_) gameScene_->setRenderCellsDebug(cellsDebug_ && uiMode_ == UiMode::Game);
+        if (!cellsDebug_ || uiMode_ != UiMode::Game || !gameScene_ || !gameCamera_) return;
+        if (!cellsFrozen_) cellsDebugBoxes_ = gameScene_->renderCellsDebugBoxes();
+
+        constexpr std::array<float, 4> kBlockColor[3] = {
+            {1.0f, 1.0f, 0.6f, 0.3f}, {0.4f, 0.7f, 1.0f, 0.8f}, {1.0f, 0.3f, 1.0f, 0.9f}};   // blok w kadrze blado - jest ich najwięcej
+        constexpr std::array<float, 4> kCellColor[3] = {
+            {0.3f, 1.0f, 0.3f, 0.6f}, {0.3f, 0.5f, 1.0f, 0.6f}, {1.0f, 0.25f, 0.2f, 0.7f}};
+        std::vector<physics::DebugLine> blockLines, cellLines;
+        int counts[2][3] = {};
+        for (const RenderCellDebugBox& b : cellsDebugBoxes_) {
+            const int s = static_cast<int>(b.state);
+            ++counts[b.block ? 0 : 1][s];
+            appendBoxLines(b.block ? blockLines : cellLines, b.min, b.max, b.block ? kBlockColor[s] : kCellColor[s]);
+        }
+        const float w = static_cast<float>(e.getRenderer()->width());
+        const float h = static_cast<float>(e.getRenderer()->height());
+        drawDebugLines3D(*guiMgr_, *gameCamera_, w, h, cellLines, 1.0f);
+        drawDebugLines3D(*guiMgr_, *gameCamera_, w, h, blockLines, 2.0f);
+
+        std::ostringstream text;
+        text << "F4 komorki" << (cellsFrozen_ ? " (ZAMROZONE - F5)" : " (F5 zamroz)")
+             << " | bloki: kadr " << counts[0][0] << ", cienie " << counts[0][1] << ", zasloniete " << counts[0][2]
+             << " | komorki: kadr " << counts[1][0] << ", cienie " << counts[1][1] << ", zasloniete " << counts[1][2];
+        e.setTextLabel(text.str(), "ui", 12.0f, h - 70.0f, 0.46f, {1.0f, 0.85f, 0.4f, 1.0f});
+        e.setTextLabel("zielony - w kadrze, niebieski - tylko cienie, czerwony - zasloniete (grube: bloki 8x8)", "ui",
+                       12.0f, h - 50.0f, 0.42f, {0.85f, 0.85f, 0.85f, 1.0f});
+    }
+
     void updateGuiAndHud(Engine& e, const InputSnapshot& snap) {
         guiMgr_->update(snap, *e.getPlatform(),
                         static_cast<float>(e.getRenderer()->width()),
@@ -788,6 +835,7 @@ private:
         }
         e.setTextLabel(hudTime.str(), "ui", 12.0f, 72.0f, 0.52f, {0.3f, 1.0f, 0.3f, 1.0f});
 
+        drawRenderCellsDebug(e);
         if (!debugOverlayEnabled_) {
             e.setTextLabel("F2: debug", "ui", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
             return;
@@ -1030,6 +1078,13 @@ private:
     UiMode uiMode_ = UiMode::MenuMain;
     UiMode modeBeforeSettings_ = UiMode::MenuMain;
     bool debugOverlayEnabled_ = true;
+    // Podgląd bloków/komórek odrzucania (F4, GAME08_CELLS=1), F5 - zamrożony obraz.
+    bool cellsDebug_ = [] {
+        const char* v = std::getenv("GAME08_CELLS");
+        return v && v[0] == '1';
+    }();
+    bool cellsFrozen_ = false;
+    std::vector<RenderCellDebugBox> cellsDebugBoxes_;
     bool gameSceneReady_ = false;
     float worldTime_ = 0.0f;
     std::string statusMessage_;

@@ -22,6 +22,7 @@
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
 #include "render/descriptor_layouts.h"
+#include "render/hiz_occlusion.h"
 #include "render/material_compiler.h"
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
@@ -187,9 +188,33 @@ public:
     };
     void recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene);
     void sortShadowDraws(const RenderScene& scene);
+    void reuseFarCascade(uint32_t lightIndex, LightData& l, const std::array<Vec3, 8>& frustumCorners, float receiverNear,
+                         float splitFar, const Vec3& shadowDir);
     void buildCascadeReceivers(CascadeReceivers& out, const std::array<Vec3, 8>& frustumCorners, float tNear, float tFar,
                                const Matrix4& lightViewProj, const Vec3& towardLight) const;
     std::array<std::array<CascadeReceivers, kShadowCascades>, kMaxLights> cascadeReceivers_{};
+    // Najdalsza kaskada słońca odświeżana co farCascadeInterval_ klatek (ENGINE_SHADOW_FAR_INTERVAL, 1 - co klatkę):
+    // w pozostałych klatkach jej warstwa mapy cieni zostaje z poprzedniego rysowania, a shader dostaje starą macierz -
+    // tylko gdy obszar odbiorców nowego widoku mieści się w starym (receiversInside), inaczej rysujemy od nowa.
+    struct FarCascadeCache {
+        bool valid = false;
+        uint32_t cascadeCount = 0;
+        uint32_t age = 0;                 // ile klatek z rzędu użyto tej mapy ponownie
+        Matrix4 matrix{};
+        CascadeReceivers receivers;
+        Vec3 direction{};
+    };
+    // Zapas casterów świeżo rysowanej dalekiej kaskady (clip; 0,04 = ok. 40 tekseli): kamera może się trochę
+    // przesunąć, a mapa dalej obejmuje wszystkich odbiorców (bez niego przy ruchu kamery prawie nigdy się nie mieściła).
+    static constexpr float kFarCascadeReuseMargin = 0.04f;
+    // Ten sam zapas w głębokości (jednostki świata): ułamek szerokości kaskady (wiersz x macierzy ortho = 2/szerokość).
+    static float farCascadeDepthSlack(const Matrix4& m) {
+        const float width = 2.0f / std::max(length(Vec3{m.values[0], m.values[4], m.values[8]}), 1e-6f);
+        return 0.5f * kFarCascadeReuseMargin * width;
+    }
+    std::array<FarCascadeCache, kMaxLights> farCascade_{};
+    std::array<bool, kMaxLights> farCascadeReused_{};       // w tej klatce bez rysowania
+    std::array<Matrix4, kMaxLights> farCascadeFresh_{};     // macierz, jaką kaskada miałaby dziś (dla komórek renderu)
     ShadowCullVolumes shadowCullVolumes_;   // Renderer::shadowCullVolumes - wypełniane w updateUniformBuffer
 
     // Zrzut ekranu z poziomu silnika (ENGINE_SCREENSHOT=plik.png, ENGINE_SCREENSHOT_TIME=<s>, domyślnie 8 s):
@@ -213,6 +238,8 @@ public:
         uint32_t layer = 0;
         int atlasSlot = -1;
         int cubeFace = -1;             // światło punktowe: ściana kostki 0..5 (kafelek w ćwiartce)
+        float extraMargin = 0.0f;      // dodatkowy zapas wokół odbiorców (clip) - daleka kaskada do ponownego użycia
+        float depthSlack = 0.0f;       // i w głębokości (jednostki świata)
         std::vector<const ShadowDraw*> draws;
     };
     // Culling cieni: każda kaskada/światło lokalne niezależnie, potem nagrywanie w kolejności.
@@ -240,6 +267,19 @@ public:
     void copySceneColor(VkCommandBuffer cmd, uint32_t imageIndex);
     void copySceneColorImage(VkCommandBuffer cmd, uint32_t imageIndex);
     void transitionDepthForSampling(VkCommandBuffer cmd, uint32_t imageIndex);
+
+    // Test zasłonięcia (renderer_occlusion.cpp, hiz_occlusion.h): po G-Bufferze compute shader zapisuje najdalszą
+    // i najbliższą głębokość w kaflach 16 x 16 px do bufora slotu klatki; kolejne klatki pomijają w G-Bufferze
+    // paczki, które ta głębokość na pewno zasłania; ekstrakcja (RenderCells) robi ten sam test dla całych komórek.
+    // ENGINE_OCCLUSION=0 - wyłączone.
+    void createOcclusionResources();
+    void destroyOcclusionResources();
+    void prepareOcclusion(const RenderView& view);   // przed G-Bufferem: najnowsza ukończona klatka z kaflami
+    void recordDepthTiles(VkCommandBuffer cmd, uint32_t imageIndex, const RenderView& view);
+    [[nodiscard]] bool occludedInGBuffer(const RenderPacket& packet) const;
+    // Najnowszy ukończony slot z kaflami (-1 - brak) i jego kopia dla ekstrakcji (Renderer::depthTilesSnapshot).
+    [[nodiscard]] int latestDepthTilesSlot() const;
+    bool depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const;
 
     // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
     void recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
@@ -755,6 +795,22 @@ private:
         int ring = 0;                           // pierścień odległości od kamery
     };
     std::vector<GBufferDraw> gbufferOrder_;
+
+    // Kafle głębokości klatki zapisane w slocie (bufor czytany przez CPU) i kamera, z którą je narysowano.
+    struct OcclusionSlot {
+        std::unique_ptr<VulkanBuffer> buffer;
+        HiZFrame frame;          // frame.tiles - wskaźnik do zmapowanego bufora
+        bool written = false;    // klatka tego slotu zapisała kafle (po ukończeniu - dane gotowe)
+    };
+    std::array<OcclusionSlot, kMaxFrames> occlusion_;
+    bool occlusionEnabled_ = true;   // ENGINE_OCCLUSION=0 - wyłączone (porównania)
+    bool occlusionReady_ = false;       // w tej klatce jest z czym porównywać (occlusionFrame_)
+    HiZFrame occlusionFrame_;
+    std::vector<float> occlusionTiles_;   // kopia kafli occlusionFrame_ w zwykłej pamięci
+    float occlusionCameraMove_ = 0.0f;  // przesunięcie kamery od klatki occlusionFrame_
+    VkDescriptorSetLayout depthTilesSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout depthTilesLayout_ = VK_NULL_HANDLE;
+    VkPipeline depthTilesPipeline_ = VK_NULL_HANDLE;
     std::vector<ShadowDraw> shadowOrder_;
     std::vector<const RenderPacket*> shadowPacketPtrs_;
     std::vector<std::pair<uint32_t, float>> shadowCandidates_;   // assignShadowSlots - bez alokacji co klatkę

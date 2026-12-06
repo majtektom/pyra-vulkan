@@ -133,6 +133,18 @@ Potoki cieni:
 * teren teselowany (`terrain_shadow`) — ta sama teselacja i wysokość co na ekranie,
 * wariant słońca ma `depthClamp`, wariant lokalny nie (perspektywa).
 
+Daleka kaskada co drugą klatkę (`reuseFarCascade`, `renderer_core.cpp`): ostatnia
+kaskada słońca obejmuje ogromny obszar, a przy małym ruchu kamery jej zawartość
+prawie się nie zmienia. Jej mapa zostaje z poprzedniej klatki (bariera zachowuje
+zawartość warstwy), jeśli nowe odbiorcy, rzuceni STARĄ macierzą, mieszczą się
+w starym kwadracie mapy, w starej otoczce odbiorców poszerzonej o
+`kFarCascadeReuseMargin` + 8 tekseli i nie sięgają głębiej, a słońce obróciło się
+o mniej niż ok. 0,1°. Żeby to się udawało przy ruchu kamery, świeżo rysowana
+daleka kaskada bierze casterów z takim samym zapasem (`ShadowCullTask::extraMargin`,
+`depthSlack`). Co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, 1 = zawsze
+świeża) kaskada jest rysowana od nowa. Profiler: "daleka kaskada z poprzedniej
+klatki (procent)".
+
 ---
 
 ## 4. G-Buffer (`renderer_gbuffer_pass.cpp`)
@@ -210,6 +222,24 @@ Wykonywana tylko, gdy jakiś aktywny feature ma `needsSceneColor() == true`
 * głębię → układ `DEPTH_STENCIL_READ_ONLY_OPTIMAL` (próbkowana przez ocean).
 
 Brak oceanu = brak kopii = oszczędność ~8 MB na klatkę przy 1080p.
+
+Test zasłonięcia (`ENGINE_OCCLUSION=0` wyłącza, `renderer_occlusion.cpp` +
+`hiz_occlusion.h`): zaraz po przejściu głębi do odczytu compute shader
+`occlusion/depth_tiles.hlsl` zapisuje najdalszą i najbliższą głębokość w kaflach
+16×16 px do bufora hosta slotu klatki. Dane najnowszej UKOŃCZONEJ klatki (wg
+timeline) służą dwóm testom:
+
+* ekstrakcja (`RenderCells::gather`, kopia przez `Renderer::depthTilesSnapshot`):
+  blok/komórka nieruchomych modeli w kadrze, ale w całości za głębokością
+  kafli, jest traktowana jak poza kadrem - obiekty tylko do cieni albo wcale
+  (las za wzgórzem: klatka CPU 9,8 -> 4,2 ms),
+* G-Buffer (`sortGBufferDraws`): pojedyncze paczki (też ruchome obiekty).
+
+Test: kula opisana na pudełku rzucona macierzą tamtej klatki, prostokąt
+poszerzony o kafel, wszystkie kafle muszą mieć najdalszą głębokość bliżej niż
+najbliższy punkt kuli; po ruchu kamery limit paralaksy (najbliższa zasłona może
+się "odsunąć"). Teren nie jest testowany. W widokach z góry zysku brak, koszt
+kafli ok. 0,06 ms GPU.
 
 ---
 
