@@ -5,6 +5,7 @@
 #include "shared/gbuffer_output.hlsl"   // teren zapisuje G-Buffer - oświetlenie, cienie i mgłę liczy deferred
 
 #include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
 
@@ -49,13 +50,6 @@ struct HS_OUTPUT
     float2 texCoord : TEXCOORD0;
 };
 
-// UWAGA: tylko część 3x3 macierzy modelu (bez odwracania) - poprawne przy skali równej we wszystkich osiach.
-float3x3 inverseTranspose3x3(float4x4 m)
-{
-    float3x3 a = float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
-    return a;
-}
-
 // Teselacja: shader wierzchołków tylko przekazuje punkty kontrolne - wysokość z mapy doda shader domeny.
 HS_INPUT vertexMain(VertexInput input)
 {
@@ -74,7 +68,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
-    output.worldNormal = normalize(mul(inverseTranspose3x3(model), input.normal));
+    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
     output.matColor = baseColorFactor;
@@ -157,7 +151,7 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
     
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
-    output.worldNormal = normalize(mul(inverseTranspose3x3(model), normal));
+    output.worldNormal = normalize(mul(normalMatrix(model), normal));
     output.color = color;
     output.texCoord = texCoord;
     output.matColor = baseColorFactor;

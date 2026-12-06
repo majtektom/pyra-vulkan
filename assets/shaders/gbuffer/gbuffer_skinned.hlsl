@@ -43,10 +43,10 @@ VertexOutput vertexMain(VertexInput input)
     float4 skinnedPos = mul(skinMat, float4(input.position, 1.0));
     float4 worldPos4 = mul(model, skinnedPos);
 
-    // Normal: use full 4x4 mul with w=0 (excludes translation).
-    // This correctly handles column_major matrices unlike (float3x3) cast.
+    // Normalna: kości (w = 0 - bez przesunięcia; kości to obrót i skala równa), potem macierz normalnych modelu -
+    // poprawna także przy nierównej skali encji (shared/normal_matrix.hlsl).
     float3 skinnedNormal = mul(skinMat, float4(input.normal, 0.0)).xyz;
-    float3 worldNormal = mul(model, float4(skinnedNormal, 0.0)).xyz;
+    float3 worldNormal = mul(normalMatrix(model), skinnedNormal);
 
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));

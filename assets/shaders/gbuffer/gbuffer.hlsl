@@ -23,7 +23,7 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
-    output.worldNormal = normalize(mul(inverseTranspose3x3(model), input.normal));
+    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
     return output;

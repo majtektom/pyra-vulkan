@@ -8,6 +8,7 @@
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 #include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
 struct VertexOutput
@@ -20,14 +21,6 @@ struct VertexOutput
 };
 
 #include "shared/gbuffer_output.hlsl"   // GBufferOutput i packGBuffer (wspólne z terenem)
-
-// UWAGA: zwraca tylko lewą górną część 3x3 macierzy modelu (bez odwracania) - poprawne dla obrotu i skali
-// RÓWNEJ we wszystkich osiach; przy skali nierównej normalne byłyby lekko przekrzywione.
-float3x3 inverseTranspose3x3(float4x4 m)
-{
-    float3x3 a = float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
-    return a;
-}
 
 // Indeks tekstury warstwy terenu: push constants trzymają je w uint4 (po 4 w grupie) - indeks / 4 = grupa,
 // reszta z dzielenia przez 4 = składowa.

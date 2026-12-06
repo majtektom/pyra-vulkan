@@ -3,6 +3,7 @@
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 #include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
 struct VertexInput
@@ -23,13 +24,6 @@ struct VertexOutput
     [[vk::location(4)]] float3 worldNormal : TEXCOORD3;
 };
 
-// Pomocnicza konwersja macierzy 4x4 na 3x3 do transformacji wektora normalnego
-float3x3 inverseTranspose3x3(float4x4 m)
-{
-    float3x3 a = float3x3(m[0].xyz, m[1].xyz, m[2].xyz);
-    return a;
-}
-
 /**
  * @brief Shader wierzchołków (Vertex Shader).
  * 
@@ -45,8 +39,8 @@ VertexOutput vertexMain(VertexInput input)
     output.worldPos = worldPos4.xyz;
     
     // Transformacja wektora normalnego do przestrzeni świata.
-    // normal wejściowy mnożymy przez macierz modelu bez przesunięcia (tylko rotacja/skala)
-    output.worldNormal = normalize(mul(inverseTranspose3x3(model), input.normal));
+    // Normalną mnożymy przez macierz normalnych (odwrotność transponowanej 3x3 modelu) - patrz shared/normal_matrix.hlsl.
+    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
     output.matColor = baseColorFactor;

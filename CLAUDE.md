@@ -136,7 +136,7 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 - Shadery - jedno miejsce na każdą rzecz (`assets/shaders/shared/`):
   `globals.hlsl` (UBO klatki + tablica tekstur bindless + mapa cieni; nowe pole UBO = tu i w `GlobalUBO` w
   `renderer_impl.h`), `surface.hlsl` (`SurfaceData`, `perturbNormal`), `gbuffer_output.hlsl` (`packGBuffer`),
-  `noise.hlsl` (szumy), `atmosphere_scatter.hlsl` (rozpraszanie w atmosferze - skydome i atmosfera planet), `night_sky.hlsl` (gwiazdy, droga mleczna, tarcza słońca),
+  `noise.hlsl` (szumy), `normal_matrix.hlsl` (`normalMatrix(model)` - normalne do świata, poprawne przy nierównej skali), `atmosphere_scatter.hlsl` (rozpraszanie w atmosferze - skydome i atmosfera planet), `night_sky.hlsl` (gwiazdy, droga mleczna, tarcza słońca),
   `surface_lighting.hlsl` (`shadeSurface` - światła/cienie/otoczenie, `applyAtmosphere` - mgła i mgła wojny,
   `shadeSurfaceForward`). Obiekty nieprzezroczyste (też teren - `MaterialCompiler::writesGBuffer`) zapisują
   G-Buffer, oświetlenie liczy raz deferred; przezroczyste i woda wołają te same funkcje. NIE kopiować oświetlenia
