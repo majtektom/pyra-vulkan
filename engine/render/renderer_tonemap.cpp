@@ -45,7 +45,7 @@ void Renderer::RendererImpl::destroyHdrTargets() {
 // ustawień ze zmiennych środowiskowych. Sam potok zależy od formatu swapchaina - createTonemapPipeline.
 void Renderer::RendererImpl::createTonemapResources() {
     VkDevice device = vulkanContext_->device();
-    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 2);
+    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 3);
     tonemapLayout_ = vk::createPipelineLayout(device, {tonemapSetLayout_}, sizeof(TonemapPush), VK_SHADER_STAGE_FRAGMENT_BIT,
                                               "tonemap");
     // Zmienne środowiskowe wygrywają z ustawieniem gry (setToneMapping / setHdrOutput je wtedy pomijają).
@@ -59,7 +59,10 @@ void Renderer::RendererImpl::createTonemapResources() {
         hdrPeakNits_ = static_cast<float>(std::atof(env));
         hdrPeakFixed_ = true;
     }
-    if (const char* env = std::getenv("ENGINE_HDR_PAPER_WHITE")) hdrPaperWhiteNits_ = static_cast<float>(std::atof(env));
+    if (const char* env = std::getenv("ENGINE_HDR_PAPER_WHITE")) {
+        hdrPaperWhiteNits_ = static_cast<float>(std::atof(env));
+        hdrPaperWhiteFixed_ = true;
+    }
     swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
     if (const char* env = std::getenv("ENGINE_HDR_DEBUG")) hdrDebugView_ = std::atoi(env) != 0;
     if (const char* env = std::getenv("ENGINE_HDR")) hdrRequested_ = std::atoi(env) != 0;
@@ -123,25 +126,42 @@ void Renderer::RendererImpl::setHdrLuminance(float peakNits, float paperWhiteNit
         hdrPeakNits_ = peakNits;
         hdrPeakFixed_ = true;   // gra podała szczyt wprost - nie bierzemy go z ekranu
     }
-    if (!std::getenv("ENGINE_HDR_PAPER_WHITE") && paperWhiteNits > 0.0f) hdrPaperWhiteNits_ = paperWhiteNits;
+    if (!std::getenv("ENGINE_HDR_PAPER_WHITE") && paperWhiteNits > 0.0f) {
+        hdrPaperWhiteNits_ = paperWhiteNits;
+        hdrPaperWhiteFixed_ = true;   // gra podała biel papieru wprost
+    }
     hdrPaperWhiteNits_ = std::min(hdrPaperWhiteNits_, hdrPeakNits_);
     // Metadane dla telewizora trafią do swapchaina przy jego następnym utworzeniu; shader bierze nowe wartości od razu.
     if (swapchain_) swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
 }
 
-// Szczyt jasności dla przebiegu końcowego: z ENGINE_HDR_PEAK / setHdrLuminance, a bez nich - biel papieru razy
-// zapas jasności ekranu z okna (SDL3 pyta kompozytor; KDE: "jasność SDR" i "maksymalna jasność" ekranu).
-// Okno na ekranie bez HDR: zapas 1 - obraz dokładnie jak w SDR.
+// Biel papieru (1,0 sceny i GUI) w nitach. Domyślnie trochę jaśniejsza (260) od bieli odniesienia 203, żeby
+// HDR było wyraźnie jaśniejsze od SDR. Na ekranie z małym zapasem jasności (np. monitor udający HDR, zapas 1.3x)
+// wracamy do 203 - inaczej cały obraz byłby przepalony, a i tak nie ma gdzie rozłożyć jasnych miejsc.
+// ENGINE_HDR_PAPER_WHITE / setHdrLuminance ustawiają biel na stałe (bez tej korekty).
+float Renderer::RendererImpl::effectiveHdrPaperWhiteNits() const {
+    if (hdrPaperWhiteFixed_) return hdrPaperWhiteNits_;
+    if (hdrOutputActive() && platform_->windowHdrEnabled() && platform_->windowHdrHeadroom() < 1.5f)
+        return 203.0f;
+    return hdrPaperWhiteNits_;
+}
+
+// Szczyt jasności dla przebiegu końcowego: z ENGINE_HDR_PEAK / setHdrLuminance, a bez nich - zakres treści
+// wynikający z ekranu. Sterownik (NVIDIA WSI) opisuje scRGB kompozytorowi z bielą odniesienia 203 nity, a KWin
+// mapuje ją na systemową jasność SDR ekranu; dlatego zakres treści = 203 nity x zapas jasności ekranu
+// (SDL3 pyta kompozytor). NIE zależy od bieli papieru: podniesienie bieli papieru rozjaśnia obraz, ale nie
+// rozciąga zakresu ponad możliwości telewizora.
 float Renderer::RendererImpl::effectiveHdrPeakNits() const {
+    constexpr float kHdrContentReferenceNits = 203.0f;
     if (hdrPeakFixed_) return hdrPeakNits_;
     if (!platform_->windowHdrEnabled()) return hdrPaperWhiteNits_;
-    return hdrPaperWhiteNits_ * std::max(1.0f, platform_->windowHdrHeadroom());
+    return kHdrContentReferenceNits * std::max(1.0f, platform_->windowHdrHeadroom());
 }
 
 // Ile razy jaśniej od bieli może teraz świecić obraz (1 - brak HDR albo okno na ekranie SDR).
 float Renderer::RendererImpl::hdrHeadroom() const {
     if (!hdrOutputActive()) return 1.0f;
-    return effectiveHdrPeakNits() / hdrPaperWhiteNits_;
+    return effectiveHdrPeakNits() / effectiveHdrPaperWhiteNits();
 }
 
 // Czy obraz idzie teraz na ekran jako HDR / czy ekran z oknem w ogóle to umożliwia.
@@ -156,9 +176,11 @@ float Renderer::hdrHeadroom() const { return impl_->hdrHeadroom(); }
 // potem jeden trójkąt. uiDrawn = false: nakładek nie było, warstwy GUI nie czytamy.
 void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn) {
     vk::ImageBarrier barriers[3] = {
+        // Scenę do układu odczytu przestawił już przebieg bloom (albo on sam, gdy wyłączony). Tutaj tylko
+        // porządkujemy dostęp: próbkowanie zakończone -> próbkowanie w shaderze tonemapowania.
         {.image = hdrColorImages_[currentFrame_].handle(),
-         .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-         .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+         .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+         .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
          .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
         {.image = swapchain_->images()[imageIndex],
          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -193,20 +215,23 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tonemapPipeline_);
-    const VkDescriptorImageInfo inputs[2] = {
+    const VkDescriptorImageInfo inputs[3] = {
         {sceneColorSampler_.handle(), hdrColorViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {sceneColorSampler_.handle(), uiViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {bloomSampler_.handle(), bloomViews_[currentFrame_][0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
-    vk::pushImageSamplers(cmd, tonemapLayout_, 0, inputs, 2);
+    vk::pushImageSamplers(cmd, tonemapLayout_, 0, inputs, 3);
+    const float paperWhite = effectiveHdrPaperWhiteNits();
     const float peak = effectiveHdrPeakNits();
     if (hdrOutputActive() && peak != hdrMetadataPeakNits_) {
         hdrMetadataPeakNits_ = peak;
-        swapchain_->setHdrLuminance(peak, hdrPaperWhiteNits_);   // telewizor/kompozytor dostaje bieżący szczyt
-        LOG_INFO("HDR: biel {:.0f} nitów, szczyt {:.0f} nitów (zapas {:.2f}x)", hdrPaperWhiteNits_, peak, peak / hdrPaperWhiteNits_);
+        swapchain_->setHdrLuminance(peak, paperWhite);   // telewizor/kompozytor dostaje bieżący szczyt
+        LOG_INFO("HDR: biel {:.0f} nitów, szczyt {:.0f} nitów (zapas {:.2f}x)", paperWhite, peak, peak / paperWhite);
     }
     const TonemapPush push{exposure_, static_cast<uint32_t>(toneMapping_),
                            static_cast<uint32_t>(swapchain_->outputColorSpace()), uiDrawn ? 1u : 0u,
-                           hdrPaperWhiteNits_, peak, hdrDebugView_ ? 1u : 0u, 0.0f};
+                           paperWhite, peak, hdrDebugView_ ? 1u : 0u,
+                           bloomEnabled_ ? bloomIntensity_ : 0.0f};
     vkCmdPushConstants(cmd, tonemapLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);

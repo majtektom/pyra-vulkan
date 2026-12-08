@@ -22,6 +22,7 @@
 [[vk::binding(0, 0)]] SamplerState hdrSampler;
 [[vk::binding(1, 0)]] Texture2D<float4> uiColor;      // warstwa GUI: kolor liniowy przemnożony przez alfę
 [[vk::binding(1, 0)]] SamplerState uiSampler;
+[[vk::binding(2, 0)]] Texture2D<float4> bloomColor;   // poświata jasnych miejsc (połowa rozdzielczości, post/bloom.hlsl)
 
 [[vk::push_constant]] cbuffer TonemapPush
 {
@@ -32,7 +33,7 @@
     float paperWhiteNits;   // jasność bieli papieru (1,0 sceny) w nitach - ekran HDR
     float peakNits;         // jasność szczytowa ekranu HDR w nitach
     uint debugView;         // ENGINE_HDR_DEBUG=1: mapa jasności zamiast obrazu (ile pikseli jest jaśniejszych od bieli)
-    float pad;
+    float bloomIntensity;   // ile poświaty dodać przed krzywą (0 = bloom wyłączony)
 };
 
 struct VertexOutput
@@ -119,7 +120,11 @@ float3 encodePq(float3 y)
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     const int3 pixel = int3(input.position.xy, 0);   // Load - dokładnie ten piksel, bez filtrowania
-    const float3 hdr = max(hdrColor.Load(pixel).rgb * exposure, 0.0);
+    float3 hdr = max(hdrColor.Load(pixel).rgb * exposure, 0.0);
+    // Poświata (bloom) liczona z jasnych pikseli sceny - dodawana przed krzywą, więc na ekranie HDR może
+    // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
+    if (bloomIntensity > 0.0)
+        hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * bloomIntensity;
     float3 color;
     if (debugView != 0u) {
         // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:

@@ -694,6 +694,7 @@ private:
     // (sRGB, kolor przemnożony przez alfę). Przebieg końcowy łączy obie i koduje wynik dla ekranu SDR albo HDR.
     static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kUiColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+    static constexpr VkFormat kBloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     // Push constants przebiegu końcowego - ten sam układ co cbuffer TonemapPush w post/tonemap.hlsl.
     struct TonemapPush {
         float exposure;
@@ -703,15 +704,33 @@ private:
         float paperWhiteNits;
         float peakNits;
         uint32_t debugView;       // ENGINE_HDR_DEBUG - mapa jasności
-        float pad;
+        float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
     };
     static_assert(sizeof(TonemapPush) == 32, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
+    // Push constants przebiegu bloom (post/bloom.hlsl): próg jasności, rozmycie i ekspozycja.
+    struct BloomPush {
+        float invSizeX;   // 1 / szerokość obrazu bloom
+        float invSizeY;   // 1 / wysokość obrazu bloom
+        float dirX;       // kierunek rozmycia (1,0 / 0,1); prefilter: 0,0
+        float dirY;
+        float threshold;  // jasność, od której zaczyna się poświata (1,0 = biel papieru)
+        float knee;       // miękkość progu
+        float exposure;   // ekspozycja sceny (próg na tych samych wartościach co tonemapowanie)
+        float pad;
+    };
+    static_assert(sizeof(BloomPush) == 32, "BloomPush musi odpowiadać blokowi w bloom.hlsl");
     void createHdrTargets();          // zależne od rozdzielczości - przy starcie i zmianie okna
     void destroyHdrTargets();
     void createTonemapResources();    // raz przy starcie: układ, ustawienia z ENGINE_*, potok
     void createTonemapPipeline();     // przy starcie i po zmianie formatu swapchaina (HDR wł./wył.)
     void destroyTonemapPipeline();
+    void createBloomResources();      // raz przy starcie: sampler, układy i potoki bloom
+    void destroyBloomResources();
+    void createBloomTargets();        // obrazy zależne od rozdzielczości (przy starcie i zmianie okna)
+    void destroyBloomTargets();
+    void recordBloomPass(VkCommandBuffer cmd);
     void setHdrOutputNow(bool enabled);
+    [[nodiscard]] float effectiveHdrPaperWhiteNits() const;
     [[nodiscard]] float effectiveHdrPeakNits() const;
     void recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn);
 
@@ -940,14 +959,31 @@ private:
     VkFormat tonemapPipelineFormat_ = VK_FORMAT_UNDEFINED;   // format swapchaina, dla którego zbudowano potok
     ToneMapping toneMapping_ = ToneMapping::None;
     float exposure_ = 1.0f;
+
+    // Bloom (renderer_bloom.cpp): poświata jasnych miejsc sceny HDR. Dwa obrazy w połowie rozdzielczości
+    // na klatkę w locie - jasny obraz po progu i wynik naprzemiennych rozmyć H/V.
+    VulkanImage bloomImages_[kMaxFrames][2];
+    VkImageView bloomViews_[kMaxFrames][2] = {};
+    VulkanSampler bloomSampler_;
+    VkDescriptorSetLayout bloomSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout bloomLayout_ = VK_NULL_HANDLE;
+    VkPipeline bloomPrefilterPipeline_ = VK_NULL_HANDLE;
+    VkPipeline bloomBlurPipeline_ = VK_NULL_HANDLE;
+    bool bloomEnabled_ = true;                        // ENGINE_BLOOM=0 wyłącza
+    float bloomThreshold_ = 1.0f;                     // jasność, od której zaczyna się poświata (biel papieru)
+    float bloomKnee_ = 0.5f;                          // miękkie przejście progu
+    float bloomIntensity_ = 0.35f;                    // ile poświaty dodać do sceny (ENGINE_BLOOM_INTENSITY)
     VulkanImage uiImages_[kMaxFrames];                // warstwa GUI (jedna na klatkę w locie)
     VkImageView uiViews_[kMaxFrames] = {};
     bool hdrPeakFixed_ = false;                       // szczyt z ENGINE_HDR_PEAK / gry, nie z ekranu
+    bool hdrPaperWhiteFixed_ = false;                 // biel papieru z ENGINE_HDR_PAPER_WHITE / gry
     float hdrMetadataPeakNits_ = 0.0f;                // szczyt ostatnio wysłany w metadanych swapchaina
     bool hdrDebugView_ = false;                       // ENGINE_HDR_DEBUG=1 - mapa jasności sceny
     bool hdrRequested_ = false;                       // gra/ENGINE_HDR prosi o wyjście HDR
     float hdrPeakNits_ = 1000.0f;                     // jasność szczytowa ekranu HDR
-    float hdrPaperWhiteNits_ = 203.0f;                // jasność bieli (1,0 sceny, GUI) na ekranie HDR
+    // Biel papieru (1,0 sceny i GUI) w nitach. Domyślnie trochę jaśniejsza od bieli SDR (203 nity), żeby
+    // HDR było wyraźnie jaśniejsze od zwykłego obrazu; ENGINE_HDR_PAPER_WHITE / setHdrLuminance zmieniają.
+    float hdrPaperWhiteNits_ = 260.0f;
 
     // Ocean scene color (captured scene before ocean renders)
     VulkanImage sceneColorImages_[kMaxFrames];

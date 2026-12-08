@@ -69,7 +69,7 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 - [x] HDR i tonemapping — scena w `R16G16B16A16_SFLOAT`, `Renderer::setToneMapping`
   (None/ACES/AgX, `renderer_tonemap.cpp`); domyślnie None (wygląd jak dawniej).
-  Zostaje: bloom, automatyczna ekspozycja.
+  Zostaje: automatyczna ekspozycja.
 - [x] Wyjście HDR na ekran (scRGB/HDR10, `Renderer::setHdrOutput`, opcja w `GameSettingsWindow`).
   Zostaje: suwak jasności bieli/szczytu w ustawieniach, odczyt jasności ekranu z systemu.
 - [ ] Render graph — automatyczne bariery i kolejność przebiegów.
@@ -155,15 +155,18 @@ Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
 - [ ] IBL: BRDF LUT + irradiance cube + prefiltered environment, wpięte
   w `surface_lighting.hlsl` i tablicę bindless.
   Dlaczego: obecny PBR ma tylko światła kierunkowe/lokalne i płaski ambient;
-  metaliczne materiały bez odbić otoczenia wyglądają płasko. Wzorzec:
+  metaliczne materiały bez odbić otoczenia wyglądają płasko. Jest już
+  przybliżenie bez tekstur (`environmentSpecular` w `surface_lighting.hlsl`:
+  niebo z ambientu + plama słońca), ale brakuje odbić zależnych od kierunku
+  i chropowatości z prawdziwego środowiska. Wzorzec:
   `examples/pbribl/pbribl.cpp` (generatory LUT 512, irradiance 64,
   prefilter 512 z mipmapami roughness).
-- [ ] Bloom jako uzupełnienie HDR z sekcji 3 (separowalny blur + próg
-  jasności, najlepiej downsample/upsample) - na obrazie `hdrColorImages_`
-  przed `recordTonemapPass`.
-  Dlaczego: HDR już jest, ale jasne źródła i odbicia nie "świecą".
-  Wzorzec: `examples/bloom/bloom.cpp` (jeden shader blur, dwa potoki przez
-  specialization constant `blurdirection`) i `examples/hdr/hdr.cpp`.
+- [x] Bloom jako uzupełnienie HDR z sekcji 3 - `renderer_bloom.cpp` +
+  `post/bloom.hlsl`: próg jasności i miękkie przejście, obraz w połowie
+  rozdzielczości, naprzemienne rozmycia H/V (2 pary), dodawany w
+  `tonemap.hlsl` przed krzywą. `ENGINE_BLOOM=0` wyłącza.
+  Zostaje: downsample/upsample z łańcuchem mip i lepsza normalizacja.
+  Wzorzec do rozwoju: `examples/bloom/bloom.cpp` i `examples/hdr/hdr.cpp`.
 - [ ] SSAO na G-Bufferze (połowa rozdzielczości + blur).
   Dlaczego: mamy pozycję świata i normalną w G-Bufferze, więc AO poprawia
   kontakt obiektów bez zmiany formatu G-Buffera. Wzorzec:

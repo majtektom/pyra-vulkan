@@ -206,8 +206,8 @@ public:
     // Prawdziwe wyjście HDR na ekran/telewizor HDR (swapchain scRGB albo HDR10). Wymaga ekranu z włączonym HDR
     // w systemie; bez tego obraz zostaje SDR i hdrOutputActive() zwraca false. Zmiana odtwarza swapchain.
     // ENGINE_HDR=0|1 wygrywa z grą. setHdrLuminance - jasność szczytowa ekranu i biel papieru (zwykła biel
-    // i GUI) w nitach (biel domyślnie 203 = biel pulpitu, szczyt domyślnie z ekranu - zapas jasności podany
-    // przez kompozytor; ENGINE_HDR_PEAK, ENGINE_HDR_PAPER_WHITE).
+    // i GUI) w nitach (biel domyślnie 260 - trochę jaśniej od bieli SDR, żeby HDR było widać; szczyt domyślnie
+    // z ekranu - zapas jasności podany przez kompozytor; ENGINE_HDR_PEAK, ENGINE_HDR_PAPER_WHITE).
     // ENGINE_HDR_DEBUG=1 - mapa jasności: kolorem miejsca jaśniejsze od bieli (tylko one zyskują na HDR).
     void setHdrOutput(bool enabled);
     [[nodiscard]] bool hdrOutputActive() const;

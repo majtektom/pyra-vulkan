@@ -62,6 +62,7 @@ add_library(engine3d SHARED
     render/renderer_gbuffer_pass.cpp
     render/renderer_deferred_pass.cpp
     render/renderer_tonemap.cpp
+    render/renderer_bloom.cpp
     render/renderer_scene_copy.cpp
     render/renderer_overlay_pass.cpp
     render/renderer_textures.cpp
@@ -249,6 +250,8 @@ add_shader_bundle(
     post
     tonemap.vert.hlsl=tonemap.hlsl@vertexMain
     tonemap.frag.hlsl=tonemap.hlsl@fragmentMain
+    bloom_prefilter.frag.hlsl=bloom.hlsl@prefilterMain
+    bloom_blur.frag.hlsl=bloom.hlsl@blurMain
 )
 
 add_shader_bundle(

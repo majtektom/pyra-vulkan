@@ -75,6 +75,7 @@ R -> G : recordGBufferPass
 R -> G : recordLightingPass (deferred + forward opaque)
 R -> G : copySceneColor (jeśli feature potrzebuje)
 R -> G : recordTransparentPass (ocean, przezroczyste, sprite, mgła wolumetryczna)
+R -> G : recordBloomPass (poświata jasnych miejsc -> obraz w połowie rozdzielczości)
 R -> G : recordOverlayPass (GUI, tekst, kursor -> warstwa GUI)
 R -> G : recordTonemapPass (obraz HDR + warstwa GUI -> swapchain SDR/HDR)
 R -> S : submit + present
@@ -87,8 +88,10 @@ Dlaczego tak:
 2. **G-Buffer przed deferred** — deferred czyta 4 tekstury.
 3. **Kopia sceny po deferred, przed oceanem** — ocean czyta kolor i głębię.
 4. **Tonemapowanie po scenie, przed nakładką** — oświetlenie, niebo, ocean i przezroczyste rysują do
-   obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Dopiero
-   `recordTonemapPass` (`renderer_tonemap.cpp`, `post/tonemap.hlsl`) zamienia ją na kolor ekranu.
+   obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Po scenie
+   `recordBloomPass` (`renderer_bloom.cpp`, `post/bloom.hlsl`) robi poświatę jasnych miejsc (próg +
+   rozmycia H/V w połowie rozdzielczości), a `recordTonemapPass` (`renderer_tonemap.cpp`,
+   `post/tonemap.hlsl`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
 5. **Nakładka do osobnej warstwy** — GUI ma własny wyczyszczony depth i rysuje do obrazu
    `uiImages_` (`R8G8B8A8_SRGB`, czyszczony do przezroczystej czerni). Mieszanie `BlendMode::Alpha`
@@ -99,12 +102,14 @@ Dlaczego tak:
    (`OutputColorSpace`): scRGB (liniowy FP16, 1,0 = 80 nitów; sterownik opisuje biel jako 203 nity) albo HDR10 (barwy BT.2020, krzywa PQ
    w nitach). Na ekranie HDR scena do bieli papieru wygląda jak w SDR, a jaśniejsze miejsca
    (`hdrShoulder` w `tonemap.hlsl`) dochodzą łagodnie do jasności szczytowej ekranu
-   (biel 203 nity, szczyt = biel x zapas jasności ekranu z SDL3, czyli z ustawień HDR w KDE; okno na
+   (biel papieru 260 nitów, a na ekranie z zapasem < 1.5x wraca 203; szczyt = 203 nity x zapas jasności
+   ekranu z SDL3, czyli z ustawień HDR w KDE; okno na
    ekranie SDR ma zapas 1 i wygląda dokładnie jak w SDR; na stałe: `setHdrLuminance`, `ENGINE_HDR_PEAK`).
    Podgląd, które piksele są jaśniejsze od bieli: `ENGINE_HDR_DEBUG=1` (zielony 1-2x, żółty 2-4x,
-   pomarańczowy 4-8x, czerwony > 8x). W grach na tym silniku jest ich mało (Osadnicy ok. 4% - oświetlony
-   śnieg, 08_game prawie nic poza tarczą słońca), więc obraz HDR wygląda prawie jak SDR. Jeśli system nie ma włączonego HDR, sterownik
-   nie zgłasza tych przestrzeni barw i obraz zostaje SDR (`hdrOutputActive()` = false).
+   pomarańczowy 4-8x, czerwony > 8x). Obraz HDR "widać" dzięki bloomowi (poświata słońca, emisji i odbić)
+   oraz odbiciom otoczenia w `surface_lighting.hlsl` (niebo i plama słońca na lakierze/metalu) - bez nich
+   jasne piksele są małe i ostre. Jeśli system nie ma włączonego HDR, sterownik
+   nie zgłasza tych przestrzeni barw i obraz zostaje SDR (`hdrOutputActive() == false`).
 
 Format celu koloru zależy od etapu dodatku: rysujący w scenie bierze `Renderer::colorFormat()`
 (HDR), nakładka (`Stage::Overlay`) - `Renderer::overlayColorFormat()` (warstwa GUI, ta sama przy

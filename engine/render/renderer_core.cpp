@@ -59,6 +59,8 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createFogOfWarResources();
         createGBufferResources();
         createHdrTargets();
+        createBloomResources();
+        createBloomTargets();
         createSceneColorResources();
         createTonemapResources();
         createOcclusionResources();
@@ -176,6 +178,11 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "przezroczystość");
             recordTransparentPass(cmd, scene, view, imageIndex);
         }
+        {
+            // Poświata jasnych miejsc sceny (słońce, odbicia, emisja) - przed nakładkami GUI.
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "bloom");
+            recordBloomPass(cmd);
+        }
         bool uiDrawn = false;
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "nakładki");
@@ -238,6 +245,7 @@ void Renderer::RendererImpl::cleanup() {
 
     destroySceneColorResources();
     destroyTonemapPipeline();
+    destroyBloomResources();
     destroyHdrTargets();
     destroyOcclusionResources();
     cleanupGBuffer();
@@ -483,9 +491,10 @@ void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
     const auto* src = static_cast<const uint8_t*>(screenshotBuffer_->map());
     const VkFormat format = swapchain_->imageFormat();
     const size_t pixelCount = size_t{ext.width} * ext.height;
+    const float paperWhite = effectiveHdrPaperWhiteNits();   // ta sama biel, którą dostał przebieg końcowy
     if (format == VK_FORMAT_R16G16B16A16_SFLOAT) {
         // scRGB: liniowy, 1,0 = 80 nitów -> dzielimy przez biel papieru (w jednostkach 80 nitów).
-        const float scale = 80.0f / hdrPaperWhiteNits_;
+        const float scale = 80.0f / paperWhite;
         for (size_t i = 0; i < pixelCount; i++) {
             uint16_t h[4];
             std::memcpy(h, src + i * 8, sizeof(h));
@@ -496,7 +505,7 @@ void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
         // HDR10: PQ -> nity -> względem bieli papieru, barwy BT.2020 -> sRGB/BT.709 (odwrotna macierz z tonemap.hlsl).
         const bool redLow = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;   // A2B10G10R10: czerwony w najniższych bitach
         const float m[3][3] = {{1.6605f, -0.5876f, -0.0728f}, {-0.1246f, 1.1329f, -0.0083f}, {-0.0182f, -0.1006f, 1.1187f}};
-        const float scale = 10000.0f / hdrPaperWhiteNits_;
+        const float scale = 10000.0f / paperWhite;
         for (size_t i = 0; i < pixelCount; i++) {
             uint32_t v;
             std::memcpy(&v, src + i * 4, sizeof(v));
@@ -819,12 +828,14 @@ void Renderer::RendererImpl::recreateSwapChain() {
     vkDeviceWaitIdle(device);
     destroySceneColorResources();
     destroyHdrTargets();
+    destroyBloomTargets();
     cleanupGBuffer();
     swapchain_->recreate(platform_->width(), platform_->height());
     destroyPresentSemaphores();
     createPresentSemaphores();
     createGBufferResources();
     createHdrTargets();
+    createBloomTargets();
     createSceneColorResources();
     // Włączenie/wyłączenie HDR zmienia format obrazów swapchaina - potok końcowy musi pisać w nowym formacie.
     if (tonemapLayout_ && swapchain_->imageFormat() != tonemapPipelineFormat_) createTonemapPipeline();
