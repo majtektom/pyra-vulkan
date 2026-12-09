@@ -68,6 +68,13 @@ public:
     // Dokleja istniejącą siatkę (normalne są normalizowane).
     MeshBuilder& append(const MeshData& mesh);
 
+    // Współrzędne tekstury z położenia (metry na jedno powtórzenie tekstury; 0 = dawne UV trójkątów).
+    // Dla brył teksturowanych (deski, kamień, dachówka): kolejne bryły dostają spójne UV bez szwów.
+    MeshBuilder& setUvScale(float metersPerRepeat) {
+        uvScale_ = metersPerRepeat;
+        return *this;
+    }
+
     [[nodiscard]] MeshData build() const { return mesh_; }
     [[nodiscard]] const MeshData& data() const { return mesh_; }
     void clear() { mesh_ = {}; }
@@ -86,6 +93,7 @@ private:
     void addTriangleFacing(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& normal, const Vec3& color);
 
     MeshData mesh_;
+    float uvScale_ = 0.0f;
 };
 
 } // namespace engine3d

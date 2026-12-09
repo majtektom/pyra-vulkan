@@ -345,3 +345,5 @@ int main() {
 
 Krok po kroku wyjaśnia to [23_przyklady.md](23_przyklady.md). Jeśli coś nie działa,
 najpierw sprawdź [24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).
+
+Gra 14_imperium (Imperium Przekładni) ma własną dokumentację: `examples/14_imperium/doc/` (plan i opis kodu).

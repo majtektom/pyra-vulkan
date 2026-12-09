@@ -96,3 +96,8 @@ add_test(NAME impostor_tests COMMAND impostor_tests)
 add_executable(occlusion_tests occlusion_tests.cpp)
 target_link_libraries(occlusion_tests PRIVATE engine3d)
 add_test(NAME occlusion_tests COMMAND occlusion_tests)
+
+# Symulacja „Imperium Przekładni” (14_imperium) - bez okna i GPU.
+add_executable(imperium_tests imperium_tests.cpp)
+target_link_libraries(imperium_tests PRIVATE imperium_sim)
+add_test(NAME imperium_tests COMMAND imperium_tests)

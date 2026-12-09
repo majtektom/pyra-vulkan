@@ -30,9 +30,24 @@ void MeshBuilder::addTriangleFacing(const Vec3& a, const Vec3& b, const Vec3& c,
         std::swap(pb, pc);
     }
     const auto base = static_cast<uint32_t>(mesh_.vertices.size());
-    mesh_.vertices.push_back(makeVertex(pa, n, color, 0.0f, 0.0f));
-    mesh_.vertices.push_back(makeVertex(pb, n, color, 1.0f, 0.0f));
-    mesh_.vertices.push_back(makeVertex(pc, n, color, 0.0f, 1.0f));
+    if (uvScale_ > 0.0f) {
+        // Mapowanie płaskie z położenia: rzut na płaszczyznę prostopadłą do dominującej osi normalnej
+        // (jak "box mapping") - tekstura ma stałą wielkość w metrach na każdej ścianie, bez szwów między bryłami.
+        const float ax = std::abs(n.x), ay = std::abs(n.y), az = std::abs(n.z);
+        auto uv = [&](const Vec3& p) -> std::array<float, 2> {
+            if (ay >= ax && ay >= az) return {p.x / uvScale_, p.z / uvScale_};
+            if (ax >= az) return {p.z / uvScale_, -p.y / uvScale_};
+            return {p.x / uvScale_, -p.y / uvScale_};
+        };
+        const auto ua = uv(pa), ub = uv(pb), uc = uv(pc);
+        mesh_.vertices.push_back(makeVertex(pa, n, color, ua[0], ua[1]));
+        mesh_.vertices.push_back(makeVertex(pb, n, color, ub[0], ub[1]));
+        mesh_.vertices.push_back(makeVertex(pc, n, color, uc[0], uc[1]));
+    } else {
+        mesh_.vertices.push_back(makeVertex(pa, n, color, 0.0f, 0.0f));
+        mesh_.vertices.push_back(makeVertex(pb, n, color, 1.0f, 0.0f));
+        mesh_.vertices.push_back(makeVertex(pc, n, color, 0.0f, 1.0f));
+    }
     mesh_.indices.push_back(base);
     mesh_.indices.push_back(base + 1);
     mesh_.indices.push_back(base + 2);
