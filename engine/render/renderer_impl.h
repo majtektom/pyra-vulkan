@@ -177,7 +177,7 @@ public:
 
     bool initialize(const std::string& appName, bool enableValidationLayers);
 
-    void render(const RenderScene& scene, const RenderView& view);
+    void render(RenderScene& scene, const RenderView& view);
     GpuProfileSnapshot gpuProfile() const { return gpuProfiler_ ? gpuProfiler_->latest() : GpuProfileSnapshot{}; }
 
     // ---------------------------------------------------------------------------------------------------
@@ -421,6 +421,9 @@ public:
     void resolveTerrainSurface(TerrainSurface& t) const;
 
     void resolveTerrainSurfaces(const RenderScene& scene);
+    // Rekordy materiałów klatki: paczkom o tym samym skrócie materiału (RenderPacket::materialHash) daje wspólny
+    // numer rekordu i wypełnia bufor materiałów tej klatki (binding 5). Jeden wątek, raz na klatkę.
+    void assignMaterialRecords(RenderScene& scene);
 
     VkDescriptorSet getDescriptorSet(uint32_t frame) const {
         return frame < descriptorSets_.size() ? descriptorSets_[frame] : VK_NULL_HANDLE;
@@ -808,6 +811,14 @@ private:
     static constexpr uint32_t kMaxInstancesPerFrame = 65536;
     std::vector<std::unique_ptr<VulkanBuffer>> instanceBuffers_;
     uint32_t instancesUsed_ = 0;
+    // Bufor materiałów (binding 5 setu 0, shared/material_data.hlsl): rekord GpuMaterialData na każdy RÓŻNY materiał
+    // klatki, numer rekordu idzie w push constants (ObjectPushConstants::materialIndex). Osobny bufor na klatkę w locie.
+    // Mapa skrót -> numer rekordu żyje między klatkami (bez alokacji), czyszczona na początku każdej.
+    static constexpr uint32_t kMaxMaterialsPerFrame = 8192;
+    std::vector<std::unique_ptr<VulkanBuffer>> materialBuffers_;
+    std::unordered_map<uint64_t, uint32_t> materialRecordIndex_;
+    uint32_t materialsUsed_ = 0;                // rekordy zapisane w tej klatce (profiler)
+    bool materialOverflowWarned_ = false;
     uint32_t shadowDrawCalls_ = 0;             // polecenia rysowania cieni w tej klatce (profiler)                // ile macierzy zapisano w buforze bieżącej klatki
     bool instancingEnabled_ = true;             // ENGINE_INSTANCING=0 - każda paczka osobno (porównania)
     // Rezerwuje miejsce na `count` instancji w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
@@ -920,7 +931,7 @@ private:
     struct GBufferDraw {
         uint64_t key = 0;                       // grupa (4 bity) | numer potoku w klatce (12) | pierścień (48)
         VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka - drugi klucz (grupowanie tych samych modeli)
-        uint64_t materialHash = 0;              // skrót push constants materiału bez macierzy (serie do instancingu)
+        uint32_t materialIndex = 0;             // rekord materiału (serie do instancingu - ten sam = identyczny materiał)
         float distance = 0.0f;                  // kwadrat odległości od kamery - ostatni klucz (od przodu)
         int group = 0;                          // 0 zwykłe, 1 animowane, 2 własny materiał (teren)
         VkPipeline pipeline = VK_NULL_HANDLE;   // potok materiału dla grupy 2 / dwustronny dla grupy 0

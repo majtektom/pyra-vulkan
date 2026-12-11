@@ -143,8 +143,8 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         const double ring = std::sqrt(std::max(static_cast<double>(packet.distanceToCamera), 0.0)) / kGBufferRing;
         const uint64_t ringBits = static_cast<uint64_t>(std::min(ring, static_cast<double>((1ull << 48) - 1)));
         d.key = (static_cast<uint64_t>(d.group) << 60) | (std::min<uint64_t>(pipelineSlot(d.pipeline), 0xFFF) << 48) | ringBits;
-        // Skrót materiału tylko dla grupy 0 - tylko ją łączymy w serie instancji (gbufferBatchEnd).
-        if (d.group == 0) d.materialHash = materialBatchHash(packet);
+        // Rekord materiału (ustalony w assignMaterialRecords) - ten sam numer = identyczny materiał.
+        d.materialIndex = packet.materialIndex;
         gbufferUnsorted_.push_back(d);
     }
     Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
@@ -153,11 +153,11 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
     // materiałem (kolejność grup jest dowolna, liczy się, że równe stoją obok siebie); dolne 32 bity - odległość.
     // Bity dodatniego floata porównywane jako liczba całkowita dają ten sam porządek co sam float - to pozwala
     // porównać wszystko dwoma porównaniami liczb. Zbieżność skrótów dwóch różnych par tylko przeplata ich
-    // paczki (gbufferBatchEnd i tak sprawdza siatkę i pełny skrót materiału) - nie psuje obrazu.
+    // paczki (gbufferBatchEnd i tak sprawdza siatkę i numer rekordu materiału) - nie psuje obrazu.
     gbufferSortKeys_.resize(gbufferUnsorted_.size());
     for (uint32_t i = 0; i < gbufferUnsorted_.size(); ++i) {
         const GBufferDraw& d = gbufferUnsorted_[i];
-        uint64_t group = reinterpret_cast<uintptr_t>(d.vertexBuffer) * 0x9E3779B97F4A7C15ull ^ d.materialHash;
+        uint64_t group = (reinterpret_cast<uintptr_t>(d.vertexBuffer) ^ d.materialIndex) * 0x9E3779B97F4A7C15ull;
         group ^= group >> 32;
         uint32_t distBits;
         const float dist = std::max(d.distance, 0.0f);
@@ -174,7 +174,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
 }
 
 // Seria do instancingu: zwykłe (nie animowane, bez własnego potoku materiału) paczki z tym samym potokiem,
-// tymi samymi buforami siatki i identycznym materiałem (ten sam materialBatchHash, push_constants.h). Sortowanie
+// tymi samymi buforami siatki i identycznym materiałem (ten sam rekord materiału - RenderPacket::materialIndex). Sortowanie
 // (sortGBufferDraws) układa je obok siebie.
 size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
     const GBufferDraw& first = gbufferOrder_[begin];
@@ -185,7 +185,7 @@ size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
         const GBufferDraw& d = gbufferOrder_[end];
         // Najpierw tanie pola z tablicy (bez sięgania do paczki), potem bufor indeksów z paczki.
         if (d.group != 0 || d.pipeline != first.pipeline || d.vertexBuffer != first.vertexBuffer ||
-            d.materialHash != first.materialHash) break;
+            d.materialIndex != first.materialIndex) break;
         const RenderPacket& b = *d.packet;
         if (b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount) break;
     }
@@ -214,7 +214,7 @@ void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindC
     bound.bindPipeline(cmd, packet.doubleSided ? gbufferDoubleSidedPipeline_ : gbufferPipeline_);
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
     bound.bindIndexBuffer(cmd, packet.indexBuffer);
-    MaterialPushConstants push = makeMaterialPush(packet);
+    ObjectPushConstants push = makeObjectPush(packet);
     push.instanceBase = base;
     push.useInstances = 1;
     vkCmdPushConstants(cmd, gbufferPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -246,7 +246,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     if (packet.indexBuffer == VK_NULL_HANDLE) return;
     bound.bindIndexBuffer(cmd, packet.indexBuffer);
 
-    const MaterialPushConstants push = makeMaterialPush(packet);   // układ: push_constants.h
+    const ObjectPushConstants push = makeObjectPush(packet);   // układ: push_constants.h
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDrawIndexed(cmd, packet.indexCount, 1, 0, 0, 0);
 }
@@ -308,10 +308,10 @@ vk::GraphicsPipelineBuilder Renderer::RendererImpl::gbufferPipelineBase() const 
     return builder;
 }
 
-// Układ potoku G-Buffera: set 0 = dane klatki, set 1 = macierze kości; 256 B push constants materiału.
+// Układ potoku G-Buffera: set 0 = dane klatki (z buforem materiałów), set 1 = macierze kości; push constants obiektu.
 VkPipelineLayout Renderer::RendererImpl::createGBufferPipelineLayout(const std::string& name) {
-    return vk::createPipelineLayout(vulkanContext_->device(), {descriptorSetLayout_, boneDescriptorSetLayout_}, 256,
-                                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, name);
+    return vk::createPipelineLayout(vulkanContext_->device(), {descriptorSetLayout_, boneDescriptorSetLayout_},
+                                    sizeof(ObjectPushConstants), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, name);
 }
 
 // Potoki G-Buffera zwykłych siatek: jednostronny (odrzuca tylne ściany) i dwustronny (liście, tkaniny - Material::cullMode).

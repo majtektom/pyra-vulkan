@@ -8,19 +8,11 @@ cbuffer PushConstants
 {
     column_major float4x4 model;          // macierz obiektu
     column_major float4x4 lightViewProj;  // widok-projekcja światła (kaskada / światło lokalne)
-    uint heightTextureSet;                // mapa wysokości w tablicy bindless
-    // Słowa pakietu parametrów materiału (packMaterialParams) bez zmian - po dwie liczby half:
-    uint displacementPacked;              // [13] wysokość reliefu, poziom środka
-    uint tessellationPacked;              // [14] piksele krawędzi, maks. podział (te same co na ekranie)
-    uint uvScalePacked;                   // [2] skala UV
-    uint uvOffsetPacked;                  // [3] przesunięcie UV
+    uint materialIndex;                   // rekord materiału: mapa wysokości, wysokość reliefu, teselacja, UV
 };
 
-// Dwie liczby half z jednego słowa (młodsze i starsze 16 bitów).
-float2 unpackHalf2(uint v)
-{
-    return float2(f16tof32(v & 0xFFFFu), f16tof32(v >> 16));
-}
+// Rekord materiału (te same parametry co shader na ekranie - shared/material_data.hlsl).
+#include "shared/material_data.hlsl"
 
 #include "shared/globals.hlsl"
 #include "shared/normal_matrix.hlsl"
@@ -57,7 +49,7 @@ ControlPoint vertexMain(VertexInput input)
     ControlPoint o;
     o.worldPos = mul(model, float4(input.position, 1.0)).xyz;
     o.worldNormal = normalize(mul(normalMatrix(model), input.normal));
-    o.texCoord = input.texCoord * unpackHalf2(uvScalePacked) + unpackHalf2(uvOffsetPacked);
+    o.texCoord = input.texCoord * materialUvTransform().xy + materialUvTransform().zw;
     return o;
 }
 
@@ -68,9 +60,9 @@ static const float kShadowCoarsen = 2.0;
 
 PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_PrimitiveID)
 {
-    float2 tess = unpackHalf2(tessellationPacked);
+    float2 tess = materialTessellation();
     tess.x *= kShadowCoarsen;
-    const float2 disp = unpackHalf2(displacementPacked);
+    const float2 disp = materialDisplacement();
     PatchConstants o;
     // Trójkąt poza mapą cieni tej kaskady / światła - odrzucony (podział 0).
     if (displacementPatchOutside(lightViewProj, ip[0].worldPos, ip[1].worldPos, ip[2].worldPos,
@@ -107,10 +99,10 @@ DomainOutput domainMain(PatchConstants pc, float3 bary : SV_DomainLocation, cons
     const float3 normal = normalize(patch[0].worldNormal * bary.x + patch[1].worldNormal * bary.y + patch[2].worldNormal * bary.z);
     const float2 uv = patch[0].texCoord * bary.x + patch[1].texCoord * bary.y + patch[2].texCoord * bary.z;
     const float4 factors = float4(pc.EdgeTessFactor[0], pc.EdgeTessFactor[1], pc.EdgeTessFactor[2], pc.InsideTessFactor);
-    const float lod = displacementLod(heightTextureSet, bary, patch[0].texCoord, patch[1].texCoord, patch[2].texCoord, factors);
-    const float2 disp = unpackHalf2(displacementPacked);
+    const float lod = displacementLod(material().heightTextureSet, bary, patch[0].texCoord, patch[1].texCoord, patch[2].texCoord, factors);
+    const float2 disp = materialDisplacement();
     DomainOutput o;
-    o.position = mul(lightViewProj, float4(displacePoint(worldPos, normal, heightTextureSet, uv, lod, disp.x, disp.y), 1.0));
+    o.position = mul(lightViewProj, float4(displacePoint(worldPos, normal, material().heightTextureSet, uv, lod, disp.x, disp.y), 1.0));
     return o;
 }
 

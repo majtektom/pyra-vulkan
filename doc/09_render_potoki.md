@@ -428,9 +428,10 @@ atlasy do PNG. Bufory odczytu GPU -> CPU: `VulkanBuffer` z `HOST_CACHED`
 Cienie materiałów dwustronnych (liście, impostory) mają próg alfy jak G-Buffer
 (`shadowAlphaCutoff`), nie tylko przezroczyste.
 
-Push constants materiału: `push_constants.h` (`MaterialPushConstants`, 256 B).
-Układ **musi** się zgadzać z `assets/shaders/shared/material_push.hlsl` —
-`static_assert` pilnuje rozmiaru.
+Push constants obiektu: `push_constants.h` (`ObjectPushConstants`, 80 B: macierz,
+`materialIndex`, instancing, `lodFade`). Układ **musi** się zgadzać z
+`assets/shaders/shared/object_push.hlsl`; rekord materiału (`GpuMaterialData`) -
+z `MaterialData` w `shared/material_data.hlsl`. `static_assert` pilnuje rozmiaru.
 
 ---
 

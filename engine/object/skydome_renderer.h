@@ -36,7 +36,7 @@ struct SkydomePushConstants {
     uint32_t captureFace;      // 0 - zwykły widok kamery, 1..6 - ściana mapy otoczenia (IBL) o numerze captureFace - 1
     uint32_t capturePad[3];
 };
-// 144 B - ponad minimum Vulkana (128), ale silnik i tak wymaga 256 B push constants (materiały).
+// 144 B - ponad dawne minimum Vulkana (128 B); Vulkan 1.4, który silnik wymaga, gwarantuje 256 B.
 static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.hlsl");
 
 class Renderer;

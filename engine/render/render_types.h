@@ -23,7 +23,7 @@ struct VulkanPipeline {
 /**
  * Parametry materiału dla shaderów zwykłych siatek ponad podstawowe PBR (pola Material: emisja, UV, szkło,
  * triplanar, lakier, meszek, rozpraszanie podpowierzchniowe, opalizacja). Wartości domyślne niczego nie zmieniają.
- * Do shadera trafiają spakowane jako liczby 16-bitowe (packMaterialParams) - push constants materialPack.
+ * Do shadera trafiają spakowane jako liczby 16-bitowe (packMaterialParams) - rekord materiału w buforze (GpuMaterialData::pack).
  */
 struct MaterialParamValues {
     std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};   // stała emisja (kolor * siła)
@@ -49,15 +49,16 @@ struct MaterialParamValues {
     float tessellationMaxFactor = 16.0f;                // najwięcej kawałków na krawędź
 };
 
-// Liczba słów pakietu parametrów: 12 w materialPack + 12 w polach warstw terenu (layerTextureSets), których
-// zwykłe siatki nie używają - dla nich niosą słowa 12..23 (teren tych parametrów nie dostaje).
+// Liczba słów pakietu parametrów w rekordzie materiału (GpuMaterialData::pack, push_constants.h). Liczby half
+// zostały z czasów, gdy pakiet mieścił się w push constants; w buforze materiałów miejsca jest dość, więc
+// nowe parametry można dopisywać kolejnymi słowami (wolne: 15..23) albo powiększyć tablicę.
 inline constexpr size_t kMaterialPackWords = 24;
 
-// Układ 12 słów (uint4[3] materialPack w shared/material_push.hlsl), w każdym dwie liczby half:
+// Układ słów (uint4[6] pack w shared/material_data.hlsl), w każdym dwie liczby half:
 //   [0] emisja r,g  [1] emisja b, mapa emisji r  [2] skala UV  [3] przesunięcie UV
 //   [4] przesuwanie UV  [5] przepuszczalność, IOR  [6] siła załamania, triplanar  [7] rozszczepienie, rozpraszanie
 //   [8] meszek r,g  [9] meszek b, chropowatość meszku  [10] opalizacja, grubość warstwy  [11] mapa emisji g,b
-// Dalej (tylko zwykłe siatki, w HLSL odczyt z layerTextureSets): [12] anizotropia, jej obrót
+//   [12] anizotropia, jej obrót
 //   [13] przemieszczenie, poziom środka  [14] piksele krawędzi, maks. podział  [15..23] wolne.
 constexpr std::array<uint32_t, kMaterialPackWords> packMaterialParams(const MaterialParamValues& v) {
     return {packHalf2(v.emissive[0], v.emissive[1]), packHalf2(v.emissive[2], v.emissiveTexture[0]),
@@ -72,7 +73,7 @@ constexpr std::array<uint32_t, kMaterialPackWords> packMaterialParams(const Mate
 
 struct MaterialShaderParams {
     std::array<uint32_t, kMaterialPackWords> packed = packMaterialParams({});
-    float clearcoat = 0.0f;                 // lakier: siła i chropowatość (osobne pola push constants)
+    float clearcoat = 0.0f;                 // lakier: siła i chropowatość (osobne pola rekordu materiału)
     float clearcoatRoughness = 0.03f;
     bool transmissive = false;              // szkło - renderer musi zrobić kopię koloru sceny
     // Meszek / rozpraszanie / opalizacja / anizotropia nie mieszczą się w G-Bufferze - nieprzezroczysty obiekt z nimi
@@ -175,6 +176,11 @@ struct RenderPacket {
     // Płynne przejście poziomów szczegółów (MeshComponent::lods): 0 - bez ditheringu; t > 0 - rysowany ułamek t
     // pikseli (poziom, który się pojawia); -t - dopełnienie (poziom, który znika). shared/lod_fade.hlsl.
     float lodFade = 0.0f;
+    // Rekord materiału w buforze materiałów klatki (push_constants.h: GpuMaterialData). materialHash - skrót pól
+    // materiału (materialBatchHash, liczony w prepareRenderPacket), materialIndex - numer rekordu, ustala go
+    // renderer na początku klatki (assignMaterialRecords) - paczki o tym samym skrócie dzielą jeden rekord.
+    uint64_t materialHash = 0;
+    uint32_t materialIndex = 0;
     int renderPriority = 0;
     float windTime = 0.0f;
     float windStrength = 0.0f;

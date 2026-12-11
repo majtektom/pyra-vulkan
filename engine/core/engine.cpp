@@ -311,7 +311,7 @@ void Engine::update(TimeDelta deltaTime) {
 // rendererowi. Renderer nie czyta encji - tylko paczki z tej klatki.
 void Engine::renderFrame() {
     // Bez aktywnej sceny renderer dostaje pustą listę (emptyRenderScene_ nigdy nie jest wypełniana).
-    const RenderScene* renderScene = &emptyRenderScene_;
+    RenderScene* renderScene = &emptyRenderScene_;
     RenderView renderView{};
     bool hasRenderView = false;
 

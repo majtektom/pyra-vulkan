@@ -7,7 +7,7 @@
 
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
-#include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/object_push.hlsl"   // push constants obiektu + rekord materiału (push_constants.h)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
@@ -35,15 +35,16 @@ struct VertexOutput
 GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
 {
     // 1. Odczyt koloru podstawowego i splattingu warstw terenu (jeśli włączony)
+    const MaterialData mat = material();   // rekord materiału z bufora materiałów (shared/material_data.hlsl)
     const float3 geomNormal = normalize(input.worldNormal);
     // Paralaksa: UV przesunięte tak, jakby powierzchnia miała relief z mapy wysokości (wszystkie tekstury materiału).
     const float2 uv = parallaxUv(input.texCoord, input.worldPos, frontFace ? geomNormal : -geomNormal);
-    float4 baseColor = sampleMaterialTexture(baseColorTextureSet, uv, input.worldPos, geomNormal)
-                       * float4(input.color, 1.0) * baseColorFactor;
+    float4 baseColor = sampleMaterialTexture(mat.baseColorTextureSet, uv, input.worldPos, geomNormal)
+                       * float4(input.color, 1.0) * mat.baseColorFactor;
 
     if (terrainLayerCount() > 0)
     {
-        float invWorldSize = (layerWorldSize > 0.0001) ? (1.0 / layerWorldSize) : 0.0;
+        float invWorldSize = (mat.layerWorldSize > 0.0001) ? (1.0 / mat.layerWorldSize) : 0.0;
         float2 maskUv = (input.worldPos.xz - model[3].xz) * invWorldSize;
 
         uint n = min(terrainLayerCount(), 12u);
@@ -54,21 +55,21 @@ GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
             float maskVal = saturate(textures[layerMaskTextureSet(i)].Sample(globalSampler, maskUv).r);
             result = lerp(result, layerColor, maskVal);
         }
-        baseColor = result * float4(input.color, 1.0) * baseColorFactor;
+        baseColor = result * float4(input.color, 1.0) * mat.baseColorFactor;
     }
 
-    if (baseColor.a < alphaMaskCutoff)
+    if (baseColor.a < mat.alphaMaskCutoff)
         discard;
 
     // 2. Powierzchnia: normalna (z mapą normalnych) i parametry PBR - zapis wspólną funkcją packGBuffer.
     SurfaceData surf = surfaceDefaults();
     surf.albedo = baseColor.rgb;
     surf.alpha = 1.0;
-    float3 metallicRoughness = sampleMaterialTexture(physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
-    surf.metallic = metallicRoughness.x * metallicFactor;
-    surf.roughness = metallicRoughness.y * roughnessFactor;
-    surf.ao = sampleMaterialTexture(occlusionTextureSet, uv, input.worldPos, geomNormal).r;
-    surf.emissive = materialEmission(sampleMaterialTexture(emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
+    float3 metallicRoughness = sampleMaterialTexture(mat.physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
+    surf.metallic = metallicRoughness.x * mat.metallicFactor;
+    surf.roughness = metallicRoughness.y * mat.roughnessFactor;
+    surf.ao = sampleMaterialTexture(mat.occlusionTextureSet, uv, input.worldPos, geomNormal).r;
+    surf.emissive = materialEmission(sampleMaterialTexture(mat.emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
     const float3 faceNormal = frontFace ? geomNormal : -geomNormal;
     surf.normal = materialNormal(faceNormal, input.worldPos, input.texCoord, uv);
     surf.worldPos = input.worldPos;

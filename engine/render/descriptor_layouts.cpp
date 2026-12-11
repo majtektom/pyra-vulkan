@@ -6,7 +6,7 @@
 namespace engine3d {
 
 VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t bindlessTextureCount) {
-    VkDescriptorSetLayoutBinding bindings[5] = {};
+    VkDescriptorSetLayoutBinding bindings[6] = {};
 
     // Binding 0: UBO klatki - kamera, światła, mgła (wszystkie etapy potoku; compute - mgła wolumetryczna).
     bindings[0].binding = 0;
@@ -41,22 +41,30 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[4].descriptorCount = 1;
     bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
+    // Binding 5: rekordy materiałów klatki (StructuredBuffer w shared/material_data.hlsl, GpuMaterialData) - shader
+    // wybiera rekord numerem z push constants (materialIndex). Osobny bufor na klatkę, jak instancje.
+    bindings[5].binding = 5;
+    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[5].descriptorCount = 1;
+    bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+                             VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+
     // UPDATE_UNUSED_WHILE_PENDING: nowe tekstury dopisujemy do setów używanych przez klatki w locie -
     // wolno ruszać tylko te elementy tablicy, których te klatki nie czytają.
-    VkDescriptorBindingFlags bindingFlags[5] = {0,
+    VkDescriptorBindingFlags bindingFlags[6] = {0,
         VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
             VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-        0, 0, 0};
+        0, 0, 0, 0};
     VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
     flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flagsInfo.bindingCount = 5;
+    flagsInfo.bindingCount = 6;
     flagsInfo.pBindingFlags = bindingFlags;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.pNext = &flagsInfo;
     layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = 5;
+    layoutInfo.bindingCount = 6;
     layoutInfo.pBindings = bindings;
 
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;

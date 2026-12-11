@@ -4,7 +4,8 @@
  * half_float.h - zamiana float (32 bity) na half (16 bitów, format IEEE 754 binary16) i pakowanie dwóch half
  * w jedno słowo 32-bitowe. Shader odczytuje je funkcją f16tof32 (HLSL). Half ma ok. 3 cyfry znaczące
  * i zakres do 65504 - wystarczy na kolory, współczynniki i skale materiału, a zajmuje połowę miejsca
- * (push constants mają tylko 256 B).
+ * (pakiet parametrów materiału - packMaterialParams; dawniej w 256 B push constants, dziś w rekordzie
+ * bufora materiałów).
  */
 #include <bit>
 #include <cstdint>

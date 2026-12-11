@@ -2,7 +2,7 @@
 
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
-#include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/object_push.hlsl"   // push constants obiektu + rekord materiału (push_constants.h)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 #include "shared/material_sampling.hlsl"   // UV materiału, triplanar, emisja
 #include "shared/glass.hlsl"               // szkło: załamanie i rozmycie kopii sceny
@@ -45,7 +45,7 @@ VertexOutput vertexMain(VertexInput input)
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);
-    output.matColor = baseColorFactor;
+    output.matColor = material().baseColorFactor;
     return output;
 }
 
@@ -66,20 +66,20 @@ float4 fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Ta
     const float3 geomNormal = frontFace ? normalize(input.worldNormal) : -normalize(input.worldNormal);
     // Paralaksa: UV przesunięte tak, jakby powierzchnia miała relief z mapy wysokości (wszystkie tekstury materiału).
     const float2 uv = parallaxUv(input.texCoord, input.worldPos, geomNormal);
-    float4 baseColor = sampleMaterialTexture(baseColorTextureSet, uv, input.worldPos, geomNormal)
+    float4 baseColor = sampleMaterialTexture(material().baseColorTextureSet, uv, input.worldPos, geomNormal)
                        * float4(input.color, 1.0) * input.matColor;
-    if (baseColor.a < alphaMaskCutoff)
+    if (baseColor.a < material().alphaMaskCutoff)
         discard;
 
     // Powierzchnia: glTF trzyma metaliczność (B) i chropowatość (G) w jednej teksturze.
     SurfaceData s = surfaceDefaults();
     s.albedo = baseColor.rgb;
     s.alpha = baseColor.a;
-    float3 metallicRoughness = sampleMaterialTexture(physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
-    s.metallic = metallicRoughness.x * metallicFactor;
-    s.roughness = metallicRoughness.y * roughnessFactor;
-    s.ao = sampleMaterialTexture(occlusionTextureSet, uv, input.worldPos, geomNormal).r;
-    s.emissive = materialEmission(sampleMaterialTexture(emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
+    float3 metallicRoughness = sampleMaterialTexture(material().physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
+    s.metallic = metallicRoughness.x * material().metallicFactor;
+    s.roughness = metallicRoughness.y * material().roughnessFactor;
+    s.ao = sampleMaterialTexture(material().occlusionTextureSet, uv, input.worldPos, geomNormal).r;
+    s.emissive = materialEmission(sampleMaterialTexture(material().emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
     s.normal = materialNormal(geomNormal, input.worldPos, input.texCoord, uv);
     s.worldPos = input.worldPos;
     applyMaterialLayers(s);   // lakier, meszek, rozpraszanie, opalizacja

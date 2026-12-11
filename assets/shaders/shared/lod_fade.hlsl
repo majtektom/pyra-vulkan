@@ -6,7 +6,7 @@
 // z lodFade = -t (rysuje dokładnie pozostałe piksele). Oba używają tego samego szumu piksela ekranu, więc każdy
 // piksel ma dokładnie jeden z poziomów - bez dziur i bez podwójnego rysowania. Gdy kamera się zbliża lub oddala,
 // t zmienia się płynnie i stara siatka "rozpuszcza się" w nowej zamiast przeskoku.
-// Wymaga bloku push constants materiału (shared/material_push.hlsl - pola lodFade, useInstances, instanceBase)
+// Wymaga bloku push constants materiału (shared/object_push.hlsl - pola lodFade, useInstances, instanceBase)
 // i globals.hlsl (bufor instancji).
 
 // Szum przeplatanego gradientu (Jimenez, "interleaved gradient noise"): wartość 0..1 dla piksela, sąsiednie

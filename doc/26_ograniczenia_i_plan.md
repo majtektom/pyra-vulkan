@@ -57,15 +57,17 @@ traktuj jako efekt świetlny.
 
 ### Push constants
 
-`MaterialPushConstants` ma 240 B, a layouty materiałów rezerwują 256 B.
-Vulkan **1.4**, którego wymaga ten silnik, gwarantuje minimum 256 B
+Push constants obiektu (`ObjectPushConstants`) mają 80 B: macierz, numer
+rekordu materiału, instancing i przejście LOD. Parametry materiału leżą w
+buforze materiałów klatki (`GpuMaterialData`, binding 5) - jeden rekord na
+każdy różny materiał w klatce. Vulkan **1.4**, którego wymaga ten silnik, gwarantuje minimum 256 B
 `maxPushConstantsSize`. Dawne minimum 128 B dotyczy wersji 1.0–1.3;
 nie jest obecnym ograniczeniem zgodnego urządzenia 1.4.
 [Wymagania wersji Vulkan według Khronos](https://docs.vulkan.org/guide/latest/versions.html).
 
-Ograniczeniem pozostaje stały rozmiar: dodawanie kolejnych parametrów może
-przekroczyć 256 B. Wtedy potrzebny będzie bufor danych obiektów/materiałów
-(np. SSBO), zamiast dalszego powiększania push constants.
+Nowe parametry materiału nie są już ograniczone rozmiarem push constants -
+dopisuje się je do rekordu w buforze (C++ i `shared/material_data.hlsl`).
+Limit bufora: 8192 różne materiały w klatce (`kMaxMaterialsPerFrame`).
 
 ### Skydome na horyzoncie
 

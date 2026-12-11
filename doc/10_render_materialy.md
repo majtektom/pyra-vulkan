@@ -23,7 +23,8 @@ W silniku są dwie warstwy:
 | `MaterialSystem` | Cache instancji | `getOrCreateMaterialInstance`, unieważnianie, `collectGarbage` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline` |
 | `GraphicsPipelineBuilder` | Helper tworzenia `VkPipeline` | Podajesz tylko różnice od domyślnych ustawień |
-| `MaterialPushConstants` | 240 B danych obiektu | Macierz, kolory, PBR, indeksy tekstur |
+| `ObjectPushConstants` | 80 B danych na rysowanie | Macierz, numer rekordu materiału, instancing |
+| `GpuMaterialData` | Rekord bufora materiałów | Kolory, PBR, indeksy tekstur, parametry, teren |
 | `TextureHandle` | Uchwyt tekstury | Pośrednio indeks w tablicy bindless |
 
 Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
@@ -85,7 +86,8 @@ struct Material {
 ```
 
 Pola emisji, UV, trójplanarne i szkła idą do shadera przez `MaterialShaderParams`
-(`render_types.h`) i push constants `emissiveFactor`, `uvTransform`, `opticsParams`;
+(`render_types.h`) i rekord materiału w buforze materiałów klatki (`GpuMaterialData::pack`,
+w HLSL `materialEmissiveFactor`, `materialUvTransform`, `materialOptics` z `shared/material_data.hlsl`);
 shadery czytają tekstury funkcjami z `shared/material_sampling.hlsl`.
 
 ### Szkło (załamanie i szkło matowe)
@@ -182,8 +184,8 @@ w tym nowym UV - wierzch cegły zasłania zaprawę za nią. Kierunek przesunięc
 układ styczny z pochodnych ekranowych (jak `perturbNormal`, siatki nie potrzebują tangentów),
 a pętla czyta mapę przez `SampleGrad` z pochodnymi oryginalnego UV (bez migotania mipmap).
 Obrys bryły się nie zmienia (to nadal płaska ściana) i relief nie rzuca cienia na siebie.
-Nie działa z mapowaniem trójplanarnym ani na terenie (pola push constants `heightmapTextureSet`
-i `scaleY` teren używa po swojemu - dla zwykłych siatek niosą mapę i głębokość).
+Nie działa z mapowaniem trójplanarnym, a shader terenu jej nie woła. Mapa i głębokość leżą
+w rekordzie materiału (`heightTextureSet`, `parallaxDepth`).
 Galeria 03: rząd "relief" - cegły z samą mapą normalnych obok cegieł z paralaksą, kostki
 z cegieł, bruku i blachy z nitami, płytki z głębokimi fugami.
 
@@ -382,7 +384,8 @@ przeciwnym razie przez `glslangValidator` (build projektu).
 | Plik | Rola |
 |---|---|
 | `globals.hlsl` | UBO klatki, tablica bindless, mapa cieni |
-| `material_push.hlsl` | push constants materiału |
+| `object_push.hlsl` | push constants obiektu (macierz, `materialIndex`) |
+| `material_data.hlsl` | bufor materiałów, `material()`, `material*()` |
 | `shadow_push.hlsl` | push constants cieni |
 | `surface.hlsl` | `SurfaceData`, `perturbNormal` |
 | `pbr.hlsl` | Cook–Torrance |
@@ -394,8 +397,25 @@ przeciwnym razie przez `glslangValidator` (build projektu).
 | `fog_of_war.hlsl` | widoczność mgły wojny |
 
 **Zasada:** nowe pole UBO → `globals.hlsl` **i** `GlobalUBO` w
-`renderer_impl.h`. Nowe pole push constants → `push_constants.h` **i**
-`shared/material_push.hlsl`. `static_assert` pilnuje rozmiaru 240 B.
+`renderer_impl.h`. Nowe pole materiału → `GpuMaterialData` + `makeGpuMaterial` +
+`materialBatchHash` (`push_constants.h`) **i** `MaterialData` w
+`shared/material_data.hlsl`. `static_assert` pilnuje rozmiaru 240 B.
+
+### Bufor materiałów (dlaczego nie push constants)
+
+Push constants to mały (256 B) kanał wysyłany razem z każdym poleceniem rysowania -
+dobry na dane, które zmieniają się co rysowanie (macierz, numer rekordu, `lodFade`).
+Materiał zmienia się rzadko, a jego parametrów ciągle przybywa, więc leży w buforze:
+
+```text
+paczka ──prepareRenderPacket (wątki)──> materialHash (skrót pól materiału)
+       ──assignMaterialRecords (1 wątek)──> materialIndex = numer rekordu
+bufor materiałów klatki: [rekord 0][rekord 1]...   (jeden na RÓŻNY materiał)
+push constants: model + materialIndex   ->   shader: materials[materialIndex]
+```
+
+Las z tysiąca jednakowych drzew to jeden rekord. Bufor jest osobny na każdą klatkę
+w locie (jak UBO), więc CPU pisze do niego bez czekania na GPU.
 
 ---
 
@@ -427,7 +447,8 @@ TextureHandle -> textureHandleToIndex_ -> uint32_t
 ```
 
 Indeksy trafiają do `RenderPacket` (`diffuseTextureIndex`, `normalTextureIndex`, ...)
-i dalej do push constants. Shader robi `textures[indeks].Sample(...)`.
+i dalej do rekordu materiału w buforze materiałów klatki (`GpuMaterialData`), którego numer
+niosą push constants. Shader robi `textures[material().baseColorTextureSet].Sample(...)`.
 
 Zalety:
 
@@ -462,8 +483,8 @@ add_shader_bundle(
 5. Jeśli shader zapisuje G-Buffer, dopisz nazwę do
    `MaterialCompiler::writesGBuffer`.
 
-Shader dostaje przez include `globals.hlsl` UBO i bindless. Push constants
-materiału przez `shared/material_push.hlsl`.
+Shader dostaje przez include `globals.hlsl` UBO i bindless, a push constants
+obiektu i rekord materiału przez `shared/object_push.hlsl` (`material().pole`).
 
 ---
 

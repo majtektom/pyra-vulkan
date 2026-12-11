@@ -355,15 +355,10 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         bound.bindPipeline(cmd, sun ? displacementShadowSunPipeline_ : displacementShadowPipeline_);
         bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
         bound.bindIndexBuffer(cmd, packet.indexBuffer);
-        const auto& words = packet.shaderParams.packed;
         DisplacementShadowPushConstants push{};
         push.model = packet.transform;
         push.lightViewProj = lightViewProj;
-        push.heightTextureSet = packet.heightTextureIndex;
-        push.displacementPacked = words[13];
-        push.tessellationPacked = words[14];
-        push.uvScalePacked = words[2];
-        push.uvOffsetPacked = words[3];
+        push.materialIndex = packet.materialIndex;   // wysokość, teselacja i UV - z rekordu materiału
         vkCmdPushConstants(cmd, displacementShadowPipelineLayout_,
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
                                VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

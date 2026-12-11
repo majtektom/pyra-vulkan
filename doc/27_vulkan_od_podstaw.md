@@ -209,7 +209,7 @@ usuwa draw calli ani obowiązku wiązania globalnego zestawu.
 TextureHandle (ID zasobu)
      ↓ textureHandleToIndex_
 indeks tablicy bindless
-     ↓ MaterialPushConstants / GlobalUBO
+     ↓ GpuMaterialData (bufor materiałów) / GlobalUBO
 textures[indeks] w HLSL
 ```
 
@@ -261,11 +261,13 @@ Bindless jest sposobem organizacji zasobów, a nie zamiennikiem każdego z tych
 mechanizmów. Wszystkie występują w tym rendererze równocześnie.
 
 Układ C++ i HLSL musi zgadzać się bajt w bajt: kolejność pól, wyrównanie,
-rozmiar i interpretacja macierzy. `MaterialPushConstants` ma 240 B, a layouty
-materiałów rezerwują 256 B. `static_assert` sprawdza rozmiar C++, a nie całą
-zgodność ze shaderem. Limit fizycznego urządzenia
-(`maxPushConstantsSize`) sprawdza `Renderer::initialize` i przerywa start, gdy
-jest mniejszy niż `sizeof(MaterialPushConstants)`.
+rozmiar i interpretacja macierzy. `ObjectPushConstants` ma 80 B (macierz i numer
+rekordu materiału); parametry materiału czyta shader z bufora materiałów
+(`GpuMaterialData`, `StructuredBuffer` w `shared/material_data.hlsl`).
+`static_assert` sprawdza rozmiar C++, a nie całą zgodność ze shaderem - offsety
+pól można obejrzeć w `spirv-dis` (`OpMemberDecorate %MaterialData ... Offset`).
+Vulkan 1.4 gwarantuje co najmniej 256 B push constants, więc silnik nie sprawdza
+tego limitu osobno.
 
 ## 7. Dynamic rendering, staging, VMA i host image copy
 

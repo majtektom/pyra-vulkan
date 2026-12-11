@@ -2,6 +2,7 @@
 
 #include "render/descriptor_layouts.h"
 #include "render/pipeline_builder.h"
+#include "render/push_constants.h"
 #include "render/vulkan_util.h"
 
 #include <algorithm>
@@ -144,10 +145,11 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
         builder.colorFormat(colorFormat_);   // nieprzezroczyste: nadpisanie koloru
     }
 
-    // Układ: set 0 = dane klatki, set 1 = macierze kości; push constants materiału (256 B, wszystkie etapy).
+    // Układ: set 0 = dane klatki (z buforem materiałów), set 1 = macierze kości; push constants obiektu
+    // (ObjectPushConstants: macierz + numer rekordu materiału, wszystkie etapy).
     VulkanPipeline pipeline;
     pipeline.layout = vk::createPipelineLayout(
-        device, {descriptorSetLayout_, boneDescriptorSetLayout_}, 256,
+        device, {descriptorSetLayout_, boneDescriptorSetLayout_}, sizeof(ObjectPushConstants),
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
             VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,
         "material " + shaderName);

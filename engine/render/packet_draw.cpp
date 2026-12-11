@@ -74,8 +74,9 @@ void drawRenderPacket(VkCommandBuffer commandBuffer, const RenderPacket& packet,
     // Krok 5: Bufor indeksów.
     if (packet.indexBuffer != VK_NULL_HANDLE) bound.bindIndexBuffer(commandBuffer, packet.indexBuffer);
 
-    // Krok 6: Push Constants - parametry obiektu przesyłane razem z poleceniem rysowania (układ: push_constants.h).
-    const MaterialPushConstants push = makeMaterialPush(packet);
+    // Krok 6: Push Constants - macierz obiektu i numer rekordu materiału w buforze materiałów klatki, przesyłane
+    // razem z poleceniem rysowania (układ: push_constants.h, ObjectPushConstants).
+    const ObjectPushConstants push = makeObjectPush(packet);
     vkCmdPushConstants(commandBuffer, matLayout,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
                        VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,

@@ -377,6 +377,9 @@ void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
     packet.windTime = windTime_;
     packet.windStrength = windStrength_;
     // Indeksy tekstur terenu (packet.terrain) ustala resolveTerrainSurfaces - raz na teren, nie na paczkę.
+    // Skrót materiału liczymy tutaj, bo ta funkcja biegnie równolegle na wątkach ekstrakcji - na jednym wątku
+    // renderera zostaje potem tylko szukanie skrótu w mapie (assignMaterialRecords).
+    packet.materialHash = materialBatchHash(packet);
 }
 
 // Indeksy bindless warstw i mapy wysokości terenu. Wywoływane na początku render(), na jednym wątku - paczki
@@ -404,6 +407,45 @@ void Renderer::RendererImpl::resolveTerrainSurfaces(const RenderScene& scene) {
         last = p.terrain.get();
         resolveTerrainSurface(*p.terrain);
     });
+}
+
+// Rekordy materiałów: paczki o tym samym skrócie materiału dostają jeden rekord w buforze materiałów klatki,
+// a jego numer (materialIndex) idzie potem w push constants. Kolejne paczki zwykle mają ten sam materiał co
+// poprzednia (części jednego modelu, las z jednego modelu), więc najpierw porównujemy z ostatnim skrótem.
+// Pełny bufor (ponad kMaxMaterialsPerFrame różnych materiałów) - kolejne dostają rekord 0 i ostrzeżenie w logu.
+void Renderer::RendererImpl::assignMaterialRecords(RenderScene& scene) {
+    auto* records = static_cast<GpuMaterialData*>(materialBuffers_[currentFrame_]->map());
+    materialRecordIndex_.clear();
+    materialsUsed_ = 0;
+    uint64_t lastHash = 0;
+    uint32_t lastIndex = 0;
+    bool haveLast = false;
+    scene.forEachList([&](std::vector<RenderPacket>& list) {
+        for (RenderPacket& packet : list) {
+            // Paczka spoza ekstrakcji (bez prepareRenderPacket) - skrót liczymy tu.
+            if (packet.materialHash == 0) packet.materialHash = materialBatchHash(packet);
+            if (haveLast && packet.materialHash == lastHash) {
+                packet.materialIndex = lastIndex;
+                continue;
+            }
+            auto [it, inserted] = materialRecordIndex_.try_emplace(packet.materialHash, 0u);
+            if (inserted) {
+                if (materialsUsed_ < kMaxMaterialsPerFrame && records) {
+                    it->second = materialsUsed_;
+                    records[materialsUsed_++] = makeGpuMaterial(packet);
+                } else if (!materialOverflowWarned_) {
+                    materialOverflowWarned_ = true;
+                    LOG_WARN("Bufor materiałów pełny ({} różnych materiałów w klatce) - nadmiarowe dostają rekord 0",
+                             kMaxMaterialsPerFrame);
+                }
+            }
+            packet.materialIndex = it->second;
+            lastHash = packet.materialHash;
+            lastIndex = it->second;
+            haveLast = true;
+        }
+    });
+    Profiler::get().count("rekordy materiałów", static_cast<double>(materialsUsed_));
 }
 
 // Widok obrazu i sampler tekstury po nazwie (dla dodatków, które podpinają ją same).

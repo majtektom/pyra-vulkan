@@ -44,11 +44,8 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(vulkanContext_->physicalDevice(), &properties);
-        if (properties.limits.maxPushConstantsSize < sizeof(MaterialPushConstants)) {
-            LOG_CRITICAL("karta obsługuje push constants do {} B, materiały wymagają {} B",
-                         properties.limits.maxPushConstantsSize, sizeof(MaterialPushConstants));
-            return false;
-        }
+        // Push constants: największy blok to cienie terenu/przemieszczenia (160 B); Vulkan 1.4 gwarantuje co najmniej
+        // 256 B, więc nie sprawdzamy limitu. Parametry materiału leżą w buforze materiałów (binding 5), nie w push.
         gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
             vulkanContext_->graphicsTimestampValidBits(), kMaxFrames,
             vk::GpuProfiler::requested(std::getenv("ENGINE_GPU_PROFILE"), std::getenv("ENGINE_PROFILE")));
@@ -79,7 +76,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
 // 4) nagranie przebiegów: cienie -> (mgła po cieniach) -> G-Buffer -> GTAO -> oświetlenie deferred -> kopia sceny ->
 // kafle głębokości (test zasłonięcia następnej klatki) -> przezroczyste -> nakładki/GUI (warstwa) -> przebieg końcowy, 5) wysłanie i prezentacja.
 // Dzięki kMaxFrames slotom CPU nagrywa klatkę N, a GPU w tym czasie liczy wcześniejsze.
-void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& view) {
+void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) {
     if (!vulkanContext_ || !vulkanContext_->device()) return;
 
     if (gpuProfiler_ && gpuProfiler_->enabled())
@@ -118,6 +115,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     }
     Profiler::get().lap("render.acquire");
     resolveTerrainSurfaces(scene);
+    assignMaterialRecords(scene);   // po numerach tekstur terenu - rekord terenu je zawiera
     updateSceneColorNeeded(scene);
     if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
     updateUniformBuffer(view);
@@ -283,6 +281,7 @@ void Renderer::RendererImpl::cleanup() {
     }
     uniformBuffers_.clear();
     instanceBuffers_.clear();
+    materialBuffers_.clear();
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
     if (descriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, descriptorSetLayout_, nullptr); descriptorSetLayout_ = VK_NULL_HANDLE; }
     if (boneDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, boneDescriptorSetLayout_, nullptr); boneDescriptorSetLayout_ = VK_NULL_HANDLE; }
@@ -410,11 +409,13 @@ void Renderer::RendererImpl::removeFeature(const std::string& name) {
     features_.erase(it, features_.end());
 }
 
-// Bufory na klatkę w locie: UBO (stałe klatki) i macierze instancji - w pamięci widocznej dla CPU, zapis wprost.
+// Bufory na klatkę w locie: UBO (stałe klatki), macierze instancji i rekordy materiałów - w pamięci widocznej dla
+// CPU, zapis wprost.
 void Renderer::RendererImpl::createUniformBuffers() {
     const VkDeviceSize bufferSize = sizeof(GlobalUBO);
     uniformBuffers_.resize(kMaxFrames);
     instanceBuffers_.resize(kMaxFrames);
+    materialBuffers_.resize(kMaxFrames);
     for (int i = 0; i < kMaxFrames; i++) {
         uniformBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -422,6 +423,10 @@ void Renderer::RendererImpl::createUniformBuffers() {
         // Dane instancji (GpuInstanceData): 80 B na obiekt, 5 MB na klatkę. Pamięć widoczna dla CPU - zapis wprost, bez kopii.
         instanceBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, VkDeviceSize{kMaxInstancesPerFrame} * sizeof(GpuInstanceData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        // Rekordy materiałów (GpuMaterialData): 240 B na RÓŻNY materiał w klatce, ok. 2 MB na klatkę.
+        materialBuffers_[i] = std::make_unique<VulkanBuffer>(
+            vulkanContext_, VkDeviceSize{kMaxMaterialsPerFrame} * sizeof(GpuMaterialData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     const char* inst = std::getenv("ENGINE_INSTANCING");
@@ -791,7 +796,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
     VkDescriptorPoolSize poolSizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxFrames},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + 2 * kMaxFrames)},   // + mapa cieni i mapa otoczenia
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxFrames}   // macierze instancji (binding 3)
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kMaxFrames}   // macierze instancji (binding 3) i materiały (binding 5)
     };
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -829,7 +834,12 @@ void Renderer::RendererImpl::createDescriptorResources() {
         instanceInfo.offset = 0;
         instanceInfo.range = VK_WHOLE_SIZE;
 
-        VkWriteDescriptorSet w[2]{};
+        VkDescriptorBufferInfo materialInfo{};
+        materialInfo.buffer = materialBuffers_[i]->handle();
+        materialInfo.offset = 0;
+        materialInfo.range = VK_WHOLE_SIZE;
+
+        VkWriteDescriptorSet w[3]{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstSet = descriptorSets_[i];
         w[0].dstBinding = 0;
@@ -840,7 +850,10 @@ void Renderer::RendererImpl::createDescriptorResources() {
         w[1].dstBinding = 3;
         w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w[1].pBufferInfo = &instanceInfo;
-        vkUpdateDescriptorSets(device, 2, w, 0, nullptr);
+        w[2] = w[1];
+        w[2].dstBinding = 5;
+        w[2].pBufferInfo = &materialInfo;
+        vkUpdateDescriptorSets(device, 3, w, 0, nullptr);
     }
 }
 
@@ -936,7 +949,7 @@ void Renderer::cleanup() { impl_->cleanup(); }
 GpuProfileSnapshot Renderer::gpuProfile() const {
     return impl_->gpuProfile();
 }
-void Renderer::render(const RenderScene& s, const RenderView& v) {
+void Renderer::render(RenderScene& s, const RenderView& v) {
     impl_->render(s, v);
 }
 void Renderer::addFeature(std::shared_ptr<IRenderFeature> feature) {

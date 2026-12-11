@@ -17,47 +17,60 @@
 namespace engine3d {
 
 /**
- * Materiał obiektu - w shaderach blok assets/shaders/shared/material_push.hlsl (include w default, G-Buffer,
- * terrain, vegetation, particle, sprite). Nowe pole: tu i w tym jednym pliku.
- * Zakres push constants w layoutach potoków: 256 B.
+ * Dane "na polecenie rysowania" obiektu - w shaderach blok assets/shaders/shared/object_push.hlsl (include
+ * w default, G-Buffer, terrain, vegetation, particle, sprite, displacement). Tylko to, co różni się między
+ * kolejnymi rysowaniami: macierz, numer rekordu materiału, instancing i przejście LOD. Parametry materiału
+ * (kolor, tekstury, emisja, szkło, lakier, warstwy terenu...) leżą w buforze materiałów klatki (GpuMaterialData
+ * niżej, binding 5 setu 0) - push constants mają tylko 128-256 B, a rekordów w buforze może być dowolnie dużo.
  */
-struct MaterialPushConstants {
+struct ObjectPushConstants {
     Matrix4 model;                              // macierz świata obiektu
-    std::array<float, 4> baseColorFactor;       // kolor bazowy materiału
-    float metallicFactor;
-    float roughnessFactor;
-    float bumpIntensity;                        // siła mapy normalnych
-    uint32_t baseColorTextureSet;               // indeksy tekstur w tablicy bindless
-    uint32_t physicalDescriptorTextureSet;      // metallic-roughness
-    uint32_t normalTextureSet;
-    uint32_t occlusionTextureSet;
-    uint32_t emissiveTextureSet;
-    float alphaMaskCutoff;                      // próg odrzucania przezroczystości (alpha clipping)
-    // Teren: bity 0-7 - liczba warstw do mieszania (0 - bez mieszania), bit 8 - mapa wysokości włączona.
-    // Jedno pole zamiast trzech - zwolnione miejsce zajął lakier (clearcoat, clearcoatRoughness).
-    uint32_t terrainFlags;
-    float clearcoat;                            // siła warstwy lakieru (Material::clearcoat), 0 - brak
-    float layerWorldSize;
-    // Teren: 12 warstw, w każdym uint dwa indeksy bindless po 16 bitów: tekstura warstwy (młodsze bity) i maska
-    // przejścia (starsze) - uint4[3] w HLSL. Limit bindless (1024) mieści się w 16 bitach z dużym zapasem.
-    // Zwykłe siatki: słowa 12..23 pakietu parametrów materiału (packMaterialParams).
-    uint32_t layerTextureSets[3][4];
-    // Parametry materiału dla zwykłych siatek (Material -> MaterialShaderParams, render_types.h):
-    // 24 liczby half (emisja, UV, szkło, triplanar, meszek, rozpraszanie, opalizacja) - układ w packMaterialParams.
-    uint32_t materialPack[12];
-    uint32_t heightmapTextureSet;               // teren teselowany (terrain.hlsl); zwykłe siatki - mapa wysokości paralaksy
-    float scaleY;                               // teren - skala wysokości; zwykłe siatki - głębokość paralaksy [świat]
-    float tessellationFactor;                   // teselacja: podział krawędzi blisko kamery (poziom T w 06_terrain)
-    float clearcoatRoughness;                   // chropowatość lakieru
-    float tessellationDistance;                 // do tej odległości od kamery pełna teselacja, dalej maleje (terrainEdgeTess)
+    uint32_t materialIndex = 0;                 // rekord w buforze materiałów klatki (RenderPacket::materialIndex)
     // Instancing (G-Buffer zwykłych siatek): useInstances != 0 - macierz obiektu z bufora instancji klatki
     // (binding 3 setu 0, shared/instancing.hlsl) pod indeksem instanceBase + numer instancji, a nie z pola model.
-    uint32_t instanceBase;
-    uint32_t useInstances;
-    float lodFade;                              // przejście poziomów LOD (RenderPacket::lodFade, shared/lod_fade.hlsl)
+    uint32_t instanceBase = 0;
+    uint32_t useInstances = 0;
+    float lodFade = 0.0f;                       // przejście poziomów LOD (RenderPacket::lodFade, shared/lod_fade.hlsl)
 };
-static_assert(sizeof(MaterialPushConstants) == 256, "układ musi odpowiadać blokowi push constants w shaderach");
-static_assert(sizeof(MaterialPushConstants) <= 256, "zakres push constants w layoutach potoków to 256 B");
+static_assert(sizeof(ObjectPushConstants) == 80, "układ musi odpowiadać blokowi w shared/object_push.hlsl");
+
+/**
+ * Rekord materiału w buforze materiałów klatki (binding 5 setu 0) - w shaderach `MaterialData` w
+ * shared/material_data.hlsl (ten sam układ, std430: wektory wyrównane do 16 B). Jeden rekord na każdy RÓŻNY
+ * zestaw parametrów w klatce (renderer łączy paczki o tym samym materialBatchHash), więc 1000 drzew z jednym
+ * materiałem zajmuje jeden rekord. Nowe pole materiału: tu, w MaterialData (HLSL) i w materialBatchHash.
+ */
+struct GpuMaterialData {
+    std::array<float, 4> baseColorFactor{1, 1, 1, 1};   // kolor bazowy materiału
+    float metallicFactor = 0.0f;
+    float roughnessFactor = 1.0f;
+    float bumpIntensity = 1.0f;                 // siła mapy normalnych
+    float alphaMaskCutoff = 0.5f;               // próg odrzucania przezroczystości (alpha clipping)
+    uint32_t baseColorTextureSet = 0;           // indeksy tekstur w tablicy bindless
+    uint32_t physicalDescriptorTextureSet = 0;  // metallic-roughness (ORM)
+    uint32_t normalTextureSet = 0;
+    uint32_t occlusionTextureSet = 0;
+    uint32_t emissiveTextureSet = 0;
+    uint32_t heightTextureSet = 0;              // mapa wysokości materiału (paralaksa, przemieszczenie)
+    float parallaxDepth = 0.0f;                 // głębokość paralaksy [świat], 0 - bez paralaksy
+    float clearcoat = 0.0f;                     // siła warstwy lakieru, 0 - brak
+    float clearcoatRoughness = 0.03f;           // chropowatość lakieru
+    // --- teren (terrain.hlsl; zwykłe siatki mają tu zera) ---
+    uint32_t terrainFlags = 0;                  // bity 0-7: liczba warstw do mieszania (0 - bez), bit 8: mapa wysokości
+    float layerWorldSize = 1.0f;                // szerokość świata terenu (skala UV masek)
+    uint32_t terrainHeightmapTextureSet = 0;    // teren teselowany: mapa wysokości
+    float terrainScaleY = 0.0f;                 // teren: skala wysokości
+    float tessellationFactor = 1.0f;            // teselacja terenu: podział krawędzi blisko kamery
+    float tessellationDistance = 1.0f;          // do tej odległości od kamery pełna teselacja (terrainEdgeTess)
+    uint32_t pad0 = 0;                          // wyrównanie tablic niżej do 16 B
+    // 12 warstw terenu: w każdym słowie indeks tekstury warstwy (młodsze 16 bitów) i maski przejścia (starsze).
+    uint32_t layerTextureSets[kMaxTerrainLayers];
+    // 48 liczb half (emisja, UV, szkło, triplanar, meszek, rozpraszanie, opalizacja, anizotropia, przemieszczenie)
+    // w 24 słowach - układ w packMaterialParams (render_types.h), odczyt material*() w material_data.hlsl.
+    uint32_t pack[kMaterialPackWords];
+};
+static_assert(kMaxTerrainLayers == 12 && kMaterialPackWords == 24, "uint4[3] i uint4[6] w shared/material_data.hlsl");
+static_assert(sizeof(GpuMaterialData) == 240, "układ jak MaterialData w shared/material_data.hlsl");
 
 /**
  * Dane jednej instancji w buforze instancji klatki (binding 3 setu 0) - w shaderach `InstanceData` w
@@ -77,7 +90,7 @@ struct ShadowPushConstants {
     Matrix4 lightViewProj;                      // kaskada słońca albo światło lokalne
     float alphaCutoff;                          // > 0: odrzucanie przezroczystych pikseli (liście)
     uint32_t baseColorTextureSet;
-    uint32_t instanceBase;                      // instancing jak w MaterialPushConstants
+    uint32_t instanceBase;                      // instancing jak w ObjectPushConstants
     uint32_t useInstances;
 };
 static_assert(sizeof(ShadowPushConstants) == 144, "układ jak w shared/shadow_push.hlsl");
@@ -95,65 +108,65 @@ struct TerrainShadowPushConstants {
 };
 static_assert(sizeof(TerrainShadowPushConstants) == 160, "układ jak w terrain_shadow.hlsl");
 
-// Cienie materiałów z przemieszczeniem (displacement_shadow.hlsl): macierze + słowa pakietu parametrów materiału
-// (MaterialShaderParams::packed) bez rozpakowywania - shader czyta z nich liczby half jak materialHalf2.
+// Cienie materiałów z przemieszczeniem (displacement_shadow.hlsl): macierze + numer rekordu materiału - wysokość,
+// teselację i UV shader czyta z bufora materiałów (shared/material_data.hlsl), jak shader na ekranie.
 struct DisplacementShadowPushConstants {
     Matrix4 model;
     Matrix4 lightViewProj;
-    uint32_t heightTextureSet;
-    uint32_t displacementPacked;    // słowo [13]: wysokość, poziom środka
-    uint32_t tessellationPacked;    // słowo [14]: piksele krawędzi, maks. podział
-    uint32_t uvScalePacked;         // słowo [2]
-    uint32_t uvOffsetPacked;        // słowo [3]
+    uint32_t materialIndex;
     uint32_t pad[3];
 };
-static_assert(sizeof(DisplacementShadowPushConstants) == 160, "układ jak w displacement_shadow.hlsl");
+static_assert(sizeof(DisplacementShadowPushConstants) == 144, "układ jak w displacement_shadow.hlsl");
 
-// Wypełnia push constants materiału z paczki (indeksy tekstur są już ustalone przez renderer).
-// Nowe pole materiału = też w materialBatchHash niżej (inaczej instancing połączy paczki różniące się tym polem).
-inline MaterialPushConstants makeMaterialPush(const RenderPacket& packet) {
-    MaterialPushConstants push{};
-    push.model = packet.transform;
-    push.baseColorFactor = packet.materialColor;
-    push.metallicFactor = packet.metallicFactor;
-    push.roughnessFactor = packet.roughnessFactor;
-    push.bumpIntensity = packet.bumpIntensity;
-    push.baseColorTextureSet = packet.diffuseTextureIndex;
-    push.physicalDescriptorTextureSet = packet.metallicRoughnessTextureIndex;
-    push.normalTextureSet = packet.normalTextureIndex;
-    push.occlusionTextureSet = packet.occlusionTextureIndex;
-    push.emissiveTextureSet = packet.emissiveTextureIndex;
-    push.alphaMaskCutoff = packet.material ? packet.material->getAlphaCutoff() : 0.5f;
-    push.tessellationFactor = packet.tessellationFactor;
-    push.tessellationDistance = packet.tessellationDistance;
-    push.lodFade = packet.lodFade;
-    static_assert(sizeof(push.materialPack) + sizeof(push.layerTextureSets) == kMaterialPackWords * sizeof(uint32_t));
-    std::memcpy(push.materialPack, packet.shaderParams.packed.data(), sizeof(push.materialPack));
-    push.clearcoat = packet.shaderParams.clearcoat;
-    push.clearcoatRoughness = packet.shaderParams.clearcoatRoughness;
+// Rekord materiału z paczki (indeksy tekstur są już ustalone przez renderer). Wołane raz na RÓŻNY materiał
+// w klatce (Renderer: assignMaterialRecords), nie na paczkę.
+// Nowe pole materiału = też w materialBatchHash niżej (inaczej paczki różniące się tym polem dostaną jeden rekord).
+inline GpuMaterialData makeGpuMaterial(const RenderPacket& packet) {
+    GpuMaterialData m{};
+    m.baseColorFactor = packet.materialColor;
+    m.metallicFactor = packet.metallicFactor;
+    m.roughnessFactor = packet.roughnessFactor;
+    m.bumpIntensity = packet.bumpIntensity;
+    m.alphaMaskCutoff = packet.material ? packet.material->getAlphaCutoff() : 0.5f;
+    m.baseColorTextureSet = packet.diffuseTextureIndex;
+    m.physicalDescriptorTextureSet = packet.metallicRoughnessTextureIndex;
+    m.normalTextureSet = packet.normalTextureIndex;
+    m.occlusionTextureSet = packet.occlusionTextureIndex;
+    m.emissiveTextureSet = packet.emissiveTextureIndex;
+    m.heightTextureSet = packet.heightTextureIndex;
+    m.parallaxDepth = packet.parallaxDepth;
+    m.clearcoat = packet.shaderParams.clearcoat;
+    m.clearcoatRoughness = packet.shaderParams.clearcoatRoughness;
+    m.tessellationFactor = packet.tessellationFactor;
+    m.tessellationDistance = packet.tessellationDistance;
+    std::memcpy(m.pack, packet.shaderParams.packed.data(), sizeof(m.pack));
+    for (uint32_t& layer : m.layerTextureSets) layer = 0;
     if (const TerrainSurface* t = packet.terrain.get()) {
-        push.terrainFlags = (t->layerBlendEnabled ? std::min(t->layerCount, 255u) : 0u) | (t->heightmapEnabled ? 0x100u : 0u);
-        push.layerWorldSize = t->layerWorldSize;
+        m.terrainFlags = (t->layerBlendEnabled ? std::min(t->layerCount, 255u) : 0u) | (t->heightmapEnabled ? 0x100u : 0u);
+        m.layerWorldSize = t->layerWorldSize;
         for (uint32_t i = 0; i < kMaxTerrainLayers; ++i) {
-            push.layerTextureSets[i / 4][i % 4] = (t->layerTextureIndices[i] & 0xFFFFu) | (t->layerMaskIndices[i] << 16);
+            m.layerTextureSets[i] = (t->layerTextureIndices[i] & 0xFFFFu) | (t->layerMaskIndices[i] << 16);
         }
-        push.heightmapTextureSet = t->heightmapTextureIndex;
-        push.scaleY = t->scaleY;
-    } else {
-        // Zwykła siatka: te same pola niosą mapę wysokości paralaksy i głębokość jej reliefu (material_sampling.hlsl).
-        push.layerWorldSize = 1.0f;
-        push.heightmapTextureSet = packet.heightTextureIndex;
-        push.scaleY = packet.parallaxDepth;
-        // Pola warstw terenu niosą dalsze słowa pakietu parametrów materiału (anizotropia...).
-        std::memcpy(push.layerTextureSets, packet.shaderParams.packed.data() + 12, sizeof(push.layerTextureSets));
+        m.terrainHeightmapTextureSet = t->heightmapTextureIndex;
+        m.terrainScaleY = t->scaleY;
     }
+    return m;
+}
+
+// Push constants obiektu: macierz, rekord materiału (ustalony przez renderer) i przejście LOD.
+inline ObjectPushConstants makeObjectPush(const RenderPacket& packet) {
+    ObjectPushConstants push{};
+    push.model = packet.transform;
+    push.materialIndex = packet.materialIndex;
+    push.lodFade = packet.lodFade;
     return push;
 }
 
-// Skrót tych pól paczki, które makeMaterialPush wpisuje do push constants POZA macierzą obiektu i lodFade
-// (kolor, tekstury, parametry, teren) - obie te wartości seria instancji bierze z GpuInstanceData. Ten sam skrót = te same push constants materiału, więc paczki tej samej
-// siatki można narysować jednym poleceniem z instancjami (renderer_gbuffer_pass.cpp). Liczony z pól paczki,
-// a nie z całej 256-bajtowej struktury - jest ok. 5 razy tańszy, a renderer liczy go dla każdej paczki co klatkę.
+// Skrót tych pól paczki, które makeGpuMaterial wpisuje do rekordu materiału (kolor, tekstury, parametry, teren).
+// Ten sam skrót = ten sam rekord w buforze materiałów (jeden na wszystkie takie paczki), a paczki tej samej
+// siatki z tym samym rekordem można narysować jednym poleceniem z instancjami (renderer_gbuffer_pass.cpp).
+// Liczony z pól paczki, a nie z całego 240-bajtowego rekordu - jest kilka razy tańszy, a liczymy go dla każdej
+// paczki co klatkę (w prepareRenderPacket, równolegle na wątkach).
 // Teren porównujemy po adresie wspólnego TerrainSurface (ten sam teren = te same warstwy).
 // Kolizja 64 bitów (różne dane, ten sam skrót) jest praktycznie niemożliwa; skutkiem byłby jeden obiekt
 // z materiałem sąsiada przez jedną klatkę.

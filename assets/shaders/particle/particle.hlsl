@@ -1,6 +1,6 @@
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
-#include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/object_push.hlsl"   // push constants obiektu + rekord materiału (push_constants.h)
 
 
 struct VertexInput
@@ -55,6 +55,6 @@ VertexOutput vertexMain(VertexInput input)
  */
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
-    float4 tex = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord);
+    float4 tex = textures[material().baseColorTextureSet].Sample(globalSampler, input.texCoord);
     return float4(tex.rgb * input.color.rgb, tex.a * input.color.a);
 }

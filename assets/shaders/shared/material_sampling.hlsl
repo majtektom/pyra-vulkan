@@ -3,14 +3,14 @@
 
 // =====================================================================================
 // Odczyt tekstur materiału zwykłych siatek - wspólny dla G-Buffera (gbuffer_common.hlsl) i shadera forward
-// (default.hlsl). Parametry z push constants (shared/material_push.hlsl):
+// (default.hlsl). Parametry z rekordu materiału (shared/material_data.hlsl przez shared/object_push.hlsl):
 //   materialUvTransform / materialUvScroll - skala, przesunięcie i przesuwanie UV w czasie,
 //   materialOptics().w - mapowanie trójplanarne (tekstura rzutowana z trzech osi świata zamiast UV siatki),
 //   materialEmissiveFactor / materialEmissiveTextureFactor - stałe świecenie i barwa mapy emisji.
 // =====================================================================================
 
 #include "shared/globals.hlsl"
-#include "shared/material_push.hlsl"
+#include "shared/object_push.hlsl"
 #include "shared/surface.hlsl"
 
 // UV siatki po transformacji materiału (vertex shader): UV * skala + przesunięcie + przesuwanie w czasie.
@@ -46,25 +46,25 @@ float4 sampleMaterialTexture(uint textureSet, float2 uv, float3 worldPos, float3
 
 // =====================================================================================
 // PARALAKSA (parallax occlusion mapping). Mapa wysokości opisuje relief: jasne = wierzch, ciemne = dno wgłębienia
-// głębokości scaleY (Material::parallaxDepth, jednostki świata). Patrząc ukośnie na prawdziwy relief, w danym pikselu
+// głębokości parallaxDepth (Material::parallaxDepth, jednostki świata). Patrząc ukośnie na prawdziwy relief, w danym pikselu
 // widzimy nie punkt pod nim, tylko punkt, w który promień wzroku trafi dopiero w głębi (albo wierzch wcześniejszego
 // wzniesienia). Liczymy to krokami: idziemy promieniem w głąb warstwami, przesuwając UV, aż promień zejdzie poniżej
 // reliefu; ostatni odcinek dzielimy liniowo. Wszystkie tekstury materiału czytamy potem w tym nowym UV - cegły
 // wystają z zaprawy, kamienie z fug, choć siatka jest płaska (obrys bryły się nie zmienia).
 // =====================================================================================
 
-// Czy materiał ma paralaksę: głębokość > 0 (bez mapy renderer zeruje głębokość), zwykła siatka (pola heightmapTextureSet
-// i scaleY teren używa po swojemu) i zwykłe UV (trójplanarne nie ma jednego UV do przesuwania).
+// Czy materiał ma paralaksę: głębokość > 0 (bez mapy renderer zeruje głębokość) i zwykłe UV (trójplanarne nie ma
+// jednego UV do przesuwania).
 bool parallaxEnabled()
 {
-    return scaleY > 0.0 && terrainFlags == 0u && materialOptics().w <= 0.0;
+    return material().parallaxDepth > 0.0 && materialOptics().w <= 0.0;
 }
 
 // Głębokość reliefu w uv: 0 - wierzch (biel mapy), 1 - dno. SampleGrad z pochodnymi oryginalnego UV: w pętli zwykłe
 // Sample liczyłoby poziom mip z UV przesuniętych różnie w sąsiednich pikselach (migotanie na krawędziach warstw).
 float parallaxDepthAt(float2 uv, float2 gx, float2 gy)
 {
-    return 1.0 - textures[heightmapTextureSet].SampleGrad(globalSampler, uv, gx, gy).r;
+    return 1.0 - textures[material().heightTextureSet].SampleGrad(globalSampler, uv, gx, gy).r;
 }
 
 // UV po paralaksie dla piksela w worldPos z normalną N (strona widziana przez kamerę). Bez paralaksy - uv bez zmian.
@@ -93,7 +93,7 @@ float2 parallaxUv(float2 uv, float3 worldPos, float3 N)
     const float3 gradV = (dp2perp * gx.y + dp1perp * gy.y) / det;
     // Promień wchodzi pod powierzchnię wzdłuż -V: na głębokości h przesuwa się w bok o -V * h / NdotV (część
     // styczna). Przy bardzo ukośnym patrzeniu przesunięcie rośnie bez granic - ograniczamy dzielnik.
-    const float2 fullOffset = -float2(dot(gradU, V), dot(gradV, V)) * scaleY / max(NdotV, 0.2);
+    const float2 fullOffset = -float2(dot(gradU, V), dot(gradV, V)) * material().parallaxDepth / max(NdotV, 0.2);
     // Więcej kroków przy patrzeniu z ukosa (dłuższa droga promienia w reliefie), mniej na wprost.
     const float steps = lerp(32.0, 8.0, NdotV);
     const float layer = 1.0 / steps;
@@ -121,6 +121,8 @@ float2 parallaxUv(float2 uv, float3 worldPos, float3 N)
 // sampleUv - UV odczytu mapy (po paralaksie), uv - UV siatki do układu stycznego (pochodne ekranowe bez skoków).
 float3 materialNormal(float3 N, float3 worldPos, float2 uv, float2 sampleUv)
 {
+    const uint normalTextureSet = material().normalTextureSet;
+    const float bumpIntensity = material().bumpIntensity;
     const float scale = materialOptics().w;
     if (scale <= 0.0)
         return perturbNormal(N, worldPos, uv, textures[normalTextureSet].Sample(globalSampler, sampleUv).xyz, bumpIntensity);
@@ -155,13 +157,13 @@ float3 materialEmission(float3 emissiveTexture)
     return emissiveTexture * materialEmissiveTextureFactor() + materialEmissiveFactor();
 }
 
-// Warstwy materiału z push constants do opisu powierzchni: lakier (clearcoat), meszek, rozpraszanie podpowierzchniowe
+// Warstwy materiału z rekordu materiału do opisu powierzchni: lakier (clearcoat), meszek, rozpraszanie podpowierzchniowe
 // i opalizacja. Jedno miejsce dla wszystkich shaderów materiałów (default, G-Buffer, roślinność, teren) - nowy
 // parametr materiału dopisany tutaj działa wszędzie. G-Buffer zapisuje z nich tylko lakier (reszta = ścieżka forward).
 void applyMaterialLayers(inout SurfaceData s)
 {
-    s.clearcoat = clearcoat;
-    s.clearcoatRoughness = clearcoatRoughness;
+    s.clearcoat = material().clearcoat;
+    s.clearcoatRoughness = material().clearcoatRoughness;
     const float4 sheen = materialSheen();
     s.sheenColor = sheen.rgb;
     s.sheenRoughness = sheen.a;
@@ -170,7 +172,7 @@ void applyMaterialLayers(inout SurfaceData s)
     s.iridescenceThickness = materialIridescence().y;
 }
 
-// Anizotropia materiału (metal szczotkowany): siła z push constants i kierunek odblasku w świecie - oś u tekstury
+// Anizotropia materiału (metal szczotkowany): siła z rekordu materiału i kierunek odblasku w świecie - oś u tekstury
 // (jak w perturbNormal: z pochodnych ekranowych pozycji i UV, bez tangentów w wierzchołkach), rzutowana na
 // płaszczyznę styczną i obrócona wokół normalnej o materialAnisotropy().y. uv - UV siatki (gładkie pochodne).
 // Woła ją shader forward po ustawieniu s.normal i s.worldPos.

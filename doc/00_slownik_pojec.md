@@ -189,13 +189,15 @@ klasy, które je realizują.
 
 | Nazwa | Co to jest | Rola w silniku | Plik |
 |---|---|---|---|
-| `MaterialPushConstants` | 240 B danych obiektu/materialu | Macierz modelu, kolory, czynniki PBR, indeksy tekstur, warstwy terenu | `render/push_constants.h` |
+| `ObjectPushConstants` | 80 B danych na rysowanie | Macierz modelu, numer rekordu materiału, instancing, `lodFade` | `render/push_constants.h` |
+| `GpuMaterialData` | Rekord bufora materiałów (240 B) | Kolory, czynniki PBR, indeksy tekstur, lakier, warstwy terenu, pakiet half | `render/push_constants.h` |
 | `ShadowPushConstants` | Dane do mapy cieni | Macierz modelu, `lightViewProj`, alpha cutoff, tekstura | `render/push_constants.h` |
 | `TerrainShadowPushConstants` | Cień terenu teselowanego | Macierz, światło, heightmapa, skala Y, teselacja | `render/push_constants.h` |
 | `SkinVertex` | Dane kości wierzchołka | `joints[4]` + `weights[4]`; drugi bufor wierzchołków | `core/types.h` |
 
 > Układ bajtów `*PushConstants` musi odpowiadać blokowi w HLSL
-> (`shared/material_push.hlsl`, `shared/shadow_push.hlsl`). `static_assert`
+> (`shared/object_push.hlsl`, `shared/shadow_push.hlsl`), a `GpuMaterialData` -
+> strukturze `MaterialData` w `shared/material_data.hlsl`. `static_assert`
 > pilnuje rozmiaru.
 
 ---

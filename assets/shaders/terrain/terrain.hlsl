@@ -4,7 +4,7 @@
 #include "shared/terrain_height.hlsl"
 #include "shared/gbuffer_output.hlsl"   // teren zapisuje G-Buffer - oświetlenie, cienie i mgłę liczy deferred
 
-#include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/object_push.hlsl"   // push constants obiektu + rekord materiału (push_constants.h)
 #include "shared/material_sampling.hlsl"   // materialEmission, applyMaterialLayers (parametry Material)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
@@ -72,7 +72,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
-    output.matColor = baseColorFactor;
+    output.matColor = material().baseColorFactor;
     output.localPosXZ = input.position.xz;
     return output;
 }
@@ -85,17 +85,18 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : S
     // LOD dzielą wspólną krawędź identycznie, więc na granicy nie ma szczelin. (Dawniej jeden współczynnik na cały węzeł,
     // zależny od jego LOD: wspólna krawędź była z jednej strony pocięta na 4 kawałki podniesione do terenu, z drugiej na 1-2.)
     // Krawędź k leży naprzeciw wierzchołka k.
+    const MaterialData mat = material();   // parametry terenu z rekordu materiału (shared/material_data.hlsl)
     if (!terrainHeightmapEnabled())
     {
-        output.EdgeTessFactor[0] = tessellationFactor;
-        output.EdgeTessFactor[1] = tessellationFactor;
-        output.EdgeTessFactor[2] = tessellationFactor;
-        output.InsideTessFactor  = tessellationFactor;
+        output.EdgeTessFactor[0] = mat.tessellationFactor;
+        output.EdgeTessFactor[1] = mat.tessellationFactor;
+        output.EdgeTessFactor[2] = mat.tessellationFactor;
+        output.InsideTessFactor  = mat.tessellationFactor;
         return output;
     }
-    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
-    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
-    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
+    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
+    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
+    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
     output.InsideTessFactor  = max(output.EdgeTessFactor[0], max(output.EdgeTessFactor[1], output.EdgeTessFactor[2]));
     return output;
 }
@@ -144,8 +145,9 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
     if (terrainHeightmapEnabled())
     {
         // Wysokość: wspólna funkcja z shaderem map cieni terenu (shared/terrain_height.hlsl).
-        position.y = terrainHeightAt(textures[heightmapTextureSet], globalSampler, position.xz, layerWorldSize, scaleY);
-        normal = terrainNormalAt(textures[heightmapTextureSet], globalSampler, position.xz, layerWorldSize, scaleY);
+        const MaterialData mat = material();
+        position.y = terrainHeightAt(textures[mat.terrainHeightmapTextureSet], globalSampler, position.xz, mat.layerWorldSize, mat.terrainScaleY);
+        normal = terrainNormalAt(textures[mat.terrainHeightmapTextureSet], globalSampler, position.xz, mat.layerWorldSize, mat.terrainScaleY);
     }
     
     float4 worldPos4 = mul(model, float4(position, 1.0));
@@ -155,7 +157,7 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
     output.worldNormal = normalize(mul(normalMatrix(model), normal));
     output.color = color;
     output.texCoord = texCoord;
-    output.matColor = baseColorFactor;
+    output.matColor = material().baseColorFactor;
     output.localPosXZ = position.xz;
     
     return output;
@@ -194,12 +196,12 @@ float3 sampleTerrainLayer(uint index, float2 uv)
 GBufferOutput fragmentMain(VertexOutput input)
 {
     // Domyślny kolor pobierany z głównej tekstury dyfuzyjnej
-    float4 baseColor = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * baseColorFactor;
+    float4 baseColor = textures[material().baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * material().baseColorFactor;
 
     // KROK 1: MIESZANIE WIELU WARSTW TEKSTUR (Texture Splatting)
     if (terrainLayerCount() > 0)
     {
-        float worldSize = max(layerWorldSize, 0.0001);
+        float worldSize = max(material().layerWorldSize, 0.0001);
         // Współrzędne UV dla maski są rozciągnięte na całą wielkość terenu [0.0, 1.0]
         float2 maskWorldUV = input.localPosXZ / worldSize;
         
@@ -220,22 +222,22 @@ GBufferOutput fragmentMain(VertexOutput input)
         baseColor.rgb = blended;
     }
 
-    if (baseColor.a < alphaMaskCutoff)
+    if (baseColor.a < material().alphaMaskCutoff)
         discard;
 
     SurfaceData surf = surfaceDefaults();
     surf.albedo = baseColor.rgb;
     surf.alpha = 1.0;
-    float3 metallicRoughness = textures[physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
-    surf.metallic = metallicRoughness.x * metallicFactor;
-    surf.roughness = metallicRoughness.y * roughnessFactor;
-    surf.ao = textures[occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    surf.emissive = materialEmission(textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
+    float3 metallicRoughness = textures[material().physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
+    surf.metallic = metallicRoughness.x * material().metallicFactor;
+    surf.roughness = metallicRoughness.y * material().roughnessFactor;
+    surf.ao = textures[material().occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
+    surf.emissive = materialEmission(textures[material().emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
     surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
-                                textures[normalTextureSet].Sample(globalSampler, input.texCoord).xyz, bumpIntensity);
+                                textures[material().normalTextureSet].Sample(globalSampler, input.texCoord).xyz, material().bumpIntensity);
     surf.worldPos = input.worldPos;
     // Lakier (np. mokry teren po deszczu) i emisja z Material. Transformacji UV teren nie bierze: jego UV to położenie
-    // na mapie (maski warstw), a powtarzanie tekstur warstw ustala layerWorldSize.
+    // na mapie (maski warstw), a powtarzanie tekstur warstw ustala layerWorldSize (rekord materiału).
     applyMaterialLayers(surf);
     return packGBuffer(surf);
 }

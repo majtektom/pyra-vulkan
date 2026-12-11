@@ -2,7 +2,7 @@
 
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
-#include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/object_push.hlsl"   // push constants obiektu + rekord materiału (push_constants.h)
 #include "shared/material_sampling.hlsl"   // materialUv, materialEmission, applyMaterialLayers (parametry Material)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
@@ -43,7 +43,7 @@ VertexOutput vertexMain(VertexInput input)
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);   // Material::uvScale/uvOffset/uvScrollSpeed
-    output.matColor = baseColorFactor;
+    output.matColor = material().baseColorFactor;
     return output;
 }
 
@@ -51,21 +51,21 @@ VertexOutput vertexMain(VertexInput input)
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Kolor bazowy (tekstura x kolor wierzchołka x kolor materiału); poniżej progu alfy - piksel odrzucony.
-    float4 baseColor = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * input.matColor;
-    if (baseColor.a < alphaMaskCutoff)
+    float4 baseColor = textures[material().baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * input.matColor;
+    if (baseColor.a < material().alphaMaskCutoff)
         discard;
 
     // Powierzchnia: glTF trzyma metaliczność (B) i chropowatość (G) w jednej teksturze.
     SurfaceData s = surfaceDefaults();
     s.albedo = baseColor.rgb;
     s.alpha = baseColor.a;
-    float3 metallicRoughness = textures[physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
-    s.metallic = metallicRoughness.x * metallicFactor;
-    s.roughness = metallicRoughness.y * roughnessFactor;
-    s.ao = textures[occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    s.emissive = materialEmission(textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
+    float3 metallicRoughness = textures[material().physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
+    s.metallic = metallicRoughness.x * material().metallicFactor;
+    s.roughness = metallicRoughness.y * material().roughnessFactor;
+    s.ao = textures[material().occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
+    s.emissive = materialEmission(textures[material().emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
     s.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
-                             textures[normalTextureSet].Sample(globalSampler, input.texCoord).xyz, bumpIntensity);
+                             textures[material().normalTextureSet].Sample(globalSampler, input.texCoord).xyz, material().bumpIntensity);
     s.worldPos = input.worldPos;
     applyMaterialLayers(s);   // np. Material::subsurface - prześwitujące liście pod słońce
 

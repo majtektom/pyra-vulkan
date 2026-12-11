@@ -109,10 +109,11 @@ public:
     
     /**
      * @brief Rysuje klatkę sceny na podstawie wyekstrahowanych paczek geometrii i widoku kamery.
-     * @param scene Dane geometryczne i światła widoczne w danej klatce.
+     * @param scene Dane geometryczne i światła widoczne w danej klatce. Renderer wpisuje do paczek numer
+     *        rekordu materiału (RenderPacket::materialIndex), poza tym ich nie zmienia.
      * @param view Parametry rzutowania kamery (macierze View i Projection).
      */
-    void render(const RenderScene& scene, const RenderView& view);
+    void render(RenderScene& scene, const RenderView& view);
     
     /**
      * @brief Czeka na zakończenie wszystkich operacji wykonywanych aktualnie przez GPU.

@@ -177,11 +177,18 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   (`shared/surface.hlsl`). Meszek `sheenColor`, `subsurface`, `iridescence`, anizotropię `anisotropy`/`anisotropyRotation` (metal
   szczotkowany; kierunek z osi u tekstury - `applyMaterialAnisotropy`) liczy tylko shader forward - obiekt
   nieprzezroczysty z nimi idzie do `OpaquePass` zamiast G-Buffera (`MaterialShaderParams::forwardShading`).
-  Parametry materiału w push constants to 48 liczb half w 24 słowach (`packMaterialParams` w `render_types.h` <->
-  `material*()` w `material_push.hlsl`): słowa 0-11 w `materialPack`, 12-23 w polach warstw terenu `layerTextureSets`
-  (zwykłe siatki ich nie używają; teren nie dostaje tych parametrów), wolne słowa 15-23; `uvScrollSpeed` używa `timeSeconds` z UBO. Trafiają do shadera przez `MaterialShaderParams` (`render_types.h`, paczka
-  `shaderParams`); push constants mają 256 B bez zapasu - indeksy warstw terenu są spakowane po 16 bitów
-  (`layerTextureSets`). Nowy shader zwykłych siatek: tekstury przez `sampleMaterialTexture`/`materialNormal`/
+  Parametry materiału leżą w BUFORZE MATERIAŁÓW klatki (binding 5 setu 0): rekord `GpuMaterialData`
+  (`push_constants.h`, 240 B) = `MaterialData` w `shared/material_data.hlsl` (kolor, PBR, indeksy tekstur, lakier,
+  paralaksa, dane terenu: warstwy, mapa wysokości, teselacja + pakiet 48 liczb half w 24 słowach `pack` -
+  `packMaterialParams` w `render_types.h` <-> `material*()`; wolne słowa 15-23, tablicę wolno powiększyć). Rekord
+  na każdy RÓŻNY materiał w klatce: `prepareRenderPacket` liczy `RenderPacket::materialHash` (`materialBatchHash`),
+  `assignMaterialRecords` (renderer_textures.cpp, początek `render`) daje paczkom o tym samym skrócie wspólny
+  `materialIndex` (maks. `kMaxMaterialsPerFrame` = 8192; profil "rekordy materiałów"). Push constants obiektu to tylko
+  80 B (`ObjectPushConstants` = `shared/object_push.hlsl`: macierz, `materialIndex`, `instanceBase`, `useInstances`,
+  `lodFade`); w shaderze `material().pole` albo `const MaterialData mat = material();`. Nowe pole materiału = rekord
+  C++, `MaterialData` HLSL, `makeGpuMaterial` i `materialBatchHash`. Serie instancji G-Buffera porównują `materialIndex`.
+  `uvScrollSpeed` używa `timeSeconds` z UBO. Do paczki parametry trafiają przez `MaterialShaderParams` (`render_types.h`,
+  `shaderParams`). Nowy shader zwykłych siatek: tekstury przez `sampleMaterialTexture`/`materialNormal`/
   `materialEmission`, UV przez `materialUv` (`shared/material_sampling.hlsl`). Galeria wszystkich materiałów:
   03_flyaround (`material_gallery.cpp`, `FLY_CAMERA=0,7,-24,0,1,-44`).
 - Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
@@ -209,8 +216,9 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   (`transferTimeline()`), a grafika robi acquire dopiero po jej wartości. Zwalnianie buforów obrazów i siatek
   planuj przez `resource_retirement` na `graphicsTimeline()`, nie przez odliczanie klatek CPU.
 - Push constants: struktury w `render/push_constants.h` (static_assert na rozmiar) muszą mieć ten sam układ co blok
-  w shaderze - materiał: `shared/material_push.hlsl`, cienie: `shared/shadow_push.hlsl` (include, nie kopiować
-  bloku do shadera); nowe pole dopisać w obu miejscach.
+  w shaderze - obiekt: `shared/object_push.hlsl` (dołącza `shared/material_data.hlsl`), cienie: `shared/shadow_push.hlsl`
+  (include, nie kopiować bloku do shadera); nowe pole dopisać w obu miejscach. Do push constants trafia tylko to, co
+  różni się między rysowaniami - parametry materiału idą do rekordu w buforze materiałów.
 - Dane terenu w paczce to `RenderPacket::terrain` (`TerrainSurface`, wspólny dla paczek jednego terenu); indeksy
   tekstur warstw ustala `resolveTerrainSurfaces` w `render()` (jeden wątek) - nie zmieniać go w `prepareRenderPacket`
   (wołane równolegle).
