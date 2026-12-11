@@ -41,4 +41,8 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 // niebo (COMBINED_IMAGE_SAMPLER, sześcian), binding 1 = poziom mip mapy docelowej (STORAGE_IMAGE). Push descriptor.
 [[nodiscard]] VkDescriptorSetLayout createIblPrefilterSetLayout(VkDevice device);
 
+// Set compute shadera z jednym obrazem do zapisu (binding 0 = STORAGE_IMAGE), np. tablica nieba (skydome_renderer.cpp).
+// Push descriptor.
+[[nodiscard]] VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device);
+
 }  // namespace engine3d

@@ -83,6 +83,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
             Profiler::get().count("komórki tylko cieni", st.shadowCells);
             Profiler::get().count("komórki zasłonięte", st.occludedCells);
             Profiler::get().count("komórki pominięte", st.cells - st.cameraCells - st.shadowCells);
+            Profiler::get().count("obiekty za daleko (w komórkach)", st.skippedFarEntities);
         } else {
             visits_.clear();
             for (const auto& e : scene.getEntities()) visits_.push_back({e.get(), false});
@@ -180,7 +181,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
             }
             collectEntity(visit, myBuf);
         }
-    });
+    }, 64);
     }
 
     // ------------------------------------------------------------------

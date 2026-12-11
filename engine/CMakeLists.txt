@@ -218,6 +218,7 @@ add_shader_bundle(
     skydome.vert.hlsl=skydome.hlsl@vertexMain
     skydome.frag.hlsl=skydome.hlsl@fragmentMain
     skydome_clouds.frag.hlsl=skydome.hlsl@fragmentClouds
+    skydome_lut.comp.hlsl=skydome.hlsl@mainSkyLut
 )
 
 add_shader_bundle(

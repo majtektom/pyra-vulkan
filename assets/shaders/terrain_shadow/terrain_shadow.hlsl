@@ -11,7 +11,7 @@ cbuffer PushConstants
     float scaleY;
     float tessellationFactor;             // ten sam co na ekranie
     float layerWorldSize;                 // szerokość terenu w jednostkach
-    float tessellationDistance;           // ta sama co na ekranie (terrainEdgeTess)
+    float tessellationEdgePixels;         // ta sama co na ekranie (terrainEdgeTess, długość kawałka w pikselach)
 };
 
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
@@ -51,9 +51,9 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_Pri
 {
     PatchConstants o;
     // Ta sama funkcja co na ekranie (shared/terrain_height.hlsl) - cień z dokładnie tej geometrii, którą widać.
-    o.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
-    o.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
-    o.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationFactor, tessellationDistance);
+    o.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationEdgePixels);
+    o.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationEdgePixels);
+    o.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[heightmapTextureSet], layerWorldSize, tessellationEdgePixels);
     o.InsideTessFactor = max(o.EdgeTessFactor[0], max(o.EdgeTessFactor[1], o.EdgeTessFactor[2]));
     return o;
 }

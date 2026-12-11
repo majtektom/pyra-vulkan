@@ -33,7 +33,7 @@ struct MaterialData
     uint terrainHeightmapTextureSet;        // teren teselowany: mapa wysokości
     float terrainScaleY;                    // teren: skala wysokości
     float tessellationFactor;               // teselacja terenu: podział krawędzi blisko kamery
-    float tessellationDistance;             // do tej odległości od kamery pełna teselacja (terrainEdgeTess)
+    float tessellationEdgePixels;           // teselacja terenu: docelowa długość kawałka krawędzi na ekranie [piksele]
     uint pad0;
     // 12 warstw terenu: indeks tekstury warstwy (młodsze 16 bitów) i maski przejścia (starsze 16 bitów).
     uint4 layerTextureSets[3];

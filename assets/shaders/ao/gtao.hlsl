@@ -29,7 +29,7 @@ cbuffer AoPush
     uint pad1;
 };
 
-[[vk::binding(0, 0)]] Texture2D<float4> inputA;      // mainAo: pozycja świata (G-Buffer), mainBlur: surowe AO
+[[vk::binding(0, 0)]] Texture2D<float4> inputA;      // mainAo: głębokość w układzie kamery (G-Buffer, .x), mainBlur: surowe AO
 [[vk::binding(1, 0)]] Texture2D<float4> inputB;      // mainAo: normalna (G-Buffer, [0,1])
 [[vk::binding(2, 0)]] RWTexture2D<float2> aoRaw;     // mainAo: (zasłonięcie, odległość od kamery)
 [[vk::binding(3, 0)]] RWTexture2D<float> aoOut;      // mainBlur: wynik dla deferred
@@ -39,12 +39,14 @@ static const float kHalfPi = 1.57079633;
 static const uint kSlices = 2;
 static const uint kSteps = 6;
 
-// Pozycja w układzie kamery piksela G-Buffera; w = 0 - tło (niebo), brak geometrii.
+// Pozycja w układzie kamery piksela G-Buffera z jego głębokości (packGBuffer); w = 0 - tło (niebo), brak geometrii.
+// Promień przez środek piksela z ogniskowych rzutu (projY = |[1][1]|; NDC Vulkana ma Y w dół, kamera Y w górę).
 float4 viewPosAt(int2 pixel)
 {
-    float4 wp = inputA.Load(int3(pixel, 0));
-    if (wp.w < 0.5) return float4(0, 0, 0, 0);
-    return float4(mul(view, float4(wp.xyz, 1.0)).xyz, 1.0);
+    const float depth = inputA.Load(int3(pixel, 0)).x;
+    if (depth <= 0.0) return float4(0, 0, 0, 0);
+    const float2 ndc = (float2(pixel) + 0.5) / float2(fullW, fullH) * 2.0 - 1.0;
+    return float4(ndc.x / projX * depth, -ndc.y / projY * depth, -depth, 1.0);
 }
 
 // Szum 4 x 4 (macierz Bayera) - kolejne wartości możliwie daleko od siebie; rozmycie 4 x 4 go uśrednia.

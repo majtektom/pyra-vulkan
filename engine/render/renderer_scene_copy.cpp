@@ -97,7 +97,6 @@ void Renderer::RendererImpl::transitionDepthForSampling(VkCommandBuffer cmd, uin
                            .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
 
     registerSceneDepthForFrame(currentFrame_, imageIndex);
-    registerGBufferWorldPosForFrame(currentFrame_);
 }
 
 // Kopia koloru sceny (po deferred, przed przezroczystymi) - woda i szkło czytają ją do załamania światła.
@@ -139,12 +138,6 @@ void Renderer::RendererImpl::destroySceneColorResources() {
 void Renderer::RendererImpl::registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex) {
     writeBindlessImage(frameIndex, ensureBindlessIndex("ocean_scene_depth"), swapchain_->depthImageView(imageIndex),
                        sceneColorSampler_.handle(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-}
-
-// Pozycja świata z G-Buffera w bindless ("gbuffer_world_pos") - dla efektów, które potrzebują położenia piksela.
-void Renderer::RendererImpl::registerGBufferWorldPosForFrame(uint32_t frameIndex) {
-    writeBindlessImage(frameIndex, ensureBindlessIndex("gbuffer_world_pos"), gbufferViews_[3][frameIndex],
-                       gbufferSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 } // namespace engine3d

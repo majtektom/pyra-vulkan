@@ -7,6 +7,7 @@
 #include "render/renderer.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
+#include "render/descriptor_layouts.h"
 #include "core/math.h"
 #include "core/types.h"
 #include "object/skydome_renderer.h"
@@ -68,12 +69,90 @@ void SkydomeRenderer::init(Renderer* renderer) {
         .depthFormat(depthFormat)
         .build(device, pipelineLayout_, "skydome_clouds");
 
+    // Tablica nieba przeżywa przebudowę potoków (tryb siatki) - klatka w trakcie nagrywania już jej użyła.
+    if (skyLutPipeline_ == VK_NULL_HANDLE) createSkyLut(device);
+
     ready_ = true;
     // Raz: dołączamy przebieg chmur do renderera (gry nie muszą o nim wiedzieć).
     if (!cloudsPass_ && !renderer_->getFeature("SkydomeClouds")) {
         cloudsPass_ = std::make_shared<SkydomeCloudsPass>(weak_from_this());
         renderer_->addFeature(cloudsPass_);
     }
+}
+
+// Tablica nieba: mały obraz RGBA16F (kolor nieba po ekspozycji) i potok compute mainSkyLut z tymi samymi push
+// constants co niebo. Obraz trafia do tablicy bindless (bindFeatureImage w preRender), shader nieba czyta go po indeksie.
+void SkydomeRenderer::createSkyLut(VkDevice device) {
+    if (const char* v = std::getenv("ENGINE_SKY_LUT")) useSkyLut_ = v[0] != '0';
+    if (!useSkyLut_) return;
+    skyLutImage_ = VulkanImage::create2D(renderer_->context(), kSkyLutWidth, kSkyLutHeight, 1,
+                                         VK_FORMAT_R16G16B16A16_SFLOAT,
+                                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    skyLutView_ = skyLutImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
+    skyLutSampler_ = VulkanSampler(renderer_->context(), vk::createClampSampler(device, VK_FILTER_LINEAR));
+    skyLutSetLayout_ = createStorageImageSetLayout(device);
+    skyLutLayout_ = vk::createPipelineLayout(device, {renderer_->descriptorSetLayout(), skyLutSetLayout_},
+                                             sizeof(SkydomePushConstants), VK_SHADER_STAGE_COMPUTE_BIT, "skydome_lut");
+    skyLutPipeline_ = vk::createComputePipeline(device, skyLutLayout_, shaderDir_ + "/skydome_lut.comp.spv", "mainSkyLut");
+    skyLutInitialized_ = false;
+}
+
+// Pora dnia (cykl dnia i nocy z time_) oraz wysokość i kierunek słońca na niebie.
+void SkydomeRenderer::updateSun() {
+    config_.timeOfDay = std::fmod(11.0f + time_ * 0.05f, 24.0f);
+    if (config_.timeOfDay < 0.0f) config_.timeOfDay += 24.0f;
+    config_.timeOfDay = hour();
+
+    float hourAngle = (config_.timeOfDay - 6.0f) / 12.0f * PI;
+    float tiltRad = 35.0f * PI / 180.0f;
+    float y = std::sin(hourAngle) * std::cos(tiltRad);
+    config_.sunElevation = std::asin(y) * 180.0f / PI;
+    config_.sunAzimuth = std::atan2(std::sin(hourAngle) * std::sin(tiltRad), -std::cos(hourAngle)) * 180.0f / PI;
+}
+
+// Przed przebiegami klatki: słońce i wysokość kamery tej klatki, potem compute liczy tablicę nieba (256 x 128 tekseli
+// po 24 kroki rozpraszania - ułamek pracy w porównaniu z liczeniem każdego piksela nieba na ekranie).
+void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
+    if (!enabled_ || !ready_) return;
+    updateSun();
+    cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
+    if (skyLutPipeline_ == VK_NULL_HANDLE) return;
+
+    // Poprzednia klatka mogła jeszcze czytać tablicę (niebo, chmury, mapa otoczenia) - zapis dopiero po tych odczytach.
+    vk::imageBarrier(cmd, {.image = skyLutImage_.handle(),
+                           .oldLayout = skyLutInitialized_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                           .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                           .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+    skyLutInitialized_ = true;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutPipeline_);
+    VkDescriptorSet frameSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutLayout_, 0, 1, &frameSet, 0, nullptr);
+    VkDescriptorImageInfo storageInfo{VK_NULL_HANDLE, skyLutView_, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstBinding = 0;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    write.descriptorCount = 1;
+    write.pImageInfo = &storageInfo;
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutLayout_, 1, 1, &write);
+
+    const SkydomePushConstants push =
+        makePushConstants(view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, config_, -1, 0);
+    vkCmdPushConstants(cmd, skyLutLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, (kSkyLutWidth + 7) / 8, (kSkyLutHeight + 7) / 8, 1);
+
+    vk::imageBarrier(cmd, {.image = skyLutImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
+    // Set bindless tej klatki GPU już nie używa (renderer czekał na koniec poprzedniego użycia slotu).
+    skyLutIndex_ = renderer_->bindFeatureImage("skydome_lut", frameIndex, skyLutView_, skyLutSampler_.handle(),
+                                               VK_IMAGE_LAYOUT_GENERAL);
 }
 
 // Chmury przed terenem: ten sam shader nieba w trybie chmur, z głębokością sceny (chmura zakrywa tylko to, co dalej niż ona).
@@ -93,24 +172,15 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
         lastWireframe_ = currentWireframe;
         if (ready_) {
             renderer_->waitIdle();
-            cleanup(renderer_->device());
+            destroyDrawPipelines(renderer_->device());   // bez tablicy nieba - ta klatka już ją nagrała (preRender)
         }
         init(renderer_);
     }
 
     if (!ready_) return;
 
-    // Upływ pory dnia i wysokość słońca (cykl dnia i nocy)
-    config_.timeOfDay = std::fmod(11.0f + time_ * 0.05f, 24.0f);
-    if (config_.timeOfDay < 0.0f) config_.timeOfDay += 24.0f;
-    config_.timeOfDay = hour();
-    
-    float hourAngle = (config_.timeOfDay - 6.0f) / 12.0f * PI;
-    float tiltRad = 35.0f * PI / 180.0f;
-    float y = std::sin(hourAngle) * std::cos(tiltRad);
-    config_.sunElevation = std::asin(y) * 180.0f / PI;
-    config_.sunAzimuth = std::atan2(std::sin(hourAngle) * std::sin(tiltRad), -std::cos(hourAngle)) * 180.0f / PI;
-
+    // Upływ pory dnia i wysokość słońca (cykl dnia i nocy) - to samo co w preRender, wynik zależy tylko od czasu.
+    updateSun();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
     recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, pipeline_, -1);
@@ -125,8 +195,8 @@ void SkydomeRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameI
                        face.face + 1);
 }
 
-// Niszczy potoki nieba i chmur.
-void SkydomeRenderer::cleanup(VkDevice device) {
+// Niszczy potoki rysowania nieba i chmur (przebudowa po przełączeniu trybu siatki); tablica nieba zostaje.
+void SkydomeRenderer::destroyDrawPipelines(VkDevice device) {
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;
@@ -142,6 +212,23 @@ void SkydomeRenderer::cleanup(VkDevice device) {
     ready_ = false;
 }
 
+// Niszczy wszystko: potoki rysowania, potok i obraz tablicy nieba (zamykanie - GPU już skończyło pracę).
+void SkydomeRenderer::cleanup(VkDevice device) {
+    destroyDrawPipelines(device);
+    if (skyLutPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device, skyLutPipeline_, nullptr);
+    if (skyLutLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, skyLutLayout_, nullptr);
+    if (skyLutSetLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, skyLutSetLayout_, nullptr);
+    skyLutPipeline_ = VK_NULL_HANDLE;
+    skyLutLayout_ = VK_NULL_HANDLE;
+    skyLutSetLayout_ = VK_NULL_HANDLE;
+    // Obraz zostaje wpisany w sety bindless, ale nic go już nie odczyta (zamykanie albo dodatek wyłączony).
+    skyLutView_ = VK_NULL_HANDLE;
+    skyLutImage_.reset();
+    skyLutSampler_.reset();
+    skyLutIndex_ = kSkyLutMissing;
+    ready_ = false;
+}
+
 void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time,
                                          VkDescriptorSet cloudDescriptorSet, const SkydomeConfig& config, VkPipeline pipeline,
                                          int depthIndex, uint32_t captureFace) const {
@@ -152,6 +239,19 @@ void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Ve
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             pipelineLayout_, 0, 1, &cloudDescriptorSet, 0, nullptr);
 
+    const SkydomePushConstants push = makePushConstants(cameraPosition, time, config, depthIndex, captureFace);
+
+    vkCmdPushConstants(commandBuffer, pipelineLayout_,
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, sizeof(SkydomePushConstants), &push);
+
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);   // jeden trójkąt na cały ekran (wierzchołki z SV_VertexID)
+}
+
+// Push constants nieba: kamera (z ekspozycją), czas chmur, słońce, parametry powietrza, chmury, ściana mapy otoczenia
+// i indeks tablicy nieba. depthIndex >= 0 - przebieg chmur przed terenem (tekstura głębokości sceny).
+SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPosition, float time, const SkydomeConfig& config,
+                                                        int depthIndex, uint32_t captureFace) const {
     const Vec3 sunDir = getSunDirection();
     const SkyAtmosphere& air = atmosphere_;
 
@@ -190,12 +290,8 @@ void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Ve
     push.cloudParams[2] = config.cloudHeight;
     push.cloudParams[3] = static_cast<float>(std::max(depthIndex, 0));   // przebieg chmur: tekstura głębokości sceny
     push.captureFace = captureFace;
-
-    vkCmdPushConstants(commandBuffer, pipelineLayout_,
-                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                       0, sizeof(SkydomePushConstants), &push);
-
-    vkCmdDraw(commandBuffer, 3, 1, 0, 0);   // jeden trójkąt na cały ekran (wierzchołki z SV_VertexID)
+    push.skyLutIndex = skyLutIndex_;
+    return push;
 }
 
 // Pora dnia; ENGINE_SKY_HOUR=<godzina> ustawia ją na stałe w każdej grze (porównania zrzutów nieba).

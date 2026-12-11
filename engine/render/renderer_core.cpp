@@ -985,6 +985,13 @@ uint32_t Renderer::getTextureIndex(TextureHandle handle) const {
 uint32_t Renderer::getTextureIndex(const std::string& name) const {
     return impl_->getTextureIndex(name);
 }
+// Obraz dodatku pod stałym numerem tablicy bindless (numer z nazwy), wpisany do setu jednej klatki.
+uint32_t Renderer::bindFeatureImage(const std::string& name, uint32_t frameIndex, VkImageView view, VkSampler sampler,
+                                    VkImageLayout layout) {
+    const uint32_t index = impl_->ensureBindlessIndex(name);
+    impl_->writeBindlessImage(frameIndex, index, view, sampler, layout);
+    return index;
+}
 void Renderer::setClearColor(float r, float g, float b, float a) { impl_->clearColor_ = {{r,g,b,a}}; }
 void Renderer::setPresentMode(PresentMode mode) { impl_->setPresentMode(mode); }
 PresentMode Renderer::presentMode() const { return impl_->presentMode(); }

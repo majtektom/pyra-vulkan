@@ -67,6 +67,7 @@ struct RenderCellStats {
     uint32_t occludedCells = 0;  // w kadrze, ale zasłonięte (test kafli głębokości) - też tylko do cieni albo wcale
     uint32_t cellEntities = 0;   // obiekty w komórkach
     uint32_t dynamicEntities = 0;
+    uint32_t skippedFarEntities = 0;   // obiekty w odwiedzonych komórkach pominięte jako za dalekie (LOD "nie rysuj")
 };
 
 class RenderCells {
@@ -89,11 +90,19 @@ public:
     void setDebugOutput(std::vector<RenderCellDebugBox>* out) { debugOut_ = out; }
 
 private:
+    // Obiekt komórki: początek jego układu (od niego MeshComponent::chooseLod liczy odległość poziomów LOD) i
+    // odległość, dalej której nie jest już rysowany (nieskończoność - zawsze). gather odrzuca nim pojedyncze obiekty
+    // w odwiedzanej komórce - trawa i krzewy znikają dużo bliżej niż drzewa, z którymi dzielą komórkę.
+    struct CellEntity {
+        Entity* entity = nullptr;
+        Vec3 origin{};
+        float drawDistance = 0.0f;
+    };
     struct Cell {
         Vec3 min{}, max{};
         float maxDrawDistance = 0.0f;   // najdalej widoczny obiekt komórki (LOD "nie rysuj"), w jednostkach świata
         bool anyShadows = false;        // czy któryś obiekt rzuca cień
-        std::vector<Entity*> entities;
+        std::vector<CellEntity> entities;   // od najdalej widocznego (gather przerywa na pierwszym za dalekim)
     };
     // Drugi poziom siatki: blok kBlockCells x kBlockCells komórek z granicami i zasięgiem wszystkich swoich komórek.
     // Blok poza zasięgiem LOD albo poza kadrem i obszarem cieni odrzuca wszystkie swoje komórki jednym testem

@@ -41,28 +41,39 @@ float3 terrainNormalAt(Texture2D heightmap, SamplerState samp, float2 posXZ, flo
 /**
  * Podział krawędzi trójkąta terenu przy teselacji (współczynnik SV_TessFactor). Zależy TYLKO od krawędzi - jej długości i
  * odległości jej środka od kamery - więc dwa trójkąty dzielące krawędź (także z sąsiednich węzłów o różnym LOD) tną ją
- * identycznie i na granicy nie ma szczelin. Środek liczony symetrycznie (a + b), żeby obie strony dostały ten sam wynik.
+ * identycznie i na granicy nie ma szczelin. Środek i długość liczone symetrycznie (a + b, |b - a|), żeby obie strony
+ * dostały ten sam wynik.
  *
- * Docelowa długość kawałka: odstęp tekseli mapy wysokości / level blisko kamery (do `fullDistance`), dalej rośnie
- * z kwadratem odległości. Używają jej shader terenu (ekran) i shader cieni terenu - ta sama geometria.
+ * Kawałek ma mieć na ekranie ok. edgePixels pikseli (domyślnie 12): krawędź rzutujemy przez odległość jej środka od kamery (tak
+ * rzutuje się kulę - działa też dla krawędzi za kamerą i z boku kadru). Dzięki temu gęstość siatki na ekranie jest
+ * stała: blisko trójkąty są małe w świecie, w oddali duże, a nie "pełne" w trybie siatki. Nigdy drobniej niż teksel
+ * mapy wysokości - wysokość jest interpolowana dwuliniowo między tekselami, więc mniejsze trójkąty nie dodają kształtu.
+ * W oddali kawałek rośnie: dalej niż odległość, w której teksel ma edgePixels pikseli, docelowa długość kawałka rośnie
+ * proporcjonalnie do odległości (2x dalej = 2x dłuższy kawałek na ekranie). Odległe zbocza są małe i często za mgłą,
+ * a stałe 12 px w trybie siatki wyglądało jak pełna powierzchnia - siatka ma się upraszczać z odległością.
+ * Kamerę bierzemy z UBO klatki, także w przebiegu cieni (terrain_shadow) - cień ma tę samą geometrię co ekran.
  *
- * @param a, b          końce krawędzi (układ lokalny terenu)
- * @param model         macierz terenu (do odległości od kamery w świecie)
- * @param level         podział krawędzi długości jednego teksela blisko kamery (poziom teselacji)
- * @param fullDistance  do tej odległości [jednostki świata] pełna teselacja
+ * @param a, b        końce krawędzi (układ lokalny terenu)
+ * @param model       macierz terenu
+ * @param worldSize   szerokość terenu w jednostkach (do rozmiaru teksela)
+ * @param edgePixels  docelowa długość kawałka na ekranie [piksele] (Terrain: 48 / poziom teselacji)
  */
-float terrainEdgeTess(float3 a, float3 b, float4x4 model, Texture2D heightmap, float worldSize, float level, float fullDistance)
+float terrainEdgeTess(float3 a, float3 b, float4x4 model, Texture2D heightmap, float worldSize, float edgePixels)
 {
     uint w, h;
     heightmap.GetDimensions(w, h);
     const float texel = worldSize / max(float(w), 1.0);
-    const float3 mid = mul(model, float4((a + b) * 0.5, 1.0)).xyz;
-    const float dist = distance(mid, cameraPos.xyz);
-    // Dalej od fullDistance kawałek rośnie z KWADRATEM odległości - w oddali teselacja szybko znika (jak dawniej, gdy dzielił
-    // ją poziom LOD węzła), więc trójkątów nie przybywa.
-    const float far = max(1.0, dist / max(fullDistance, 0.001));
-    const float piece = texel * far * far / max(level, 1.0);
-    return clamp(length(b - a) / piece, 1.0, 64.0);
+    const float3 wa = mul(model, float4(a, 1.0)).xyz;
+    const float3 wb = mul(model, float4(b, 1.0)).xyz;
+    const float dist = max(distance((wa + wb) * 0.5, cameraPos.xyz), 0.001);
+    // Pikseli na jednostkę świata w tej odległości: proj[1][1] = 1 / tan(pół kąta widzenia), wysokość obrazu = 1 / screenTexelY.
+    const float pixelsPerUnit = abs(proj[1][1]) * 0.5 / (max(screenTexelY, 1e-6) * dist);
+    const float targetPixels = max(edgePixels, 0.5);
+    // Ile razy dalej jesteśmy niż odległość, w której teksel ma targetPixels pikseli (blisko: 1).
+    const float farScale = max(1.0, targetPixels / max(texel * pixelsPerUnit, 1e-4));
+    const float pieces = distance(wa, wb) * pixelsPerUnit / (targetPixels * farScale);
+    const float maxPieces = clamp(length(b - a) / texel, 1.0, 64.0);
+    return clamp(pieces, 1.0, maxPieces);
 }
 
 #endif

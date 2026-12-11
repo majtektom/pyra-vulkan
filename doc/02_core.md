@@ -181,7 +181,7 @@ engine.setFogEnd(3500.0f);
 engine.setWindTime(t);
 engine.setWindStrength(0.4f);          // roślinność
 engine.setTessellationEnabled(true);
-engine.setTessellationLevel(4.0f);
+engine.setTessellationLevel(4.0f);     // teren: kawałek krawędzi 48 / poziom px na ekranie (4 -> 12 px)
 engine.setWireframeEnabled(false);
 
 engine.setPresentMode(PresentMode::Fifo);       // V-Sync

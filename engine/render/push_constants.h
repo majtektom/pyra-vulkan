@@ -61,7 +61,7 @@ struct GpuMaterialData {
     uint32_t terrainHeightmapTextureSet = 0;    // teren teselowany: mapa wysokości
     float terrainScaleY = 0.0f;                 // teren: skala wysokości
     float tessellationFactor = 1.0f;            // teselacja terenu: podział krawędzi blisko kamery
-    float tessellationDistance = 1.0f;          // do tej odległości od kamery pełna teselacja (terrainEdgeTess)
+    float tessellationEdgePixels = 8.0f;        // teselacja terenu: docelowa długość kawałka krawędzi na ekranie [px]
     uint32_t pad0 = 0;                          // wyrównanie tablic niżej do 16 B
     // 12 warstw terenu: w każdym słowie indeks tekstury warstwy (młodsze 16 bitów) i maski przejścia (starsze).
     uint32_t layerTextureSets[kMaxTerrainLayers];
@@ -103,7 +103,7 @@ struct TerrainShadowPushConstants {
     float scaleY;
     float tessellationFactor;
     float layerWorldSize;
-    float tessellationDistance;
+    float tessellationEdgePixels;
     float pad[3];
 };
 static_assert(sizeof(TerrainShadowPushConstants) == 160, "układ jak w terrain_shadow.hlsl");
@@ -138,7 +138,7 @@ inline GpuMaterialData makeGpuMaterial(const RenderPacket& packet) {
     m.clearcoat = packet.shaderParams.clearcoat;
     m.clearcoatRoughness = packet.shaderParams.clearcoatRoughness;
     m.tessellationFactor = packet.tessellationFactor;
-    m.tessellationDistance = packet.tessellationDistance;
+    m.tessellationEdgePixels = packet.tessellationEdgePixels;
     std::memcpy(m.pack, packet.shaderParams.packed.data(), sizeof(m.pack));
     for (uint32_t& layer : m.layerTextureSets) layer = 0;
     if (const TerrainSurface* t = packet.terrain.get()) {
@@ -190,7 +190,7 @@ inline uint64_t materialBatchHash(const RenderPacket& packet) {
     pair(packet.occlusionTextureIndex, packet.emissiveTextureIndex);
     // lodFade celowo pominięte: w serii instancji każdy obiekt ma własny (GpuInstanceData::lodFade).
     pair(packet.material ? packet.material->getAlphaCutoff() : 0.5f, 0.0f);
-    pair(packet.tessellationFactor, packet.tessellationDistance);
+    pair(packet.tessellationFactor, packet.tessellationEdgePixels);
     pair(packet.heightTextureIndex, packet.parallaxDepth);
     pair(packet.shaderParams.clearcoat, packet.shaderParams.clearcoatRoughness);
     for (size_t i = 0; i < packet.shaderParams.packed.size(); i += 2) {

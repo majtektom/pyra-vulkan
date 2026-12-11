@@ -77,7 +77,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.hlsl`; działa
-  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
@@ -88,7 +88,10 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `TransformSystem` sprawdza po kolei (1/16 na klatkę, `ENGINE_STATIC_CHECK`) - przesunięcie widać z opóźnieniem.
 - Odrzucanie w ekstrakcji: komórki nieruchomych modeli (bloki 8 x 8 komórek odrzucane jednym testem) (`scene/render_cells.h`, `MeshComponent::stationary` - ustawia
   `spawnStaticModel`; obiekt w komórce nie może zmieniać `meshName`/`lods`, przesunięcie jest wykrywane) i paczki
-  poza kadrem jako `shadowOnly`. `ENGINE_RENDER_CELLS=0`, `ENGINE_FRUSTUM_CULL=0` - porównania. Encja z
+  poza kadrem jako `shadowOnly`. `ENGINE_RENDER_CELLS=0`, `ENGINE_FRUSTUM_CULL=0` - porównania. W odwiedzanej komórce `gather` odrzuca też pojedyncze obiekty
+  za ich odległością rysowania (`CellEntity::drawDistance`, obiekty od najdalej widocznego - pętla kończy się na pierwszym za dalekim).
+  Sortowanie paczek G-Buffera i cieni: klucz 48-bitowy + `radixSort` (`core/radix_sort.h`) - nowe kryterium sortowania = bity w kluczu
+  (`sortGBufferDraws`/`sortShadowDraws`); skrót buforów w kluczu może kolidować, serie i tak porównują prawdziwe bufory. Encja z
   `spawnStaticModel` to korzeń z pierwszą częścią modelu, dalsze części - dzieci.
 - Profiler klatki: `ENGINE_PROFILE=1` (co 3 s `[profil]` - czasy CPU sekcji: update gry, sekcje świata, nagrywanie
   cieni/G-Buffer, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
@@ -127,12 +130,18 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 
 ## Pułapki (już raz rozwiązane)
 
-- Pozycja świata w G-Bufferze musi być `R32G32B32A32_SFLOAT` (RGBA16F przy współrzędnych ~300 dawało shadow acne).
+- G-Buffer (`gbufferAttachmentFormat`, 28 B/piksel): albedo RGBA8 sRGB, normalna i AO/emisja RGBA16F, cel 3 = R32G32F:
+  głębokość w układzie kamery (0 - tło) + lakier. Pozycję świata odtwarza `gbufferWorldPosition` (`shared/gbuffer_output.hlsl`,
+  względem kamery, nie przez invViewProj); głębokość musi być 32-bitowa (RGBA16F przy współrzędnych ~300 dawało shadow acne).
 - Bias/normal-offset cieni skalowany rozmiarem teksela kaskady (`assets/shaders/shared/shadow_pcf.hlsl`).
 - Teren teselowany rzuca cień potokiem `terrain_shadow` (ta sama teselacja i `shared/terrain_height.hlsl` co ekran) -
   zmiana wysokości terenu w shaderze musi iść przez tę wspólną funkcję, inaczej wrócą "cienie znikąd".
-- Teselacja terenu: podział KAŻDEJ krawędzi liczy `terrainEdgeTess` (`shared/terrain_height.hlsl`) z jej długości i odległości jej
-  środka od kamery - nie jeden współczynnik na węzeł. Sąsiednie węzły o różnym LOD muszą dzielić wspólną krawędź identycznie,
+- Teselacja terenu: podział KAŻDEJ krawędzi liczy `terrainEdgeTess` (`shared/terrain_height.hlsl`) z jej długości na ekranie
+  (rzut przez odległość środka od kamery; kawałek `48 / poziom teselacji` px - domyślnie 12, nigdy drobniej niż teksel mapy
+  wysokości, a dalej niż tam, gdzie teksel ma tyle pikseli, kawałek rośnie z odległością - siatka upraszcza się w oddali;
+  `ENGINE_TERRAIN_EDGE_PIXELS`) - nie jeden współczynnik na węzeł. Siatka CPU przy teselacji jest o poziom
+  rzadsza (`cpuLodOf`) i bez mnożnika nachylenia. Tryb siatki od startu do zrzutów: `ENGINE_WIREFRAME=1`; ścieżka bez teselacji (karta bez `tessellationShader` - sama
+  siatka CPU z LOD): `ENGINE_TESSELLATION=0`. Sąsiednie węzły o różnym LOD muszą dzielić wspólną krawędź identycznie,
   inaczej na granicach LOD są szczeliny (06_terrain: `L` - siatka, `[`/`]` - odległość LOD). Ta sama funkcja w `terrain_shadow`.
   Normalna terenu teselowanego: `terrainNormalAt` (różnice na odległość teksela) - krótszy odstęp daje oświetlenie w "schodki".
 - Światło lokalne: `range` = odległość połowy jasności; światło i jego mapa cieni sięgają `range * kLightReachFactor`
@@ -170,8 +179,8 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   odrzucanie trójkątów poza kadrem; siatka bazowa rzadka, z WSPÓLNYMI wierzchołkami (sześcian z `box` pęka na
   krawędziach, wierzchołki bieguna kuli mają różne u - wysokość przy v = 0/1 stała), mapa wysokości miękka (ostre
   uskoki = schodki); tylko G-Buffer, bez efektów forward; `ENGINE_DISPLACEMENT=0` - porównanie), szkło `transmission`/`ior`/`refractionStrength` (tylko z `blendMode` != Disabled; czyta
-  kopię sceny - `shared/glass.hlsl`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze w W pozycji świata -
-  `encodeClearcoat`; maska "jest geometria" to W >= 0.5, nie W == 1). Rozszerzenia glTF (clearcoat, transmission, ior,
+  kopię sceny - `shared/glass.hlsl`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze drugi kanał celu 3 -
+  `encodeClearcoat`; maska "jest geometria" to głębokość > 0). Rozszerzenia glTF (clearcoat, transmission, ior,
   volume, dispersion, sheen, iridescence, anisotropy, emisja z barwą mapy `emissionTextureColor`) -> `applyGltfMaterialExtensions`.
   Warstwy materiału do `SurfaceData`: `applyMaterialLayers` (`material_sampling.hlsl`) - nowy shader materiału woła ją. Nowe pole `SurfaceData` = wartość domyślna w `surfaceDefaults()`
   (`shared/surface.hlsl`). Meszek `sheenColor`, `subsurface`, `iridescence`, anizotropię `anisotropy`/`anisotropyRotation` (metal

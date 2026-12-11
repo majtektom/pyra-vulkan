@@ -27,6 +27,7 @@
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
 #include "render/push_constants.h"
+#include "core/radix_sort.h"
 #include "render/shadow_quality.h"
 #include <algorithm>
 #include <array>
@@ -767,7 +768,6 @@ private:
 
     void registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex);
 
-    void registerGBufferWorldPosForFrame(uint32_t frameIndex);
 
     void createDeferredPipeline();
 
@@ -926,26 +926,20 @@ private:
     // GBuffer pipeline
     VkPipelineLayout gbufferPipelineLayout_ = VK_NULL_HANDLE;
     // Kolejność rysowania (pamięć wektorów między klatkami - bez alokacji co klatkę).
-    // Pola potrzebne do sortowania są KOPIOWANE z paczki: porównanie w std::sort czyta wtedy tylko ten mały
+    // Pola potrzebne do łączenia serii instancji są KOPIOWANE z paczki: gbufferBatchEnd czyta wtedy ten mały
     // element tablicy, a nie skacze po paczkach (~400 B każda, rozrzucone w pamięci) - mniej chybień cache.
     struct GBufferDraw {
-        uint64_t key = 0;                       // grupa (4 bity) | numer potoku w klatce (12) | pierścień (48)
-        VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka - drugi klucz (grupowanie tych samych modeli)
+        VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka (grupowanie tych samych modeli)
         uint32_t materialIndex = 0;             // rekord materiału (serie do instancingu - ten sam = identyczny materiał)
-        float distance = 0.0f;                  // kwadrat odległości od kamery - ostatni klucz (od przodu)
         int group = 0;                          // 0 zwykłe, 1 animowane, 2 własny materiał (teren)
         VkPipeline pipeline = VK_NULL_HANDLE;   // potok materiału dla grupy 2 / dwustronny dla grupy 0
         const RenderPacket* packet = nullptr;
     };
     std::vector<GBufferDraw> gbufferOrder_;
     std::vector<GBufferDraw> gbufferUnsorted_;        // paczki przed sortowaniem (sortujemy same klucze)
-    // Klucz sortowania 2 x 64 bity + numer paczki (24 B) - std::sort przestawia małe elementy, nie 56-bajtowe.
-    struct GBufferSortKey {
-        uint64_t primary = 0;      // GBufferDraw::key (grupa, potok, pierścień)
-        uint64_t secondary = 0;    // 32 bity skrótu (siatka, materiał) | 32 bity odległości
-        uint32_t index = 0;        // pozycja w gbufferUnsorted_
-    };
-    std::vector<GBufferSortKey> gbufferSortKeys_;
+    // Klucz sortowania (64 bity, układ w sortGBufferDraws) + numer paczki - radix sort (core/radix_sort.h).
+    std::vector<SortKey64> gbufferSortKeys_;
+    std::vector<SortKey64> sortScratch_;              // pamięć pomocnicza radixSort (G-Buffer i cienie)
     std::vector<VkPipeline> gbufferPipelineSlots_;   // potoki tej klatki -> mały numer do klucza sortowania
 
     // IBL: przechwycone niebo (6 warstw = ściany, mipmapy z blitów), głębokość do jego rysowania i rozmyta mapa
@@ -1003,6 +997,8 @@ private:
     VkPipelineLayout depthTilesLayout_ = VK_NULL_HANDLE;
     VkPipeline depthTilesPipeline_ = VK_NULL_HANDLE;
     std::vector<ShadowDraw> shadowOrder_;
+    std::vector<ShadowDraw> shadowUnsorted_;       // paczki cieni przed sortowaniem (sortujemy klucze)
+    std::vector<SortKey64> shadowSortKeys_;
     std::vector<const RenderPacket*> shadowPacketPtrs_;
     std::vector<std::pair<uint32_t, float>> shadowCandidates_;   // assignShadowSlots - bez alokacji co klatkę
     VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;

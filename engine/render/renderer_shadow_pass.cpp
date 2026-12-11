@@ -135,14 +135,23 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
 }
 
 // Kolejność rysowania cieni: raz na klatkę sortujemy paczki po rodzaju potoku (teren teselowany, zwykłe,
-// animowane) i siatce - wtedy w każdej z 8 warstw (4 kaskady + 4 światła) kolejne paczki mają ten sam potok
-// i bufory, a DrawBindCache pomija powtórne bindowanie. Głębokość nie jest sortowana: shader cienia jest prawie
-// pusty, więc kolejność od przodu niewiele daje. Przy okazji liczymy raz środek i połowę rozmiaru granic (AABB)
-// każdej paczki - test "czy paczka trafia w mapę cieni" robimy potem dla wszystkich warstw bez przeliczania.
+// animowane, przemieszczenie) i siatce - wtedy w każdej z 8 warstw (4 kaskady + 4 światła) kolejne paczki mają ten
+// sam potok i bufory, a DrawBindCache pomija powtórne bindowanie, a drawShadowCasterList łączy je w serie instancji.
+// Głębokość nie jest sortowana: shader cienia jest prawie pusty, więc kolejność od przodu niewiele daje. Przy okazji
+// liczymy raz środek i połowę rozmiaru granic (AABB) każdej paczki - test "czy paczka trafia w mapę cieni" robimy
+// potem dla wszystkich warstw bez przeliczania.
+// Klucz 48-bitowy (6 przejść radix sortu): [47-46] rodzaj  [45-16] skrót pary buforów (wierzchołki, indeksy)
+// [15-0] tekstura albedo
+// (seria instancji cieni wymaga tej samej tekstury - próg alfy liści). Radix sort (core/radix_sort.h) zamiast
+// std::sort z porównaniem, które przy każdym kroku sięgało do paczki przez wskaźnik. Zbieżność skrótów dwóch
+// siatek tylko przeplata ich paczki (drawShadowCasterList porównuje bufory przed połączeniem w serię).
 void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
+    PROFILE_SCOPE("cienie.sortowanie");
     scene.gatherShadowPackets(shadowPacketPtrs_);
-    shadowOrder_.clear();
-    shadowOrder_.reserve(shadowPacketPtrs_.size());
+    shadowUnsorted_.clear();
+    shadowUnsorted_.reserve(shadowPacketPtrs_.size());
+    shadowSortKeys_.clear();
+    shadowSortKeys_.reserve(shadowPacketPtrs_.size());
     for (const RenderPacket* p : shadowPacketPtrs_) {
         ShadowDraw d;
         d.packet = p;
@@ -158,15 +167,17 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
             d.center = (p->boundsMin + p->boundsMax) * 0.5f;
             d.extent = (p->boundsMax - p->boundsMin) * 0.5f;
         }
-        shadowOrder_.push_back(d);
+        uint64_t buffers = (reinterpret_cast<uintptr_t>(p->vertexBuffer) * 0x9E3779B97F4A7C15ull) ^
+                           (reinterpret_cast<uintptr_t>(p->indexBuffer) * 0xC2B2AE3D27D4EB4Full);
+        buffers >>= 34;   // 30 najstarszych (najlepiej wymieszanych) bitów
+        const uint64_t key = (static_cast<uint64_t>(d.kind) << 46) | (buffers << 16) | (p->diffuseTextureIndex & 0xFFFFu);
+        shadowSortKeys_.push_back({key, static_cast<uint32_t>(shadowUnsorted_.size())});
+        shadowUnsorted_.push_back(d);
     }
-    std::sort(shadowOrder_.begin(), shadowOrder_.end(), [](const ShadowDraw& a, const ShadowDraw& b) {
-        if (a.kind != b.kind) return a.kind < b.kind;
-        // std::less - ścisły porządek także dla niezwiązanych wskaźników (uchwyty Vulkana), jak w sortGBufferDraws.
-        if (a.packet->vertexBuffer != b.packet->vertexBuffer) return std::less<>{}(a.packet->vertexBuffer, b.packet->vertexBuffer);
-        if (a.packet->indexBuffer != b.packet->indexBuffer) return std::less<>{}(a.packet->indexBuffer, b.packet->indexBuffer);
-        return a.packet->diffuseTextureIndex < b.packet->diffuseTextureIndex;   // serie do instancingu
-    });
+    radixSort(shadowSortKeys_, sortScratch_);
+    shadowOrder_.clear();
+    shadowOrder_.reserve(shadowSortKeys_.size());
+    for (const SortKey64& k : shadowSortKeys_) shadowOrder_.push_back(shadowUnsorted_[k.index]);
 }
 
 namespace {
@@ -339,7 +350,7 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         push.heightmapTextureSet = packet.terrain->heightmapTextureIndex;
         push.scaleY = packet.terrain->scaleY;
         push.tessellationFactor = packet.tessellationFactor;
-        push.tessellationDistance = packet.tessellationDistance;
+        push.tessellationEdgePixels = packet.tessellationEdgePixels;
         push.layerWorldSize = packet.terrain->layerWorldSize;
         vkCmdPushConstants(cmd, terrainShadowPipelineLayout_,
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |

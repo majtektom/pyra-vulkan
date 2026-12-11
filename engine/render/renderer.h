@@ -285,6 +285,11 @@ public:
     VkBuffer getUniformBuffer(uint32_t frame) const;
     bool getTextureInfo(const std::string& name, VkImageView& outView, VkSampler& outSampler) const;
     bool getTextureInfo(TextureHandle handle, VkImageView& outView, VkSampler& outSampler) const;
+    // Obraz dodatku (np. tablica nieba liczona compute) w tablicy tekstur bindless pod nazwą `name`: wpisuje go do setu
+    // klatki frameIndex i zwraca numer, który shader podaje do textures[...]. Wołać co klatkę z preRender (set tej
+    // klatki GPU już nie używa); numer dla danej nazwy jest stały.
+    uint32_t bindFeatureImage(const std::string& name, uint32_t frameIndex, VkImageView view, VkSampler sampler,
+                              VkImageLayout layout);
 
 private:
     class RendererImpl;              // Wewnętrzna klasa implementacji niskopoziomowej Vulkana.

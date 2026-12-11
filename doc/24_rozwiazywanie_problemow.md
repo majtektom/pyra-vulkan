@@ -87,7 +87,7 @@ stop
 | brak cieni | `setShadowsEnabled(true)`, światło kierunkowe, `configureDirectionalShadow` |
 | cienie tylko blisko | zwiększ `halfSize` lub `startDistance`/`splitLambda` |
 | „cienie znikąd” na terenie | teselacja/wysokość w shaderze cienia inna niż na ekranie → wspólny `terrain_height.hlsl` |
-| paski/acne | pozycja świata w G-Bufferze musi być `RGBA32F`; bias/normal-offset |
+| paski/acne | głębokość w G-Bufferze (cel 3) musi być 32-bitowa, pozycja odtwarzana względem kamery (`gbufferWorldPosition`); bias/normal-offset |
 | migotanie krawędzi | stabilizacja do siatki tekseli; nie kwantyzuj kierunku słońca |
 | cienie lokalne obcięte | `depthClamp` tylko dla kaskad słońca; lokalne bez |
 

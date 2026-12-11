@@ -78,6 +78,15 @@ engine.getRenderer()->addFeature(skydome);
 skydome->setTime(czasGry);
 ```
 
+**Koszt na GPU.** Kolor nieba (rozpraszanie w atmosferze, 24 kroki wzdłuż promienia) zależy tylko od kierunku
+patrzenia względem słońca, więc `preRender` liczy go raz na klatkę compute do małej tablicy 256 x 128
+(`mainSkyLut` w `skydome.hlsl`, sky-view LUT) - piksel nieba tylko ją odczytuje (`skyColor`). Obraz trafia do tablicy
+bindless przez `Renderer::bindFeatureImage`. `ENGINE_SKY_LUT=0` - liczenie wprost (porównania). Najdroższe są chmury
+(szum na trzech przekrojach cumulusów + próbka w stronę słońca do cienia własnego): szum komórkowy liczy się tylko
+tam, gdzie może zmienić wynik, próbka cienia bierze zniekształcenie dziedziny z punktu piksela, a gwiazdy i plamy
+burzy liczą się tylko w nocy / w burzy. Uwaga przy pomiarach: niebo i oświetlenie deferred wykonują się na karcie
+częściowo równolegle - czas jednego przebiegu w `[profil GPU]` zawiera kawałek drugiego.
+
 Mimo nazwy nie ma już geometrii kopuły: niebo to jeden trójkąt na cały ekran, a kierunek patrzenia liczy się
 dla każdego piksela z macierzy kamery (dawna kopuła była siatką nad kwadratem i w narożnikach nie schodziła
 pod horyzont - prześwitywało czarne tło). Pod horyzontem widać przygaszony dalszy ciąg zamglonego horyzontu.

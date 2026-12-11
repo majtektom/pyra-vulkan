@@ -110,13 +110,22 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
 //     kawałek, a jego shader (teselacja, warstwy tekstur) jest najdroższy.
 // Kompromis 1 i 2: odległość dzielimy na pierścienie po kGBufferRing jednostek; w pierścieniu paczki są
 // pogrupowane po siatce (np. wszystkie drzewa jednego rodzaju) i materiale, dalej - po odległości.
-// Grupa, potok i pierścień są spakowane w jedną liczbę `key` (jedno porównanie zamiast trzech).
+// Wszystko to jest spakowane w JEDEN klucz 48-bitowy (od najstarszych bitów - najważniejsze):
+//   [47-46] grupa  [45-40] numer potoku w klatce  [39-30] pierścień  [29-16] skrót (siatka, materiał)
+//   [15-0] starsze bity odległości (bity dodatniego floata porównywane jako liczba dają ten sam porządek co float;
+//   16 starszych bitów to ok. 1% dokładności - do kolejności "od przodu" w pierścieniu wystarczy)
+// i sortowany pozycyjnie (radixSort, core/radix_sort.h): 6 przejść po bajcie, bez porównań.
+// Skrót ma tylko 14 bitów: zbieżność dwóch różnych par (siatka, materiał) przeplata ich paczki w pierścieniu
+// (gbufferBatchEnd i tak sprawdza siatkę i numer rekordu materiału) - mniej instancingu, ale obraz bez zmian.
 void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
     PROFILE_SCOPE("gbuffer.sortowanie");
     constexpr float kGBufferRing = 40.0f;
+    constexpr float kMaxRing = 1023.0f;       // 10 bitów pierścienia = 41 km; dalej wszystko w ostatnim pierścieniu
     const auto& packets = scene.getOpaquePackets();
     gbufferUnsorted_.clear();
     gbufferUnsorted_.reserve(packets.size());
+    gbufferSortKeys_.clear();
+    gbufferSortKeys_.reserve(packets.size());
     gbufferPipelineSlots_.clear();
     // Uchwyt potoku -> mały numer (kolejność pierwszego wystąpienia). Potoków jest kilka-kilkanaście,
     // więc wyszukiwanie liniowe jest szybsze niż mapa. Numer służy tylko do grupowania, nie do kolejności.
@@ -138,39 +147,27 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline
                      : packet.doubleSided && packet.boneBuffer == VK_NULL_HANDLE ? gbufferDoubleSidedPipeline_ : VK_NULL_HANDLE;
         d.vertexBuffer = packet.vertexBuffer;
-        d.distance = packet.distanceToCamera;
-        // distanceToCamera to kwadrat odległości; pierścień mieści się w 48 bitach nawet w kosmicznej skali.
-        const double ring = std::sqrt(std::max(static_cast<double>(packet.distanceToCamera), 0.0)) / kGBufferRing;
-        const uint64_t ringBits = static_cast<uint64_t>(std::min(ring, static_cast<double>((1ull << 48) - 1)));
-        d.key = (static_cast<uint64_t>(d.group) << 60) | (std::min<uint64_t>(pipelineSlot(d.pipeline), 0xFFF) << 48) | ringBits;
         // Rekord materiału (ustalony w assignMaterialRecords) - ten sam numer = identyczny materiał.
         d.materialIndex = packet.materialIndex;
+
+        // distanceToCamera to kwadrat odległości.
+        const float dist = std::max(packet.distanceToCamera, 0.0f);
+        const uint64_t ring = static_cast<uint64_t>(std::min(std::sqrt(dist) / kGBufferRing, kMaxRing));
+        uint64_t pair = (reinterpret_cast<uintptr_t>(d.vertexBuffer) ^ d.materialIndex) * 0x9E3779B97F4A7C15ull;
+        pair = (pair >> 50) & 0x3FFF;   // najstarsze bity iloczynu są najlepiej wymieszane
+        uint32_t distBits;
+        std::memcpy(&distBits, &dist, sizeof(distBits));
+        const uint64_t key = (static_cast<uint64_t>(d.group) << 46) | (std::min<uint64_t>(pipelineSlot(d.pipeline), 63) << 40) |
+                             (ring << 30) | (pair << 16) | (distBits >> 16);
+        gbufferSortKeys_.push_back({key, static_cast<uint32_t>(gbufferUnsorted_.size())});
         gbufferUnsorted_.push_back(d);
     }
     Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
 
-    // Drugi klucz: górne 32 bity - skrót pary (siatka, materiał), czyli grupowanie tych samych modeli z tym samym
-    // materiałem (kolejność grup jest dowolna, liczy się, że równe stoją obok siebie); dolne 32 bity - odległość.
-    // Bity dodatniego floata porównywane jako liczba całkowita dają ten sam porządek co sam float - to pozwala
-    // porównać wszystko dwoma porównaniami liczb. Zbieżność skrótów dwóch różnych par tylko przeplata ich
-    // paczki (gbufferBatchEnd i tak sprawdza siatkę i numer rekordu materiału) - nie psuje obrazu.
-    gbufferSortKeys_.resize(gbufferUnsorted_.size());
-    for (uint32_t i = 0; i < gbufferUnsorted_.size(); ++i) {
-        const GBufferDraw& d = gbufferUnsorted_[i];
-        uint64_t group = (reinterpret_cast<uintptr_t>(d.vertexBuffer) ^ d.materialIndex) * 0x9E3779B97F4A7C15ull;
-        group ^= group >> 32;
-        uint32_t distBits;
-        const float dist = std::max(d.distance, 0.0f);
-        std::memcpy(&distBits, &dist, sizeof(distBits));
-        gbufferSortKeys_[i] = {d.key, (group << 32) | distBits, i};
-    }
-    std::sort(gbufferSortKeys_.begin(), gbufferSortKeys_.end(), [](const GBufferSortKey& a, const GBufferSortKey& b) {
-        if (a.primary != b.primary) return a.primary < b.primary;
-        return a.secondary < b.secondary;
-    });
+    radixSort(gbufferSortKeys_, sortScratch_);
     gbufferOrder_.clear();
     gbufferOrder_.reserve(gbufferSortKeys_.size());
-    for (const GBufferSortKey& k : gbufferSortKeys_) gbufferOrder_.push_back(gbufferUnsorted_[k.index]);
+    for (const SortKey64& k : gbufferSortKeys_) gbufferOrder_.push_back(gbufferUnsorted_[k.index]);
 }
 
 // Seria do instancingu: zwykłe (nie animowane, bez własnego potoku materiału) paczki z tym samym potokiem,

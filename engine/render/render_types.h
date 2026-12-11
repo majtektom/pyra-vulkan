@@ -110,11 +110,18 @@ public:
     virtual MaterialShaderParams getShaderParams() const { return {}; }
 };
 
-// G-Buffer (rendering odroczony): 4 tekstury - albedo+metal, normalna+chropowatość, AO+emisja, pozycja świata.
-// Pozycja w 32-bitowych floatach (w 16 bitach przy współrzędnych ~300 pojawiał się shadow acne).
+// G-Buffer (rendering odroczony), 28 bajtów na piksel:
+//   0 - albedo + metaliczność: RGBA8 sRGB (barwa w 8 bitach jak tekstury, sRGB - bez pasów w ciemnych barwach),
+//   1 - normalna + chropowatość, 2 - AO + świecenie (> 1 - bloom): RGBA16F,
+//   3 - głębokość w układzie kamery + lakier: R32G32F. Pozycję świata odtwarza się z głębokości i promienia piksela
+//       (gbufferWorldPosition w shared/gbuffer_output.hlsl). Musi być pełny float - pozycja w 16 bitach przy
+//       współrzędnych ~300 dawała shadow acne; dawniej osobna tekstura RGBA32F (16 B) z całą pozycją.
 constexpr int kGBufferAttachmentCount = 4;
+// Format celu G-Buffera o numerze attachment (0..3) - wspólny dla tworzenia obrazów i potoków zapisujących G-Buffer.
 inline VkFormat gbufferAttachmentFormat(int attachment) {
-    return attachment == 3 ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
+    if (attachment == 0) return VK_FORMAT_R8G8B8A8_SRGB;
+    if (attachment == 3) return VK_FORMAT_R32G32_SFLOAT;
+    return VK_FORMAT_R16G16B16A16_SFLOAT;
 }
 
 /**
@@ -168,7 +175,7 @@ struct RenderPacket {
     std::array<float,4> materialColor{1,1,1,1};
     MaterialShaderParams shaderParams;         // emisja, UV, szkło, triplanar (z MaterialInstance::getShaderParams)
     float tessellationFactor = 1.0f;
-    float tessellationDistance = 1.0f;         // teren: do tej odległości od kamery pełna teselacja (terrainEdgeTess)           // teren: teselacja węzła (zależna od jego LOD)
+    float tessellationEdgePixels = 8.0f;       // teren: docelowa długość kawałka krawędzi na ekranie [px] (terrainEdgeTess)
     VkBuffer boneBuffer = VK_NULL_HANDLE;      // animacja szkieletowa: UBO z macierzami kości (push descriptor)
     VkDeviceSize boneOffset = 0;
     VkDeviceSize boneRange = 0;

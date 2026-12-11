@@ -81,7 +81,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
 HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : SV_PrimitiveID)
 {
     HS_CONSTANT_DATA_OUTPUT output;
-    // Podział każdej krawędzi zależy tylko od niej samej (długość, odległość jej środka od kamery) - sąsiednie węzły o różnym
+    // Podział każdej krawędzi zależy tylko od niej samej (długość na ekranie z odległości jej środka) - sąsiednie węzły o różnym
     // LOD dzielą wspólną krawędź identycznie, więc na granicy nie ma szczelin. (Dawniej jeden współczynnik na cały węzeł,
     // zależny od jego LOD: wspólna krawędź była z jednej strony pocięta na 4 kawałki podniesione do terenu, z drugiej na 1-2.)
     // Krawędź k leży naprzeciw wierzchołka k.
@@ -94,9 +94,9 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : S
         output.InsideTessFactor  = mat.tessellationFactor;
         return output;
     }
-    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
-    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
-    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationFactor, mat.tessellationDistance);
+    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
+    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
+    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
     output.InsideTessFactor  = max(output.EdgeTessFactor[0], max(output.EdgeTessFactor[1], output.EdgeTessFactor[2]));
     return output;
 }

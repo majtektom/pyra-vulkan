@@ -169,8 +169,15 @@ void RenderCells::rebuild(Scene& scene, MeshManager& meshes) {
                                        : inf;
         cell.maxDrawDistance = std::max(cell.maxDrawDistance, drawDistance);
         cell.anyShadows = cell.anyShadows || mc->castShadows;
-        cell.entities.push_back(e);
+        const Matrix4& world = t.getWorldMatrix();
+        cell.entities.push_back({e, Vec3{world.values[12], world.values[13], world.values[14]}, drawDistance});
         t.inRenderCells = true;
+    }
+    // Obiekty komórki od najdalej widocznego: gather kończy przegląd komórki na pierwszym, który jest za daleko
+    // nawet w najbliższym punkcie komórki. stable_sort - kolejność równych jak na liście encji (powtarzalność).
+    for (Cell& cell : cells_) {
+        std::stable_sort(cell.entities.begin(), cell.entities.end(),
+                         [](const CellEntity& a, const CellEntity& b) { return a.drawDistance > b.drawDistance; });
     }
     buildBlocks();
     stats_.cells = static_cast<uint32_t>(cells_.size());
@@ -224,6 +231,36 @@ void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frust
         const float reach = maxDrawDistance * lodScale;
         return lengthSq(nearest - camera) > reach * reach;
     };
+    // Obiekty odwiedzanej komórki, które z tej odległości jeszcze są rysowane. Ten sam warunek co chooseLod
+    // (odległość od początku układu obiektu), więc pominięty obiekt i tak nie dałby paczki - ani na ekran, ani do cieni.
+    // Komórka ma obiekty od najdalej widocznego: pierwszy za daleki nawet w najbliższym punkcie komórki kończy pętlę.
+    uint32_t skippedFar = 0;
+    auto addEntities = [&](const Cell& cell, bool shadowOnly) {
+        if (!lodEnabled) {
+            for (const CellEntity& ce : cell.entities) out.push_back({ce.entity, shadowOnly});
+            return;
+        }
+        const Vec3 nearest{std::clamp(camera.x, cell.min.x, cell.max.x), std::clamp(camera.y, cell.min.y, cell.max.y),
+                           std::clamp(camera.z, cell.min.z, cell.max.z)};
+        const float nearestSq = lengthSq(nearest - camera);
+        for (size_t i = 0; i < cell.entities.size(); ++i) {
+            const CellEntity& ce = cell.entities[i];
+            if (!std::isfinite(ce.drawDistance)) {
+                out.push_back({ce.entity, shadowOnly});
+                continue;
+            }
+            const float reach = ce.drawDistance * lodScale;
+            if (reach * reach < nearestSq) {   // ten i wszystkie dalsze (bliżej znikające) - za daleko
+                skippedFar += static_cast<uint32_t>(cell.entities.size() - i);
+                break;
+            }
+            if (lengthSq(ce.origin - camera) > reach * reach) {
+                ++skippedFar;
+                continue;
+            }
+            out.push_back({ce.entity, shadowOnly});
+        }
+    };
     if (debugOut_) debugOut_->clear();
     auto debugBox = [&](const Vec3& mn, const Vec3& mx, RenderCellDebugState state, bool block) {
         if (debugOut_) debugOut_->push_back({mn, mx, state, block});
@@ -265,15 +302,16 @@ void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frust
                         debugBox(cell.min, cell.max, occluded ? RenderCellDebugState::Occluded : RenderCellDebugState::ShadowOnly, false);
                     if (!casts) continue;
                     ++stats_.shadowCells;
-                    for (Entity* e : cell.entities) out.push_back({e, true});
+                    addEntities(cell, true);
                     continue;
                 }
             }
             debugBox(cell.min, cell.max, RenderCellDebugState::InView, false);
             ++stats_.cameraCells;
-            for (Entity* e : cell.entities) out.push_back({e, false});
+            addEntities(cell, false);
         }
     }
+    stats_.skippedFarEntities = skippedFar;
 }
 
 } // namespace engine3d

@@ -437,8 +437,10 @@ void Terrain::updateLeafLods(Node* node, const Vec3& camPos) {
         // Chropowatość/nachylenie jako stosunek różnicy wysokości do rozmiaru węzła
         float heightDiff = node->maxY - node->minY;
         float slope = heightDiff / (node->sizeXZ + 0.1f);
-        // Multiplier zwiększa odległość przejścia dla stromych/górzystych obszarów (maksymalnie 4.0x)
-        float multiplier = std::min(1.0f + slope * 2.0f, 4.0f);
+        // Multiplier zwiększa odległość przejścia dla stromych/górzystych obszarów (maksymalnie 4.0x). Przy teselacji
+        // nie jest potrzebny: shader dzieli krawędzie rzadkiej siatki aż do ~12 px na ekranie (terrainEdgeTess), więc
+        // kształt gór i tak jest pełny - mnożnik zostawiał w oddali gęstą siatkę CPU (w trybie siatki "pełne" zbocza).
+        float multiplier = tessellated_ ? 1.0f : std::min(1.0f + slope * 2.0f, 4.0f);
 
         node->lodLevel = 0;
         for (int pp = 0; pp < maxLodLevels_; ++pp) {
@@ -470,6 +472,8 @@ void Terrain::collectRenderPackets(
     bool tessellationActive,
     float tessellationLevel) 
 {
+    // Wybór LOD węzłów (update, następna klatka) wie, czy siatkę CPU zagęszcza teselacja.
+    tessellated_ = tessellationActive && heightmapEnabled;
     // Jedna powierzchnia (warstwy, mapa wysokości) dla wszystkich węzłów - paczki trzymają tylko wskaźnik.
     if (!surface_) surface_ = std::make_shared<TerrainSurface>();
     surface_->layerBlendEnabled = layerBlendEnabled;
@@ -491,10 +495,12 @@ void Terrain::collectRenderPackets(
 
         bool needLeftStitch = false, needRightStitch = false;
         bool needBottomStitch = false, needTopStitch = false;
-        // Przy teselacji siatka CPU jest o jeden LOD rzadsza. Zszywamy krawędzie na podstawie
-        // faktycznej gęstości siatek CPU, inaczej LOD0 i LOD1 (oba cpuLod 0) dostają niepotrzebne "wachlarze".
-        auto cpuLodOf = [tessellationActive](const Node* n) {
-            return tessellationActive && n->lodLevel > 0 ? n->lodLevel - 1 : n->lodLevel;
+        // Przy teselacji z mapą wysokości siatka CPU jest o jeden LOD rzadsza - shader i tak dzieli jej krawędzie do
+        // ~12 px na ekranie (aż do teksela), więc gęstsza siatka CPU tylko dokładałaby trójkątów. Zszywamy krawędzie na
+        // podstawie faktycznej gęstości siatek CPU.
+        const int coarsestLod = maxLodLevels_ - 1;
+        auto cpuLodOf = [this, coarsestLod](const Node* n) {
+            return tessellated_ ? std::min(n->lodLevel + 1, coarsestLod) : n->lodLevel;
         };
         
         // Safety: enforce LOD diff <= 1 at render time (catches any remaining violations)
@@ -516,11 +522,17 @@ void Terrain::collectRenderPackets(
         const int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
             needLeftStitch, needRightStitch, needBottomStitch, needTopStitch);
 
-        // Teselacja: podział krawędzi liczy shader z długości krawędzi i odległości jej środka od kamery (terrainEdgeTess w
-        // shared/terrain_height.hlsl) - nie ze współczynnika węzła, bo sąsiedzi o różnym LOD dzieliliby wspólną krawędź
-        // inaczej i powstawały szczeliny. Pełna gęstość do odległości przejścia na LOD1 (ten sam mnożnik setLodDistanceScale).
+        // Teselacja: podział krawędzi liczy shader z jej długości na ekranie (terrainEdgeTess w shared/terrain_height.hlsl)
+        // - nie ze współczynnika węzła, bo sąsiedzi o różnym LOD dzieliliby wspólną krawędź inaczej i powstawały szczeliny.
+        // Poziom teselacji = jak drobne kawałki: 48 / poziom pikseli (domyślny poziom 4 - 12 px), nigdy drobniej niż teksel.
         const float tessFactor = tessellationActive ? std::max(1.0f, tessellationLevel) : 1.0f;
-        const float tessDistance = node->sizeXZ * 4.0f * lodDistanceScale_;
+        // ENGINE_TERRAIN_EDGE_PIXELS=<px> ustawia długość kawałka na stałe (porównania gęstości i kosztu).
+        static const float fixedEdgePixels = [] {
+            const char* v = std::getenv("ENGINE_TERRAIN_EDGE_PIXELS");
+            return v ? std::max(1.0f, static_cast<float>(std::atof(v))) : 0.0f;
+        }();
+        const float edgePixels = fixedEdgePixels > 0.0f ? fixedEdgePixels
+                                                        : kTessellationPixelsAtLevel1 / std::max(tessellationLevel, 0.25f);
 
         const size_t indexSlot = static_cast<size_t>(cpuLod) * 16 + static_cast<size_t>(stitchConfig);
         if (indexSlot >= indexMeshNames_.size()) continue;
@@ -560,8 +572,8 @@ void Terrain::collectRenderPackets(
         packet.instanceBuffer = VK_NULL_HANDLE;
         packet.instanceCount = 0;
         packet.terrain = surface_;
-        packet.tessellationFactor = tessFactor;     // podział krawędzi długości teksela blisko kamery
-        packet.tessellationDistance = tessDistance; // do tej odległości pełna teselacja, dalej maleje
+        packet.tessellationFactor = tessFactor;     // podział bez mapy wysokości (stały)
+        packet.tessellationEdgePixels = edgePixels; // długość kawałka krawędzi na ekranie [px]
 
         // Teren teselowany rzuca cień przez potok terrain_shadow (renderer), z tej samej geometrii co na ekranie.
         packets.push_back(std::move(packet));

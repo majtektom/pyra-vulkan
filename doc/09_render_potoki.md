@@ -185,15 +185,28 @@ Cztery tekstury koloru + głębia swapchaina:
 
 | Załącznik | Format | Zawartość |
 |---|---|---|
-| 0 | `RGBA16F` | albedo RGB + metaliczność A |
+| 0 | `RGBA8 sRGB` | albedo RGB + metaliczność A |
 | 1 | `RGBA16F` | normalna świata (zakodowana 0..1) + chropowatość A |
 | 2 | `RGBA16F` | AO w R + emisja GBA |
-| 3 | `RGBA32F` | pozycja świata XYZ + maska W=1 |
+| 3 | `RG32F` | głębokość w układzie kamery (0 = tło) + lakier |
 
-**Dlaczego pozycja w 32 bitach?** `RGBA16F` ma 11 bitów mantysy; przy
+Razem 28 bajtów na piksel (dawniej 40: albedo w RGBA16F i cała pozycja świata w
+RGBA32F). Każdy piksel liści zapisuje G-Buffer kilka razy (nakładające się
+kartki), a deferred i GTAO go czytają - mniej bajtów to krótsze przebiegi
+(las 08_game: G-Buffer 1,73 -> 1,64 ms, oświetlenie 1,25 -> 1,1 ms).
+
+**Pozycja świata z głębokości.** `packGBuffer` zapisuje tylko odległość wzdłuż
+osi widzenia (`-z` w układzie kamery). `gbufferWorldPosition(uv, głębokość)`
+odtwarza punkt: promień przez środek piksela w układzie kamery wynika z macierzy
+rzutu (`x = (ndc.x + P02) / P00 * głębokość`), obrót do świata to `R^T` z macierzy
+widoku, na końcu dodajemy pozycję kamery. Liczymy względem kamery, nie przez
+`invViewProj` - punkt bliskiej płaszczyzny ma współrzędne ~300 i ułamki
+milimetra kierunku zginęłyby w zaokrągleniu.
+
+**Dlaczego głębokość w 32 bitach?** `RGBA16F` ma 11 bitów mantysy; przy
 współrzędnych ~300 krok to 0,25 jednostki. Cienie liczone z takiej pozycji miały
 regularne paski (shadow acne) niezależnie od biasu. 32-bitowy float rozwiązuje
-problem.
+problem - dla głębokości tak samo jak dawniej dla całej pozycji.
 
 Geometria nieprzezroczysta (`MaterialCompiler::writesGBuffer`) zapisuje G-Buffer.
 Kolejność rysowania:
@@ -202,6 +215,17 @@ Kolejność rysowania:
   potoku, żeby ograniczyć zmiany stanu),
 * grupa 1 — animowane (skinning),
 * grupa 2 — własny materiał zapisujący G-Buffer (teren z teselacją).
+
+**Sortowanie liczbą.** Kolejność wynika z jednego 48-bitowego klucza na paczkę
+(`sortGBufferDraws`): od najstarszych bitów grupa, numer potoku, pierścień
+odległości (40 m), 14-bitowy skrót z bufora wierzchołków i rekordu materiału
+(paczki tej samej siatki i materiału lądują obok siebie - to tworzy serie
+instancji) i na końcu odległość. Klucze sortuje `radixSort` (`core/radix_sort.h`):
+sortowanie pozycyjne po bajcie, bez porównań, czas liniowy - przy 9 tys. paczek
+ok. 2 razy szybciej niż `std::sort`. Cienie mają podobny klucz (rodzaj, skrót
+buforów siatki, tekstura - `sortShadowDraws`). Skrót może się powtórzyć dla
+różnych siatek; wtedy paczki się przeplatają, ale niczego nie psują, bo
+łączenie w serie porównuje prawdziwe bufory i materiał.
 
 **Instancing.** Po sortowaniu kolejne paczki grupy 0 z tą samą siatką (bufory
 wierzchołków i indeksów), tym samym potokiem i identycznymi push constants
@@ -278,6 +302,10 @@ timeline) służą dwóm testom:
   blok/komórka nieruchomych modeli w kadrze, ale w całości za głębokością
   kafli, jest traktowana jak poza kadrem - obiekty tylko do cieni albo wcale
   (las za wzgórzem: klatka CPU 9,8 -> 4,2 ms),
+  w odwiedzanej komórce odpadają też pojedyncze obiekty dalsze niż ich
+  odległość rysowania (ostatni poziom LOD pusty - trawa, krzewy); obiekty
+  komórki leżą od najdalej widocznego, więc pętla kończy się na pierwszym za
+  dalekim (las 08_game: 34,6 tys. -> 11,6 tys. odwiedzanych encji),
 * G-Buffer (`sortGBufferDraws`): pojedyncze paczki (też ruchome obiekty).
 
 Test: kula opisana na pudełku rzucona macierzą tamtej klatki, prostokąt
@@ -474,7 +502,7 @@ Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 
 * **Nie dodawaj świateł ponad `kMaxLights = 16`** — nadmiar jest cicho ignorowany.
 * **`depthClamp` tylko dla kaskad słońca** — w perspektywie psuje obcinanie.
-* **Pozycja świata w G-Bufferze musi być `RGBA32F`** — inaczej shadow acne.
+* **Głębokość w G-Bufferze (cel 3) musi być 32-bitowa** — pozycja z 16 bitów daje shadow acne.
 * **Cienie terenu muszą używać tej samej teselacji i wysokości** co ekran
   (`shared/terrain_height.hlsl`), inaczej pojawią się „cienie znikąd”.
 * **Nie kopiuj oświetlenia do shaderów** — wszystko idzie przez

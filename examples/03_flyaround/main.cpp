@@ -140,14 +140,16 @@ DayNight setupLightingAndSky(SceneContext& ctx) {
 
 void createFloorMesh(MeshManager* meshes) {
     // Kwadrat 12400 x 12400 z teksturą powtórzoną 1280 razy (UV > 1 = powtarzanie).
+    // Normalna w górę (0, 1, 0) - podłoga leży w płaszczyźnie XZ. (Dawniej (0, 0, 1): podłogę oświetlało tylko
+    // światło stojące po stronie +Z, więc nocą każda lampa świeciła "w jedną stronę" z prostą krawędzią przez słup.)
     const float half = 6200.0f;
     const float repeat = 1280.0f;
     MeshData floor;
     floor.vertices = {
-        {{{-half, 0.0f, -half}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, 0}}},
-        {{{ half, 0.0f, -half}}, {{0, 0, 1}}, {{1, 1, 1}}, {{repeat, 0}}},
-        {{{ half, 0.0f,  half}}, {{0, 0, 1}}, {{1, 1, 1}}, {{repeat, repeat}}},
-        {{{-half, 0.0f,  half}}, {{0, 0, 1}}, {{1, 1, 1}}, {{0, repeat}}},
+        {{{-half, 0.0f, -half}}, {{0, 1, 0}}, {{1, 1, 1}}, {{0, 0}}},
+        {{{ half, 0.0f, -half}}, {{0, 1, 0}}, {{1, 1, 1}}, {{repeat, 0}}},
+        {{{ half, 0.0f,  half}}, {{0, 1, 0}}, {{1, 1, 1}}, {{repeat, repeat}}},
+        {{{-half, 0.0f,  half}}, {{0, 1, 0}}, {{1, 1, 1}}, {{0, repeat}}},
     };
     floor.indices = {0, 3, 2, 2, 1, 0};
     meshes->loadMesh("floor", floor);

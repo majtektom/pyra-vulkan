@@ -154,8 +154,8 @@ warstw; powtarzanie tekstur warstw ustala `layerWorldSize`).
 Karoseria samochodu to farba (często metaliczna, dość matowa) pod cienką, gładką warstwą
 lakieru. `clearcoat > 0` dodaje w `shadeSurface` drugi odblask: z chropowatością lakieru,
 bezbarwny, F0 = 4%. Część światła odbita przez lakier nie dociera do farby (mnożnik
-`1 - Fresnel`). Materiały z G-Buffera przekazują lakier w kanale W pozycji świata
-(`encodeClearcoat` w `gbuffer_output.hlsl`). Z glTF: `KHR_materials_clearcoat` (ToyCar).
+`1 - Fresnel`). Materiały z G-Buffera przekazują lakier w drugim kanale celu 3 (obok głębokości;
+`encodeClearcoat` w `gbuffer_output.hlsl`). Z glTF: `KHR_materials_clearcoat` (ToyCar).
 
 ### Odbicia otoczenia (IBL)
 

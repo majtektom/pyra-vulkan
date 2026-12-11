@@ -247,6 +247,18 @@ void Engine::update(TimeDelta deltaTime) {
         }
     }
 
+    // ENGINE_TESSELLATION=0|1: teselacja terenu wymuszona od 30. klatki (wygrywa z grą) - podgląd ścieżki kart bez
+    // teselacji: sama siatka CPU z mapy wysokości upraszczana z odległością (drzewo LOD w Terrain).
+    if (frameCount == 30) {
+        if (const char* tess = std::getenv("ENGINE_TESSELLATION"); tess && (tess[0] == '0' || tess[0] == '1'))
+            setTessellationEnabled(tess[0] == '1');
+    }
+
+    // ENGINE_WIREFRAME=1: tryb siatki od 30. klatki (gra zdążyła zbudować scenę) - zrzuty gęstości siatki terenu i modeli.
+    if (frameCount == 30) {
+        if (const char* wire = std::getenv("ENGINE_WIREFRAME"); wire && wire[0] == '1') setWireframeEnabled(true);
+    }
+
     // ENGINE_CRASH_TEST=segv|abort|throw: celowa awaria po 60 klatkach - sprawdzenie raportu w crash/.
     if (frameCount == 60) {
         if (const char* crash = std::getenv("ENGINE_CRASH_TEST")) {

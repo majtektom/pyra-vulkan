@@ -1,6 +1,6 @@
 
 #include "shared/surface_lighting.hlsl"   // oświetlenie i atmosfera - wspólne z shaderami forward
-#include "shared/gbuffer_output.hlsl"     // decodeClearcoat - lakier zapisany w W pozycji
+#include "shared/gbuffer_output.hlsl"     // decodeClearcoat, gbufferWorldPosition - odczyt celu 3 G-Buffera
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 
@@ -9,7 +9,7 @@
 [[vk::binding(0, 1)]] SamplerState gbufferSampler;
 [[vk::binding(1, 1)]] Texture2D<float4> gbufferNormal;             // Normal + roughness
 [[vk::binding(2, 1)]] Texture2D<float4> gbufferOcclusion;          // AO + emissive strength
-[[vk::binding(3, 1)]] Texture2D<float4> gbufferWorldPos;           // World Position + depth mask
+[[vk::binding(3, 1)]] Texture2D<float2> gbufferDepthClearcoat;     // głębokość w układzie kamery (0 - tło) + lakier
 [[vk::binding(4, 1)]] Texture2DArray<float> shadowMapArray;        // Tablica map cieni słońca
 [[vk::binding(4, 1)]] SamplerComparisonState shadowSampler;
 
@@ -50,10 +50,11 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     float4 albedoMetallic = gbufferAlbedo.Sample(gbufferSampler, input.uv);
     float4 normalRoughness = gbufferNormal.Sample(gbufferSampler, input.uv);
     float4 occlusionEmissive = gbufferOcclusion.Sample(gbufferSampler, input.uv);
-    float4 worldPosData = gbufferWorldPos.Sample(gbufferSampler, input.uv);
+    // Cel 3 czytamy bez filtrowania (Load): średnia głębokości sąsiadów na krawędzi obiektu dałaby punkt w powietrzu.
+    const float2 depthClearcoat = gbufferDepthClearcoat.Load(int3(int2(input.position.xy), 0));
 
-    // W = 0: w tym pikselu nie ma geometrii (tło / niebo) - nic do oświetlenia.
-    if (worldPosData.w < 0.5) discard;
+    // Głębokość 0: w tym pikselu nie ma geometrii (tło / niebo) - nic do oświetlenia.
+    if (depthClearcoat.x <= 0.0) discard;
 
     SurfaceData s = surfaceDefaults();
     s.albedo = albedoMetallic.rgb;
@@ -73,8 +74,9 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     }
     s.emissive = occlusionEmissive.gba;
     s.normal = normalize(normalRoughness.rgb * 2.0 - 1.0);   // z [0, 1] z powrotem na [-1, 1]
-    s.worldPos = worldPosData.xyz;
-    decodeClearcoat(worldPosData.w, s.clearcoat, s.clearcoatRoughness);
+    // Pozycja świata z głębokości i promienia przez środek piksela (ten sam punkt, który zapisał packGBuffer).
+    s.worldPos = gbufferWorldPosition((floor(input.position.xy) + 0.5) * float2(screenTexelX, screenTexelY), depthClearcoat.x);
+    decodeClearcoat(depthClearcoat.y, s.clearcoat, s.clearcoatRoughness);
 
     // KROK 2: OŚWIETLENIE (wszystkie światła, cienie, otoczenie) I ATMOSFERA (mgła, mgła wojny) - wspólne funkcje.
     float3 color = applyAtmosphere(shadeSurface(s, shadowMapArray, shadowSampler), s.worldPos);

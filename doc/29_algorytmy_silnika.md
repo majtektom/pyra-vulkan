@@ -62,9 +62,10 @@ trójkąta ponownie wykonywać pełnego oświetlenia — po ustaleniu widocznej
 powierzchni oświetlamy piksel.
 
 Ten silnik zapisuje albedo/metaliczność, normalną/chropowatość, AO/emisję
-i pozycję świata. Deferred odtwarza `SurfaceData` i wywołuje wspólne
-`shadeSurface`. Pozycja zajmuje RGBA32F, bo mała precyzja RGBA16F przy dużych
-współrzędnych powodowała błędy cieni. To świadomy koszt pamięci i przepustowości.
+i głębokość w układzie kamery (28 B na piksel). Deferred odtwarza z głębokości
+pozycję świata, potem `SurfaceData`, i wywołuje wspólne `shadeSurface`.
+Głębokość jest w 32-bitowym floacie, bo mała precyzja RGBA16F przy dużych
+współrzędnych powodowała błędy cieni (dawniej cała pozycja w RGBA32F - 16 B).
 
 **Koszt nadal rośnie z liczbą świateł**: shader wykonuje pętlę po maksymalnie
 16 źródłach na piksel. „Jeden przebieg” nie znaczy „stały koszt niezależny od

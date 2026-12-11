@@ -8,6 +8,7 @@
 
 #include "core/math.h"
 #include "core/types.h"
+#include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
 #include "object/sky_atmosphere.h"
 #include "render/render_feature.h"
@@ -34,7 +35,8 @@ struct SkydomePushConstants {
     float skyMisc[4];          // jasność gwiazd, wysokość kamery [m], jasność drogi mlecznej, metry na jednostkę świata
     float cloudParams[4];      // burza 0..1, ilość cirrusów, wysokość warstwy chmur [jednostki], -
     uint32_t captureFace;      // 0 - zwykły widok kamery, 1..6 - ściana mapy otoczenia (IBL) o numerze captureFace - 1
-    uint32_t capturePad[3];
+    uint32_t skyLutIndex;      // tablica nieba w textures[] (kSkyLutMissing - brak, shader liczy niebo wprost)
+    uint32_t capturePad[2];
 };
 // 144 B - ponad dawne minimum Vulkana (128 B); Vulkan 1.4, który silnik wymaga, gwarantuje 256 B.
 static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.hlsl");
@@ -42,6 +44,12 @@ static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z 
 class Renderer;
 
 class SkydomeCloudsPass;
+
+// Tablica nieba (sky-view LUT): kolor nieba dla kierunków względem słońca, liczony raz na klatkę compute zamiast
+// dla każdego piksela. Rozmiar = kSkyLutWidth/kSkyLutHeight w skydome.hlsl.
+inline constexpr uint32_t kSkyLutWidth = 256;
+inline constexpr uint32_t kSkyLutHeight = 128;
+inline constexpr uint32_t kSkyLutMissing = 0xFFFFFFFFu;
 
 /**
  * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (assets/shaders/skydome/skydome.hlsl). Mimo nazwy nie ma
@@ -55,6 +63,8 @@ public:
     ~SkydomeRenderer() override;
 
     void init(Renderer* renderer) override;
+    // Przed rysowaniem: pora dnia i słońce tej klatki, potem compute wypełnia tablicę nieba (ENGINE_SKY_LUT=0 - bez niej).
+    void preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
@@ -123,6 +133,24 @@ private:
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;   // przebieg 2: chmury przed obiektami (czyta głębokość sceny)
     std::shared_ptr<SkydomeCloudsPass> cloudsPass_;
+
+    // Tablica nieba: obraz (zawsze w układzie GENERAL - zapis compute, odczyt w shaderze nieba), potok compute.
+    bool useSkyLut_ = true;
+    bool skyLutInitialized_ = false;   // pierwsze przejście obrazu z UNDEFINED
+    uint32_t skyLutIndex_ = kSkyLutMissing;
+    VulkanImage skyLutImage_;
+    VkImageView skyLutView_ = VK_NULL_HANDLE;
+    VulkanSampler skyLutSampler_;
+    VkDescriptorSetLayout skyLutSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout skyLutLayout_ = VK_NULL_HANDLE;
+    VkPipeline skyLutPipeline_ = VK_NULL_HANDLE;
+    void createSkyLut(VkDevice device);
+    void destroyDrawPipelines(VkDevice device);
+    // Pora dnia i położenie słońca z time_ (render i preRender - wynik zależy tylko od czasu, można wołać dwa razy).
+    void updateSun();
+    // Wypełnia push constants nieba (kamera, słońce, powietrze, chmury) - wspólne dla rysowania i tablicy nieba.
+    SkydomePushConstants makePushConstants(const Vec3& cameraPosition, float time, const SkydomeConfig& config,
+                                           int depthIndex, uint32_t captureFace) const;
 
     friend class SkydomeCloudsPass;
     void renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view);

@@ -502,6 +502,9 @@ private:
     float texScale_ = 1.0f;            // Skala teksturowania: kafelki / cały teren.
     int maxLodLevels_ = 6;             // Maksymalna liczba poziomów LOD.
     float lodDistanceScale_ = 1.0f;    // Mnożnik odległości przejść LOD (setLodDistanceScale).
+    bool tessellated_ = false;         // ostatnie collectRenderPackets z teselacją i mapą wysokości (rzadsza siatka CPU)
+    // Teselacja: długość kawałka krawędzi na ekranie przy poziomie 1 [piksele]; poziom n daje 48 / n px (domyślny 4 - 12 px).
+    static constexpr float kTessellationPixelsAtLevel1 = 48.0f;
     int hmSize_ = 0;                   // Rozmiar heightmapy (szerokość = wysokość).
     int gridRes_ = 0;                  // Rozdzielczość siatki węzła (liczba komórek = 16).
 
