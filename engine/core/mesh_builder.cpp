@@ -1,5 +1,6 @@
 #include "core/mesh_builder.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -133,6 +134,33 @@ MeshBuilder& MeshBuilder::sphere(const Vec3& center, float radius, int rings, in
                 addTriangle(p00, p01, p11, center, color);
                 addTriangle(p00, p11, p10, center, color);
             }
+        }
+    }
+    return *this;
+}
+
+MeshBuilder& MeshBuilder::uvSphere(const Vec3& center, float radius, int rings, int segments, const Vec3& color) {
+    rings = std::max(rings, 2);
+    segments = std::max(segments, 3);
+    const auto base = static_cast<uint32_t>(mesh_.vertices.size());
+    // Siatka (rings + 1) x (segments + 1) wierzchołków: phi - kąt od bieguna północnego, theta - wokół osi Y.
+    // Z = -sin(theta): u rośnie w prawo, gdy patrzymy na kulę z zewnątrz (napisy na teksturze nie są w lustrze).
+    for (int r = 0; r <= rings; ++r) {
+        const float v = static_cast<float>(r) / static_cast<float>(rings);
+        const float phi = PI * v;
+        for (int s = 0; s <= segments; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(segments);
+            const float theta = 2.0f * PI * u;
+            const Vec3 n{std::sin(phi) * std::cos(theta), std::cos(phi), -std::sin(phi) * std::sin(theta)};
+            mesh_.vertices.push_back(makeVertex(center + n * radius, n, color, u, v));
+        }
+    }
+    // Dwa trójkąty na każdy "prostokąt" siatki; kolejność wierzchołków daje cross(b - a, c - a) na zewnątrz.
+    const auto row = static_cast<uint32_t>(segments + 1);
+    for (uint32_t r = 0; r < static_cast<uint32_t>(rings); ++r) {
+        for (uint32_t s = 0; s < static_cast<uint32_t>(segments); ++s) {
+            const uint32_t i00 = base + r * row + s, i01 = i00 + 1, i10 = i00 + row, i11 = i10 + 1;
+            mesh_.indices.insert(mesh_.indices.end(), {i00, i11, i01, i00, i10, i11});
         }
     }
     return *this;

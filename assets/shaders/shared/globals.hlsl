@@ -47,6 +47,14 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     uint aoTextureIndex;                 // wynik GTAO bieżącej klatki w tablicy bindless (połowa rozdzielczości)
     float aoTexelX;                      // 1 / szerokość i 1 / wysokość obrazu AO
     float aoTexelY;
+    uint sceneColorTextureIndex;         // kopia koloru sceny sprzed przezroczystych (szkło, woda) w bindless
+    float screenTexelX;                  // 1 / szerokość i 1 / wysokość obrazu sceny
+    float screenTexelY;
+    float timeSeconds;                   // sekundy od startu renderera (przesuwanie UV materiałów)
+    uint iblEnabled;                     // 1 - odbicia z mapy otoczenia environmentMap (renderer_ibl.cpp), 0 - przybliżenie
+    float iblMaxLod;                     // ostatni poziom mip mapy otoczenia (= chropowatość 1)
+    float iblIntensity;                  // mnożnik jasności odbić otoczenia
+    float iblPadding;
 };
 
 // Tablica wszystkich tekstur (bindless) - indeksy przychodzą w push constants / UBO.
@@ -57,6 +65,11 @@ Texture2D textures[] : register(t1, space0);
 // Przebieg deferred ma tę samą mapę we własnym zestawie (set 1) i przekazuje ją do shadeSurface().
 [[vk::binding(2, 0)]] Texture2DArray<float> globalShadowMap;
 [[vk::binding(2, 0)]] SamplerComparisonState globalShadowSampler;
+
+// Mapa otoczenia do odbić (IBL): niebo przechwycone co kilka klatek do sześcianu i rozmyte - poziom mip = chropowatość
+// (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl). Czyta ją environmentSpecular w surface_lighting.hlsl, gdy iblEnabled.
+[[vk::binding(4, 0)]] TextureCube<float4> environmentMap;
+[[vk::binding(4, 0)]] SamplerState environmentSampler;
 
 // Dane obiektów rysowanych instancjami (jedno polecenie rysowania na wiele kopii tej samej siatki - las, trawa).
 // Wypełnia renderer co klatkę (osobny bufor na każdą klatkę w locie); czyta shared/instancing.hlsl i lod_fade.hlsl.

@@ -5,6 +5,7 @@
 #include "shared/gbuffer_output.hlsl"   // teren zapisuje G-Buffer - oświetlenie, cienie i mgłę liczy deferred
 
 #include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/material_sampling.hlsl"   // materialEmission, applyMaterialLayers (parametry Material)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
@@ -84,7 +85,7 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : S
     // LOD dzielą wspólną krawędź identycznie, więc na granicy nie ma szczelin. (Dawniej jeden współczynnik na cały węzeł,
     // zależny od jego LOD: wspólna krawędź była z jednej strony pocięta na 4 kawałki podniesione do terenu, z drugiej na 1-2.)
     // Krawędź k leży naprzeciw wierzchołka k.
-    if (heightmapEnabled == 0)
+    if (!terrainHeightmapEnabled())
     {
         output.EdgeTessFactor[0] = tessellationFactor;
         output.EdgeTessFactor[1] = tessellationFactor;
@@ -140,7 +141,7 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
                       patch[2].texCoord * barycentricCoords.z;
 
     // Przemieszczenie na podstawie mapy wysokości (Heightmap displacement)
-    if (heightmapEnabled != 0)
+    if (terrainHeightmapEnabled())
     {
         // Wysokość: wspólna funkcja z shaderem map cieni terenu (shared/terrain_height.hlsl).
         position.y = terrainHeightAt(textures[heightmapTextureSet], globalSampler, position.xz, layerWorldSize, scaleY);
@@ -165,11 +166,7 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
  */
 float sampleTerrainMask(uint index, float2 worldUV)
 {
-    uint group = index / 4u; // Grupa w tablicy uint4
-    uint lane = index % 4u;  // Indeks składowej (x, y, z lub w)
-    if (group == 0u) return textures[layerMaskTextureSets[0][lane]].Sample(globalSampler, worldUV).r;
-    if (group == 1u) return textures[layerMaskTextureSets[1][lane]].Sample(globalSampler, worldUV).r;
-    return textures[layerMaskTextureSets[2][lane]].Sample(globalSampler, worldUV).r;
+    return textures[layerMaskTextureSet(index)].Sample(globalSampler, worldUV).r;
 }
 
 /**
@@ -177,11 +174,7 @@ float sampleTerrainMask(uint index, float2 worldUV)
  */
 uint sampleTerrainTextureSet(uint index)
 {
-    uint group = index / 4u;
-    uint lane = index % 4u;
-    if (group == 0u) return layerBaseTextureSets[0][lane];
-    if (group == 1u) return layerBaseTextureSets[1][lane];
-    return layerBaseTextureSets[2][lane];
+    return layerBaseTextureSet(index);
 }
 
 /**
@@ -204,7 +197,7 @@ GBufferOutput fragmentMain(VertexOutput input)
     float4 baseColor = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * baseColorFactor;
 
     // KROK 1: MIESZANIE WIELU WARSTW TEKSTUR (Texture Splatting)
-    if (layerBlendEnabled != 0 && layerCount > 0)
+    if (terrainLayerCount() > 0)
     {
         float worldSize = max(layerWorldSize, 0.0001);
         // Współrzędne UV dla maski są rozciągnięte na całą wielkość terenu [0.0, 1.0]
@@ -213,7 +206,7 @@ GBufferOutput fragmentMain(VertexOutput input)
         // Zaczynamy od warstwy podstawowej (tło terenu np. trawa pod spodem)
         float3 blended = sampleTerrainLayer(0u, input.texCoord);
 
-        uint blendLayerCount = min(layerCount, 12u);
+        uint blendLayerCount = min(terrainLayerCount(), 12u);
         // Iteracyjne nakładanie kolejnych warstw na podstawie masek wagowych (Splat Maps)
         for (uint i = 1u; i < blendLayerCount; ++i)
         {
@@ -230,16 +223,19 @@ GBufferOutput fragmentMain(VertexOutput input)
     if (baseColor.a < alphaMaskCutoff)
         discard;
 
-    SurfaceData surf;
+    SurfaceData surf = surfaceDefaults();
     surf.albedo = baseColor.rgb;
     surf.alpha = 1.0;
     float3 metallicRoughness = textures[physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
     surf.metallic = metallicRoughness.x * metallicFactor;
     surf.roughness = metallicRoughness.y * roughnessFactor;
     surf.ao = textures[occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    surf.emissive = textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb;
+    surf.emissive = materialEmission(textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
     surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
                                 textures[normalTextureSet].Sample(globalSampler, input.texCoord).xyz, bumpIntensity);
     surf.worldPos = input.worldPos;
+    // Lakier (np. mokry teren po deszczu) i emisja z Material. Transformacji UV teren nie bierze: jego UV to położenie
+    // na mapie (maski warstw), a powtarzanie tekstur warstw ustala layerWorldSize.
+    applyMaterialLayers(surf);
     return packGBuffer(surf);
 }

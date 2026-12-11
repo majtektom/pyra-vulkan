@@ -26,7 +26,7 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 | Przykład | Co pokazuje |
 |---|---|
 | `01_rotating_triangle` | minimalna aplikacja 3D |
-| `03_flyaround` | modele 3DS/MD2/glTF, skybox, kamera FPS |
+| `03_flyaround` | modele 3DS/MD2/glTF, skybox, kamera FPS, galeria materiałów (szkło, metale, emisja, mapy, triplanar, paralaksa, metal szczotkowany, wypukłości bez teselacji i z teselacją) z napisami |
 | `05_gui_demo` | okna, widgety, HUD |
 | `06_terrain` | teren LOD, splatting, ocean, mgła |
 | `07_shadows` | światła i cienie |
@@ -46,7 +46,8 @@ Domyślnie jest włączona; wybór jest zapisywany. Mgła wojny działa niezale�
 Na monitorze lub telewizorze HDR (z HDR włączonym w ustawieniach systemu, np. KDE → Ekran) pole
 **Ustawienia → Grafika → HDR** włącza prawdziwy obraz HDR: zwykła biel zostaje jak dotąd, a jasne miejsca
 (słońce odbite w wodzie, niebo) świecą jaśniej. Jasne miejsca dostają poświatę (bloom), a metale i lakier
-odbijają niebo i słońce (bez pełnego IBL). Bez HDR w systemie pole wraca do stanu wyłączonego.
+odbijają prawdziwe niebo z chmurami (mapa otoczenia IBL odświeżana co pół sekundy; `ENGINE_IBL=0` wyłącza,
+`ENGINE_IBL_DEBUG=1` pokazuje każdą powierzchnię jak lustro). Bez HDR w systemie pole wraca do stanu wyłączonego.
 Do testów: `ENGINE_HDR=1` (gry bez opcji HDR, np. 03_flyaround, 08_game), jasność
 `ENGINE_HDR_PEAK=<nity>` i `ENGINE_HDR_PAPER_WHITE=<nity>`;
 bloom: `ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY`, `ENGINE_BLOOM_THRESHOLD`, `ENGINE_BLOOM_KNEE`.

@@ -1,0 +1,105 @@
+#include "shared/cube_map.hlsl"   // kierunek piksela ściany sześcianu
+
+// =====================================================================================
+// Filtrowanie mapy otoczenia do odbić (IBL - image based lighting), wołane z renderer_ibl.cpp.
+//
+// Gładka powierzchnia (lustro, chrom) odbija otoczenie dokładnie w jednym kierunku. Chropowata ma mikroskopijne
+// nierówności i odbija naraz cały stożek kierunków - widać rozmyte otoczenie. Tego rozmycia nie da się liczyć dla
+// każdego piksela ekranu (setki próbek), więc robimy je raz, z góry: każdy poziom mip mapy docelowej to otoczenie
+// rozmyte dla innej chropowatości (poziom 0 - lustro, ostatni - chropowatość 1). Shader oświetlenia czyta potem
+// jedną próbkę z poziomu = chropowatość * liczba poziomów (environmentSpecular w surface_lighting.hlsl).
+//
+// Rozmycie to średnia z kierunków losowanych wg rozkładu nierówności GGX (tego samego, którego używa światło
+// bezpośrednie w surface_lighting.hlsl) - "importance sampling": próbki gęściej tam, gdzie odbicie jest silne.
+// =====================================================================================
+
+[[vk::push_constant]]
+cbuffer IblPrefilterPush
+{
+    float roughness;      // chropowatość tego poziomu mip (0 - zwykła kopia)
+    uint faceSize;        // rozmiar ściany poziomu docelowego [piksele]
+    float sourceSize;     // rozmiar ściany źródła na poziomie 0 [piksele]
+    uint sampleCount;     // liczba próbek na piksel
+    float4 groundColor;   // rgb - jasność ziemi widzianej w odbiciu (dolna półkula); w - wolne
+};
+
+// Niebo przechwycone w tej klatce (6 ścian z mipmapami) i jeden poziom mapy docelowej do zapisu.
+[[vk::binding(0, 0)]] TextureCube<float4> sourceCube;
+[[vk::binding(0, 0)]] SamplerState sourceSampler;
+// Format zapisu musi zgadzać się z obrazem (R16G16B16A16_SFLOAT - jak scena HDR); bez atrybutu kompilator deklaruje
+// Rgba32f, a zapis do obrazu innego formatu daje w Vulkanie niezdefiniowane wartości. Dwa atrybuty, bo każdy
+// kompilator rozumie inny: spv::format_rgba16f - glslangValidator, vk::image_format - dxc.
+[[vk::binding(1, 0)]] [[spv::format_rgba16f]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> target;
+
+static const float kPi = 3.14159265;
+
+// Światło przychodzące z kierunku dir: niebo, a poniżej horyzontu ziemia. Niebo przechwytujemy bez terenu, więc
+// pod horyzontem byłaby jego zamglona kontynuacja - auto stojące na ziemi odbijałoby jasną mgłę zamiast gruntu.
+float3 sourceRadiance(float3 dir, float lod)
+{
+    const float3 sky = sourceCube.SampleLevel(sourceSampler, dir, lod).rgb;
+    const float ground = smoothstep(0.0, 0.12, -dir.y / max(length(dir), 1e-4));
+    return lerp(sky, groundColor.rgb, ground);
+}
+
+// Ciąg Hammersleya: równomiernie rozłożone punkty w kwadracie [0,1)^2 (lepsze od losowych - mniej szumu).
+float2 hammersley(uint i, uint n)
+{
+    return float2(float(i) / float(n), float(reversebits(i)) * 2.3283064365386963e-10);
+}
+
+// Wektor połówkowy H wylosowany wg rozkładu GGX wokół normalnej N (a = chropowatość^2).
+float3 importanceSampleGgx(float2 xi, float3 N, float a)
+{
+    const float phi = 2.0 * kPi * xi.x;
+    const float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (a * a - 1.0) * xi.y));
+    const float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+    const float3 h = float3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
+    const float3 up = abs(N.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 tangentX = normalize(cross(up, N));
+    const float3 tangentY = cross(N, tangentX);
+    return normalize(tangentX * h.x + tangentY * h.y + N * h.z);
+}
+
+// Rozkład nierówności GGX (ile mikropowierzchni ma normalną H) - do wyboru poziomu mip źródła.
+float distributionGgx(float NdotH, float a)
+{
+    const float a2 = a * a;
+    const float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / (kPi * d * d);
+}
+
+// Jeden piksel jednej ściany poziomu docelowego (id.z = numer ściany). Przyjmujemy, że patrzymy prosto na powierzchnię
+// (V = N = R) - standardowe uproszczenie "split sum"; zależność od kąta dokłada shader oświetlenia (envBrdfApprox).
+[numthreads(8, 8, 1)]
+void mainPrefilter(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= faceSize || id.y >= faceSize) return;
+    const float2 st = (float2(id.xy) + 0.5) / float(faceSize) * 2.0 - 1.0;
+    const float3 N = normalize(cubeFaceDirection(id.z, st));
+    if (roughness <= 0.0)
+    {
+        target[id] = float4(sourceRadiance(N, 0.0), 1.0);
+        return;
+    }
+    const float a = roughness * roughness;
+    // Kąt bryłowy jednego piksela źródła - próbka "pokrywająca" większy kąt czyta mniejszy (rozmyty) poziom mip
+    // źródła, inaczej 64 próbki dałyby ziarniste, migoczące odbicie.
+    const float texelSolidAngle = 4.0 * kPi / (6.0 * sourceSize * sourceSize);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    for (uint i = 0u; i < sampleCount; ++i)
+    {
+        const float3 H = importanceSampleGgx(hammersley(i, sampleCount), N, a);
+        const float3 L = 2.0 * dot(N, H) * H - N;
+        const float NdotL = dot(N, L);
+        if (NdotL <= 0.0) continue;
+        const float NdotH = saturate(dot(N, H));
+        const float pdf = distributionGgx(NdotH, a) * 0.25 + 1e-4;   // V = N, więc VdotH = NdotH i skraca się
+        const float sampleSolidAngle = 1.0 / (float(sampleCount) * pdf);
+        const float lod = max(0.5 * log2(sampleSolidAngle / texelSolidAngle) + 1.0, 0.0);
+        sum += sourceRadiance(L, lod) * NdotL;
+        weight += NdotL;
+    }
+    target[id] = float4(sum / max(weight, 1e-4), 1.0);
+}

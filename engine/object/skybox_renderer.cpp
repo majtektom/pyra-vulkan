@@ -149,24 +149,32 @@ void SkyboxRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Rend
     recordDrawCommands(cmd, pipelineLayout_, view.cameraPosition, indices);
 }
 
+// Jedna ściana mapy otoczenia: te same tekstury i kostka, ale macierz ściany zamiast kamery.
+void SkyboxRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) {
+    if (!ready_ || !enabled_ || !renderer_) return;
+    uint32_t indices[3] = {renderer_->getTextureIndex(textureFb_), renderer_->getTextureIndex(textureLr_),
+                           renderer_->getTextureIndex(textureTop_)};
+    VkDescriptorSet globalSet = renderer_->getTextureDescriptorSet("", frameIndex);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &globalSet, 0, nullptr);
+    recordDrawCommands(cmd, pipelineLayout_, face.cameraPosition, indices, &face.viewProj);
+}
+
 void SkyboxRenderer::recordDrawCommands(
     VkCommandBuffer commandBuffer,
     VkPipelineLayout skyboxPipelineLayout,
     const Vec3& cameraPosition,
-    const uint32_t indices[3]
+    const uint32_t indices[3],
+    const Matrix4* captureViewProj
 ) const {
     if (!ready_ || !enabled_) return;
 
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
 
-    struct PushConstants {
-        float cameraPosition[4];
-        float exposure;
-        uint32_t skyboxIndex;
-        uint32_t pad[2];
-    };
-
     PushConstants push{};
+    if (captureViewProj) {
+        push.capture = 1;
+        push.captureViewProj = *captureViewProj;
+    }
     push.cameraPosition[0] = cameraPosition.x;
     push.cameraPosition[1] = cameraPosition.y;
     push.cameraPosition[2] = cameraPosition.z;

@@ -16,7 +16,42 @@ struct SurfaceData
     float3 emissive;    // samozjarzenie
     float3 normal;      // normalna w przestrzeni świata (znormalizowana)
     float3 worldPos;
+    float clearcoat;            // warstwa lakieru nad powierzchnią (0 - brak), Material::clearcoat
+    float clearcoatRoughness;   // jej chropowatość
+    // Tylko shadery forward (w G-Bufferze nie ma na nie miejsca):
+    float3 sheenColor;          // meszek tkaniny (0 - brak)
+    float sheenRoughness;
+    float subsurface;           // rozpraszanie podpowierzchniowe 0..1
+    float iridescence;          // opalizacja 0..1
+    float iridescenceThickness; // grubość cienkiej warstwy w nm
+    float anisotropy;           // metal szczotkowany 0..1 (0 - zwykły, okrągły odblask)
+    float3 anisotropyDirection; // kierunek rozciągnięcia odblasku w świecie (styczny do powierzchni, znormalizowany)
 };
+
+// Powierzchnia z wartościami domyślnymi: biała, matowa, bez efektów dodatkowych. Shader zaczyna od niej i nadpisuje
+// to, co zna - nowe pole SurfaceData wystarczy dopisać tutaj, a nie w każdym shaderze.
+SurfaceData surfaceDefaults()
+{
+    SurfaceData s;
+    s.albedo = float3(1.0, 1.0, 1.0);
+    s.alpha = 1.0;
+    s.metallic = 0.0;
+    s.roughness = 1.0;
+    s.ao = 1.0;
+    s.emissive = float3(0.0, 0.0, 0.0);
+    s.normal = float3(0.0, 1.0, 0.0);
+    s.worldPos = float3(0.0, 0.0, 0.0);
+    s.clearcoat = 0.0;
+    s.clearcoatRoughness = 0.0;
+    s.sheenColor = float3(0.0, 0.0, 0.0);
+    s.sheenRoughness = 0.5;
+    s.subsurface = 0.0;
+    s.iridescence = 0.0;
+    s.iridescenceThickness = 400.0;
+    s.anisotropy = 0.0;
+    s.anisotropyDirection = float3(1.0, 0.0, 0.0);
+    return s;
+}
 
 // Mapowanie normalnych bez tangentów w wierzchołkach: układ TBN liczony z pochodnych ekranowych (ddx/ddy)
 // pozycji i UV - zmiana pozycji i UV między sąsiednimi pikselami wyznacza kierunki styczne.

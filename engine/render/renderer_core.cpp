@@ -3,6 +3,7 @@
 #include "platform/image_loader.h"
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createUniformBuffers();
         createDescriptorResources();
         createDefaultTextures();
+        createIblResources();   // mapa otoczenia (binding 4) musi być w setach, zanim cokolwiek zostanie narysowane
 
         defaultDiffuseIndex_ = getTextureIndex("default");
         defaultNormalIndex_ = getTextureIndex("default_normal");
@@ -56,6 +58,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createShadowPipeline();
         createShadowSkinnedPipeline();
         createTerrainShadowPipeline();
+        createDisplacementShadowPipeline();
         createFogOfWarResources();
         createGBufferResources();
         createHdrTargets();
@@ -115,6 +118,7 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
     }
     Profiler::get().lap("render.acquire");
     resolveTerrainSurfaces(scene);
+    updateSceneColorNeeded(scene);
     if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
     updateUniformBuffer(view);
     prepareOcclusion(view);
@@ -144,6 +148,10 @@ void Renderer::RendererImpl::render(const RenderScene& scene, const RenderView& 
         if (shadowsEnabled()) {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
             recordShadowPass(cmd, scene);
+        }
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "IBL (niebo -> mapa otoczenia)");
+            recordEnvironmentCapture(cmd, view);
         }
         {
             // Obliczenia czytające mapy cieni tej klatki (mgła wolumetryczna) - jeden wpis profilu na wszystkie.
@@ -244,6 +252,7 @@ void Renderer::RendererImpl::cleanup() {
     transparentPass_.reset();
 
     destroySceneColorResources();
+    destroyIblResources();
     destroyTonemapPipeline();
     destroyBloomResources();
     destroyHdrTargets();
@@ -259,6 +268,9 @@ void Renderer::RendererImpl::cleanup() {
     if (terrainShadowPipeline_) { vkDestroyPipeline(device, terrainShadowPipeline_, nullptr); terrainShadowPipeline_ = VK_NULL_HANDLE; }
     if (terrainShadowSunPipeline_) { vkDestroyPipeline(device, terrainShadowSunPipeline_, nullptr); terrainShadowSunPipeline_ = VK_NULL_HANDLE; }
     if (terrainShadowPipelineLayout_) { vkDestroyPipelineLayout(device, terrainShadowPipelineLayout_, nullptr); terrainShadowPipelineLayout_ = VK_NULL_HANDLE; }
+    if (displacementShadowPipeline_) { vkDestroyPipeline(device, displacementShadowPipeline_, nullptr); displacementShadowPipeline_ = VK_NULL_HANDLE; }
+    if (displacementShadowSunPipeline_) { vkDestroyPipeline(device, displacementShadowSunPipeline_, nullptr); displacementShadowSunPipeline_ = VK_NULL_HANDLE; }
+    if (displacementShadowPipelineLayout_) { vkDestroyPipelineLayout(device, displacementShadowPipelineLayout_, nullptr); displacementShadowPipelineLayout_ = VK_NULL_HANDLE; }
     if (shadowSkinnedSunPipeline_) { vkDestroyPipeline(device, shadowSkinnedSunPipeline_, nullptr); shadowSkinnedSunPipeline_ = VK_NULL_HANDLE; }
     if (shadowPipelineLayout_) { vkDestroyPipelineLayout(device, shadowPipelineLayout_, nullptr); shadowPipelineLayout_ = VK_NULL_HANDLE; }
     if (shadowSkinnedPipeline_) { vkDestroyPipeline(device, shadowSkinnedPipeline_, nullptr); shadowSkinnedPipeline_ = VK_NULL_HANDLE; }
@@ -568,6 +580,17 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.aoTextureIndex = aoActive() ? ensureBindlessIndex("gtao") : 0u;
     ubo.aoTexelX = aoWidth_ ? 1.0f / static_cast<float>(aoWidth_) : 0.0f;
     ubo.aoTexelY = aoHeight_ ? 1.0f / static_cast<float>(aoHeight_) : 0.0f;
+    // Szkło czyta kopię sceny tylko w klatkach, w których jest robiona (copySceneColor).
+    ubo.sceneColorTextureIndex = sceneColorNeeded_ ? ensureBindlessIndex("ocean_scene_color") : 0u;
+    ubo.screenTexelX = 1.0f / static_cast<float>(std::max(1u, swapchain_->extent().width));
+    ubo.screenTexelY = 1.0f / static_cast<float>(std::max(1u, swapchain_->extent().height));
+    // Czas dla animowanych materiałów; shader bierze frac(prędkość * czas), więc duże wartości nie psują UV.
+    static const auto start = std::chrono::steady_clock::now();
+    ubo.timeSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+    static const bool iblDebug = std::getenv("ENGINE_IBL_DEBUG") != nullptr;   // podgląd samej mapy otoczenia
+    ubo.iblEnabled = iblActive() ? (iblDebug ? 2u : 1u) : 0u;
+    ubo.iblMaxLod = static_cast<float>(kIblMipLevels - 1);
+    ubo.iblIntensity = iblIntensity_;
     ubo.shadowsEnabled = shadowsEnabled() ? 1u : 0u;
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
@@ -767,7 +790,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
     
     VkDescriptorPoolSize poolSizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxFrames},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + kMaxFrames)},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + 2 * kMaxFrames)},   // + mapa cieni i mapa otoczenia
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxFrames}   // macierze instancji (binding 3)
     };
     VkDescriptorPoolCreateInfo poolInfo{};

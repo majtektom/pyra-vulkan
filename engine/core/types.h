@@ -242,6 +242,7 @@ struct Material {
     std::array<float, 4> ambientColor = {0.2f, 0.2f, 0.2f, 1.0f};
     std::array<float, 4> diffuseColor = {0.8f, 0.8f, 0.8f, 1.0f};
     std::array<float, 4> specularColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    // Stałe świecenie (rgb) - dodawane do światła odbitego, nie zależy od oświetlenia. Razy emissionStrength.
     std::array<float, 4> emissionColor = {0.0f, 0.0f, 0.0f, 1.0f};
     float shininess = 32.0f;
     float bumpIntensity = 1.0f;
@@ -253,6 +254,79 @@ struct Material {
     TextureHandle metallicRoughnessTextureHandle{}; // Mapa metaliczności i szorstkości.
     TextureHandle occlusionTextureHandle{};         // Mapa okluzji otoczenia (cienie w zakamarkach).
     TextureHandle emissiveTextureHandle{};          // Mapa emisji światła.
+    // Siła świecenia: mnoży emissionColor i mapę emisji. Wartości > 1 dają jasność ponad biel sceny HDR,
+    // którą bloom rozmywa w poświatę (neon, lampa).
+    float emissionStrength = 1.0f;
+    // Barwa mapy emisji (rgb): mapa * emissionTextureColor * emissionStrength. glTF: emissiveFactor przy teksturze
+    // (czerwona poświata z szarej mapy). Domyślnie biała - mapa świeci własnym kolorem.
+    std::array<float, 3> emissionTextureColor = {1.0f, 1.0f, 1.0f};
+
+    // Współrzędne tekstur: UV * uvScale + uvOffset (powtórzenia i przesunięcie bez zmiany siatki).
+    std::array<float, 2> uvScale = {1.0f, 1.0f};
+    std::array<float, 2> uvOffset = {0.0f, 0.0f};
+    // Przesuwanie tekstury w czasie (powtórzenia na sekundę): płynąca lawa, woda, przewijany ekran.
+    std::array<float, 2> uvScrollSpeed = {0.0f, 0.0f};
+    // Mapowanie trójplanarne: > 0 - tekstury (kolor, normalne, metal/chropowatość) rzutowane z trzech osi świata,
+    // wartość = metry na jedno powtórzenie. Dla brył bez UV albo z rozciągniętymi UV (skały, kule, teren).
+    float triplanarScale = 0.0f;
+
+    // Szkło (tylko materiały przezroczyste - blendMode != Disabled): transmission > 0 - przez obiekt widać scenę
+    // za nim, załamaną (ior - współczynnik załamania, refractionStrength - siła przesunięcia obrazu) i rozmytą
+    // zgodnie z roughnessFactor (szkło matowe). Kolor materiału barwi przepuszczone światło.
+    float transmission = 0.0f;
+    float ior = 1.5f;
+    float refractionStrength = 1.0f;
+
+    // Lakier (clearcoat, jak KHR_materials_clearcoat w glTF): cienka, gładka, bezbarwna warstwa nad właściwą
+    // powierzchnią - drugi, ostry odblask słońca i odbicie nieba nad farbą (karoseria, lakierowane drewno, kafle).
+    // clearcoat 0..1 - siła warstwy, clearcoatRoughness - jej chropowatość (0 - lustro).
+    float clearcoat = 0.0f;
+    float clearcoatRoughness = 0.03f;
+    // Rozszczepienie w szkle (dyspersja): czerwień załamuje się słabiej niż błękit - tęczowe brzegi (pryzmat,
+    // diament). 0 - brak; 0.02-0.1 - różnica IOR między skrajnymi kolorami.
+    float dispersion = 0.0f;
+
+    // Poniższe trzy efekty liczy tylko shader forward - obiekt nieprzezroczysty z nimi nie idzie przez G-Buffer
+    // (brak tam miejsca), tylko przez OpaquePass (MaterialShaderParams::forwardShading).
+    // Meszek (sheen, KHR_materials_sheen): włókna tkaniny rozpraszają światło przy krawędziach - aksamit, welur.
+    std::array<float, 3> sheenColor = {0.0f, 0.0f, 0.0f};
+    float sheenRoughness = 0.5f;
+    // Rozpraszanie podpowierzchniowe (przybliżenie "wrap lighting" + prześwit): światło wnika pod powierzchnię
+    // i wychodzi obok - wosk, skóra, jadeit, liście; strona w cieniu nie jest czarna. 0..1.
+    float subsurface = 0.0f;
+    // Opalizacja (cienka warstwa, KHR_materials_iridescence): odbite światło interferuje w warstwie grubości
+    // kilkuset nm - kolor odbicia zmienia się z kątem (bańka mydlana, plama oleju, pancerz żuka). 0..1.
+    float iridescence = 0.0f;
+    float iridescenceThickness = 400.0f;   // nanometry
+
+    // Paralaksa (parallax occlusion mapping): mapa wysokości (jasne = wypukłe, ciemne = wgłębienia) i głębokość jej
+    // reliefu w jednostkach świata. Shader przesuwa UV tak, jakby powierzchnia miała prawdziwe wgłębienia - cegły
+    // wystają z zaprawy, kamienie bruku z fug - choć siatka zostaje płaska (obrys bryły się nie zmienia).
+    // parallaxDepth = 0 lub brak mapy - wyłączone. Nie działa z mapowaniem trójplanarnym.
+    TextureHandle heightMapHandle{};
+    float parallaxDepth = 0.0f;
+
+    // Anizotropia (metal szczotkowany, KHR_materials_anisotropy): rysy po szczotkowaniu rozpraszają światło w poprzek
+    // siebie, więc odblask rozciąga się w pasek prostopadły do rys (garnek, felga, płyta kuchenki). 0..1 - siła.
+    // Odblask rozciąga się wzdłuż kierunku u tekstury obróconego o anisotropyRotation (radiany) wokół normalnej,
+    // rysy biegną w poprzek niego. Liczy tylko shader forward (jak meszek) - potrzebny jest kierunek styczny,
+    // którego G-Buffer nie przechowuje.
+    float anisotropy = 0.0f;
+    float anisotropyRotation = 0.0f;
+
+    // Przemieszczenie z teselacją (displacement): GPU dzieli trójkąty siatki na drobne (teselacja) i przesuwa nowe
+    // wierzchołki wzdłuż normalnej o wysokość z heightMapHandle - relief staje się prawdziwą geometrią: zmienia obrys
+    // bryły, rzuca cienie na siebie i na sąsiadów, zasłania (głębokość, GTAO). Przesunięcie = (wysokość - midLevel)
+    // * displacementHeight [jednostki świata]: przy midLevel 0.5 jasne wypukłości wychodzą na zewnątrz, ciemne
+    // wgłębienia chowają się pod siatkę. displacementHeight > 0 wybiera shader "displacement" (G-Buffer); efekty
+    // tylko-forward (meszek, anizotropia...) i przezroczystość go nie mają. Siatka musi mieć wspólne wierzchołki na
+    // krawędziach (gładkie normalne) - rozłączne ściany (sześcian z MeshBuilder::box) rozjadą się na krawędziach.
+    // tessellationEdgePixels - docelowa długość krawędzi po podziale na ekranie (mniej = gęściej), tessellationMaxFactor
+    // - najwięcej kawałków na krawędź oryginalnego trójkąta (limit kosztu blisko kamery).
+    float displacementHeight = 0.0f;
+    float displacementMidLevel = 0.5f;
+    float tessellationEdgePixels = 8.0f;
+    float tessellationMaxFactor = 16.0f;
 };
 
 // Konfiguracja kamery (perspektywy patrzenia na świat).

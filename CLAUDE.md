@@ -77,7 +77,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.hlsl`; działa
-  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - przybliżenie odbić otoczenia (niebo + plama słońca) bez IBL; waga wygasa z chropowatością, więc liście/trawa ich nie dostają. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
@@ -161,8 +161,35 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 - Mgła wojny czytana przez `fogOfWarVisibility()` - wspólny sampler bindless powtarza teksturę, bez sprawdzenia
   zakresu UV odkryte miejsca pojawiały się drugi raz poza mapą (ocean sięga daleko za wyspę).
 - Zmiana materiału encji: po podmianie `materialHandle` wyzerować `materialInstance`.
+- Materiał (`Material`): świecenie `emissionColor` x `emissionStrength` (> 1 - bloom), `uvScale`/`uvOffset`, mapowanie
+  trójplanarne `triplanarScale`, paralaksa `heightMapHandle`/`parallaxDepth` (`parallaxUv` w `material_sampling.hlsl` -
+  nowy shader zwykłych siatek czyta wszystkie tekstury w UV po paralaksie; nie dla terenu i trójplanarnego),
+  przemieszczenie z teselacją `displacementHeight`/`displacementMidLevel`/`tessellationEdgePixels`/`tessellationMaxFactor`
+  (ta sama `heightMapHandle`; `MaterialManager::add` wybiera wtedy program `displacement`, cienie `displacement_shadow`,
+  wspólne funkcje `shared/displacement.hlsl` - podział krawędzi z jej długości na ekranie, teselacja Phonga,
+  odrzucanie trójkątów poza kadrem; siatka bazowa rzadka, z WSPÓLNYMI wierzchołkami (sześcian z `box` pęka na
+  krawędziach, wierzchołki bieguna kuli mają różne u - wysokość przy v = 0/1 stała), mapa wysokości miękka (ostre
+  uskoki = schodki); tylko G-Buffer, bez efektów forward; `ENGINE_DISPLACEMENT=0` - porównanie), szkło `transmission`/`ior`/`refractionStrength` (tylko z `blendMode` != Disabled; czyta
+  kopię sceny - `shared/glass.hlsl`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze w W pozycji świata -
+  `encodeClearcoat`; maska "jest geometria" to W >= 0.5, nie W == 1). Rozszerzenia glTF (clearcoat, transmission, ior,
+  volume, dispersion, sheen, iridescence, anisotropy, emisja z barwą mapy `emissionTextureColor`) -> `applyGltfMaterialExtensions`.
+  Warstwy materiału do `SurfaceData`: `applyMaterialLayers` (`material_sampling.hlsl`) - nowy shader materiału woła ją. Nowe pole `SurfaceData` = wartość domyślna w `surfaceDefaults()`
+  (`shared/surface.hlsl`). Meszek `sheenColor`, `subsurface`, `iridescence`, anizotropię `anisotropy`/`anisotropyRotation` (metal
+  szczotkowany; kierunek z osi u tekstury - `applyMaterialAnisotropy`) liczy tylko shader forward - obiekt
+  nieprzezroczysty z nimi idzie do `OpaquePass` zamiast G-Buffera (`MaterialShaderParams::forwardShading`).
+  Parametry materiału w push constants to 48 liczb half w 24 słowach (`packMaterialParams` w `render_types.h` <->
+  `material*()` w `material_push.hlsl`): słowa 0-11 w `materialPack`, 12-23 w polach warstw terenu `layerTextureSets`
+  (zwykłe siatki ich nie używają; teren nie dostaje tych parametrów), wolne słowa 15-23; `uvScrollSpeed` używa `timeSeconds` z UBO. Trafiają do shadera przez `MaterialShaderParams` (`render_types.h`, paczka
+  `shaderParams`); push constants mają 256 B bez zapasu - indeksy warstw terenu są spakowane po 16 bitów
+  (`layerTextureSets`). Nowy shader zwykłych siatek: tekstury przez `sampleMaterialTexture`/`materialNormal`/
+  `materialEmission`, UV przez `materialUv` (`shared/material_sampling.hlsl`). Galeria wszystkich materiałów:
+  03_flyaround (`material_gallery.cpp`, `FLY_CAMERA=0,7,-24,0,1,-44`).
 - Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
   idą wtedy potokiem `gbufferDoubleSidedPipeline_`, a `shadeGBuffer` odwraca normalną tylnej strony (`SV_IsFrontFace`).
+- Obraz zapisywany z compute (`RWTexture*`): glslang bez atrybutu deklaruje format `Rgba32f` - obraz innego formatu
+  (np. R16G16B16A16) dostaje niezdefiniowane wartości. Dopisać `[[spv::format_rgba16f]]` (glslang) i
+  `[[vk::image_format("rgba16f")]]` (dxc), sprawdzić `spirv-dis ... | grep TypeImage`. Wpisy walidacji w logu mają
+  znacznik `[VALIDATION]` - szukać bez rozróżniania wielkości liter (`grep -ci '\[validation\]'`).
 - Pozycja myszy SDL to (0,0) przed pierwszym ruchem — przewijanie krawędzią ekranu dopiero po ruchu myszy.
 - Kółko myszy: używać `InputSnapshot::mouseWheelF` (float), nie wersji int.
 - Obiekty półprzezroczyste nie zapisują głębokości (w TransparentPass depth jest tylko do odczytu), więc złożony model

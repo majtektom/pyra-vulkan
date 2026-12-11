@@ -55,6 +55,22 @@ struct GltfPrimitive {
     std::array<float, 4> baseColor{1,1,1,1};
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
+    std::array<float, 3> emissiveFactor{0, 0, 0};   // kolor emisji (mnoży mapę emisji; bez mapy - świeci sam)
+    float emissiveStrength = 1.0f;                  // KHR_materials_emissive_strength
+    float clearcoat = 0.0f;                         // KHR_materials_clearcoat - lakier
+    float clearcoatRoughness = 0.0f;
+    float transmission = 0.0f;                      // KHR_materials_transmission - szkło
+    float ior = 1.5f;                               // KHR_materials_ior
+    std::array<float, 3> sheenColor{0.0f, 0.0f, 0.0f};   // KHR_materials_sheen - meszek tkaniny
+    float sheenRoughness = 0.0f;
+    float iridescence = 0.0f;                       // KHR_materials_iridescence - opalizacja
+    float iridescenceThickness = 400.0f;            // grubość warstwy [nm] (bez tekstury grubości - maksimum)
+    float thickness = 0.0f;                         // KHR_materials_volume - grubość bryły szkła (jednostki modelu)
+    std::array<float, 3> attenuationColor{1.0f, 1.0f, 1.0f};   // barwa po przejściu attenuationDistance
+    float attenuationDistance = 0.0f;               // 0 - bez pochłaniania (nieskończoność w glTF)
+    float dispersion = 0.0f;                        // KHR_materials_dispersion (20 / liczba Abbego)
+    float anisotropy = 0.0f;                        // KHR_materials_anisotropy - metal szczotkowany
+    float anisotropyRotation = 0.0f;                // obrót kierunku względem tangentu (osi u) [rad]
     std::vector<std::array<uint8_t, 4>> joints;
     std::vector<std::array<float, 4>> weights;
 };
@@ -93,6 +109,14 @@ struct GltfModel {
 int findNodeBySuffix(const GltfModel& model, const std::string& suffix);
 
 GltfModel loadGltfModel(const std::string& path);
+
+// Przenosi do materiału silnika to, czego nie ma w podstawowym PBR glTF: emisję (kolor i siła), lakier
+// (KHR_materials_clearcoat), szkło (KHR_materials_transmission + KHR_materials_ior - materiał staje się
+// przezroczysty z załamaniem; KHR_materials_volume - grubość i barwa szkła, KHR_materials_dispersion - tęczowe
+// brzegi), meszek (KHR_materials_sheen), opalizację (KHR_materials_iridescence) i anizotropię
+// (KHR_materials_anisotropy). Tekstur nie rusza; tekstury samych rozszerzeń (grubość, meszek, opalizacja,
+// kierunek anizotropii) nie są czytane - działają współczynniki.
+void applyGltfMaterialExtensions(const GltfPrimitive& prim, Material& material);
 
 // Poza szkieletu: lokalne T/R/S każdego węzła w jednej chwili klipu. Kroki animacji szkieletowej:
 //   sampleAnimationPose (klip -> poza) -> [blendPoses (płynne przejście między klipami)] -> poseToJointMatrices.

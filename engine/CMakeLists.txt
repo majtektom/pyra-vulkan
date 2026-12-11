@@ -69,6 +69,7 @@ add_library(engine3d SHARED
     render/renderer_impostor_bake.cpp
     render/renderer_occlusion.cpp
     render/renderer_ao.cpp
+    render/renderer_ibl.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
@@ -178,6 +179,23 @@ add_shader_bundle(
 )
 
 add_shader_bundle(
+    displacement
+    displacement.vert.hlsl=displacement.hlsl@vertexMain
+    displacement.frag.hlsl=displacement.hlsl@fragmentMain
+    displacement.tesc.hlsl=displacement.hlsl@hullMain
+    displacement.tese.hlsl=displacement.hlsl@domainMain
+    displacement_no_tess.vert.hlsl=displacement.hlsl@vertexMainNoTess
+)
+
+add_shader_bundle(
+    displacement_shadow
+    displacement_shadow.vert.hlsl=displacement_shadow.hlsl@vertexMain
+    displacement_shadow.tesc.hlsl=displacement_shadow.hlsl@hullMain
+    displacement_shadow.tese.hlsl=displacement_shadow.hlsl@domainMain
+    displacement_shadow.frag.hlsl=displacement_shadow.hlsl@fragmentMain
+)
+
+add_shader_bundle(
     impostor_bake
     impostor_bake.vert.hlsl=impostor_bake.hlsl@vertexMain
     impostor_bake.frag.hlsl=impostor_bake.hlsl@fragmentMain
@@ -278,6 +296,11 @@ add_shader_bundle(
     ao
     gtao.comp.hlsl=ao/gtao.hlsl@mainAo
     gtao_blur.comp.hlsl=ao/gtao.hlsl@mainBlur
+)
+
+add_shader_bundle(
+    ibl
+    ibl_prefilter.comp.hlsl=ibl/ibl_prefilter.hlsl@mainPrefilter
 )
 
 add_shader_bundle(

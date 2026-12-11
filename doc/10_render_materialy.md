@@ -55,13 +55,182 @@ struct Material {
     float roughnessFactor = 1.0f;
     float bumpIntensity = 1.0f;
     int renderPriority = 0;           // wyższy = później (przezroczyste)
+
+    std::array<float, 4> emissionColor{0, 0, 0, 1}; // stałe świecenie (rgb)
+    float emissionStrength = 1.0f;    // mnoży emissionColor i mapę emisji; > 1 = poświata (bloom)
+    std::array<float, 3> emissionTextureColor{1, 1, 1}; // barwa mapy emisji (glTF: emissiveFactor)
+    std::array<float, 2> uvScale{1, 1}, uvOffset{0, 0}; // UV * skala + przesunięcie
+    float triplanarScale = 0.0f;      // > 0: tekstury rzutowane z 3 osi świata (metry na powtórzenie)
+    float transmission = 0.0f;        // szkło (tylko przezroczyste): ile światła przechodzi
+    float ior = 1.5f;                 // współczynnik załamania (woda 1.33, szkło 1.5, diament 2.42)
+    float refractionStrength = 1.0f;  // jak mocno przesuwa się obraz za szkłem
+    float clearcoat = 0.0f;           // lakier: gładka warstwa nad farbą (karoseria), 0..1
+    float clearcoatRoughness = 0.03f; // jego chropowatość
+    std::array<float, 2> uvScrollSpeed{0, 0}; // przesuwanie tekstury (powtórzenia/s): lawa, woda
+    float dispersion = 0.0f;          // szkło: rozszczepienie (tęczowe brzegi)
+    std::array<float, 3> sheenColor{0, 0, 0}; // meszek tkaniny (aksamit) - tylko forward
+    float sheenRoughness = 0.5f;
+    float subsurface = 0.0f;          // rozpraszanie podpowierzchniowe (wosk, skóra) - tylko forward
+    float iridescence = 0.0f;         // opalizacja (bańka, żuk) - tylko forward
+    float iridescenceThickness = 400.0f; // grubość warstwy w nm
+    TextureHandle heightMapHandle{};  // paralaksa: mapa wysokości (biel = wierzch)
+    float parallaxDepth = 0.0f;       // głębokość reliefu [jednostki świata]
+    float anisotropy = 0.0f;          // metal szczotkowany 0..1 - tylko forward
+    float anisotropyRotation = 0.0f;  // obrót kierunku odblasku względem osi u [rad]
+    float displacementHeight = 0.0f;  // przemieszczenie z teselacją [świat] (mapa: heightMapHandle)
+    float displacementMidLevel = 0.5f;   // wysokość mapy, która zostaje na siatce
+    float tessellationEdgePixels = 8.0f; // długość krawędzi po podziale na ekranie
+    float tessellationMaxFactor = 16.0f; // najwięcej kawałków na krawędź
 };
 ```
+
+Pola emisji, UV, trójplanarne i szkła idą do shadera przez `MaterialShaderParams`
+(`render_types.h`) i push constants `emissiveFactor`, `uvTransform`, `opticsParams`;
+shadery czytają tekstury funkcjami z `shared/material_sampling.hlsl`.
+
+### Szkło (załamanie i szkło matowe)
+
+Zwykłe mieszanie alfa tylko nakłada kolor szkła na tło — nie umie przesunąć ani rozmyć
+obrazu za nim. Materiał z `transmission > 0` (i `blendMode = Alpha`) robi to inaczej:
+renderer kopiuje kolor sceny po oświetleniu (przed przezroczystymi), a shader
+(`shared/glass.hlsl`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
+(`refract`, prawo Snella), uśrednia 16 próbek z koła o promieniu rosnącym
+z `roughnessFactor` (szkło matowe), dodaje odbicie wg Fresnela i barwi wynik kolorem
+materiału. Wszystkie rodzaje obok siebie: galeria w `03_flyaround`.
+
+Świadome uproszczenia:
+* kopia nie zawiera innych przezroczystych obiektów - szkło za szkłem (i cząsteczki
+  za szybą) nie jest widoczne;
+* mgła: tło z kopii ma już mgłę na całej drodze do kamery, więc `shadeGlass` mgli
+  tylko własne światło szkła (odbicie, domieszkę matowej powierzchni), nie tło drugi raz;
+* przezroczyste nie zapisują głębokości, więc gruba bryła szkła (kula, butelka) pokazuje
+  też swoją tylną ściankę - wtedy `Material::depthPrepass = true` zostawia tylko
+  najbliższą powierzchnię (za cenę braku tylnej ścianki w odbiciu).
+
+Z glTF: `KHR_materials_transmission` + `KHR_materials_ior`, `KHR_materials_volume`
+(`thicknessFactor` -> `refractionStrength`, barwa `attenuationColor ^ (grubość /
+attenuationDistance)` mnoży kolor) i `KHR_materials_dispersion` (20 / liczba Abbego ->
+różnica IOR kanałów R i B).
+
+### Efekty tylko w forward: meszek, rozpraszanie, opalizacja, anizotropia
+
+G-Buffer ma cztery tekstury i nie ma w nich miejsca na kolejne parametry. Obiekt
+nieprzezroczysty z `sheenColor`, `subsurface`, `iridescence` albo `anisotropy` nie zapisuje więc
+G-Buffera - rysuje go `OpaquePass` po oświetleniu deferred, pełnym shaderem
+`default.hlsl` (to samo `shadeSurface`, ale z wszystkimi polami `SurfaceData`).
+Koszt: obiekt nie dostaje GTAO i jest cieniowany od razu (bez "raz na piksel").
+
+* **meszek (sheen)** — rozkład "Charlie": włókna świecą przy krawędziach (aksamit),
+* **rozpraszanie podpowierzchniowe** — "wrap lighting": światło zawija się za linię
+  cienia i prześwituje pod światło (wosk, skóra, jadeit),
+* **opalizacja** — interferencja w cienkiej warstwie: kolor odbicia zależy od kąta
+  i grubości warstwy (bańka mydlana 450 nm, tytan anodowany ~300 nm),
+* **anizotropia (metal szczotkowany)** — rysy po szczotkowaniu rozpraszają światło
+  w poprzek siebie, więc odblask rozciąga się w pasek prostopadły do rys. GGX z dwiema
+  chropowatościami (`pbrDirectLightAnisotropic` w `pbr.hlsl`, wzory z glTF
+  `KHR_materials_anisotropy`): wzdłuż kierunku anizotropii chropowatość rośnie do 1
+  z kwadratem siły, w poprzek zostaje zwykła. Kierunek to oś u tekstury (z pochodnych
+  ekranowych - `applyMaterialAnisotropy`) obrócona o `anisotropyRotation`, więc o rysach
+  decyduje rozłożenie UV: na kuli odblask biegnie dookoła (obrót 0) albo od bieguna do
+  bieguna (90°), na pokrywce z `MeshBuilder::lathe` szczotkowanej po okręgach (90°) -
+  promieniście od środka. Odbicie otoczenia (IBL) bierze "zgiętą" normalną, przechyloną
+  w stronę kierunku anizotropii. Same rysy w kolorze to zwykła tekstura (galeria 03:
+  `makeBrushedTexture`).
+
+Z glTF: `KHR_materials_anisotropy` (`anisotropyStrength`, `anisotropyRotation`; bez tekstury
+kierunku), `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor` - sofa
+w 03) i `KHR_materials_iridescence` (`iridescenceFactor`, grubość =
+`iridescenceThicknessMaximum`); tekstury tych rozszerzeń nie są czytane.
+Parametry warstw przenosi do `SurfaceData` jedna funkcja `applyMaterialLayers`
+(`material_sampling.hlsl`) - wołają ją default, G-Buffer, roślinność i teren, więc
+np. `subsurface` działa też na liściach (`vegetation.hlsl`), a lakier na terenie.
+Teren bierze z materiału emisję i lakier, ale nie transformację UV (jego UV to maski
+warstw; powtarzanie tekstur warstw ustala `layerWorldSize`).
+
+### Lakier (clearcoat)
+
+Karoseria samochodu to farba (często metaliczna, dość matowa) pod cienką, gładką warstwą
+lakieru. `clearcoat > 0` dodaje w `shadeSurface` drugi odblask: z chropowatością lakieru,
+bezbarwny, F0 = 4%. Część światła odbita przez lakier nie dociera do farby (mnożnik
+`1 - Fresnel`). Materiały z G-Buffera przekazują lakier w kanale W pozycji świata
+(`encodeClearcoat` w `gbuffer_output.hlsl`). Z glTF: `KHR_materials_clearcoat` (ToyCar).
+
+### Odbicia otoczenia (IBL)
+
+Lustro odbija otoczenie w jednym kierunku, chropowata powierzchnia - rozmytą plamę wielu
+kierunków naraz. `renderer_ibl.cpp` co 30 klatek rysuje niebo (`SkydomeRenderer` albo
+`SkyboxRenderer` - feature z `drawsEnvironment() == true`) do 6 ścian sześcianu 128 x 128,
+a compute `ibl/ibl_prefilter.hlsl` rozmywa je z góry dla 6 chropowatości: poziom mip 0 =
+lustro, ostatni = chropowatość 1 (próbki losowane wg rozkładu GGX - tego samego, którego używa
+światło bezpośrednie). Pod horyzontem wstawia jasność ziemi, bo niebo nie ma terenu.
+`environmentSpecular` w `surface_lighting.hlsl` czyta jedną próbkę: kierunek odbicia, poziom
+`roughness * iblMaxLod`, razy `envBrdfApprox` (ile światła odbija powierzchnia pod danym kątem -
+metoda "split sum"). Metal odbija zawsze, matowy niemetal prawie wcale. Mapa leży w bindingu 4
+setu klatki (`environmentMap` w `globals.hlsl`), więc deferred, forward, szkło i ocean widzą ją
+bez zmian w potokach. Podgląd: `ENGINE_IBL_DEBUG=1` (każda powierzchnia jak lustro).
+Nie odbijają się obiekty sceny - tylko niebo i "ziemia" jednolitego koloru.
+
+### Paralaksa (parallax occlusion mapping)
+
+Mapa normalnych zmienia tylko oświetlenie - patrząc z ukosa widać, że cegły są "namalowane"
+na płaskiej ścianie. Paralaksa przesuwa też UV: `Material::heightMapHandle` (mapa wysokości,
+kanał R, biel = wierzch reliefu) i `parallaxDepth` (głębokość dna w jednostkach świata).
+`parallaxUv` (`material_sampling.hlsl`) idzie promieniem wzroku w głąb reliefu warstwami
+(8 przy patrzeniu na wprost, do 32 z ukosa), aż zejdzie poniżej mapy wysokości, a ostatni
+odcinek dzieli liniowo. Wszystkie tekstury materiału (kolor, normalne, ORM, emisja) czytamy
+w tym nowym UV - wierzch cegły zasłania zaprawę za nią. Kierunek przesunięcia w UV daje
+układ styczny z pochodnych ekranowych (jak `perturbNormal`, siatki nie potrzebują tangentów),
+a pętla czyta mapę przez `SampleGrad` z pochodnymi oryginalnego UV (bez migotania mipmap).
+Obrys bryły się nie zmienia (to nadal płaska ściana) i relief nie rzuca cienia na siebie.
+Nie działa z mapowaniem trójplanarnym ani na terenie (pola push constants `heightmapTextureSet`
+i `scaleY` teren używa po swojemu - dla zwykłych siatek niosą mapę i głębokość).
+Galeria 03: rząd "relief" - cegły z samą mapą normalnych obok cegieł z paralaksą, kostki
+z cegieł, bruku i blachy z nitami, płytki z głębokimi fugami.
+
+### Przemieszczenie z teselacją (displacement)
+
+Paralaksa i mapa normalnych tylko udają relief - siatka zostaje płaska. Przemieszczenie robi z reliefu
+prawdziwą geometrię: `displacementHeight > 0` (z `heightMapHandle`) sprawia, że `MaterialManager::add`
+wybiera program shadera `displacement` z etapami teselacji:
+
+1. shader wierzchołków przekazuje punkty w świecie,
+2. shader kadłuba (hull) decyduje, na ile kawałków podzielić każdą krawędź trójkąta -
+   `displacementEdgeTess`: tak, by kawałek miał na ekranie ok. `tessellationEdgePixels` pikseli
+   (blisko gęsto, daleko rzadko, najwyżej `tessellationMaxFactor`). Podział krawędzi zależy tylko od niej
+   samej, więc sąsiednie trójkąty dzielą ją tak samo i nie ma szczelin. Trójkąt poza kadrem dostaje 0
+   (teselator go pomija),
+3. sprzętowy teselator tworzy nowe wierzchołki,
+4. shader domeny liczy ich położenie (teselacja Phonga - gładka bryła z rzadkiej siatki) i przesuwa
+   wzdłuż normalnej o `(wysokość - displacementMidLevel) * displacementHeight`.
+
+Piksele zapisuje ten sam `shadeGBuffer` co zwykłe siatki. Cienie rysuje potok `displacement_shadow`
+z tą samą funkcją przemieszczenia (dwa razy rzadszy podział). Wspólny kod: `shared/displacement.hlsl`.
+
+Co to daje w porównaniu z paralaksą: zmienia się obrys bryły (brzeg kuli z cegieł jest ząbkowany
+cegłami), relief rzuca cienie na siebie i na sąsiadów, a głębokość jest prawdziwa, więc inne obiekty
+przecinają go poprawnie, a GTAO przyciemnia rowki. Cena: każdy trójkąt siatki bazowej przechodzi przez
+teselację w obrazie i w każdej kaskadzie cieni. Galeria 03: +0,1 ms GPU za sześć obiektów.
+
+Wymagania wobec siatki i mapy:
+* siatka bazowa rzadka (szczegóły dodaje GPU; kula 48 x 96 dawała +0,4 ms samych cieni, 16 x 32 - +0,1 ms),
+* wierzchołki wspólne na krawędziach i gładkie normalne - sześcian z `MeshBuilder::box` ma osobne
+  wierzchołki każdej ściany i rozjedzie się na krawędziach; na biegunach kuli UV wiele wierzchołków
+  w jednym miejscu ma różne u, więc wysokość przy v = 0 i v = 1 musi być stała,
+* mapa wysokości miękka - wysokość czytana jest tylko w wierzchołkach (co kilka pikseli), więc ostry
+  uskok wychodzi schodkami; ostre krawędzie oświetlenia daje mapa normalnych z tej samej wysokości.
+
+Galeria 03 pokazuje wypukłości w obu wersjach: rząd bez teselacji (mapa normalnych + paralaksa) i za nim
+te same obiekty z teselacją (przemieszczenie) - w każdej kolumnie para do porównania
+(`FLY_CAMERA=0,5.5,-75,0,1,-90`).
+
+Tylko nieprzezroczyste materiały z G-Buffera (bez meszku, anizotropii itp.). Bez teselacji na karcie
+- zwykła siatka (`displacement_no_tess`). `ENGINE_DISPLACEMENT=0` wyłącza przemieszczenie (porównanie).
 
 ### PBR w skrócie
 
 * **albedo** — kolor bazowy (tekstura × `color`),
-* **metallic** — 0 = dielektryk (plastik, drewno), 1 = metal,
+* **metallic** — 0 = dielektryk (plastik, drewno), 1 = metal (`metallicFactor` x kanał B
+  tekstury ORM; bez tekstury domyślna ORM ma wszędzie 1, więc decyduje sam współczynnik),
 * **roughness** — 0 = lustro, 1 = mat,
 * **AO** — zaciemnienie zakamarków,
 * **emissive** — światło emitowane przez powierzchnię,

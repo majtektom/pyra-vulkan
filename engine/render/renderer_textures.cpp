@@ -340,7 +340,11 @@ void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
                 shaderProgram != "default" &&
                 shaderProgram != "gbuffer" &&
                 shaderProgram != "gbuffer_skinned";
-            if ((usesCustomOpaqueShader || wantsLayeredForward) && materialData->blendMode == BlendMode::Disabled) {
+            // Meszek / rozpraszanie / opalizacja / anizotropia (MaterialShaderParams::forwardShading) - pełny shader forward.
+            if (packet.shaderParams.forwardShading && materialData->blendMode == BlendMode::Disabled &&
+                !MaterialCompiler::writesGBuffer(shaderProgram)) {
+                packet.forwardOpaquePass = true;
+            } else if ((usesCustomOpaqueShader || wantsLayeredForward) && materialData->blendMode == BlendMode::Disabled) {
                 // Własny shader piszący G-Buffer (teren) - przebieg G-Buffer; inny - przebieg forward.
                 if (MaterialCompiler::writesGBuffer(shaderProgram)) {
                     packet.gbufferMaterialPass = true;
@@ -366,6 +370,9 @@ void Renderer::RendererImpl::prepareRenderPacket(RenderPacket& packet) {
     packet.metallicRoughnessTextureIndex = indexOr(packet.metallicRoughnessTextureHandle, defaultOrmIndex_);
     packet.occlusionTextureIndex = indexOr(packet.occlusionTextureHandle, defaultDiffuseIndex_);
     packet.emissiveTextureIndex = indexOr(packet.emissiveTextureHandle, defaultEmissiveIndex_);
+    // Paralaksa tylko z mapą wysokości (bez niej shader pomija cały przebieg - głębokość 0).
+    packet.heightTextureIndex = indexOr(packet.heightTextureHandle, defaultDiffuseIndex_);
+    if (!packet.heightTextureHandle.isValid()) packet.parallaxDepth = 0.0f;
 
     packet.windTime = windTime_;
     packet.windStrength = windStrength_;
@@ -447,7 +454,10 @@ void Renderer::RendererImpl::createDefaultTextures() {
     VkDevice device = vulkanContext_->device();
     const uint8_t white[4] = {255, 255, 255, 255};
     const uint8_t flatNormal[4] = {128, 128, 255, 255};   // normalna (0,0,1) w przestrzeni stycznej
-    const uint8_t orm[4] = {255, 255, 0, 255};            // R=occlusion 1, G=roughness 1, B=metallic 0
+    // R=occlusion 1, G=roughness 1, B=metallic 1: shader mnoży kanał przez Material::roughnessFactor/metallicFactor
+    // (jak glTF), więc bez tekstury ORM liczą się same współczynniki. Dawniej B=0 - metallicFactor bez tekstury nic
+    // nie dawał i chrom czy złoto z samych liczb wyglądały jak plastik.
+    const uint8_t orm[4] = {255, 255, 255, 255};
     const uint8_t black[4] = {0, 0, 0, 0};
     defaultTex_ = createSolidTexture(white, vk::createSampler(device, vulkanContext_->physicalDevice(), 1,
                                                               textureFilter_, AddressMode::Repeat));

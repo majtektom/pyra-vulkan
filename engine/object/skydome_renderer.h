@@ -33,8 +33,11 @@ struct SkydomePushConstants {
     float rayleighG[4];        // Rayleigh RGB, kierunkowość Mie
     float skyMisc[4];          // jasność gwiazd, wysokość kamery [m], jasność drogi mlecznej, metry na jednostkę świata
     float cloudParams[4];      // burza 0..1, ilość cirrusów, wysokość warstwy chmur [jednostki], -
+    uint32_t captureFace;      // 0 - zwykły widok kamery, 1..6 - ściana mapy otoczenia (IBL) o numerze captureFace - 1
+    uint32_t capturePad[3];
 };
-static_assert(sizeof(SkydomePushConstants) == 128, "układ musi się zgadzać z blokiem w skydome.hlsl (128 B - minimum Vulkana)");
+// 144 B - ponad minimum Vulkana (128), ale silnik i tak wymaga 256 B push constants (materiały).
+static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.hlsl");
 
 class Renderer;
 
@@ -56,6 +59,9 @@ public:
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
     Stage getStage() const override { return Stage::BeforeOpaque; }
+    // Odbicia otoczenia (IBL): niebo rysuje się też do 6 ścian mapy sześciennej (renderer_ibl.cpp).
+    bool drawsEnvironment() const override { return true; }
+    void renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) override;
 
     // Manual config
     void configure(const SkydomeConfig& config, const std::string& shaderDir, const std::string& descName);
@@ -121,8 +127,9 @@ private:
     friend class SkydomeCloudsPass;
     void renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view);
     // depthIndex < 0 - przebieg nieba, inaczej przebieg chmur z tą teksturą głębokości.
+    // captureFace: 0 - widok kamery, 1..6 - ściana mapy otoczenia.
     void recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time, VkDescriptorSet descriptorSet,
-                            const SkydomeConfig& config, VkPipeline pipeline, int depthIndex) const;
+                            const SkydomeConfig& config, VkPipeline pipeline, int depthIndex, uint32_t captureFace = 0) const;
 
     [[nodiscard]] float hour() const;
     [[nodiscard]] float cloudCoverage() const;

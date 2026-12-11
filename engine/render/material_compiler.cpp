@@ -56,10 +56,11 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
     const std::string tesePath = shaderDir + shaderName + ".tese.spv";
     const bool hasTessellation = tessellationEnabled_ && context_->isTessellationSupported() &&
                                  std::filesystem::exists(tescPath) && std::filesystem::exists(tesePath);
-    // Teren bez teselacji ma osobny vertex shader (wysokość liczona na wierzchołkach siatki).
-    const bool terrainNoTess = shaderName == "terrain" && !hasTessellation;
-    const std::string vertShaderFile = terrainNoTess ? "terrain_no_tess" : shaderName;
-    const std::string vertEntryPoint = terrainNoTess ? "vertexMainNoTess" : materialData.vertexEntryPoint;
+    // Shader z teselacją, gdy jej nie ma (karta, ENGINE wyłączył): osobny vertex shader <nazwa>_no_tess (teren -
+    // wysokość z siatki CPU, przemieszczenie - zwykła siatka bez reliefu).
+    const bool noTess = !hasTessellation && std::filesystem::exists(shaderDir + shaderName + "_no_tess.vert.spv");
+    const std::string vertShaderFile = noTess ? shaderName + "_no_tess" : shaderName;
+    const std::string vertEntryPoint = noTess ? "vertexMainNoTess" : materialData.vertexEntryPoint;
 
     // Binarne pliki SPIR-V skompilowane przy budowaniu (glslangValidator); moduły żyją do końca funkcji.
     const vk::ShaderModule vert(device, shaderDir + vertShaderFile + ".vert.spv");

@@ -3,6 +3,7 @@
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 #include "shared/material_push.hlsl"   // blok push constants (układ jak w push_constants.h)
+#include "shared/material_sampling.hlsl"   // materialUv, materialEmission, applyMaterialLayers (parametry Material)
 #include "shared/normal_matrix.hlsl"   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
 
 
@@ -41,7 +42,7 @@ VertexOutput vertexMain(VertexInput input)
 
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
-    output.texCoord = input.texCoord;
+    output.texCoord = materialUv(input.texCoord);   // Material::uvScale/uvOffset/uvScrollSpeed
     output.matColor = baseColorFactor;
     return output;
 }
@@ -55,17 +56,18 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
         discard;
 
     // Powierzchnia: glTF trzyma metaliczność (B) i chropowatość (G) w jednej teksturze.
-    SurfaceData s;
+    SurfaceData s = surfaceDefaults();
     s.albedo = baseColor.rgb;
     s.alpha = baseColor.a;
     float3 metallicRoughness = textures[physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
     s.metallic = metallicRoughness.x * metallicFactor;
     s.roughness = metallicRoughness.y * roughnessFactor;
     s.ao = textures[occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    s.emissive = textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb;
+    s.emissive = materialEmission(textures[emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
     s.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
                              textures[normalTextureSet].Sample(globalSampler, input.texCoord).xyz, bumpIntensity);
     s.worldPos = input.worldPos;
+    applyMaterialLayers(s);   // np. Material::subsurface - prześwitujące liście pod słońce
 
     // Oświetlenie (z cieniami) i atmosfera - te same funkcje co w przebiegu deferred.
     return float4(shadeSurfaceForward(s), s.alpha);

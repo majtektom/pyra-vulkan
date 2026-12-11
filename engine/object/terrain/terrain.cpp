@@ -550,6 +550,7 @@ void Terrain::collectRenderPackets(
             packet.renderPriority = materialInstance->getRenderPriority();
             packet.metallicFactor = materialInstance->getMetallicFactor();
             packet.roughnessFactor = materialInstance->getRoughnessFactor();
+            packet.shaderParams = materialInstance->getShaderParams();   // emisja, lakier (terrain.hlsl)
         }
 
         packet.skinVertexBuffer = VK_NULL_HANDLE;

@@ -32,7 +32,7 @@ package "Silnik" {
 |---|---|---|
 | `01_rotating_triangle` | minimalna aplikacja: siatka, materiał, kamera, `onUpdate` | zaczynasz |
 | `02_rotating_cube` | tekstura, UV, obrót 3D | chcesz teksturę |
-| `03_flyaround` | skybox, 3DS, MD2, glTF, PBR, kamera FPS | uczysz się modeli |
+| `03_flyaround` | skybox, 3DS, MD2, glTF, PBR, galeria materiałów, kamera FPS | uczysz się modeli i materiałów |
 | `04_particles` | system cząsteczek, pliki `.particle` | robisz efekty |
 | `05_gui_demo` | wszystkie widgety, paski, okna, ustawienia | robisz interfejs |
 | `06_terrain` | teren LOD, splatting, ocean, skydome, mgła | robisz świat |
@@ -69,6 +69,18 @@ To szkielet **każdej** aplikacji. Reszta to dodawanie komponentów, systemów,
 feature'ów i logiki w `onUpdate`.
 
 ### 03 — modele
+
+Galeria materiałów (`material_gallery.cpp`, kamera: `FLY_CAMERA=0,7,-24,0,1,-44`, noc: klawisz N
+albo `FLY_NIGHT=1`) to 43 kule w pięciu rzędach , szósty rząd z paralaksą (kule i kostki: cegły, bruk, płytki, blacha z nitami) , siódmy z metalem
+szczotkowanym (anizotropia: stal w dwóch kierunkach, miedź, pokrywka garnka) oraz wypukłości w dwóch
+rzędach - te same obiekty (kula z cegieł, mur, bruk, kamień, płytki) bez teselacji (mapa normalnych + paralaksa)
+i za nimi z teselacją (przemieszczenie); para w jednej kolumnie, z napisami: szkło czyste, matowe, barwione,
+mleczne, "diament" i kryształ z rozszczepieniem, przezroczystość, wycinanie alfa, hologram,
+metale, lakier, emisja, kolor wierzchołków, tekstura na UV i jej skala, mapy normalnych,
+chropowatości, metaliczności, emisji i AO, mapowanie trójplanarne, cieniowanie płaskie, drewno,
+granit, ceramika, guma, rdza, mokre i suche, lawa (przesuwanie UV), aksamit, tkanina, wosk,
+jadeit, skóra, bańka mydlana, pancerz żuka, tytan anodowany. Tekstury
+są liczone w kodzie (`makeTexture`, `makeNormalMap` - mapa normalnych z mapy wysokości).
 
 `03_flyaround` jest podzielony na funkcje-kroki (`setupLightingAndSky`,
 `createFloorAndCubes`, `add3dsModels`, `addGoblins`, `addStaticGltf`,

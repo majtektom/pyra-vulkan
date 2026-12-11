@@ -150,6 +150,9 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
             d.kind = ShadowDrawKind::TessellatedTerrain;
         } else if (p->boneBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::Skinned;
+        } else if (p->displacementHeight > 0.0f && displacementShadowPipeline_ && tessellationEnabled_ &&
+                   p->indexBuffer != VK_NULL_HANDLE) {
+            d.kind = ShadowDrawKind::Displaced;   // relief z teselacji rzuca prawdziwy cień
         }
         if (p->hasBounds) {
             d.center = (p->boundsMin + p->boundsMax) * 0.5f;
@@ -339,6 +342,29 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         push.tessellationDistance = packet.tessellationDistance;
         push.layerWorldSize = packet.terrain->layerWorldSize;
         vkCmdPushConstants(cmd, terrainShadowPipelineLayout_,
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
+                               VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(push), &push);
+        vkCmdDrawIndexed(cmd, packet.indexCount, 1, 0, 0, 0);
+        return;
+    }
+
+    // Materiał z przemieszczeniem: ta sama teselacja i ten sam relief co na ekranie (displacement_shadow.hlsl).
+    if (draw.kind == ShadowDrawKind::Displaced) {
+        bound.bindGlobalSet(cmd, displacementShadowPipelineLayout_, globalSet);
+        bound.bindPipeline(cmd, sun ? displacementShadowSunPipeline_ : displacementShadowPipeline_);
+        bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
+        bound.bindIndexBuffer(cmd, packet.indexBuffer);
+        const auto& words = packet.shaderParams.packed;
+        DisplacementShadowPushConstants push{};
+        push.model = packet.transform;
+        push.lightViewProj = lightViewProj;
+        push.heightTextureSet = packet.heightTextureIndex;
+        push.displacementPacked = words[13];
+        push.tessellationPacked = words[14];
+        push.uvScalePacked = words[2];
+        push.uvOffsetPacked = words[3];
+        vkCmdPushConstants(cmd, displacementShadowPipelineLayout_,
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
                                VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                            0, sizeof(push), &push);
@@ -679,6 +705,41 @@ void Renderer::RendererImpl::createTerrainShadowPipeline() {
         .cull(VK_CULL_MODE_NONE);   // teren to "skorupa" - cień rzucają obie strony
     buildShadowPipelinePair(builder, terrainShadowPipelineLayout_, terrainShadowPipeline_, terrainShadowSunPipeline_,
                             "terrain_shadow");
+}
+
+/**
+ * Potok map cieni dla materiałów z przemieszczeniem (shader displacement_shadow): ta sama teselacja i ten sam relief
+ * z mapy wysokości co obraz (shared/displacement.hlsl). Tylko gdy GPU obsługuje teselację.
+ */
+void Renderer::RendererImpl::createDisplacementShadowPipeline() {
+    if (!vulkanContext_->isTessellationSupported()) return;
+    VkDevice device = vulkanContext_->device();
+    const std::string dir = "bin/assets/shaders/displacement_shadow/displacement_shadow.";
+    for (const char* ext : {"vert.spv", "tesc.spv", "tese.spv", "frag.spv"}) {
+        if (!std::filesystem::exists(dir + ext)) {
+            LOG_WARN("Brak shaderów displacement_shadow - przemieszczone materiały rzucają cień płaskiej siatki");
+            return;
+        }
+    }
+    const vk::ShaderModule vert(device, dir + "vert.spv");
+    const vk::ShaderModule hull(device, dir + "tesc.spv");
+    const vk::ShaderModule domain(device, dir + "tese.spv");
+    const vk::ShaderModule frag(device, dir + "frag.spv");
+
+    displacementShadowPipelineLayout_ = vk::createPipelineLayout(
+        device, {descriptorSetLayout_}, sizeof(DisplacementShadowPushConstants),
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
+            VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        "displacement_shadow");
+    vk::GraphicsPipelineBuilder builder;
+    builder.shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
+        .shader(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, hull, "hullMain")
+        .shader(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, domain, "domainMain")
+        .shader(VK_SHADER_STAGE_FRAGMENT_BIT, frag, "fragmentMain")
+        .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
+        .patches(3);
+    buildShadowPipelinePair(builder, displacementShadowPipelineLayout_, displacementShadowPipeline_,
+                            displacementShadowSunPipeline_, "displacement_shadow");
 }
 
 // Potok cieni: tylko głębokość (bez koloru), depth bias przeciw "shadow acne", fragment shader tylko do alpha-testu liści.

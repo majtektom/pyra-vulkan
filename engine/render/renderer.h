@@ -199,6 +199,12 @@ public:
     // ENGINE_AO=0 / ENGINE_AO_RADIUS / ENGINE_AO_STRENGTH nadpisują przy starcie.
     void setAmbientOcclusion(bool enabled, float radius = 0.0f, float strength = 0.0f);
     [[nodiscard]] bool ambientOcclusionEnabled() const;
+    // Odbicia otoczenia z prawdziwego nieba (IBL): niebo (SkydomeRenderer, SkyboxRenderer) co updateInterval klatek
+    // rysuje się do mapy sześciennej, rozmytej dla różnych chropowatości - metal i lakier odbijają chmury i zachód.
+    // Domyślnie włączone, gdy scena ma takie niebo; bez niego shader zostaje przy przybliżeniu z barw otoczenia.
+    // intensity <= 0 / updateInterval <= 0 - bez zmiany. ENGINE_IBL=0|1, ENGINE_IBL_INTENSITY, ENGINE_IBL_INTERVAL wygrywają.
+    void setImageBasedLighting(bool enabled, float intensity = 0.0f, int updateInterval = 0);
+    [[nodiscard]] bool imageBasedLightingActive() const;
     // Scena jest liczona w HDR i na końcu tonemapowana (ToneMapping). exposure - mnożnik jasności przed krzywą.
     // ENGINE_TONEMAP=none|aces|agx i ENGINE_EXPOSURE=<x> nadpisują wybór gry (porównania zrzutów).
     void setToneMapping(ToneMapping mode, float exposure = 1.0f);

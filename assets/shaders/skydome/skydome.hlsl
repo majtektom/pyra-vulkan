@@ -4,6 +4,7 @@
 #include "shared/noise.hlsl"                // szum wartości i fbm (chmury)
 #include "shared/atmosphere_scatter.hlsl"   // rozpraszanie Rayleigha i Mie - to samo co atmosfera planet w 13_space
 #include "shared/night_sky.hlsl"            // gwiazdy, droga mleczna i tarcza słońca - to samo co niebo kosmosu
+#include "shared/cube_map.hlsl"             // kierunki ścian mapy otoczenia (przechwycenie nieba do odbić IBL)
 
 // Niebo jest liczone z fizyki, a nie z tabeli kolorów pór dnia: kamera stoi na planecie otoczonej atmosferą, a kolor
 // każdego piksela to światło słońca rozproszone w powietrzu po drodze (Rayleigh - błękit, Mie - poświata wokół słońca).
@@ -29,6 +30,7 @@ cbuffer SkydomePushConstants
     float4 rayleighG;       // rgb - rozpraszanie Rayleigha [1/m], w - kierunkowość Mie
     float4 skyMisc;         // x - jasność gwiazd, y - wysokość kamery nad poziomem 0 [m], z - jasność drogi mlecznej, w - metry na jednostkę
     float4 cloudParams;     // x - burza 0..1, y - ilość cirrusów, z - wysokość chmur nad poziomem 0 [jednostki], w - indeks głębokości sceny (przebieg 2)
+    uint captureFace;       // 0 - widok kamery; 1..6 - ściana mapy otoczenia (renderer_ibl.cpp), kierunek z cubeFaceDirection
 };
 
 // =====================================================================================
@@ -263,6 +265,8 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
     float3 sunDir = normalize(float3(sunDirX, sunDirY, sunDirZ));
     float4 nearPoint = mul(invViewProj, float4(input.ndc, 0.0, 1.0));
     float3 rayDir = normalize(nearPoint.xyz / nearPoint.w - cameraPosition.xyz);
+    // Przechwycenie do mapy otoczenia: kierunek z numeru ściany sześcianu zamiast z macierzy kamery.
+    if (captureFace != 0u) rayDir = normalize(cubeFaceDirection(captureFace - 1u, input.ndc));
     // Pod horyzontem (gdy teren czegoś nie zasłania) widać dalszy ciąg zamglonego horyzontu, lekko przygaszony -
     // jak daleka równina albo morze, a nie czarną dziurę.
     float belowHorizon = saturate(-rayDir.y * 6.0);

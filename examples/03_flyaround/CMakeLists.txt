@@ -1,2 +1,2 @@
-add_executable(03_flyaround_example main.cpp)
+add_executable(03_flyaround_example main.cpp material_gallery.cpp)
 target_link_libraries(03_flyaround_example PRIVATE engine3d)

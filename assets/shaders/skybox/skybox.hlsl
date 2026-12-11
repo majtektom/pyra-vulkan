@@ -7,6 +7,9 @@ cbuffer SkyboxPushConstants
     float4 cameraPosition; // Pozycja kamery (używana do przesunięcia geometrii skyboxa)
     float exposure;         // Ekspozycja (mnożnik jasności)
     uint skyboxIndex;       // Indeks tekstury nieba w tablicy tekstur bindless
+    uint capture;           // 1 - rysowanie do ściany mapy otoczenia (odbicia IBL, renderer_ibl.cpp)
+    uint capturePad;
+    column_major float4x4 captureViewProj;   // kierunek -> ściana sześcianu (zamiast kamery)
 };
 
 // Globalne zasoby powiązane w Vulkan
@@ -47,8 +50,12 @@ VertexOutput vertexMain(VertexInput input)
     worldPosition.y += cameraPosition.y;
     worldPosition.z += cameraPosition.z;
 
-    // Przekształcenie do przestrzeni ekranu
-    output.position = mul(proj, mul(view, float4(worldPosition, 1.0)));
+    // Przekształcenie do przestrzeni ekranu. Przy przechwyceniu do mapy otoczenia kostka stoi wokół punktu (0,0,0),
+    // a macierz ściany zamienia kierunek na punkt ściany sześcianu.
+    if (capture != 0u)
+        output.position = mul(captureViewProj, float4(input.position, 1.0));
+    else
+        output.position = mul(proj, mul(view, float4(worldPosition, 1.0)));
     output.texCoord = input.texCoord;
     return output;
 }

@@ -270,6 +270,13 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
         ambientColor.rgb * 0.7,
         float3(0.32, 0.52, 0.72),
         saturate(reflectionRay.y));
+    // Z mapą otoczenia (IBL, renderer_ibl.cpp) woda odbija prawdziwe niebo: chmury, zachód, ciemność nocy. Promień
+    // odbicia nie schodzi pod horyzont (tam mapa ma ziemię, a woda leży niżej niż ona), lekko rozmyte przez fale.
+    if (iblEnabled != 0u)
+    {
+        float3 skyRay = normalize(float3(reflectionRay.x, max(reflectionRay.y, 0.01), reflectionRay.z));
+        skyReflection = environmentMap.SampleLevel(environmentSampler, skyRay, 0.6).rgb * iblIntensity;
+    }
     float3 reflectedScene = textures[sceneIdx].SampleLevel(
         globalSampler, saturate(reflectionUV), 0).rgb;
     float3 fallbackReflectedScene = textures[sceneIdx].SampleLevel(

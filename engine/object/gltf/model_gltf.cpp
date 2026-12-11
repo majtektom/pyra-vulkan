@@ -227,7 +227,49 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
     out.normalTexture = source(mat.normalTexture.index);
     out.occlusionTexture = source(mat.occlusionTexture.index);
     out.emissiveTexture = source(mat.emissiveTexture.index);
+    for (size_t i = 0; i < 3 && i < mat.emissiveFactor.size(); ++i) out.emissiveFactor[i] = (float)mat.emissiveFactor[i];
+
+    // Rozszerzenia materiału: liczba z obiektu rozszerzenia (brak pola - wartość domyślna ze specyfikacji).
+    auto number = [&](const char* extension, const char* field, float fallback) {
+        const auto it = mat.extensions.find(extension);
+        if (it == mat.extensions.end() || !it->second.IsObject() || !it->second.Has(field)) return fallback;
+        const auto& v = it->second.Get(field);
+        return v.IsNumber() ? static_cast<float>(v.GetNumberAsDouble()) : fallback;
+    };
+    const bool hasCoat = mat.extensions.count("KHR_materials_clearcoat") > 0;
+    out.clearcoat = hasCoat ? number("KHR_materials_clearcoat", "clearcoatFactor", 0.0f) : 0.0f;
+    out.clearcoatRoughness = number("KHR_materials_clearcoat", "clearcoatRoughnessFactor", 0.0f);
+    out.transmission = number("KHR_materials_transmission", "transmissionFactor", 0.0f);
+    out.ior = number("KHR_materials_ior", "ior", 1.5f);
+    out.emissiveStrength = number("KHR_materials_emissive_strength", "emissiveStrength", 1.0f);
+    // Kolor (tablica 3 liczb) z obiektu rozszerzenia; brak pola - wartość domyślna.
+    auto color3 = [&](const char* extension, const char* field, std::array<float, 3> fallback) {
+        const auto it = mat.extensions.find(extension);
+        if (it == mat.extensions.end() || !it->second.IsObject() || !it->second.Has(field)) return fallback;
+        const auto& v = it->second.Get(field);
+        if (!v.IsArray() || v.ArrayLen() < 3) return fallback;
+        for (int i = 0; i < 3; ++i)
+            if (v.Get(i).IsNumber()) fallback[static_cast<size_t>(i)] = static_cast<float>(v.Get(i).GetNumberAsDouble());
+        return fallback;
+    };
+    if (mat.extensions.count("KHR_materials_sheen")) {
+        out.sheenColor = color3("KHR_materials_sheen", "sheenColorFactor", {0.0f, 0.0f, 0.0f});
+        out.sheenRoughness = number("KHR_materials_sheen", "sheenRoughnessFactor", 0.0f);
+    }
+    if (mat.extensions.count("KHR_materials_iridescence")) {
+        out.iridescence = number("KHR_materials_iridescence", "iridescenceFactor", 0.0f);
+        out.iridescenceThickness = number("KHR_materials_iridescence", "iridescenceThicknessMaximum", 400.0f);
+    }
+    if (mat.extensions.count("KHR_materials_volume")) {
+        out.thickness = number("KHR_materials_volume", "thicknessFactor", 0.0f);
+        out.attenuationColor = color3("KHR_materials_volume", "attenuationColor", {1.0f, 1.0f, 1.0f});
+        out.attenuationDistance = number("KHR_materials_volume", "attenuationDistance", 0.0f);
+    }
+    out.dispersion = number("KHR_materials_dispersion", "dispersion", 0.0f);
+    out.anisotropy = number("KHR_materials_anisotropy", "anisotropyStrength", 0.0f);
+    out.anisotropyRotation = number("KHR_materials_anisotropy", "anisotropyRotation", 0.0f);
 }
+
 
 // Wierzchołki siatki. Siatki animowane zostają w układzie lokalnym - całe przekształcenie z pozy spoczynkowej
 // robią macierze kości na GPU (przemnożenie tu przez worldMat rozrzuciłoby części modelu). Siatkom statycznym
@@ -458,6 +500,49 @@ void readAnimations(const tinygltf::Model& model, GltfModel& result) {
 }
 
 } // namespace
+
+// Rozszerzenia glTF -> pola Material (opis w model_gltf.h).
+void applyGltfMaterialExtensions(const GltfPrimitive& prim, Material& material) {
+    // glTF: emisja = mapa emisji * emissiveFactor (rgb) * emissive_strength. Silnik: z mapą - barwa mapy
+    // emissionTextureColor, bez mapy - stały kolor emissionColor; siła w obu przypadkach emissionStrength.
+    const float factorMax = std::max({prim.emissiveFactor[0], prim.emissiveFactor[1], prim.emissiveFactor[2]});
+    if (!prim.emissiveTexture.empty()) {
+        material.emissionTextureColor = {prim.emissiveFactor[0], prim.emissiveFactor[1], prim.emissiveFactor[2]};
+        material.emissionStrength = prim.emissiveStrength;
+    } else if (factorMax > 0.0f) {
+        material.emissionColor = {prim.emissiveFactor[0], prim.emissiveFactor[1], prim.emissiveFactor[2], 1.0f};
+        material.emissionStrength = prim.emissiveStrength;
+    }
+    material.clearcoat = prim.clearcoat;
+    material.clearcoatRoughness = prim.clearcoatRoughness;
+    if (prim.transmission > 0.0f) {
+        // Szkło rysuje przebieg przezroczystych (czyta kopię sceny za sobą), więc potrzebuje mieszania.
+        material.transmission = prim.transmission;
+        material.ior = prim.ior;
+        material.blendMode = BlendMode::Alpha;
+        material.depthWrite = false;
+        material.refractionStrength = 0.3f;   // cienkie szyby: obraz za nimi przesunięty tylko trochę
+        if (prim.thickness > 0.0f) {
+            // KHR_materials_volume: bryła szkła (kula, butelka) - głębsze przesunięcie obrazu za nią, a barwa
+            // szkła po drodze: attenuationColor ^ (grubość / attenuationDistance), jak w specyfikacji glTF.
+            material.refractionStrength = prim.thickness;
+            if (prim.attenuationDistance > 0.0f) {
+                for (size_t c = 0; c < 3; ++c)
+                    material.color[c] *= std::pow(std::max(prim.attenuationColor[c], 1e-4f),
+                                                  prim.thickness / prim.attenuationDistance);
+            }
+        }
+        // KHR_materials_dispersion = 20 / liczba Abbego; rozrzut IOR między czerwienią a fioletem to ok.
+        // (IOR - 1) / liczba Abbego (silnik: Material::dispersion = różnica IOR kanałów R i B).
+        material.dispersion = (prim.ior - 1.0f) * prim.dispersion / 20.0f;
+    }
+    material.sheenColor = prim.sheenColor;
+    material.sheenRoughness = prim.sheenRoughness;
+    material.iridescence = prim.iridescence;
+    material.iridescenceThickness = prim.iridescenceThickness;
+    material.anisotropy = prim.anisotropy;
+    material.anisotropyRotation = prim.anisotropyRotation;
+}
 
 TextureHandle GltfTextureRef::load(Renderer& renderer, const std::string& name, bool mirroredRepeat) const {
     if (!path.empty()) return renderer.loadTexture(name, path, mirroredRepeat);
@@ -703,6 +788,7 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
             mat.blendMode = BlendMode::Alpha;
             mat.depthWrite = false;
         }
+        applyGltfMaterialExtensions(prim, mat);
 
         auto loadTexture = [&](const GltfTextureRef& source, const char* suffix) {
             return source.empty() ? TextureHandle{} : source.load(*renderer, texName + suffix);

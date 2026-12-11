@@ -218,7 +218,8 @@ textures[indeks] w HLSL
 [`renderer_textures.cpp`](../engine/render/renderer_textures.cpp).
 
 Globalny set 0 ma binding 0 = UBO klatki, binding 1 = tablica
-`kBindlessTextureCount = 1024` `COMBINED_IMAGE_SAMPLER`, binding 2 = mapa cieni.
+`kBindlessTextureCount = 1024` `COMBINED_IMAGE_SAMPLER`, binding 2 = mapa cieni,
+binding 3 = dane instancji, binding 4 = mapa otoczenia do odbić (`TextureCube`, IBL).
 Layout tworzy `createFrameDescriptorSetLayout` z
 [`descriptor_layouts.h`](../engine/render/descriptor_layouts.h); tej samej
 funkcji używa `MaterialCompiler`, więc nie ma dwóch kopii układu. Kopia setu

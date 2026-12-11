@@ -37,4 +37,8 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 // binding 2 i 3 = obrazy do zapisu (STORAGE_IMAGE). Push descriptor; przebieg wypełnia tylko używane bindingi.
 [[nodiscard]] VkDescriptorSetLayout createAoSetLayout(VkDevice device);
 
+// Set compute shadera filtrowania mapy otoczenia (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl): binding 0 = przechwycone
+// niebo (COMBINED_IMAGE_SAMPLER, sześcian), binding 1 = poziom mip mapy docelowej (STORAGE_IMAGE). Push descriptor.
+[[nodiscard]] VkDescriptorSetLayout createIblPrefilterSetLayout(VkDevice device);
+
 }  // namespace engine3d

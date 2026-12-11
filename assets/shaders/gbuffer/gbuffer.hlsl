@@ -25,7 +25,7 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
     output.worldPos = worldPos4.xyz;
     output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
     output.color = input.color;
-    output.texCoord = input.texCoord;
+    output.texCoord = materialUv(input.texCoord);
     output.lodFade = objectLodFade(instanceId);
     return output;
 }

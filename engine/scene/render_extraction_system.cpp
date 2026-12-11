@@ -246,7 +246,8 @@ void RenderExtractionSystem::resolveMaterialIfNeeded(TerrainComponent& tc) {
     }
 }
 
-// Kopiuje do paczki uchwyty tekstur materiału (rozproszona, normalna, metal/szorstkość, AO, emisja) - shader dostanie
+// Kopiuje do paczki uchwyty tekstur materiału (rozproszona, normalna, metal/szorstkość, AO, emisja, wysokość
+// paralaksy - z jej głębokością, przemieszczenie) - shader dostanie
 // je jako indeksy w tablicy bindless.
 void RenderExtractionSystem::resolvePacketAssetHandles(RenderPacket& packet) {
     if (!packet.material) return;
@@ -256,6 +257,9 @@ void RenderExtractionSystem::resolvePacketAssetHandles(RenderPacket& packet) {
     packet.metallicRoughnessTextureHandle = packet.material->getMetallicRoughnessHandle();
     packet.occlusionTextureHandle = packet.material->getOcclusionHandle();
     packet.emissiveTextureHandle = packet.material->getEmissiveHandle();
+    packet.heightTextureHandle = packet.material->getHeightMapHandle();
+    packet.parallaxDepth = packet.material->getParallaxDepth();
+    packet.displacementHeight = packet.material->getDisplacementHeight();
 }
 
 } // namespace engine3d

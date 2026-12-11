@@ -1,5 +1,6 @@
 
 #include "shared/surface_lighting.hlsl"   // oświetlenie i atmosfera - wspólne z shaderami forward
+#include "shared/gbuffer_output.hlsl"     // decodeClearcoat - lakier zapisany w W pozycji
 #include "shared/globals.hlsl"   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 
@@ -54,7 +55,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     // W = 0: w tym pikselu nie ma geometrii (tło / niebo) - nic do oświetlenia.
     if (worldPosData.w < 0.5) discard;
 
-    SurfaceData s;
+    SurfaceData s = surfaceDefaults();
     s.albedo = albedoMetallic.rgb;
     s.alpha = 1.0;
     s.metallic = albedoMetallic.a;
@@ -73,6 +74,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     s.emissive = occlusionEmissive.gba;
     s.normal = normalize(normalRoughness.rgb * 2.0 - 1.0);   // z [0, 1] z powrotem na [-1, 1]
     s.worldPos = worldPosData.xyz;
+    decodeClearcoat(worldPosData.w, s.clearcoat, s.clearcoatRoughness);
 
     // KROK 2: OŚWIETLENIE (wszystkie światła, cienie, otoczenie) I ATMOSFERA (mgła, mgła wojny) - wspólne funkcje.
     float3 color = applyAtmosphere(shadeSurface(s, shadowMapArray, shadowSampler), s.worldPos);

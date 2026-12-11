@@ -8,6 +8,7 @@
 #include <vulkan/vulkan.h>
 #include "core/asset_registry.h"
 #include "core/math.h"
+#include "core/half_float.h"
 #include "core/types.h"
 
 namespace engine3d {
@@ -17,6 +18,66 @@ constexpr uint32_t kMaxTerrainLayers = 12;
 struct VulkanPipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+};
+
+/**
+ * Parametry materiału dla shaderów zwykłych siatek ponad podstawowe PBR (pola Material: emisja, UV, szkło,
+ * triplanar, lakier, meszek, rozpraszanie podpowierzchniowe, opalizacja). Wartości domyślne niczego nie zmieniają.
+ * Do shadera trafiają spakowane jako liczby 16-bitowe (packMaterialParams) - push constants materialPack.
+ */
+struct MaterialParamValues {
+    std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};   // stała emisja (kolor * siła)
+    std::array<float, 3> emissiveTexture{1.0f, 1.0f, 1.0f};  // mnożnik mapy emisji (barwa * siła)
+    std::array<float, 2> uvScale{1.0f, 1.0f};
+    std::array<float, 2> uvOffset{0.0f, 0.0f};
+    std::array<float, 2> uvScroll{0.0f, 0.0f};          // przesuwanie UV w czasie (powtórzenia na sekundę)
+    float transmission = 0.0f;                          // szkło
+    float ior = 1.5f;
+    float refractionStrength = 1.0f;
+    float triplanarScale = 0.0f;
+    float dispersion = 0.0f;                            // rozszczepienie światła w szkle
+    float subsurface = 0.0f;                            // rozpraszanie podpowierzchniowe (wosk, skóra, jadeit)
+    std::array<float, 3> sheenColor{0.0f, 0.0f, 0.0f};  // meszek tkaniny (aksamit)
+    float sheenRoughness = 0.5f;
+    float iridescence = 0.0f;                           // opalizacja (cienka warstwa: bańka, plama oleju)
+    float iridescenceThickness = 400.0f;                // grubość warstwy w nanometrach
+    float anisotropy = 0.0f;                            // metal szczotkowany: siła 0..1
+    float anisotropyRotation = 0.0f;                    // obrót kierunku odblasku względem osi u tekstury [rad]
+    float displacementHeight = 0.0f;                    // przemieszczenie z teselacją [jednostki świata]
+    float displacementMidLevel = 0.5f;                  // wysokość z mapy, która zostaje na siatce
+    float tessellationEdgePixels = 8.0f;                // docelowa długość krawędzi po podziale [piksele]
+    float tessellationMaxFactor = 16.0f;                // najwięcej kawałków na krawędź
+};
+
+// Liczba słów pakietu parametrów: 12 w materialPack + 12 w polach warstw terenu (layerTextureSets), których
+// zwykłe siatki nie używają - dla nich niosą słowa 12..23 (teren tych parametrów nie dostaje).
+inline constexpr size_t kMaterialPackWords = 24;
+
+// Układ 12 słów (uint4[3] materialPack w shared/material_push.hlsl), w każdym dwie liczby half:
+//   [0] emisja r,g  [1] emisja b, mapa emisji r  [2] skala UV  [3] przesunięcie UV
+//   [4] przesuwanie UV  [5] przepuszczalność, IOR  [6] siła załamania, triplanar  [7] rozszczepienie, rozpraszanie
+//   [8] meszek r,g  [9] meszek b, chropowatość meszku  [10] opalizacja, grubość warstwy  [11] mapa emisji g,b
+// Dalej (tylko zwykłe siatki, w HLSL odczyt z layerTextureSets): [12] anizotropia, jej obrót
+//   [13] przemieszczenie, poziom środka  [14] piksele krawędzi, maks. podział  [15..23] wolne.
+constexpr std::array<uint32_t, kMaterialPackWords> packMaterialParams(const MaterialParamValues& v) {
+    return {packHalf2(v.emissive[0], v.emissive[1]), packHalf2(v.emissive[2], v.emissiveTexture[0]),
+            packHalf2(v.uvScale[0], v.uvScale[1]), packHalf2(v.uvOffset[0], v.uvOffset[1]),
+            packHalf2(v.uvScroll[0], v.uvScroll[1]), packHalf2(v.transmission, v.ior),
+            packHalf2(v.refractionStrength, v.triplanarScale), packHalf2(v.dispersion, v.subsurface),
+            packHalf2(v.sheenColor[0], v.sheenColor[1]), packHalf2(v.sheenColor[2], v.sheenRoughness),
+            packHalf2(v.iridescence, v.iridescenceThickness), packHalf2(v.emissiveTexture[1], v.emissiveTexture[2]),
+            packHalf2(v.anisotropy, v.anisotropyRotation), packHalf2(v.displacementHeight, v.displacementMidLevel),
+            packHalf2(v.tessellationEdgePixels, v.tessellationMaxFactor)};
+}
+
+struct MaterialShaderParams {
+    std::array<uint32_t, kMaterialPackWords> packed = packMaterialParams({});
+    float clearcoat = 0.0f;                 // lakier: siła i chropowatość (osobne pola push constants)
+    float clearcoatRoughness = 0.03f;
+    bool transmissive = false;              // szkło - renderer musi zrobić kopię koloru sceny
+    // Meszek / rozpraszanie / opalizacja / anizotropia nie mieszczą się w G-Bufferze - nieprzezroczysty obiekt z nimi
+    // rysuje przebieg forward (OpaquePass) pełnym shaderem materiału, zamiast zapisu G-Buffera i deferred.
+    bool forwardShading = false;
 };
 
 class MaterialInstance {
@@ -35,10 +96,17 @@ public:
     virtual TextureHandle getOcclusionHandle() const = 0;
     virtual TextureHandle getEmissiveHandle() const = 0;
     virtual TextureHandle getNormalHandle() const = 0;
+    // Paralaksa (Material::heightMapHandle / parallaxDepth).
+    virtual TextureHandle getHeightMapHandle() const { return {}; }
+    virtual float getParallaxDepth() const { return 0.0f; }
+    // Przemieszczenie z teselacją (Material::displacementHeight) - renderer powiększa granice i wybiera potok cieni.
+    virtual float getDisplacementHeight() const { return 0.0f; }
     // Potok "tylko głębokość" dla przezroczystych materiałów z depthPrepass (nullptr = brak prepassu).
     virtual const VulkanPipeline* getDepthPrepassPipeline() const { return nullptr; }
     // Materiał dwustronny (Material::cullMode = Disabled): rysowane obie strony trójkąta, tylna z odwróconą normalną (shader).
     virtual bool isDoubleSided() const { return false; }
+    // Emisja, transformacja UV, szkło i mapowanie trójplanarne (domyślnie wyłączone).
+    virtual MaterialShaderParams getShaderParams() const { return {}; }
 };
 
 // G-Buffer (rendering odroczony): 4 tekstury - albedo+metal, normalna+chropowatość, AO+emisja, pozycja świata.
@@ -88,11 +156,16 @@ struct RenderPacket {
     uint32_t occlusionTextureIndex = 0;
     TextureHandle emissiveTextureHandle{};
     uint32_t emissiveTextureIndex = 0;
+    TextureHandle heightTextureHandle{};       // paralaksa: mapa wysokości materiału
+    uint32_t heightTextureIndex = 0;
+    float parallaxDepth = 0.0f;                // głębokość reliefu [jednostki świata], 0 - bez paralaksy
+    float displacementHeight = 0.0f;           // przemieszczenie z teselacją (potok cieni "displacement_shadow"), 0 - brak
     std::shared_ptr<TerrainSurface> terrain;   // teren / siatka z warstwami tekstur (nullptr - zwykła siatka)
     float bumpIntensity = 1.0f;
     float metallicFactor = 0.0f;
     float roughnessFactor = 1.0f;
     std::array<float,4> materialColor{1,1,1,1};
+    MaterialShaderParams shaderParams;         // emisja, UV, szkło, triplanar (z MaterialInstance::getShaderParams)
     float tessellationFactor = 1.0f;
     float tessellationDistance = 1.0f;         // teren: do tej odległości od kamery pełna teselacja (terrainEdgeTess)           // teren: teselacja węzła (zależna od jego LOD)
     VkBuffer boneBuffer = VK_NULL_HANDLE;      // animacja szkieletowa: UBO z macierzami kości (push descriptor)

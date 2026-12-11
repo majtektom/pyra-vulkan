@@ -5,25 +5,36 @@
  * z animacją klatkową na CPU, model glTF z materiałami PBR i modele glTF z animacją szkieletową na GPU
  * (CesiumMan w trzech wariantach zapisu: .gltf + .bin, .glb i .gltf z osadzonymi danymi,
  * Robot.glb, w którym część siatek jest sztywno przypięta do kości, goblin.glb z 13 animacjami,
- * hooded-blade.glb z 6 animacjami oraz statyczna sofa SheenWoodLeatherSofa.glb z teksturami PBR).
- * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, L - światło i cienie, Esc - wyjście.
+ * hooded-blade.glb z 6 animacjami oraz statyczna sofa SheenWoodLeatherSofa.glb z teksturami PBR)
+ * i galerię kul z różnymi materiałami (material_gallery.cpp: szkło czyste i matowe, metale, lakier, emisja,
+ * mapy normalnych/chropowatości/metaliczności/emisji/AO, skala i przesuwanie UV, mapowanie trójplanarne, drewno,
+ * granit, rdza, aksamit, wosk, opalizacja, rozszczepienie) z napisami nad kulami.
+ * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, L - światło i cienie, N - dzień / noc (słaby księżyc
+ * i lampy przy galerii - jak materiały wyglądają przy słabym świetle), Esc - wyjście.
+ * FLY_NIGHT=1 - start w nocy.
+ * FLY_CAMERA=x,y,z,celX,celY,celZ - położenie startowe kamery (do zrzutów, np. 0,6,-24,0,2,-44 - galeria).
  *
  * Każdy krok budowy sceny to osobna funkcja wołana z main() - można je czytać po kolei.
  */
 #include <SDL3/SDL.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
 #include "core/engine.h"
 #include "core/entity.h"
+#include "core/light_component.h"
 #include "core/logger.h"
+#include "core/mesh_builder.h"
 #include "core/mesh_component.h"
 #include "object/gltf/model_gltf.h"
 #include "object/model_3ds.h"
@@ -33,12 +44,15 @@
 #include "render/renderer.h"
 #include "scene/scene.h"
 
+#include "material_gallery.h"
+
 using namespace engine3d;
 
 namespace {
 
 // Akcja przełączania światła (ruch kamery: akcje FlyCamera - W/S/A/D, spacja, lewy Ctrl).
 constexpr const char* kActionToggleLighting = "render.toggle_lighting";
+constexpr const char* kActionToggleNight = "render.toggle_night";
 
 // Wspólne dane kroków budowy sceny.
 struct SceneContext {
@@ -55,6 +69,7 @@ void configureBindings(Engine& engine) {
     map.clearAll();
     FlyCamera::bindDefaultKeys(map);
     map.bindKey(kActionToggleLighting, SDL_SCANCODE_L);
+    map.bindKey(kActionToggleNight, SDL_SCANCODE_N);
 }
 
 // Encja z siatką i materiałem.
@@ -78,7 +93,17 @@ MaterialHandle addTexturedMaterial(SceneContext& ctx, const std::string& name, T
 
 // --- KROK 1: światło, cienie i niebo ----------------------------------------------------------------------
 
-void setupLightingAndSky(SceneContext& ctx) {
+// Rzeczy zmieniane przy przejściu dzień/noc: słońce, niebo i lampy (światło + świecąca żarówka).
+struct DayNight {
+    LightComponent* sun = nullptr;
+    std::shared_ptr<SkyboxRenderer> skybox;
+    std::vector<LightComponent*> lamps;
+    std::vector<Entity*> bulbs;
+    bool night = false;
+};
+
+// Słońce, światło otoczenia i niebo; zwraca uchwyty potrzebne do przełączania dnia i nocy.
+DayNight setupLightingAndSky(SceneContext& ctx) {
     ctx.renderer->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     ctx.engine.setLightingEnabled(true);
     ctx.engine.setShadowsEnabled(true);
@@ -86,7 +111,9 @@ void setupLightingAndSky(SceneContext& ctx) {
     ctx.engine.setAmbientColor(0.45f, 0.48f, 0.55f);
 
     // Słońce: kierunek świecenia, kolor (ciepła biel), intensywność.
-    ctx.scene->createDirectionalLight("sun_light", Vec3{2.3f, 2.8f, 2.5f}, Vec3{0.9f, 0.9f, 0.7f}, 3.2f);
+    DayNight dayNight;
+    dayNight.sun = ctx.scene->createDirectionalLight("sun_light", Vec3{2.3f, 2.8f, 2.5f}, Vec3{0.9f, 0.9f, 0.7f}, 3.2f)
+                       ->getComponent<LightComponent>();
     // Zasięg cieni słońca (obszar pokryty kaskadami).
     ctx.engine.configureDirectionalShadow(1200.0f);
 
@@ -105,6 +132,8 @@ void setupLightingAndSky(SceneContext& ctx) {
     skybox->setEnabled(true);
     skybox->setExposure(0.5f);
     ctx.renderer->addFeature(skybox);   // dodanie skyboxa do potoku renderowania
+    dayNight.skybox = skybox;
+    return dayNight;
 }
 
 // --- KROK 2: podłoga i kostki zbudowane w kodzie --------------------------------------------------------
@@ -322,6 +351,10 @@ void addStaticGltf(SceneContext& ctx, const std::string& path, const std::string
             mat.blendMode = BlendMode::Alpha;
             mat.depthWrite = false;
         }
+        // Lakier, szkło i emisja z rozszerzeń glTF (ToyCar: lakierowana karoseria, szyby z KHR_materials_transmission).
+        applyGltfMaterialExtensions(prim, mat);
+        // Szkło nie dostaje zapasowej tekstury (szyby bez tekstury barwi sam kolor materiału).
+        if (prim.transmission > 0.0f && prim.baseColorTexture.empty()) mat.textureHandle = {};
         addMeshEntity(ctx.scene, name, name, ctx.materials->add(mat), position, scale);
     }
 }
@@ -427,11 +460,79 @@ void setupCamera(SceneContext& ctx) {
     auto* camera = ctx.scene->createEntity("main_camera")->addComponent<CameraComponent>();
     camera->getOwner()->transform().position = {-60.0f, 15.0f, -62.0f};
     camera->target = {0.5f, 0.0f, 0.5f};
+    // FLY_CAMERA=x,y,z,celX,celY,celZ - inne miejsce startu (zrzuty ekranu konkretnego fragmentu sceny).
+    if (const char* env = std::getenv("FLY_CAMERA")) {
+        Vec3 p{}, t{};
+        if (std::sscanf(env, "%f,%f,%f,%f,%f,%f", &p.x, &p.y, &p.z, &t.x, &t.y, &t.z) == 6) {
+            camera->getOwner()->transform().position = p;
+            camera->target = t;
+        }
+    }
     camera->fieldOfViewDegrees = 50.0f;
     camera->nearPlane = 1.5f;
     camera->farPlane = 16000.0f;
     ctx.scene->setActiveCamera(camera);
     ctx.engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, camera->target);
+}
+
+// Lampy na słupach przy galerii materiałów i przy samochodziku: światło punktowe (z cieniem) i żarówka - kula
+// świecąca własnym światłem (emisja > 1 daje poświatę). W dzień zgaszone (jasność 0, żarówka ukryta).
+void addLamps(SceneContext& ctx, DayNight& dayNight) {
+    MeshBuilder bulbMesh;
+    bulbMesh.uvSphere({}, 0.35f, 12, 24, {1, 1, 1});
+    ctx.meshes->loadMesh("lamp_bulb", bulbMesh.build());
+    MeshBuilder poleMesh;
+    poleMesh.cylinder({}, 0.12f, 1.0f, 10, {0.15f, 0.15f, 0.17f});
+    ctx.meshes->loadMesh("lamp_pole", poleMesh.build());
+
+    Material bulb;
+    bulb.name = "lamp_bulb";
+    bulb.color = {1.0f, 0.9f, 0.7f, 1.0f};
+    bulb.emissionColor = {1.0f, 0.8f, 0.5f, 1.0f};
+    bulb.emissionStrength = 6.0f;
+    const MaterialHandle bulbMat = ctx.materials->add(bulb);
+    Material pole;
+    pole.name = "lamp_pole";
+    pole.metallicFactor = 1.0f;
+    pole.roughnessFactor = 0.5f;
+    const MaterialHandle poleMat = ctx.materials->add(pole);
+
+    // Cztery lampy między rzędami galerii (galeria: środek x = 0, rzędy co 7,5 m od z = -34 w stronę -Z) i jedna przy aucie.
+    const Vec3 positions[] = {{-9.0f, 5.5f, -37.75f}, {9.0f, 5.5f, -45.25f}, {-9.0f, 5.5f, -52.75f}, {9.0f, 5.5f, -60.25f},
+                              {-178.0f, 10.0f, 8.0f}};
+    int i = 0;
+    for (const Vec3& p : positions) {
+        const std::string id = std::to_string(i++);
+        Entity* light = ctx.scene->createPointLight("lamp_light_" + id, p, {1.0f, 0.78f, 0.5f}, 0.0f, 7.0f);
+        dayNight.lamps.push_back(light->getComponent<LightComponent>());
+        Entity* b = addMeshEntity(ctx.scene, "lamp_bulb_" + id, "lamp_bulb", bulbMat, p, {1, 1, 1});
+        b->getComponent<MeshComponent>()->castShadows = false;   // żarówka w środku światła zasłoniłaby je w mapie cieni
+        b->setActive(false);
+        dayNight.bulbs.push_back(b);
+        addMeshEntity(ctx.scene, "lamp_pole_" + id, "lamp_pole", poleMat, {p.x, 0.0f, p.z}, {1.0f, p.y - 0.35f, 1.0f});
+    }
+}
+
+// Dzień albo noc: noc to słaby, chłodny księżyc (ten sam kierunek co słońce), ciemne otoczenie i niebo oraz
+// zapalone lampy. Przy słabym świetle widać, które materiały świecą same (emisja), a które tylko odbijają.
+void applyDayNight(Engine& e, DayNight& dn, bool night) {
+    dn.night = night;
+    if (dn.sun) {
+        dn.sun->intensity = night ? 0.12f : 3.2f;
+        dn.sun->color = night ? Vec3{0.55f, 0.65f, 1.0f} : Vec3{0.9f, 0.9f, 0.7f};
+    }
+    e.setAmbientStrength(night ? 0.05f : 0.35f);
+    e.setAmbientColor(night ? 0.25f : 0.45f, night ? 0.3f : 0.48f, night ? 0.5f : 0.55f);
+    if (dn.skybox) dn.skybox->setExposure(night ? 0.12f : 0.5f);
+    for (LightComponent* lamp : dn.lamps) lamp->intensity = night ? 6.0f : 0.0f;
+    for (Entity* bulb : dn.bulbs) bulb->setActive(night);
+}
+
+// Klawisz N przełącza dzień i noc; napis HUD pod stanem oświetlenia.
+void toggleNight(Engine& e, DayNight& dn) {
+    if (e.actionPressed(kActionToggleNight)) applyDayNight(e, dn, !dn.night);
+    const std::array<float, 4> color{0.75f, 0.8f, 1.0f, 1.0f};
+    e.setTextLabel(std::string("Pora [N]: ") + (dn.night ? "NOC (księżyc + lampy)" : "DZIEŃ"), "ui", 10.0f, 120.0f, 0.7f, color);
 }
 
 // Klawisz przełącza oświetlenie i cienie (widok samych kolorów materiałów).
@@ -480,8 +581,12 @@ int main() {
     engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
 
     SceneContext ctx{engine, engine.getRenderer(), engine.getMaterialManager(), engine.getMeshManager(), scene};
-    setupLightingAndSky(ctx);
+    DayNight dayNight = setupLightingAndSky(ctx);
+    addLamps(ctx, dayNight);
+    if (const char* night = std::getenv("FLY_NIGHT"); night && night[0] == '1') applyDayNight(engine, dayNight, true);
     const TextureHandle metal = createFloorAndCubes(ctx);
+    // Galeria materiałów za kostkami (pięć rzędów kul w stronę -Z, ściana na końcu).
+    const std::vector<GalleryLabel> galleryLabels = createMaterialGallery(engine, scene, {0.0f, 0.0f, -34.0f});
     add3dsModels(ctx);
 
     Md2Character goblin;
@@ -551,8 +656,10 @@ int main() {
         hoodedBladePlaylist.update(dt);
         updateGoblin(e.getMeshManager(), goblin, dt);
         toggleLighting(e);
+        toggleNight(e, dayNight);
         FlyCamera::update(e, dt, 15.0f);
         drawHud(e);
+        drawGalleryLabels(e, galleryLabels);
     };
 
     engine.run();

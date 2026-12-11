@@ -44,6 +44,9 @@ public:
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
     Stage getStage() const override { return Stage::BeforeOpaque; }
+    // Odbicia otoczenia (IBL): skybox rysuje się też do 6 ścian mapy sześciennej (renderer_ibl.cpp).
+    bool drawsEnvironment() const override { return true; }
+    void renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) override;
  
     /**
      * @brief Konfiguruje rozmiar i właściwości skyboxa na podstawie dostarczonej konfiguracji.
@@ -62,7 +65,8 @@ public:
         VkCommandBuffer commandBuffer,
         VkPipelineLayout skyboxPipelineLayout,
         const Vec3& cameraPosition,
-        const uint32_t indices[3]
+        const uint32_t indices[3],
+        const Matrix4* captureViewProj = nullptr   // ściana mapy otoczenia zamiast kamery (IBL)
     ) const;
  
     void setEnabled(bool e) { enabled_ = e; }
@@ -98,8 +102,11 @@ private:
         float cameraPosition[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // Pozycja kamery (środek skyboxa).
         float exposure = 1.0f;                               // Jasność/Ekspozycja nieba.
         uint32_t skyboxIndex = 0;                            // Indeks używanej tekstury.
-        uint32_t pad[2];                                     // Dopełnienie do 16 bajtów (wymóg wyrównania danych w Vulkanie).
+        uint32_t capture = 0;                                // 1 - rysowanie do ściany mapy otoczenia (captureViewProj)
+        uint32_t pad = 0;                                    // Dopełnienie do 16 bajtów (wyrównanie macierzy w bloku).
+        Matrix4 captureViewProj{};                           // kierunek -> ściana sześcianu (bez przesunięcia kamery)
     };
+    static_assert(sizeof(PushConstants) == 96, "układ = blok SkyboxPushConstants w skybox.hlsl");
  
     float exposure_ = 0.7f;
     TextureHandle textureFb_{};

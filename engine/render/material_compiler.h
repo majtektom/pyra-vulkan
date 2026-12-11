@@ -60,7 +60,9 @@ public:
      * liczy dla nich przebieg deferred - jedno miejsce dla całej sceny. Shader musi zwracać GBufferOutput
      * (shared/gbuffer_output.hlsl). Nowy taki shader = dopisać jego nazwę tutaj.
      */
-    static bool writesGBuffer(const std::string& shaderProgram) { return shaderProgram == "terrain"; }
+    static bool writesGBuffer(const std::string& shaderProgram) {
+        return shaderProgram == "terrain" || shaderProgram == "displacement";
+    }
 
     /**
      * @brief Usuwa z pamięci podręcznej potoki korzystające ze wskazanego shadera.

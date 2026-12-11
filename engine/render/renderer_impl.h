@@ -138,6 +138,14 @@ struct GlobalUBO {
     uint32_t aoTextureIndex;    // wynik GTAO bieżącej klatki w tablicy bindless
     float aoTexelX;             // 1 / rozmiar obrazu AO
     float aoTexelY;
+    uint32_t sceneColorTextureIndex;   // kopia koloru sceny w bindless (szkło - Material::transmission)
+    float screenTexelX;                // 1 / rozmiar obrazu sceny
+    float screenTexelY;
+    float timeSeconds;                 // sekundy od startu (Material::uvScrollSpeed)
+    uint32_t iblEnabled;               // odbicia z mapy otoczenia (renderer_ibl.cpp)
+    float iblMaxLod;                   // ostatni poziom mip mapy otoczenia
+    float iblIntensity;                // mnożnik jasności odbić
+    float iblPadding;
 };
 
 struct TextureResources {
@@ -184,7 +192,7 @@ public:
 
     // Mapy cieni: 4 kaskady słońca (warstwy 0-3) i atlas 2x2 świateł lokalnych (warstwa 4).
     // Rodzaj potoku cienia (kolejność = kolejność rysowania po sortowaniu).
-    enum class ShadowDrawKind { TessellatedTerrain = 0, Mesh = 1, Skinned = 2 };
+    enum class ShadowDrawKind { TessellatedTerrain = 0, Mesh = 1, Skinned = 2, Displaced = 3 };
     struct ShadowDraw {
         const RenderPacket* packet = nullptr;
         ShadowDrawKind kind = ShadowDrawKind::Mesh;
@@ -269,6 +277,10 @@ public:
 
     // Kopia koloru i głębokości sceny do tekstur (ocean czyta je do odbić/załamań), przejście głębokości w tryb odczytu.
     void copySceneColor(VkCommandBuffer cmd, uint32_t imageIndex);
+    // Czy w tej klatce ktoś czyta kopię koloru sceny: dodatek (ocean) albo przezroczysta paczka ze szkłem
+    // (Material::transmission > 0). Ustawia sceneColorNeeded_ na początku render().
+    void updateSceneColorNeeded(const RenderScene& scene);
+    bool sceneColorNeeded_ = false;
     void copySceneColorImage(VkCommandBuffer cmd);
     void transitionDepthForSampling(VkCommandBuffer cmd, uint32_t imageIndex);
 
@@ -297,6 +309,21 @@ public:
         if (!std::getenv("ENGINE_AO")) aoEnabled_ = enabled;
         if (radius > 0.0f && !std::getenv("ENGINE_AO_RADIUS")) aoRadius_ = radius;
         if (strength > 0.0f && !std::getenv("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
+    }
+
+    // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
+    // 6 ścian sześcianu, compute rozmywa je dla kolejnych chropowatości (poziomy mip) - environmentSpecular czyta wynik
+    // z bindingu 4 setu klatki. ENGINE_IBL=0 - wyłączone, ENGINE_IBL_INTERVAL=<klatki>, ENGINE_IBL_INTENSITY=<x>.
+    void createIblResources();
+    void destroyIblResources();
+    void recordEnvironmentCapture(VkCommandBuffer cmd, const RenderView& view);
+    // Odbicia z mapy otoczenia w tej klatce: włączone i mapa choć raz wypełniona przez niebo.
+    [[nodiscard]] bool iblActive() const { return iblEnabled_ && iblFilled_; }
+    void setImageBasedLighting(bool enabled, float intensity, int updateInterval) {
+        // Zmienne ENGINE_IBL* (porównania) wygrywają z ustawieniem gry.
+        if (!std::getenv("ENGINE_IBL")) iblEnabled_ = enabled;
+        if (intensity > 0.0f && !std::getenv("ENGINE_IBL_INTENSITY")) iblIntensity_ = intensity;
+        if (updateInterval > 0 && !std::getenv("ENGINE_IBL_INTERVAL")) iblInterval_ = updateInterval;
     }
 
     // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
@@ -668,6 +695,7 @@ private:
      * i światła lokalne. Tworzony tylko, gdy GPU obsługuje teselację.
      */
     void createTerrainShadowPipeline();
+    void createDisplacementShadowPipeline();
 
     void createShadowPipeline();
     void buildShadowPipelinePair(vk::GraphicsPipelineBuilder& builder, VkPipelineLayout layout,
@@ -863,6 +891,10 @@ private:
     VkPipeline terrainShadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline terrainShadowSunPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout terrainShadowPipelineLayout_ = VK_NULL_HANDLE;          // jak shadowPipeline_, z depthClamp (kaskady słońca)
+    // Cienie materiałów z przemieszczeniem (displacement_shadow) - ta sama teselacja co obraz.
+    VkPipeline displacementShadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline displacementShadowSunPipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout displacementShadowPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline shadowSkinnedSunPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout shadowPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline shadowSkinnedPipeline_ = VK_NULL_HANDLE;
@@ -904,6 +936,29 @@ private:
     };
     std::vector<GBufferSortKey> gbufferSortKeys_;
     std::vector<VkPipeline> gbufferPipelineSlots_;   // potoki tej klatki -> mały numer do klucza sortowania
+
+    // IBL: przechwycone niebo (6 warstw = ściany, mipmapy z blitów), głębokość do jego rysowania i rozmyta mapa
+    // otoczenia (6 warstw, poziom mip = chropowatość), stale w układzie GENERAL. Jedna kopia: zapis compute czeka
+    // barierą na odczyty poprzednich klatek (ta sama kolejka).
+    static constexpr uint32_t kIblFaceSize = 128;
+    static constexpr uint32_t kIblMipLevels = 6;   // 128 .. 4 pikseli
+    VulkanImage iblCaptureImage_;
+    VkImageView iblCaptureFaceViews_[6] = {};
+    VkImageView iblCaptureCubeView_ = VK_NULL_HANDLE;
+    VulkanImage iblDepthImage_;
+    VkImageView iblDepthView_ = VK_NULL_HANDLE;
+    VulkanImage iblEnvImage_;
+    VkImageView iblEnvCubeView_ = VK_NULL_HANDLE;
+    VkImageView iblEnvMipViews_[kIblMipLevels] = {};
+    VulkanSampler iblSampler_;
+    VkDescriptorSetLayout iblSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout iblLayout_ = VK_NULL_HANDLE;
+    VkPipeline iblPrefilterPipeline_ = VK_NULL_HANDLE;
+    bool iblEnabled_ = true;
+    bool iblFilled_ = false;        // mapa zawiera niebo (inaczej shader używa przybliżenia)
+    float iblIntensity_ = 1.0f;
+    int iblInterval_ = 30;          // co ile klatek odświeżać (pora dnia, chmury)
+    uint64_t iblFrameCounter_ = 0;
 
     // GTAO: surowe (zasłonięcie, odległość) i rozmyte - osobne obrazy dla każdej klatki w locie, układ GENERAL.
     VulkanImage aoRawImage_[kMaxFrames];

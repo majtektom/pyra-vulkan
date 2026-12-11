@@ -45,6 +45,11 @@ public:
     // Sfera (UV sphere).
     MeshBuilder& sphere(const Vec3& center, float radius, int rings, int segments, const Vec3& color);
 
+    // Gładka kula z UV (u - wokół osi Y, v - od bieguna północnego do południowego) i normalnymi z kierunku od
+    // środka - do materiałów z teksturą, mapą normalnych i odbiciami. Wierzchołki są wspólne dla sąsiednich
+    // trójkątów (gładkie cieniowanie), a na szwie u = 0 / u = 1 podwojone, żeby tekstura się nie zawijała.
+    MeshBuilder& uvSphere(const Vec3& center, float radius, int rings, int segments, const Vec3& color);
+
     // Dach dwuspadowy: podstawa na wysokości base.y, kalenica wzdłuż osi X.
     MeshBuilder& gableRoof(const Vec3& baseCenter, float width, float depth, float height, const Vec3& color);
 

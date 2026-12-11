@@ -4,9 +4,7 @@ namespace engine3d {
 
 // Kopia koloru i głębokości sceny do tekstur (ocean czyta je do odbić/załamań), przejście głębokości w tryb odczytu.
 void Renderer::RendererImpl::copySceneColor(VkCommandBuffer cmd, uint32_t imageIndex) {
-    bool sceneColorNeeded = false;
-    for (const auto& f : features_) sceneColorNeeded |= f->isActive() && f->needsSceneColor();
-    if (!sceneColorNeeded) {
+    if (!sceneColorNeeded_) {
         // Nikt nie czyta kopii koloru (brak oceanu) - bez kopii. Część 2 wczytuje obraz (loadOp = LOAD),
         // więc zapisy części 1 muszą być dla niej widoczne.
         vk::imageBarrier(cmd, {.image = hdrColorImages_[currentFrame_].handle(),
@@ -19,6 +17,22 @@ void Renderer::RendererImpl::copySceneColor(VkCommandBuffer cmd, uint32_t imageI
         copySceneColorImage(cmd);
     }
     transitionDepthForSampling(cmd, imageIndex);
+}
+
+// Kopia jest potrzebna dodatkom z needsSceneColor() (ocean) i materiałom szkła - one widzą przez siebie scenę
+// (załamaną i rozmytą), więc czytają jej kolor sprzed rysowania przezroczystych.
+void Renderer::RendererImpl::updateSceneColorNeeded(const RenderScene& scene) {
+    bool needed = false;
+    for (const auto& f : features_) needed |= f->isActive() && f->needsSceneColor();
+    if (!needed) {
+        for (const RenderPacket& p : scene.getTransparentPackets()) {
+            if (p.shaderParams.transmissive) {
+                needed = true;
+                break;
+            }
+        }
+    }
+    sceneColorNeeded_ = needed;
 }
 
 // Kopia obrazu HDR sceny do tekstury koloru sceny (ocean: odbicia i załamanie).

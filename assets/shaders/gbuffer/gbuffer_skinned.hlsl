@@ -53,7 +53,7 @@ VertexOutput vertexMain(VertexInput input)
     output.worldPos = worldPos4.xyz;
     output.worldNormal = normalize(worldNormal);
     output.color = input.color;
-    output.texCoord = input.texCoord;
+    output.texCoord = materialUv(input.texCoord);
     output.lodFade = 0.0;   // postacie animowane nie mają poziomów LOD
     return output;
 }

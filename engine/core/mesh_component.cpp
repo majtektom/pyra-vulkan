@@ -93,12 +93,19 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
 
     if (instance) {
         packet.material = instance;
+        // Przemieszczenie z teselacją wypycha powierzchnię poza siatkę - granice większe o wysokość reliefu,
+        // inaczej odrzucanie poza kadrem / zasłonięte ucinałoby wystające fragmenty.
+        if (const float d = instance->getDisplacementHeight(); d > 0.0f && packet.hasBounds) {
+            packet.boundsMin = packet.boundsMin - Vec3{d, d, d};
+            packet.boundsMax = packet.boundsMax + Vec3{d, d, d};
+        }
         packet.bumpIntensity = instance->getBumpIntensity();
         packet.materialColor = instance->getColor();
         packet.renderPriority = instance->getRenderPriority();
         packet.metallicFactor = instance->getMetallicFactor();
         packet.roughnessFactor = instance->getRoughnessFactor();
         packet.doubleSided = instance->isDoubleSided();
+        packet.shaderParams = instance->getShaderParams();
     }
     packet.skinVertexBuffer = skinVertexBuffer;
     packet.boneBuffer = boneBuffer;

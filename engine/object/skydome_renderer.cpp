@@ -116,6 +116,15 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, pipeline_, -1);
 }
 
+// Jedna ściana mapy otoczenia: to samo niebo (bez przebiegu chmur przed terenem), kierunki pikseli z numeru ściany.
+// Stan pory dnia i wysokość kamery są z ostatniego render() - mapa odświeża się co kilka klatek, więc to wystarcza.
+void SkydomeRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) {
+    if (!enabled_ || !ready_ || !renderer_) return;
+    VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
+    recordDrawCommands(cmd, face.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, set, config_, pipeline_, -1,
+                       face.face + 1);
+}
+
 // Niszczy potoki nieba i chmur.
 void SkydomeRenderer::cleanup(VkDevice device) {
     if (pipeline_ != VK_NULL_HANDLE) {
@@ -135,7 +144,7 @@ void SkydomeRenderer::cleanup(VkDevice device) {
 
 void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time,
                                          VkDescriptorSet cloudDescriptorSet, const SkydomeConfig& config, VkPipeline pipeline,
-                                         int depthIndex) const {
+                                         int depthIndex, uint32_t captureFace) const {
     if (!ready_ || !enabled_) return;
 
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -180,6 +189,7 @@ void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Ve
     push.cloudParams[1] = config.cirrus;
     push.cloudParams[2] = config.cloudHeight;
     push.cloudParams[3] = static_cast<float>(std::max(depthIndex, 0));   // przebieg chmur: tekstura głębokości sceny
+    push.captureFace = captureFace;
 
     vkCmdPushConstants(commandBuffer, pipelineLayout_,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

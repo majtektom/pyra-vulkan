@@ -1,6 +1,7 @@
 #include "render/material_manager.h"
 #include "core/logger.h"
 
+#include <cstdlib>
 #include <stdexcept>
 
 namespace engine3d {
@@ -8,8 +9,23 @@ namespace engine3d {
 MaterialHandle MaterialManager::add(const Material& material) {
     LOG_TRACE("[MaterialManager] Registering material: {}", material.name);
     
+    // Przemieszczenie z teselacją (Material::displacementHeight) to osobny program shadera z etapami teselacji -
+    // wybieramy go tu, żeby gra ustawiała tylko pola materiału. Własny shader gry i przezroczyste zostają bez zmian.
+    Material stored = material;
+    // ENGINE_DISPLACEMENT=0 - bez przemieszczenia (porównanie obrazu i kosztu): zwykła siatka z mapą normalnych.
+    static const bool displacementAllowed = [] {
+        const char* env = std::getenv("ENGINE_DISPLACEMENT");
+        return !(env && env[0] == '0');
+    }();
+    if (!displacementAllowed) stored.displacementHeight = 0.0f;
+    const bool standardShader = stored.shaderProgram.empty() || stored.shaderProgram == "default" ||
+                                stored.shaderProgram == "gbuffer";
+    if (stored.displacementHeight > 0.0f && stored.heightMapHandle.isValid() && standardShader &&
+        stored.blendMode == BlendMode::Disabled) {
+        stored.shaderProgram = "displacement";
+    }
     // Zapisujemy parametry materiału pod jego nazwą.
-    materials_[material.name] = material;
+    materials_[material.name] = stored;
     
     // Rejestrujemy materiał w rejestrze zasobów i zwracamy unikalny uchwyt.
     if (assetRegistry_) {
@@ -18,7 +34,7 @@ MaterialHandle MaterialManager::add(const Material& material) {
             if (handle.value >= handleToMaterial_.size()) {
                 handleToMaterial_.resize(handle.value + 1);
             }
-            handleToMaterial_[handle.value] = material;
+            handleToMaterial_[handle.value] = stored;
         }
         return handle;
     }

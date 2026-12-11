@@ -9,6 +9,16 @@ namespace engine3d {
 
 class Renderer;
 
+// Jedna ściana sześciennej mapy otoczenia (IBL, renderer_ibl.cpp), do której niebo rysuje się zamiast na ekran.
+// face - numer ściany w kolejności Vulkana (+X, -X, +Y, -Y, +Z, -Z); viewProj - macierz samego obrotu i rzutu 90 stopni
+// (kierunek -> ściana, bez przesunięcia kamery); cameraPosition - skąd patrzymy (wysokość nad ziemią dla atmosfery).
+// Kierunek piksela (st w -1..1) liczy cubeFaceDirection z assets/shaders/shared/cube_map.hlsl.
+struct EnvironmentFace {
+    uint32_t face = 0;
+    Matrix4 viewProj{};
+    Vec3 cameraPosition{};
+};
+
 /**
  * Interfejs dla dodatkowych cech renderowania (Skybox, Grid, UI itp.)
  * Pozwala na rozszerzanie potoku renderowania bez modyfikacji klasy Engine.
@@ -40,6 +50,11 @@ public:
     // Czy feature czyta kopię koloru sceny (odbicia/załamania, np. ocean). Gdy żaden aktywny jej nie potrzebuje,
     // renderer pomija kopię obrazu ekranu (~8 MB na klatkę przy 1080p).
     virtual bool needsSceneColor() const { return false; }
+    // Niebo do mapy otoczenia (odbicia IBL): feature, który umie narysować się w 6 kierunkach sześcianu, zwraca true.
+    // Renderer co kilka klatek woła renderEnvironmentFace dla każdej ściany (wewnątrz przebiegu dynamic rendering
+    // 128 x 128, format colorFormat(), z głębokością depthFormat(); viewport i scissor już ustawione).
+    virtual bool drawsEnvironment() const { return false; }
+    virtual void renderEnvironmentFace(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const EnvironmentFace& /*face*/) {}
 };
 
 } // namespace engine3d
