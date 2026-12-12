@@ -68,6 +68,10 @@ public:
     VkCommandPool commandPool() const { return commandPool_; }
     VmaAllocator allocator() const { return allocator_; }
     bool isTessellationSupported() const { return tessellationSupported_; }
+    // Zapytania o statystyki potoku (VkPhysicalDeviceFeatures::pipelineStatisticsQuery) - profiler GPU.
+    bool pipelineStatisticsSupported() const { return pipelineStatisticsSupported_; }
+    // Zgrubne cieniowanie (VK_KHR_fragment_shading_rate, szybkość z potoku) włączone - ENGINE_VRS=0 wyłącza.
+    bool fragmentShadingRateEnabled() const { return fragmentShadingRateEnabled_; }
     // depthClamp: geometria przed bliską płaszczyzną jest "spłaszczana" zamiast obcinana (mapy cieni).
     bool isDepthClampSupported() const { return depthClampSupported_; }
     // Trwała pamięć potoków (plik w cache/) - ta sama, którą zwraca vk::pipelineCache().
@@ -107,8 +111,11 @@ private:
     bool synchronizationValidationEnabled_ = false;
     std::shared_ptr<vk::ValidationDiagnostics> validationDiagnostics_ = std::make_shared<vk::ValidationDiagnostics>();
     bool tessellationSupported_ = false;
+    bool pipelineStatisticsSupported_ = false;
+    bool fragmentShadingRateEnabled_ = false;
     bool depthClampSupported_ = false;
     bool hdrColorSpacesEnabled_ = false;
+    bool debugUtilsAvailable_ = false;   // VK_EXT_debug_utils włączone w instancji (etykiety, nazwy obiektów)
     bool hdrMetadataEnabled_ = false;
     std::string appName_;                                  // nazwa pliku pamięci potoków
     vk::PipelineCacheFile pipelineCache_;

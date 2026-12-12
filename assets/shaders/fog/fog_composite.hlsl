@@ -11,6 +11,8 @@ cbuffer PushConstants
 {
     uint sceneDepthTexIndex; // głębia sceny (bindless "ocean_scene_depth") — obejmuje też obiekty forward
     float fogRadius;
+    float waterLevel;        // wysokość powierzchni wody (mapa: ocean.waterLevel)
+    uint hasWater;           // 1 - mapa ma ocean
 };
 
 struct VertexOutput
@@ -41,13 +43,21 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     float maxDist = max(fogRadius, 0.001);
 
     // Niebo (depth = 1): mgła na całej długości wolumenu. Geometria: do odległości od kamery.
-    float t = 1.0;
-    if (depth < 0.99999)
+    const bool sky = depth >= 0.99999;
+    const float4 world = mul(invViewProj, float4(ndc, sky ? 1.0 : depth, 1.0));
+    const float3 farPos = world.xyz / max(world.w, 0.00001);
+    float distanceToScene = sky ? maxDist : length(farPos - cameraPos.xyz);
+
+    // Woda: kopia głębi powstaje przed oceanem (ocean czyta ją do załamań), więc za wodą jest w niej dno albo niebo.
+    // Promień skierowany w dół z kamery nad wodą kończy się na jej powierzchni - inaczej mgła liczyłaby się do dna
+    // (płytko - przejaśnienia) albo przez cały wolumen (otwarte morze - woda zalana mgłą jak niebo).
+    if (hasWater != 0u && cameraPos.y > waterLevel)
     {
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
-        float3 geomPos = world.xyz / max(world.w, 0.00001);
-        t = saturate(length(geomPos - cameraPos.xyz) / maxDist);
+        const float3 dir = normalize(farPos - cameraPos.xyz);
+        if (dir.y < -1e-4)
+            distanceToScene = min(distanceToScene, (cameraPos.y - waterLevel) / -dir.y);
     }
+    const float t = saturate(distanceToScene / maxDist);
 
     // rgb = światło rozproszone, a = transmitancja; blending: dst * a + rgb.
     float4 fogData = fogVolume.SampleLevel(volumeSampler, float3(input.uv, t), 0);

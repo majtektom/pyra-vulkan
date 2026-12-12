@@ -1,4 +1,5 @@
 #include "render/backend/vulkan_image.h"
+#include "render/backend/debug_utils.h"
 #include <stdexcept>
 #include <utility>
 
@@ -80,6 +81,11 @@ VulkanImage& VulkanImage::operator=(VulkanImage&& other) noexcept {
     views_ = std::move(other.views_);
     return *this;
 }
+// Nadaje obrazowi nazwę do narzędzi graficznych (np. "G-Buffer 1 (normalna)").
+void VulkanImage::setName(std::string_view name) const {
+    if (context_ && image_) vk::setObjectName(context_->device(), VK_OBJECT_TYPE_IMAGE, image_, name);
+}
+
 // Tworzy widok tego obrazu i trzyma go na własność (zniszczy go razem z obrazem). Zwraca sam uchwyt do deskryptorów.
 VkImageView VulkanImage::createView(const VkImageViewCreateInfo& info) {
     if (!image_) throw std::runtime_error("nie można utworzyć widoku pustego obrazu");

@@ -103,6 +103,12 @@ public:
     // Dodatkowy stan dynamiczny (viewport i scissor są zawsze).
     GraphicsPipelineBuilder& dynamic(VkDynamicState state);
 
+    // Zgrubne cieniowanie (VRS - variable rate shading, VK_KHR_fragment_shading_rate): shader pikseli liczy jeden kolor
+    // na blok width x height pikseli (1, 2 albo 4), test głębokości i krawędzie trójkątów zostają w pełnej
+    // rozdzielczości. Dla gładkich efektów na cały ekran (niebo, mgła) - prawie bez różnicy w obrazie, kilka razy
+    // mniej pracy. Bez obsługi w karcie (albo ENGINE_VRS=0) potok liczy zwykle, piksel po pikselu.
+    GraphicsPipelineBuilder& coarseShading(uint32_t width, uint32_t height);
+
     /**
      * @brief Tworzy potok. Rzuca std::runtime_error z nazwą potoku, gdy Vulkan odmówi.
      * Builder można użyć ponownie (np. ten sam potok z depthClamp i bez).
@@ -121,7 +127,13 @@ private:
     std::vector<VkPipelineColorBlendAttachmentState> blends_;
     VkFormat depthFormat_ = VK_FORMAT_UNDEFINED;
     std::vector<VkDynamicState> dynamicStates_;
+    VkExtent2D shadingRate_{1, 1};
 };
+
+// Czy potoki mogą używać zgrubnego cieniowania (coarseShading). Ustawia VulkanContext po utworzeniu urządzenia:
+// rozszerzenie włączone i funkcja pipelineFragmentShadingRate dostępna, a ENGINE_VRS nie zaczyna się od '0'.
+void setFragmentShadingRateEnabled(bool enabled);
+[[nodiscard]] bool fragmentShadingRateEnabled();
 
 /**
  * @brief Układ potoku (pipeline layout): jakie sety deskryptorów i jaki zakres push constants widzi shader.

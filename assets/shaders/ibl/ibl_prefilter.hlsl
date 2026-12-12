@@ -1,4 +1,5 @@
 #include "shared/cube_map.hlsl"   // kierunek piksela ściany sześcianu
+#include "shared/sh9.hlsl"        // harmoniki sferyczne (mainSh)
 
 // =====================================================================================
 // Filtrowanie mapy otoczenia do odbić (IBL - image based lighting), wołane z renderer_ibl.cpp.
@@ -8,6 +9,8 @@
 // każdego piksela ekranu (setki próbek), więc robimy je raz, z góry: każdy poziom mip mapy docelowej to otoczenie
 // rozmyte dla innej chropowatości (poziom 0 - lustro, ostatni - chropowatość 1). Shader oświetlenia czyta potem
 // jedną próbkę z poziomu = chropowatość * liczba poziomów (environmentSpecular w surface_lighting.hlsl).
+// Drugi punkt wejścia, mainSh, streszcza to samo niebo do 9 współczynników harmonik sferycznych - z nich liczone
+// jest światło otoczenia matowych powierzchni (shared/sh9.hlsl).
 //
 // Rozmycie to średnia z kierunków losowanych wg rozkładu nierówności GGX (tego samego, którego używa światło
 // bezpośrednie w surface_lighting.hlsl) - "importance sampling": próbki gęściej tam, gdzie odbicie jest silne.
@@ -102,4 +105,60 @@ void mainPrefilter(uint3 id : SV_DispatchThreadID)
         weight += NdotL;
     }
     target[id] = float4(sum / max(weight, 1e-4), 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Światło otoczenia z nieba w harmonikach sferycznych. Jedna grupa 64 wątków przechodzi wszystkie piksele ścian
+// przechwycenia na poziomie mip ze ścianą 16 x 16 (1536 kierunków - do światła rozproszonego aż nadto) i sumuje
+// jasność * funkcję bazową * kąt bryłowy piksela. Wynik: 9 pikseli warstwy 0 obrazu target (piksel i = współczynnik
+// i, już po splocie z cos / pi - shEvaluate9 w surface_lighting.hlsl daje od razu światło zebrane przez powierzchnię).
+// ---------------------------------------------------------------------------------------------------------------
+
+static const uint kShThreads = 64u;
+static const uint kShFaceSize = 16u;   // ściana na czytanym poziomie mip źródła
+groupshared float3 shPartial[kShThreads * 9u];
+groupshared float shWeight[kShThreads];
+
+[numthreads(64, 1, 1)]
+void mainSh(uint3 tid : SV_GroupThreadID)
+{
+    const uint thread = tid.x;
+    const float lod = log2(max(sourceSize / float(kShFaceSize), 1.0));
+    float3 sum[9];
+    for (uint k = 0u; k < 9u; ++k) sum[k] = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    const uint texels = 6u * kShFaceSize * kShFaceSize;
+    for (uint t = thread; t < texels; t += kShThreads)
+    {
+        const uint face = t / (kShFaceSize * kShFaceSize);
+        const uint inFace = t % (kShFaceSize * kShFaceSize);
+        const float2 st = (float2(inFace % kShFaceSize, inFace / kShFaceSize) + 0.5) / float(kShFaceSize) * 2.0 - 1.0;
+        const float3 dir = normalize(cubeFaceDirection(face, st));
+        // Kąt bryłowy piksela: piksele przy rogach ściany widać pod mniejszym kątem (są dalej i ukośnie).
+        const float solidAngle = 4.0 / (float(kShFaceSize * kShFaceSize) * pow(1.0 + dot(st, st), 1.5));
+        const float3 radiance = sourceRadiance(dir, lod) * solidAngle;
+        float b[9];
+        shBasis9(dir, b);
+        for (uint k = 0u; k < 9u; ++k) sum[k] += radiance * b[k];
+        weight += solidAngle;
+    }
+    for (uint k = 0u; k < 9u; ++k) shPartial[thread * 9u + k] = sum[k];
+    shWeight[thread] = weight;
+    GroupMemoryBarrierWithGroupSync();
+    // Sumowanie drzewem: w każdym kroku połowa wątków dodaje wynik drugiej połowy.
+    for (uint stride = kShThreads / 2u; stride > 0u; stride /= 2u)
+    {
+        if (thread < stride)
+        {
+            for (uint k = 0u; k < 9u; ++k) shPartial[thread * 9u + k] += shPartial[(thread + stride) * 9u + k];
+            shWeight[thread] += shWeight[thread + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (thread < 9u)
+    {
+        // Suma kątów bryłowych powinna dać 4 pi - poprawka usuwa drobny błąd przybliżonego wzoru na kąt piksela.
+        const float normalize4Pi = 4.0 * kPi / max(shWeight[0], 1e-4);
+        target[uint3(thread, 0u, 0u)] = float4(shPartial[thread] * normalize4Pi * shCosineBand(thread), 1.0);
+    }
 }

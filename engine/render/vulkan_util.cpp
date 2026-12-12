@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -383,6 +384,7 @@ VkImageLayout g_hostCopyLayout = VK_IMAGE_LAYOUT_GENERAL;
 }
 
 void setHostCopyLayout(VkImageLayout layout) { g_hostCopyLayout = layout; }
+
 VkImageLayout hostCopyLayout() { return g_hostCopyLayout; }
 
 void hostTransitionToCopyLayout(VkDevice device, VkImage image, uint32_t mipLevels) {

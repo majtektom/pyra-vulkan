@@ -1,5 +1,7 @@
 #pragma once
 
+#include "render/backend/debug_utils.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -97,6 +99,8 @@ VkImageLayout hostCopyLayout();
 void hostTransitionToCopyLayout(VkDevice device, VkImage image, uint32_t mipLevels = 1);
 // Kopia pikseli (ciasno upakowanych) do poziomu mip obrazu 2D w układzie hostCopyLayout().
 void hostCopyToImage(VkDevice device, VkImage image, const void* pixels, uint32_t width, uint32_t height, uint32_t mip = 0);
+// Etykiety przebiegów i nazwy obiektów (vk::DebugLabel, vk::setObjectName): render/backend/debug_utils.h.
+
 // Bariera pamięci (bufory, wszystkie zasoby) - np. po kopiowaniu danych do bufora wierzchołków.
 void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
                    VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);

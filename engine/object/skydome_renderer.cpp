@@ -48,15 +48,17 @@ void SkydomeRenderer::init(Renderer* renderer) {
 
     pipelineLayout_ = vk::createPipelineLayout(device, {descriptorSetLayout}, sizeof(SkydomePushConstants),
                                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, "skydome");
-    pipeline_ = vk::GraphicsPipelineBuilder()
-        .shaders(vert, frag)
-
+    vk::GraphicsPipelineBuilder skyBuilder;
+    skyBuilder.shaders(vert, frag)
         .polygonMode(renderer_->isWireframeEnabled() ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL)
         .cull(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE)
         .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
         .colorFormat(colorFormat)
-        .depthFormat(depthFormat)
-        .build(device, pipelineLayout_, "skydome");
+        .depthFormat(depthFormat);
+    if (vk::fragmentShadingRateEnabled()) pipelineFine_ = skyBuilder.build(device, pipelineLayout_, "skydome_fine");
+    // Niebo w dzień zmienia się łagodnie - jeden kolor na blok 2 x 2 piksele (VRS, ok. 4x mniej pracy). Granica z
+    // terenem zostaje ostra, bo test głębokości robi sprzęt dla każdego piksela. ENGINE_VRS=0 - porównanie.
+    pipeline_ = skyBuilder.coarseShading(2, 2).build(device, pipelineLayout_, "skydome");
     // Przebieg 2: chmury przed obiektami - bez testu głębokości (shader sam porównuje odległość chmur z głębokością
     // sceny), mieszanie premultiplied: obraz * (1 - krycie) + światło chmur.
     const vk::ShaderModule cloudsFrag(device, shaderDir_ + "/skydome_clouds.frag.spv");
@@ -183,7 +185,13 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     updateSun();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, pipeline_, -1);
+    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, skyPipeline(), -1);
+}
+
+// Potok nieba dla tej klatki: zgrubny, gdy słońce jest nad horyzontem (gwiazd nie widać), nocą i o zmierzchu pełny.
+VkPipeline SkydomeRenderer::skyPipeline() const {
+    const bool starsVisible = sunElevationDegrees() < 2.0f && starBrightness_ > 0.0f;
+    return starsVisible && pipelineFine_ != VK_NULL_HANDLE ? pipelineFine_ : pipeline_;
 }
 
 // Jedna ściana mapy otoczenia: to samo niebo (bez przebiegu chmur przed terenem), kierunki pikseli z numeru ściany.
@@ -200,6 +208,10 @@ void SkydomeRenderer::destroyDrawPipelines(VkDevice device) {
     if (pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, pipeline_, nullptr);
         pipeline_ = VK_NULL_HANDLE;
+    }
+    if (pipelineFine_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, pipelineFine_, nullptr);
+        pipelineFine_ = VK_NULL_HANDLE;
     }
     if (cloudsPipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device, cloudsPipeline_, nullptr);

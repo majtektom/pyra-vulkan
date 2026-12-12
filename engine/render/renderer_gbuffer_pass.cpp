@@ -282,6 +282,9 @@ void Renderer::RendererImpl::createGBufferResources() {
             gbufferImages_[a][f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1,
                 gbufferAttachmentFormat(a), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
             gbufferViews_[a][f] = gbufferImages_[a][f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+            static constexpr const char* kNames[] = {"G-Buffer 0 (albedo, metal)", "G-Buffer 1 (normalna, chropowatość)",
+                                                     "G-Buffer 2 (AO, emisja)", "G-Buffer 3 (głębokość, lakier)"};
+            gbufferImages_[a][f].setName(kNames[a]);
 
             vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
                                       gbufferImages_[a][f].handle(), gbufferAttachmentFormat(a),

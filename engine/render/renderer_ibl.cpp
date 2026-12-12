@@ -5,7 +5,9 @@
 //      ścianę sześcianu 128 x 128, do obrazu iblCaptureImage_ (6 warstw). Potem mipmapy blitami - źródło dla rozmycia.
 //   2. Filtrowanie (compute, ibl/ibl_prefilter.hlsl): każdy poziom mip mapy otoczenia iblEnvImage_ to niebo rozmyte dla
 //      innej chropowatości (0 - lustro, ostatni - 1). Pod horyzontem wstawiamy jasność ziemi (niebo nie ma terenu).
-//   3. Oświetlenie (environmentSpecular w surface_lighting.hlsl) czyta jedną próbkę: kierunek odbicia, poziom mip =
+//   3. Światło otoczenia (compute mainSh): to samo niebo streszczone do 9 harmonik sferycznych (shared/sh9.hlsl) -
+//      z nich shadeSurface liczy światło rozproszone dla kierunku normalnej (ENGINE_AMBIENT_SH=0 - stare dwie barwy).
+//   4. Oświetlenie (environmentSpecular w surface_lighting.hlsl) czyta jedną próbkę: kierunek odbicia, poziom mip =
 //      chropowatość * ostatni poziom - razy envBrdfApprox (ile odbija powierzchnia pod tym kątem).
 // Mapa leży w bindingu 4 setu klatki (TextureCube) - deferred, forward i woda widzą ją bez zmian w swoich potokach.
 #include "render/renderer_impl.h"
@@ -71,6 +73,7 @@ void Renderer::RendererImpl::createIblResources() {
     if (const char* v = std::getenv("ENGINE_IBL")) iblEnabled_ = v[0] != '0';
     if (const char* v = std::getenv("ENGINE_IBL_INTENSITY")) iblIntensity_ = std::max(0.0f, static_cast<float>(std::atof(v)));
     if (const char* v = std::getenv("ENGINE_IBL_INTERVAL")) iblInterval_ = std::max(1, std::atoi(v));
+    if (const char* v = std::getenv("ENGINE_AMBIENT_SH")) ambientShEnabled_ = v[0] != '0';
     VkDevice device = vulkanContext_->device();
     const VkFormat format = colorFormat();   // ten sam format HDR co scena - potoki nieba rysują do niego bez zmian
 
@@ -128,6 +131,21 @@ void Renderer::RendererImpl::createIblResources() {
                                           "ibl_prefilter");
     iblPrefilterPipeline_ = vk::createComputePipeline(device, iblLayout_,
                                                       "bin/assets/shaders/ibl/ibl_prefilter.comp.spv", "mainPrefilter");
+    iblShPipeline_ = vk::createComputePipeline(device, iblLayout_, "bin/assets/shaders/ibl/ibl_sh.comp.spv", "mainSh");
+
+    // Harmoniki sferyczne światła otoczenia: 9 pikseli, jeden na współczynnik. Format jak mapa otoczenia (rgba16f -
+    // ten sam atrybut formatu zapisu w shaderze), jedna warstwa obrazu - shader pisze do niej jak do tablicy.
+    iblShImage_ = VulkanImage::create2D(vulkanContext_, 9, 1, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    iblShImage_.setName("harmoniki sferyczne nieba");
+    view.image = iblShImage_.handle();
+    view.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    iblShStorageView_ = iblShImage_.createView(view);
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    iblShSampledView_ = iblShImage_.createView(view);
 
     // Mapa otoczenia: czarna i w układzie GENERAL (w nim żyje stale - zapis compute i odczyt w shaderach).
     VkCommandBuffer cmd = vk::beginOneTimeCommands(device, commandPool());
@@ -137,6 +155,16 @@ void Renderer::RendererImpl::createIblResources() {
     const VkClearColorValue black{};
     const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, kIblMipLevels, 0, 6};
     vkCmdClearColorImage(cmd, iblEnvImage_.handle(), VK_IMAGE_LAYOUT_GENERAL, &black, 1, &all);
+    vk::imageBarrier(cmd, {.image = iblShImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                           .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .dstStage = VK_PIPELINE_STAGE_2_CLEAR_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT});
+    const VkImageSubresourceRange shRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cmd, iblShImage_.handle(), VK_IMAGE_LAYOUT_GENERAL, &black, 1, &shRange);
+    vk::imageBarrier(cmd, {.image = iblShImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_CLEAR_BIT, .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
     vk::imageBarrier(cmd, {.image = iblEnvImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
                            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                            .srcStage = VK_PIPELINE_STAGE_2_CLEAR_BIT, .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -155,6 +183,11 @@ void Renderer::RendererImpl::createIblResources() {
         w.pImageInfo = &envInfo;
         vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
     }
+    // Harmoniki do tablicy bindless wszystkich klatek (shader czyta je Load - sampler nie ma znaczenia).
+    const uint32_t shIndex = ensureBindlessIndex("ibl_ambient_sh");
+    for (uint32_t f = 0; f < static_cast<uint32_t>(descriptorSets_.size()); ++f) {
+        writeBindlessImage(f, shIndex, iblShSampledView_, iblSampler_.handle(), VK_IMAGE_LAYOUT_GENERAL);
+    }
     iblFilled_ = false;
 }
 
@@ -164,6 +197,9 @@ void Renderer::RendererImpl::destroyIblResources() {
     iblCaptureImage_.reset();
     iblDepthImage_.reset();
     iblEnvImage_.reset();
+    iblShImage_.reset();
+    iblShStorageView_ = iblShSampledView_ = VK_NULL_HANDLE;
+    if (iblShPipeline_) { vkDestroyPipeline(device, iblShPipeline_, nullptr); iblShPipeline_ = VK_NULL_HANDLE; }
     for (auto& v : iblCaptureFaceViews_) v = VK_NULL_HANDLE;
     for (auto& v : iblEnvMipViews_) v = VK_NULL_HANDLE;
     iblCaptureCubeView_ = iblEnvCubeView_ = iblDepthView_ = VK_NULL_HANDLE;
@@ -325,13 +361,43 @@ void Renderer::RendererImpl::recordEnvironmentCapture(VkCommandBuffer cmd, const
         const uint32_t groups = (push.faceSize + 7) / 8;
         vkCmdDispatch(cmd, groups, groups, 6);
     }
-    // Wynik -> odczyt w oświetleniu (deferred, forward, woda) i w compute.
-    vk::imageBarrier(cmd, {.image = iblEnvImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+    // 4. Światło otoczenia: niebo (z ziemią pod horyzontem, jak w odbiciach) streszczone do 9 harmonik sferycznych.
+    //    Jedna grupa wątków; obraz harmonik czytały poprzednie klatki - bariera przed zapisem.
+    vk::imageBarrier(cmd, {.image = iblShImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
                            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-                           .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
+                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .srcAccess = VK_ACCESS_2_NONE,
+                           .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT});
+    {
+        const VkDescriptorImageInfo target{VK_NULL_HANDLE, iblShStorageView_, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet writes[2]{};
+        for (int i = 0; i < 2; ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstBinding = static_cast<uint32_t>(i);
+            writes[i].descriptorCount = 1;
+        }
+        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        writes[0].pImageInfo = &source;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        writes[1].pImageInfo = &target;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, iblShPipeline_);
+        vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, iblLayout_, 0, 2, writes);
+        vkCmdPushConstants(cmd, iblLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, 1, 1, 1);
+    }
+    // Wyniki -> odczyt w oświetleniu (deferred, forward, woda) i w compute.
+    const vk::ImageBarrier toRead[2] = {
+        {.image = iblEnvImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+         .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+         .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+         .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
+        {.image = iblShImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+         .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+         .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+         .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT},
+    };
+    vk::imageBarriers(cmd, toRead, 2);
     iblFilled_ = true;
 }
 

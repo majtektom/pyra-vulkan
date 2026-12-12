@@ -114,6 +114,14 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
             onMessage("HDR włączony, ale okno jest na ekranie bez HDR - przenieś je na ekran z HDR");
     });
 
+    // Wygładzanie krawędzi (FXAA) obok limitu klatek - działa od razu, bez przebudowy.
+    checkAntialiasing_ = new GuiCheckBox(w, "antialiasing", 340, comboY[2]);
+    checkAntialiasing_->setText("Wygładzanie");
+    checkAntialiasing_->setOnToggle([this](bool on) {
+        settings_.antialiasing = on;
+        if (Renderer* r = engine_.getRenderer()) r->setAntialiasing(on);
+    });
+
     comboFps_ = new GuiComboBox(w, "fps", 12, comboY[2], 300);
     for (const char* s : {"Bez limitu", "30 FPS", "60 FPS", "120 FPS", "144 FPS"}) comboFps_->addItem(s);
     comboFps_->setOnSelect([this](const std::string&) {
@@ -208,6 +216,7 @@ void GameSettingsWindow::sync() {
     checkLinearFog_->setChecked(settings_.linearFog);
     checkParticles_->setChecked(settings_.particles);
     checkHdr_->setChecked(engine_.getRenderer() && engine_.getRenderer()->hdrOutputActive());
+    checkAntialiasing_->setChecked(engine_.getRenderer() ? engine_.getRenderer()->antialiasing() : settings_.antialiasing);
     comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
     comboPresent_->setSelected(settings_.presentMode);
     for (int i = 0; i < 5; ++i) {

@@ -93,6 +93,10 @@ Dlaczego tak:
    rozmycia H/V w połowie rozdzielczości), a `recordTonemapPass` (`renderer_tonemap.cpp`,
    `post/tonemap.hlsl`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
+   W tym samym przebiegu jest wygładzanie krawędzi FXAA (`shared/fxaa.hlsl`, `Renderer::setAntialiasing`,
+   domyślnie włączone, `ENGINE_FXAA=0|1`): krawędź szukana jest w jasności sceny HDR (ściśniętej do 0..1),
+   a piksel miesza się z sąsiadem po drugiej stronie krawędzi już PO krzywej - jasne miejsca nie dominują
+   średniej. Przed nałożeniem GUI, więc napisy zostają ostre. Koszt ok. 0,065 ms (1440 x 900).
 5. **Nakładka do osobnej warstwy** — GUI ma własny wyczyszczony depth i rysuje do obrazu
    `uiImages_` (`R8G8B8A8_SRGB`, czyszczony do przezroczystej czerni). Mieszanie `BlendMode::Alpha`
    zostawia w nim kolor przemnożony przez alfę i pokrycie, a przebieg końcowy nakłada go na scenę
@@ -492,6 +496,43 @@ Czasy GPU (`vkCmdWriteTimestamp2`) włącza `ENGINE_GPU_PROFILE=1`; raport
 `ENGINE_PROFILE=1` włącza oba pomiary naraz, a `Renderer::gpuProfile()` udostępnia
 ostatnią zakończoną próbkę. Szczegóły i przykład formatu:
 [24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).
+
+Porównanie "przed/po" bez ręcznego czytania logów - pomiar `ENGINE_BENCHMARK=<sekundy>` (`core/benchmark.h`):
+rozgrzewka (`ENGINE_BENCHMARK_WARMUP`, domyślnie 3 s), potem zbieranie czasu każdej klatki i każdej nowej próbki
+GPU, na końcu podsumowanie `[benchmark]` (średnia, mediana, 95. i 99. percentyl klatki, przebiegi GPU od
+najdroższego), wiersze dopisane do CSV i wyjście z programu. Tryb sam wyłącza VSync i włącza pomiar GPU.
+
+```bash
+GAME08_MAP=demo.map GAME08_FOREST=3 GAME08_CAM=-110,290,-110,400,180,400 \
+  ENGINE_BENCHMARK=8 ENGINE_BENCHMARK_LABEL=przed ./bin/08_game_example
+# ... zmiana w kodzie, przebudowa ...
+GAME08_MAP=demo.map ... ENGINE_BENCHMARK=8 ENGINE_BENCHMARK_LABEL=po ./bin/08_game_example
+python3 tools/bench_compare.py przed po        # tabela miar i zmiana w ms i %
+```
+
+Rozrzut między uruchomieniami to ok. 0,05 ms na przebieg (niebo zmienia się z porą dnia i chmurami) - mniejsze
+różnice warto potwierdzić drugim pomiarem.
+
+Każda sekcja profilera GPU jest też etykietą Vulkan (`VK_EXT_debug_utils`, `render/backend/debug_utils.h`):
+RenderDoc i Nsight pokazują przebiegi pod tymi samymi nazwami ("cienie", "G-Buffer", "oświetlenie",
+"SkydomeRenderer.draw"...), a obrazy (G-Buffer, scena HDR, mapa cieni, tekstury), bufory siatek i potoki mają
+nazwy widoczne w narzędziach i w komunikatach walidacji. Własny fragment: `vk::DebugLabel label(cmd, "nazwa");`,
+nazwa obiektu: `VulkanImage::setName`, `VulkanBuffer::setName`, `vk::setObjectName`. Rozszerzenie jest włączane
+zawsze, gdy jest dostępne; `ENGINE_DEBUG_LABELS=0` wyłącza etykiety.
+
+Statystyki potoku (pipeline statistics queries, gdy karta ma `pipelineStatisticsQuery`): przy przebiegach w raporcie
+`[profil GPU]` i w `[benchmark]` stoi `[px x11.83, trójk. 1664 tys.]` - ile razy shader pikseli liczył się na jeden
+piksel ekranu (overdraw; dla cieni to teksele map cieni względem pikseli ekranu) i ile trójkątów przeszło przez
+obcinanie. G-Buffer z `px x11` znaczy, że las rysuje się wiele razy w tym samym miejscu - zysk da sortowanie od
+przodu albo test zasłonięcia, nie tańszy shader. Zapytania nie mogą się zagnieżdżać, więc sekcja "klatka" ich nie
+ma; CSV benchmarku dostaje wiersze `px:<przebieg>` i `trojkaty:<przebieg>`. `ENGINE_GPU_STATS=0` wyłącza.
+
+Zgrubne cieniowanie (VRS, `VK_KHR_fragment_shading_rate`, gdy karta je ma): potok zbudowany z
+`GraphicsPipelineBuilder::coarseShading(2, 2)` liczy shader pikseli raz na blok 2 x 2, a test głębokości i krawędzie
+trójkątów zostają w pełnej rozdzielczości. Używa go niebo w dzień (`SkydomeRenderer`, 0,57 -> 0,15 ms w 08_game);
+nocą niebo wraca do pełnego potoku, bo gwiazdy w blokach 2 x 2 byłyby kwadratowe. Nie nadaje się do przebiegów,
+które same porównują głębię w shaderze (chmury przed terenem, mgła) - ich krawędzie dostałyby schodki.
+`ENGINE_VRS=0` - porównanie.
 
 Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 (liczba świateł, rozmiar G-Buffera, rozdzielczość cieni), potem na `update`.

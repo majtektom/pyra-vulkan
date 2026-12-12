@@ -131,6 +131,10 @@ private:
 
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    // To samo niebo cieniowane piksel po pikselu - nocą (gwiazdy w bloku 2 x 2 robią się kwadratowe i większe).
+    // VK_NULL_HANDLE, gdy karta nie ma zgrubnego cieniowania - wtedy pipeline_ i tak liczy każdy piksel.
+    VkPipeline pipelineFine_ = VK_NULL_HANDLE;
+    [[nodiscard]] VkPipeline skyPipeline() const;
     VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;   // przebieg 2: chmury przed obiektami (czyta głębokość sceny)
     std::shared_ptr<SkydomeCloudsPass> cloudsPass_;
 

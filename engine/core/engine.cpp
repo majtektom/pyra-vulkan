@@ -1,3 +1,5 @@
+#include "core/benchmark.h"
+#include <ctime>
 #include "core/engine.h"
 #include "render/backend/validation_config.h"
 #include "core/crash_handler.h"
@@ -104,6 +106,15 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         initialized = true;
         // Instrukcje wektorowe tego procesora - z nich wybierają warianty kodu (np. solver kontaktów AVX2/SSE).
         LOG_INFO("Silnik gotowy (procesor: {})", cpuFeatures().describe());
+        // ENGINE_BENCHMARK=<s>: pomiar wydajności; domyślna etykieta = nazwa okna + data i godzina.
+        {
+            const std::time_t now = std::time(nullptr);
+            char stamp[32];
+            std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M", std::localtime(&now));
+            benchmark_ = Benchmark::fromEnvironment(appName + " " + stamp);
+            if (benchmark_)
+                LOG_INFO("[benchmark] pomiar: rozgrzewka, potem zbieranie klatek -> {}", benchmark_->outputPath);
+        }
         return true;
     } catch (const std::exception& e) {
         LOG_CRITICAL("Engine initialization failed: {}", e.what());
@@ -158,9 +169,14 @@ void Engine::run() {
 
         // 4. Renderowanie (Draw)
         renderFrame();
+        // ENGINE_BENCHMARK: czas klatki i przebiegów GPU do statystyki; po pomiarze zapis i koniec programu.
+        if (benchmark_ && benchmark_->frame(dt.count(), renderer->gpuProfile())) {
+            finishBenchmark();
+            break;
+        }
 
         // Opcjonalne ograniczenie liczby klatek na sekundę (Frame Limiter)
-        if (frameRateLimit_ > 0) {
+        if (frameRateLimit_ > 0 && !benchmark_) {   // pomiar bez limitu - liczy się czas pracy, nie czekania
             const auto frameElapsed = std::chrono::steady_clock::now() - frameStart;
             const auto targetFrame = std::chrono::duration<double>(1.0 / static_cast<double>(frameRateLimit_));
             if (frameElapsed < targetFrame) {
@@ -172,6 +188,22 @@ void Engine::run() {
     }
 
     renderer->waitIdle();
+}
+
+// Koniec pomiaru wydajności: podsumowanie w logu i wiersze dopisane do CSV (ENGINE_BENCHMARK_OUT).
+void Engine::finishBenchmark() {
+    const BenchmarkResult result = benchmark_->result();
+    const std::string text = Benchmark::summary(result);   // napis musi żyć, póki string_view po nim chodzi
+    for (std::string_view rest = text; !rest.empty();) {     // log: linia po linii
+        const size_t end = rest.find('\n');
+        LOG_INFO("{}", rest.substr(0, end));
+        rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+    }
+    if (Benchmark::appendCsv(benchmark_->outputPath, result))
+        LOG_INFO("[benchmark] wynik dopisany do {}", benchmark_->outputPath);
+    else
+        LOG_WARN("[benchmark] nie udało się zapisać {}", benchmark_->outputPath);
+    running = false;
 }
 
 void Engine::cleanup() {

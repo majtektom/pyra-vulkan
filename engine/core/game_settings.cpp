@@ -38,6 +38,7 @@ bool GameSettings::load(const std::string& path) {
         s.linearFog = j.value("linearFog", s.linearFog);
         s.particles = j.value("particles", s.particles);
         s.hdr = j.value("hdr", s.hdr);
+        s.antialiasing = j.value("antialiasing", s.antialiasing);
         *this = s;
         LOG_INFO("Wczytano ustawienia z {}", path);
         return true;
@@ -55,6 +56,7 @@ bool GameSettings::save(const std::string& path) const {
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
         {"fpsLimit", fpsLimit},     {"shadowQuality", shadowQuality},
         {"linearFog", linearFog},     {"particles", particles},   {"hdr", hdr},
+        {"antialiasing", antialiasing},
     };
     std::error_code ec;
     const auto dir = std::filesystem::path(path).parent_path();
@@ -88,6 +90,7 @@ void GameSettings::applyDisplay(Engine& engine, bool startup) const {
     if (!startup || presentMode != 0) applyPresentMode(engine);
     Renderer* r = engine.getRenderer();
     if (r) r->setHdrOutput(hdr);   // bez zmiany - nic nie robi; zmiana - nowy swapchain
+    if (r) r->setAntialiasing(antialiasing);
     const bool sizeDiffers = r && (static_cast<int>(r->width()) != windowW || static_cast<int>(r->height()) != windowH);
     const bool wasFullscreen = engine.isFullscreen();
     if (fullscreen) {

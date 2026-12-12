@@ -25,6 +25,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateQueryPool(VkDevice, const VkQueryPoolCrea
     require(info->queryType == VK_QUERY_TYPE_TIMESTAMP && info->queryCount >= 6, "timestamp query pool");
     ++poolsCreated; *pool = reinterpret_cast<VkQueryPool>(1); return VK_SUCCESS;
 }
+// Zapytania statystyk potoku - test ich nie włącza (enableStatistics), więc nie mogą zostać wywołane.
+VKAPI_ATTR void VKAPI_CALL vkCmdBeginQuery(VkCommandBuffer, VkQueryPool, uint32_t, VkQueryControlFlags) {
+    require(false, "statistics queries are disabled in this test");
+}
+VKAPI_ATTR void VKAPI_CALL vkCmdEndQuery(VkCommandBuffer, VkQueryPool, uint32_t) {
+    require(false, "statistics queries are disabled in this test");
+}
 VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAllocationCallbacks*) { ++poolsDestroyed; }
 VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t) { ++resets; }
 // Znacznik czasu - dozwolone tylko etapy synchronizacji 2 (początek potoku / wszystkie polecenia).

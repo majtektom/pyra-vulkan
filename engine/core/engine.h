@@ -248,6 +248,8 @@ private:
     bool volumetricFogEnabled_ = true;
     std::unique_ptr<ShaderHotReload> shaderHotReload_;
     std::unique_ptr<AudioSystem> audio_;
+    std::unique_ptr<class Benchmark> benchmark_;   // ENGINE_BENCHMARK - pomiar wydajności, potem wyjście (core/benchmark.h)
+    void finishBenchmark();
 
     std::shared_ptr<SkydomeRenderer> currentSkydome_;
     std::shared_ptr<OceanRenderer> currentOcean_;

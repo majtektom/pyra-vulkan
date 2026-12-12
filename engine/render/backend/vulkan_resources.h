@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 
 #include <memory>
 #include <vulkan/vulkan.h>
@@ -32,6 +33,8 @@ public:
     void upload(const void* data, VkDeviceSize size);
     // Zapis fragmentu pamięci (np. slot kości w buforze UBO). offset i size muszą mieścić się w buforze.
     void uploadAt(VkDeviceSize offset, const void* data, VkDeviceSize size);
+    // Nazwa bufora w RenderDoc/Nsight i komunikatach walidacji (VK_EXT_debug_utils; bez niego nic nie robi).
+    void setName(std::string_view name) const;
 
 private:
     std::shared_ptr<VulkanContext> context_;

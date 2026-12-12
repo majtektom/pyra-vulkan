@@ -2,6 +2,7 @@
 #include "core/logger.h"
 #include "render/vulkan_util.h"
 #include "render/backend/validation_config.h"
+#include "render/pipeline_builder.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <vector>
@@ -203,6 +204,13 @@ bool VulkanContext::initialize(const std::string& appName, bool enableValidation
         if (validationLayersEnabled_) {
             setupDebugMessenger();
         }
+        // Etykiety i nazwy obiektów: funkcje rozszerzenia z instancji (ENGINE_DEBUG_LABELS=0 - wyłączone).
+        if (const char* env = std::getenv("ENGINE_DEBUG_LABELS"); debugUtilsAvailable_ && !(env && env[0] == '0')) {
+            vk::setDebugUtilsFunctions(
+                reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance_, "vkCmdBeginDebugUtilsLabelEXT")),
+                reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance_, "vkCmdEndDebugUtilsLabelEXT")),
+                reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(vkGetInstanceProcAddr(instance_, "vkSetDebugUtilsObjectNameEXT")));
+        }
         return true;
     } catch (const std::exception& e) {
         synchronizationValidationEnabled_ = false;
@@ -277,7 +285,6 @@ void VulkanContext::createInstance(const std::string& appName) {
     const bool layerSettingsAvailable = validationLayersEnabled_ && supportsLayerSettings();
     if (synchronizationValidationEnabled_ && !layerSettingsAvailable)
         throw std::runtime_error("Synchronization Validation wymaga VK_EXT_layer_settings (zaktualizuj Vulkan Validation Layers)");
-    if (validationLayersEnabled_) extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (layerSettingsAvailable) extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
     // Przestrzenie barw HDR swapchaina (scRGB, HDR10) - opcjonalne; bez nich wyjście HDR jest niedostępne.
     {
@@ -286,6 +293,12 @@ void VulkanContext::createInstance(const std::string& appName) {
         std::vector<VkExtensionProperties> available(count);
         vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
         for (const auto& e : available) {
+            // Etykiety przebiegów i nazwy obiektów (RenderDoc, Nsight, walidacja) - włączane zawsze, gdy są:
+            // koszt to kilkadziesiąt wywołań na klatkę. Walidacja potrzebuje tego rozszerzenia do komunikatów.
+            if (std::strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) {
+                extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                debugUtilsAvailable_ = true;
+            }
             if (std::strcmp(e.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0) {
                 extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
                 hdrColorSpacesEnabled_ = true;
@@ -481,6 +494,9 @@ void VulkanContext::createLogicalDevice() {
     // daleko w stronę słońca) nie są obcinane, tylko dociskane do niej, więc dalej rzucają cień.
     depthClampSupported_ = supported.depthClamp == VK_TRUE;
     features.depthClamp = supported.depthClamp;
+    // Statystyki potoku (profiler GPU: ile pikseli i trójkątów policzył przebieg) - tylko diagnostyka.
+    pipelineStatisticsSupported_ = supported.pipelineStatisticsQuery == VK_TRUE;
+    features.pipelineStatisticsQuery = supported.pipelineStatisticsQuery;
     if (!supported.fillModeNonSolid) {
         LOG_WARN("[VulkanContext] karta nie obsługuje fillModeNonSolid - tryb siatki (wireframe) niedostępny");
     }
@@ -525,9 +541,37 @@ void VulkanContext::createLogicalDevice() {
     features14.dynamicRenderingLocalRead = supported14.dynamicRenderingLocalRead;
     features14.indexTypeUint8 = supported14.indexTypeUint8;
 
+    // Zgrubne cieniowanie (VRS) - opcjonalne rozszerzenie: potoki gładkich efektów (niebo, mgła) liczą shader raz na
+    // blok 2 x 2 piksele (GraphicsPipelineBuilder::coarseShading). Włączamy tylko szybkość z potoku.
+    bool shadingRateExtension = false;
+    {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
+        for (const auto& e : available) {
+            if (std::strcmp(e.extensionName, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME) == 0) shadingRateExtension = true;
+        }
+    }
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR supportedRate{};
+    supportedRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    if (shadingRateExtension) {
+        VkPhysicalDeviceFeatures2 rateQuery{};
+        rateQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        rateQuery.pNext = &supportedRate;
+        vkGetPhysicalDeviceFeatures2(physicalDevice_, &rateQuery);
+    }
+    const char* vrsEnv = std::getenv("ENGINE_VRS");
+    fragmentShadingRateEnabled_ = shadingRateExtension && supportedRate.pipelineFragmentShadingRate == VK_TRUE &&
+                                  !(vrsEnv && vrsEnv[0] == '0');
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR rateFeatures{};
+    rateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    rateFeatures.pNext = &features14;
+    rateFeatures.pipelineFragmentShadingRate = VK_TRUE;
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    createInfo.pNext = &features14;
+    createInfo.pNext = fragmentShadingRateEnabled_ ? static_cast<const void*>(&rateFeatures) : &features14;
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &features;
@@ -545,6 +589,7 @@ void VulkanContext::createLogicalDevice() {
             }
         }
     }
+    if (fragmentShadingRateEnabled_) deviceExtensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
@@ -552,6 +597,10 @@ void VulkanContext::createLogicalDevice() {
         throw std::runtime_error("nie udało się utworzyć urządzenia logicznego Vulkan");
     }
     
+    vk::setFragmentShadingRateEnabled(fragmentShadingRateEnabled_);
+    LOG_INFO("[VulkanContext] Zgrubne cieniowanie (VRS): {}", fragmentShadingRateEnabled_ ? "włączone" :
+             (shadingRateExtension ? "wyłączone" : "brak obsługi w karcie"));
+
     // Pobieramy uchwyty do poszczególnych kolejek urządzenia logicznego.
     vkGetDeviceQueue(device_, indices.graphicsFamily.value(), 0, &graphicsQueue_);
     graphicsFamily_ = indices.graphicsFamily.value();

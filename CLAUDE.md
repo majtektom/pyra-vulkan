@@ -50,7 +50,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - Nowy potok graficzny: `vk::GraphicsPipelineBuilder` + `vk::createPipelineLayout` + `vk::ShaderModule` (RAII, plik
   .spv) z `render/pipeline_builder.h` - podaje się tylko różnice od ustawień domyślnych (TRIANGLE_LIST, cull BACK,
   depth LESS z zapisem, bez mieszania, viewport/scissor dynamiczne). Nie pisać ręcznie `VkGraphicsPipelineCreateInfo`.
-  Mieszanie: `vk::BlendMode` (Opaque/Alpha/Premultiplied/Additive), inne przez `customBlend`.
+  Mieszanie: `vk::BlendMode` (Opaque/Alpha/Premultiplied/Additive), inne przez `customBlend`. Zgrubne cieniowanie (VRS, opcjonalne `VK_KHR_fragment_shading_rate`): `.coarseShading(2, 2)` - tylko dla gładkich przebiegów z testem głębokości w sprzęcie (niebo w dzień; nie dla shaderów porównujących głębię same - chmury, mgła), `ENGINE_VRS=0`.
   Instancing G-Buffera i cieni robi renderer sam (serie po sortowaniu: ta sama siatka i push constants materiału poza
   macierzą i `lodFade`); nowy shader wierzchołków zwykłych siatek bierze macierz przez `objectModel(SV_InstanceID)`
   (`shared/instancing.hlsl`), nie wprost `model`, a przejście LOD przez `objectLodFade` (`shared/lod_fade.hlsl`, do
@@ -66,6 +66,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO. Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
+- Etykiety Vulkan (RenderDoc/Nsight): sekcje profilera GPU (`gpuProfiler_->scope`) są też etykietami; własne -
+  `vk::DebugLabel`, nazwy obiektów `VulkanImage::setName`/`VulkanBuffer::setName`/`vk::setObjectName`
+  (`render/backend/debug_utils.h`, bez zależności od biblioteki Vulkana - linkują go testy). `ENGINE_DEBUG_LABELS=0` wyłącza.
 - Potoki tworzyć z `vk::pipelineCache()` (robią to `GraphicsPipelineBuilder::build` i `vk::createComputePipeline`) -
   trwała pamięć potoków `cache/pipelines_<gra>.bin` (`render/backend/pipeline_cache.*`, kontrola nagłówka karty;
   `ENGINE_PIPELINE_CACHE=0|<ścieżka>`). Na NVIDII sterownik ma własną (`__GL_SHADER_DISK_CACHE=0` - pomiar bez niej).
@@ -73,11 +76,12 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `recordTonemapPass` przenosi ją na swapchain, po nim tylko nakładki. Potok dodatku rysującego w scenie:
   `renderer->colorFormat()` (HDR), nakładki `Stage::Overlay` (GUI, tekst): `renderer->overlayColorFormat()` (swapchain).
   `Renderer::setToneMapping(None|Aces|AgX, ekspozycja)` - domyślnie None (jak przed HDR); `ENGINE_TONEMAP=none|aces|agx`,
-  `ENGINE_EXPOSURE` wygrywają z grą. Kolor sceny dla oceanu (`ocean_scene_color`) też jest HDR.
+  `ENGINE_EXPOSURE` wygrywają z grą. FXAA (`shared/fxaa.hlsl`) w tym samym przebiegu, przed GUI, mieszanie po krzywej:
+  `Renderer::setAntialiasing`, `GameSettings::antialiasing` (ptaszek "Wygładzanie"), `ENGINE_FXAA=0|1`. Kolor sceny dla oceanu (`ocean_scene_color`) też jest HDR.
   GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.hlsl`; działa
-  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/sh9.hlsl`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `surface_lighting.hlsl`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
@@ -95,9 +99,12 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `spawnStaticModel` to korzeń z pierwszą częścią modelu, dalsze części - dzieci.
 - Profiler klatki: `ENGINE_PROFILE=1` (co 3 s `[profil]` - czasy CPU sekcji: update gry, sekcje świata, nagrywanie
   cieni/G-Buffer, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
-  `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Czasy GPU mierzyć z `ENGINE_NOVSYNC=1` (wygrywa z
+  `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Statystyki potoku przy przebiegach `[px x.., trójk. ..]` (overdraw i trójkąty; zapytania nie mogą się zagnieżdżać - sekcja "klatka" ich nie ma), `ENGINE_GPU_STATS=0` wyłącza. Czasy GPU mierzyć z `ENGINE_NOVSYNC=1` (wygrywa z
   ustawieniami gry) - z VSync karta czeka na monitor, obniża zegary i mniej pracy często nie skraca czasu przebiegu. W kodzie CPU: `PROFILE_SCOPE("nazwa")` lub
-  `Profiler::get().lap()`. Daleka kaskada słońca co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, `reuseFarCascade`);
+  `Profiler::get().lap()`. Porównania przed/po: `ENGINE_BENCHMARK=<s>` (rozgrzewka `ENGINE_BENCHMARK_WARMUP`, domyślnie 3 s;
+  sam wyłącza VSync i włącza pomiar GPU; na końcu `[benchmark]` w logu, wiersze do `bench/benchmark.csv` -
+  `ENGINE_BENCHMARK_OUT`, etykieta `ENGINE_BENCHMARK_LABEL`; program się kończy), zestawienie
+  `python3 tools/bench_compare.py [plik.csv] [etykiety]` (`core/benchmark.h`). Daleka kaskada słońca co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, `reuseFarCascade`);
   test zasłonięcia (kafle głębokości ukończonej klatki, `render/hiz_occlusion.h`) - całe komórki w ekstrakcji
   (`RenderCells::gather`) i paczki przed G-Bufferem; `ENGINE_OCCLUSION=0` wyłącza.
   Osadnicy: `SETTLERS_NOVSYNC=1`, `SETTLERS_SLOWAT=<s>` (autoplay zwalnia do x1), `SETTLERS_STRESS=<n>`.

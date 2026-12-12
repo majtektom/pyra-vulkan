@@ -17,6 +17,10 @@
 //  2 AgX  - krzywa z Blendera 4: jasne kolory blakną w stronę bieli.
 // Na ekranie HDR nie ściskamy wszystkiego do bieli papieru: to, co <= 1, zostaje bez zmian (obraz jak w SDR),
 // a jaśniejsze miejsca łagodnie dochodzą do jasności szczytowej ekranu (hdrShoulder).
+// Wygładzanie krawędzi FXAA (antialiasing != 0, shared/fxaa.hlsl) też jest tutaj: przed nałożeniem GUI (napisy się
+// nie rozmywają) i bez osobnego przebiegu - piksel na krawędzi miesza się z sąsiadem już po krzywej.
+
+#include "shared/fxaa.hlsl"
 
 [[vk::binding(0, 0)]] Texture2D<float4> hdrColor;
 [[vk::binding(0, 0)]] SamplerState hdrSampler;
@@ -34,6 +38,10 @@
     float peakNits;         // jasność szczytowa ekranu HDR w nitach
     uint debugView;         // ENGINE_HDR_DEBUG=1: mapa jasności zamiast obrazu (ile pikseli jest jaśniejszych od bieli)
     float bloomIntensity;   // ile poświaty dodać przed krzywą (0 = bloom wyłączony)
+    uint antialiasing;      // 1 - FXAA (Renderer::setAntialiasing, ENGINE_FXAA)
+    uint pushPad0;
+    uint pushPad1;
+    uint pushPad2;
 };
 
 struct VertexOutput
@@ -116,39 +124,54 @@ float3 encodePq(float3 y)
     return pow((c1 + c2 * p) / (1.0 + c3 * p), m2);
 }
 
-// Piksel ekranu: scena (ekspozycja, krzywa), nałożenie GUI, kodowanie dla ekranu (outputMode).
-float4 fragmentMain(VertexOutput input) : SV_Target0
+// Kolor sceny piksela po ekspozycji, poświacie i krzywej (bez GUI) - "do pokazania" na ekranie danego rodzaju.
+float3 sceneDisplayColor(int2 p)
 {
-    const int3 pixel = int3(input.position.xy, 0);   // Load - dokładnie ten piksel, bez filtrowania
+    const int3 pixel = int3(p, 0);   // Load - dokładnie ten piksel, bez filtrowania
     float3 hdr = max(hdrColor.Load(pixel).rgb * exposure, 0.0);
     // Poświata (bloom) liczona z jasnych pikseli sceny - dodawana przed krzywą, więc na ekranie HDR może
     // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
     if (bloomIntensity > 0.0)
         hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * bloomIntensity;
-    float3 color;
     if (debugView != 0u) {
         // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:
         // zielony 1-2x, żółty 2-4x, pomarańczowy 4-8x, czerwony > 8x. Tylko kolorowe miejsca zyskują na ekranie HDR.
         const float m = max(hdr.r, max(hdr.g, hdr.b));
         if (m <= 1.0)
-            color = (0.3 * dot(hdr, float3(0.2126, 0.7152, 0.0722))).xxx;
-        else if (m <= 2.0)
-            color = float3(0.0, 0.8, 0.0);
-        else if (m <= 4.0)
-            color = float3(0.9, 0.9, 0.0);
-        else if (m <= 8.0)
-            color = float3(1.0, 0.4, 0.0);
-        else
-            color = float3(1.0, 0.0, 0.0);
-    } else if (outputMode == 0u) {
+            return (0.3 * dot(hdr, float3(0.2126, 0.7152, 0.0722))).xxx;
+        if (m <= 2.0)
+            return float3(0.0, 0.8, 0.0);
+        if (m <= 4.0)
+            return float3(0.9, 0.9, 0.0);
+        if (m <= 8.0)
+            return float3(1.0, 0.4, 0.0);
+        return float3(1.0, 0.0, 0.0);
+    }
+    if (outputMode == 0u) {
         if (mode == 1u)
-            color = tonemapAces(hdr);
-        else if (mode == 2u)
-            color = tonemapAgx(hdr);
-        else
-            color = saturate(hdr);
-    } else {
-        color = hdrShoulder(hdr, peakNits / paperWhiteNits);
+            return tonemapAces(hdr);
+        if (mode == 2u)
+            return tonemapAgx(hdr);
+        return saturate(hdr);
+    }
+    return hdrShoulder(hdr, peakNits / paperWhiteNits);
+}
+
+// Piksel ekranu: scena (ekspozycja, krzywa, FXAA), nałożenie GUI, kodowanie dla ekranu (outputMode).
+float4 fragmentMain(VertexOutput input) : SV_Target0
+{
+    const int3 pixel = int3(input.position.xy, 0);
+    float3 color = sceneDisplayColor(pixel.xy);
+    // FXAA: piksel na krawędzi mieszamy z sąsiadem po drugiej stronie krawędzi (po krzywej - jasne miejsca nie
+    // dominują średniej). Większość pikseli kończy na pierwszym teście (brak krawędzi).
+    if (antialiasing != 0u && debugView == 0u) {
+        const FxaaResult aa = fxaaEdge(hdrColor, hdrSampler, pixel.xy, exposure);
+        if (aa.blend > 0.0) {
+            uint w, h;
+            hdrColor.GetDimensions(w, h);
+            const int2 neighbor = clamp(pixel.xy + aa.neighborOffset, int2(0, 0), int2(w, h) - 1);
+            color = lerp(color, sceneDisplayColor(neighbor), aa.blend);
+        }
     }
 
     // GUI "nad" sceną: kolor przemnożony przez alfę + scena * (1 - alfa). W HDR GUI ma jasność bieli papieru.

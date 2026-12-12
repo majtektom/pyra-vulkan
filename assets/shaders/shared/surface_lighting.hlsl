@@ -13,6 +13,7 @@
 #include "shared/light_eval.hlsl"
 #include "shared/shadow_pcf.hlsl"
 #include "shared/fog_of_war.hlsl"
+#include "shared/sh9.hlsl"
 
 // Ile światła otoczenia odbija powierzchnia (całka BRDF po półkuli) dla danego F0, chropowatości i kąta patrzenia -
 // druga połowa metody "split sum" (pierwsza to rozmyta mapa otoczenia). Dokładnie to tabela 2D liczona z góry;
@@ -86,6 +87,38 @@ float3 environmentSpecular(SurfaceData s, float3 V, float NdotV, float3 F0)
 // górnej i od dolnej granicy warstwy nakłada się: przesunięcie = droga optyczna 2 * n * d * cos(kąta w warstwie)
 // (+ pół fali przy odbiciu od gęstszego ośrodka). Dla każdej długości fali (R 650, G 532, B 450 nm) inne - stąd
 // tęczowe pasy, które przesuwają się z kątem patrzenia. Wynik 0..1 na kanał.
+// Światło nieba zebrane przez matową powierzchnię o normalnej N, z 9 harmonik sferycznych (renderer_ibl.cpp liczy je
+// z przechwyconego nieba co kilka klatek). Piksel i obrazu ambientShIndex = współczynnik i (już po splocie z cos).
+float3 shEvaluate9(float3 N)
+{
+    float b[9];
+    shBasis9(N, b);
+    float3 result = float3(0.0, 0.0, 0.0);
+    for (uint i = 0u; i < 9u; ++i)
+        result += textures[ambientShIndex].Load(int3(i, 0, 0)).rgb * b[i];
+    return max(result, 0.0);
+}
+
+// Światło otoczenia (bez albedo i AO) padające na powierzchnię o normalnej N.
+// - Z harmonikami nieba: barwa i kierunek z prawdziwego nieba - strona zwrócona do zachodu jest pomarańczowa, do
+//   wschodu niebieska, spód widzi ziemię. Jasność skalujemy tak, żeby powierzchnia patrząca w górę dostała tyle co
+//   dawniej (ambientColor * ambientStrength) - gry dobrały tę wartość pod siebie, zmienia się tylko rozkład.
+// - Bez nich (IBL wyłączone, brak nieba): ambient hemisferyczny - w górę ambientColor, w dół ambientGroundColor.
+float3 ambientLight(float3 N)
+{
+    if (ambientShIndex != 0xFFFFFFFFu)
+    {
+        const float3 lumaWeights = float3(0.2126, 0.7152, 0.0722);
+        const float skyUp = dot(shEvaluate9(float3(0.0, 1.0, 0.0)), lumaWeights);
+        const float reference = dot(ambientColor.rgb, lumaWeights);
+        return shEvaluate9(N) * (ambientStrength * reference / max(skyUp, 1e-5));
+    }
+    // Powierzchnia patrząca w górę widzi niebo (ambientColor), w dół - ziemię (ambientGroundColor), pionowa po
+    // trochu z obu. Zbocze odwrócone od słońca dostaje więc światło nieba z odcieniem i nie wygląda jak płaska,
+    // czarna plama (którą łatwo wziąć za rzucony cień).
+    return ambientStrength * lerp(ambientGroundColor.rgb, ambientColor.rgb, N.y * 0.5 + 0.5);
+}
+
 float3 thinFilmReflectance(float NdotV, float thicknessNm)
 {
     const float filmIor = 1.33;
@@ -201,14 +234,12 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
                   * ((wrap - saturate(NdotL)) * softShadow + backLight * 0.8);
         }
     }
-    // Ambient hemisferyczny: powierzchnia patrząca w górę widzi niebo (ambientColor), w dół - ziemię
-    // (ambientGroundColor), pionowa po trochu z obu. Zbocze odwrócone od słońca dostaje więc światło
-    // nieba z odcieniem i nie wygląda jak płaska, czarna plama (którą łatwo wziąć za rzucony cień).
-    float3 hemisphere = lerp(ambientGroundColor.rgb, ambientColor.rgb, N.y * 0.5 + 0.5);
-    float3 ambient = s.albedo * ambientStrength * hemisphere * s.ao;
+    // Światło otoczenia (niebo w harmonikach sferycznych albo dwie barwy góra/dół - ambientLight).
+    const float3 skyAmbient = ambientLight(N);
+    float3 ambient = s.albedo * skyAmbient * s.ao;
     // Meszek w świetle otoczenia: rozjaśnione krawędzie (patrzymy wzdłuż włókien) - przybliżenie bez całki.
     if (hasSheen)
-        ambient += s.sheenColor * ambientStrength * hemisphere * s.ao * (0.25 + 0.75 * pow(1.0 - NdotV, 2.0));
+        ambient += s.sheenColor * skyAmbient * s.ao * (0.25 + 0.75 * pow(1.0 - NdotV, 2.0));
     const float3 envSpecular = environmentSpecular(s, V, NdotV, F0);
     // Bez obcinania do 1: scena jest w HDR (R16G16B16A16_SFLOAT), jasne miejsca (słońce w metalu, ogień)
     // zachowują jasność do mgły, mieszania przezroczystych i tonemapowania (post/tonemap.hlsl) - dopiero ono

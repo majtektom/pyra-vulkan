@@ -210,6 +210,10 @@ public:
     // ENGINE_TONEMAP=none|aces|agx i ENGINE_EXPOSURE=<x> nadpisują wybór gry (porównania zrzutów).
     void setToneMapping(ToneMapping mode, float exposure = 1.0f);
     [[nodiscard]] ToneMapping toneMapping() const;
+    // Wygładzanie krawędzi FXAA (domyślnie włączone; w przebiegu końcowym, przed GUI - ok. 0,1 ms przy 1440p).
+    // ENGINE_FXAA=0|1 wygrywa z grą.
+    void setAntialiasing(bool enabled);
+    [[nodiscard]] bool antialiasing() const;
     // Prawdziwe wyjście HDR na ekran/telewizor HDR (swapchain scRGB albo HDR10). Wymaga ekranu z włączonym HDR
     // w systemie; bez tego obraz zostaje SDR i hdrOutputActive() zwraca false. Zmiana odtwarza swapchain.
     // ENGINE_HDR=0|1 wygrywa z grą. setHdrLuminance - jasność szczytowa ekranu i biel papieru (zwykła biel

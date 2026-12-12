@@ -253,6 +253,12 @@ void MeshManager::loadMesh(const std::string& name, const MeshData& meshData) {
         gpuMesh->indexBuffer = createStaticBuffer(meshData.indices.data(), indexBufferSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     }
     
+    // Nazwy buforów w RenderDoc/Nsight (sklejamy tekst tylko, gdy etykiety są włączone).
+    if (vk::debugUtilsEnabled()) {
+        if (gpuMesh->vertexBuffer) gpuMesh->vertexBuffer->setName(name + " (wierzchołki)");
+        if (gpuMesh->indexBuffer) gpuMesh->indexBuffer->setName(name + " (indeksy)");
+    }
+
     // Siatka o tej nazwie mogła być już rysowana — jej bufory odkładamy, zamiast niszczyć od razu.
     if (auto old = meshes_.find(name); old != meshes_.end() && old->second) {
         retire(std::move(old->second->vertexBuffer));

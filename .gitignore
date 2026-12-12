@@ -10,3 +10,6 @@ crash/
 /assets2/
 przyszlosc.md
 cache/
+
+# Wyniki pomiarów ENGINE_BENCHMARK
+bench/

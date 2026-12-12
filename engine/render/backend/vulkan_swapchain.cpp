@@ -208,6 +208,7 @@ void VulkanSwapchain::createDepthResources() {
         depthImages_[i] = VulkanImage::create2D(context_, extent_.width, extent_.height, 1, depthFormat_,
             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         depthImageViews_[i] = depthImages_[i].createView(VK_IMAGE_ASPECT_DEPTH_BIT);
+        depthImages_[i].setName("głębokość ekranu");
     }
 }
 

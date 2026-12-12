@@ -608,6 +608,7 @@ void Renderer::RendererImpl::createShadowResources() {
         VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
         kShadowLayerCount);
     shadowMapView_ = shadowMapImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+    shadowMapImage_.setName("mapa cieni (kaskady + atlas świateł)");
 
     // Pamięć jest rezerwowana na maksimum (preset High); niższe presety po prostu nie rysują części warstw.
     LOG_INFO("Mapy cieni: {} warstw {}x{} (D32) = {} MB VRAM (maks. kaskad słońca: {}, atlas świateł lokalnych: {} x {}^2)",

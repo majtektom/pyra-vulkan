@@ -146,7 +146,7 @@ struct GlobalUBO {
     uint32_t iblEnabled;               // odbicia z mapy otoczenia (renderer_ibl.cpp)
     float iblMaxLod;                   // ostatni poziom mip mapy otoczenia
     float iblIntensity;                // mnożnik jasności odbić
-    float iblPadding;
+    uint32_t ambientShIndex;           // harmoniki sferyczne nieba w bindless (światło otoczenia); 0xFFFFFFFF - brak
 };
 
 struct TextureResources {
@@ -320,6 +320,8 @@ public:
     void recordEnvironmentCapture(VkCommandBuffer cmd, const RenderView& view);
     // Odbicia z mapy otoczenia w tej klatce: włączone i mapa choć raz wypełniona przez niebo.
     [[nodiscard]] bool iblActive() const { return iblEnabled_ && iblFilled_; }
+    // Światło otoczenia z nieba w harmonikach sferycznych (zamiast dwóch barw góra/dół) - gdy mapa jest wypełniona.
+    [[nodiscard]] bool ambientShActive() const { return iblActive() && ambientShEnabled_ && iblShPipeline_; }
     void setImageBasedLighting(bool enabled, float intensity, int updateInterval) {
         // Zmienne ENGINE_IBL* (porównania) wygrywają z ustawieniem gry.
         if (!std::getenv("ENGINE_IBL")) iblEnabled_ = enabled;
@@ -386,6 +388,8 @@ public:
     VkFormat colorFormat() const { return kHdrColorFormat; }
     VkFormat overlayColorFormat() const { return kUiColorFormat; }
     void setToneMapping(ToneMapping mode, float exposure);    // renderer_tonemap.cpp
+    void setAntialiasing(bool enabled);                       // renderer_tonemap.cpp (FXAA)
+    [[nodiscard]] bool antialiasing() const { return antialiasing_; }
     void setHdrOutput(bool enabled);                          // renderer_tonemap.cpp
     void setHdrLuminance(float peakNits, float paperWhiteNits);
     [[nodiscard]] bool hdrOutputActive() const;
@@ -737,8 +741,10 @@ private:
         float peakNits;
         uint32_t debugView;       // ENGINE_HDR_DEBUG - mapa jasności
         float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
+        uint32_t antialiasing;    // 1 - FXAA (shared/fxaa.hlsl)
+        uint32_t pad[3];
     };
-    static_assert(sizeof(TonemapPush) == 32, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
+    static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
     // Push constants przebiegu bloom (post/bloom.hlsl): próg jasności, rozmycie i ekspozycja.
     struct BloomPush {
         float invSizeX;   // 1 / szerokość obrazu bloom
@@ -959,6 +965,13 @@ private:
     VkDescriptorSetLayout iblSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout iblLayout_ = VK_NULL_HANDLE;
     VkPipeline iblPrefilterPipeline_ = VK_NULL_HANDLE;
+    // Światło otoczenia: 9 współczynników harmonik sferycznych nieba (mainSh) w pikselach obrazu 9 x 1 (RGBA16F,
+    // stale GENERAL). Widok tablicowy do zapisu compute, zwykły 2D do tablicy bindless "ibl_ambient_sh".
+    VulkanImage iblShImage_;
+    VkImageView iblShStorageView_ = VK_NULL_HANDLE;
+    VkImageView iblShSampledView_ = VK_NULL_HANDLE;
+    VkPipeline iblShPipeline_ = VK_NULL_HANDLE;
+    bool ambientShEnabled_ = true;  // ENGINE_AMBIENT_SH=0 - stare otoczenie hemisferyczne (porównania)
     bool iblEnabled_ = true;
     bool iblFilled_ = false;        // mapa zawiera niebo (inaczej shader używa przybliżenia)
     float iblIntensity_ = 1.0f;
@@ -1032,6 +1045,7 @@ private:
     VkPipeline bloomPrefilterPipeline_ = VK_NULL_HANDLE;
     VkPipeline bloomBlurPipeline_ = VK_NULL_HANDLE;
     bool bloomEnabled_ = true;                        // ENGINE_BLOOM=0 wyłącza
+    bool antialiasing_ = true;                        // FXAA w przebiegu końcowym (ENGINE_FXAA=0|1 wygrywa z grą)
     float bloomThreshold_ = 1.0f;                     // jasność, od której zaczyna się poświata (biel papieru)
     float bloomKnee_ = 0.5f;                          // miękkie przejście progu
     float bloomIntensity_ = 0.35f;                    // ile poświaty dodać do sceny (ENGINE_BLOOM_INTENSITY)

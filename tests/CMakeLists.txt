@@ -43,7 +43,8 @@ add_test(NAME validation_config_tests COMMAND validation_config_tests)
 # Własność obrazu, widoków i alokacji VMA; mockowane API Vulkan, bez GPU.
 add_executable(vulkan_image_tests
     vulkan_image_tests.cpp
-    ${PROJECT_SOURCE_DIR}/engine/render/backend/vulkan_image.cpp)
+    ${PROJECT_SOURCE_DIR}/engine/render/backend/vulkan_image.cpp
+    ${PROJECT_SOURCE_DIR}/engine/render/backend/debug_utils.cpp)
 target_include_directories(vulkan_image_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
 target_link_libraries(vulkan_image_tests PRIVATE Vulkan::Headers)
 add_test(NAME vulkan_image_tests COMMAND vulkan_image_tests)
@@ -65,6 +66,7 @@ endif()
 # Testy opóźnionego odczytu, zawijania licznika i niezależnych zakresów query; bez GPU.
 add_executable(gpu_profiler_tests gpu_profiler_tests.cpp
     ${PROJECT_SOURCE_DIR}/engine/render/backend/gpu_profiler.cpp
+    ${PROJECT_SOURCE_DIR}/engine/render/backend/debug_utils.cpp
     ${PROJECT_SOURCE_DIR}/engine/core/logger.cpp)
 target_include_directories(gpu_profiler_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
 target_link_libraries(gpu_profiler_tests PRIVATE Vulkan::Headers)
@@ -101,3 +103,8 @@ add_test(NAME occlusion_tests COMMAND occlusion_tests)
 add_executable(imperium_tests imperium_tests.cpp)
 target_link_libraries(imperium_tests PRIVATE imperium_sim)
 add_test(NAME imperium_tests COMMAND imperium_tests)
+
+# Statystyka pomiaru wydajności (ENGINE_BENCHMARK) - bez okna i GPU.
+add_executable(benchmark_tests benchmark_tests.cpp ${PROJECT_SOURCE_DIR}/engine/core/benchmark.cpp)
+target_include_directories(benchmark_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+add_test(NAME benchmark_tests COMMAND benchmark_tests)

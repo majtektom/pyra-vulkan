@@ -171,6 +171,22 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::dynamic(VkDynamicState state) 
     return *this;
 }
 
+// Blok pikseli z jednym wynikiem shadera (patrz opis w nagłówku); rozmiary poza 1/2/4 zaokrąglamy w dół.
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::coarseShading(uint32_t width, uint32_t height) {
+    auto allowed = [](uint32_t v) { return v >= 4 ? 4u : (v >= 2 ? 2u : 1u); };
+    shadingRate_ = {allowed(width), allowed(height)};
+    return *this;
+}
+
+namespace {
+bool gFragmentShadingRate = false;   // stan dla całego procesu - silnik ma jedno urządzenie (jak pipelineCache())
+}
+
+// Włącza/wyłącza zgrubne cieniowanie dla potoków tworzonych od tej chwili (VulkanContext po vkCreateDevice).
+void setFragmentShadingRateEnabled(bool enabled) { gFragmentShadingRate = enabled; }
+// Czy coarseShading w ogóle zadziała (karta + ENGINE_VRS) - do logu i porównań.
+bool fragmentShadingRateEnabled() { return gFragmentShadingRate; }
+
 VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layout, const std::string& name) const {
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -213,6 +229,16 @@ VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layo
     renderingInfo.pColorAttachmentFormats = colorFormats_.data();
     renderingInfo.depthAttachmentFormat = depthFormat_;
 
+    // Zgrubne cieniowanie: stała szybkość z potoku; kombinatory KEEP - bez szybkości z trójkątów i z obrazu-mapy.
+    VkPipelineFragmentShadingRateStateCreateInfoKHR shadingRate{};
+    shadingRate.sType = VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR;
+    shadingRate.fragmentSize = shadingRate_;
+    shadingRate.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    shadingRate.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    if (gFragmentShadingRate && (shadingRate_.width > 1 || shadingRate_.height > 1)) {
+        renderingInfo.pNext = &shadingRate;
+    }
+
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     info.pNext = &renderingInfo;
@@ -233,6 +259,7 @@ VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layo
     if (vkCreateGraphicsPipelines(device, pipelineCache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć potoku graficznego: " + name);
     }
+    setObjectName(device, VK_OBJECT_TYPE_PIPELINE, pipeline, name);
     return pipeline;
 }
 
@@ -267,6 +294,7 @@ VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const
     if (vkCreateComputePipelines(device, pipelineCache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć potoku obliczeniowego: " + spvPath);
     }
+    setObjectName(device, VK_OBJECT_TYPE_PIPELINE, pipeline, std::string(entry) + " (" + spvPath + ")");
     return pipeline;
 }
 

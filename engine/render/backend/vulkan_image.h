@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 
 #include <memory>
 #include <vector>
@@ -44,6 +45,8 @@ public:
     VkImageView createView(VkImageAspectFlags aspect, VkImageViewType type = VK_IMAGE_VIEW_TYPE_2D,
         uint32_t baseLayer = 0, uint32_t layerCount = VK_REMAINING_ARRAY_LAYERS);
     void reset() noexcept;
+    // Nazwa obrazu w RenderDoc/Nsight i komunikatach walidacji (VK_EXT_debug_utils; bez niego nic nie robi).
+    void setName(std::string_view name) const;
 private:
     std::shared_ptr<VulkanContext> context_;
     VkImage image_ = VK_NULL_HANDLE;

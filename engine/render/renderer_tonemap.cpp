@@ -25,9 +25,11 @@ void Renderer::RendererImpl::createHdrTargets() {
         hdrColorImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kHdrColorFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         hdrColorViews_[f] = hdrColorImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        hdrColorImages_[f].setName("scena HDR");
         uiImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kUiColorFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         uiViews_[f] = uiImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        uiImages_[f].setName("warstwa GUI");
     }
 }
 
@@ -55,6 +57,7 @@ void Renderer::RendererImpl::createTonemapResources() {
         else toneMapping_ = ToneMapping::None;
     }
     if (const char* env = std::getenv("ENGINE_EXPOSURE")) exposure_ = static_cast<float>(std::atof(env));
+    if (const char* env = std::getenv("ENGINE_FXAA")) antialiasing_ = std::atoi(env) != 0;
     if (const char* env = std::getenv("ENGINE_HDR_PEAK")) {
         hdrPeakNits_ = static_cast<float>(std::atof(env));
         hdrPeakFixed_ = true;
@@ -101,6 +104,11 @@ void Renderer::RendererImpl::destroyTonemapPipeline() {
 void Renderer::RendererImpl::setToneMapping(ToneMapping mode, float exposure) {
     if (!std::getenv("ENGINE_TONEMAP")) toneMapping_ = mode;
     if (!std::getenv("ENGINE_EXPOSURE") && exposure > 0.0f) exposure_ = exposure;
+}
+
+// Wygładzanie krawędzi FXAA (opcja gry, GameSettings::antialiasing); ENGINE_FXAA=0|1 wygrywa - porównania zrzutów.
+void Renderer::RendererImpl::setAntialiasing(bool enabled) {
+    if (!std::getenv("ENGINE_FXAA")) antialiasing_ = enabled;
 }
 
 // Włączenie wyjścia HDR z gry (opcja w ustawieniach); ENGINE_HDR=0/1 wygrywa.
@@ -231,7 +239,7 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
     const TonemapPush push{exposure_, static_cast<uint32_t>(toneMapping_),
                            static_cast<uint32_t>(swapchain_->outputColorSpace()), uiDrawn ? 1u : 0u,
                            paperWhite, peak, hdrDebugView_ ? 1u : 0u,
-                           bloomEnabled_ ? bloomIntensity_ : 0.0f};
+                           bloomEnabled_ ? bloomIntensity_ : 0.0f, antialiasing_ ? 1u : 0u, {0u, 0u, 0u}};
     vkCmdPushConstants(cmd, tonemapLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
@@ -241,6 +249,8 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
 
 void Renderer::setToneMapping(ToneMapping mode, float exposure) { impl_->setToneMapping(mode, exposure); }
 ToneMapping Renderer::toneMapping() const { return impl_->toneMapping(); }
+void Renderer::setAntialiasing(bool enabled) { impl_->setAntialiasing(enabled); }
+bool Renderer::antialiasing() const { return impl_->antialiasing(); }
 VkFormat Renderer::overlayColorFormat() const { return impl_->overlayColorFormat(); }
 void Renderer::setHdrOutput(bool enabled) { impl_->setHdrOutput(enabled); }
 bool Renderer::hdrOutputActive() const { return impl_->hdrOutputActive(); }

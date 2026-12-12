@@ -17,8 +17,10 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [ ] Odzyskiwanie indeksów bindless — przekroczenie limitu `kBindlessTextureCount`
   (1024) zgłasza wyjątek, ale zwolnione tekstury nie oddają slotów
   (`renderer_textures.cpp`, `renderer_impl.h`).
-- [ ] Ocean nie zapisuje głębi — nad wodą mgła liczy się do dna/nieba.
-- [ ] Skydome to wycinek kuli — w oddali widać ciemną krawędź na horyzoncie.
+- [x] Ocean nie zapisuje głębi — nad wodą mgła liczyła się do dna/nieba; mgła wolumetryczna kończy teraz promień
+  na powierzchni wody (`fog_composite.hlsl`). Zostaje: obiekty przezroczyste nad wodą rysowane są PRZED oceanem,
+  a ocean (bez mieszania, z kopii sceny sprzed przezroczystych) je zamalowuje - do sprawdzenia przy dymie nad morzem.
+- [x] Skydome to wycinek kuli — niebo jest teraz trójkątem na cały ekran (bez siatki kopuły).
 - [ ] Ścieżki `bin/assets/...` zależą od katalogu roboczego — dodać ścieżkę
   bazową z `SDL_GetBasePath`.
 - [ ] Upload tekstur — jeden command buffer zamiast osobnego submitu na każdą
@@ -38,9 +40,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ### Cienie
 
-- [ ] Cienie świateł punktowych — teraz jedna perspektywa 120° w dół; potrzebne
-  cube mapy lub dual-paraboloid.
-- [ ] Culling per kaskada cienia (teraz liczone są wszystkie paczki cieni).
+- [x] Cienie świateł punktowych — 6 ścian sześcianu w atlasie (`pointShadowFaceMatrix`).
+- [x] Culling per kaskada cienia — `cullShadowCasters` + `CascadeReceivers` (obszar odbiorców kaskady).
 
 ---
 
@@ -52,12 +53,11 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   z czego 531 to węzły terenu (każdy z własnym buforem). Zostaje koszt CPU
   ekstrakcji (0,35-0,4 ms na 11 tys. encji) - "chunk" z listą macierzy jako jedna
   paczka zmniejszyłby go, ale wymaga LOD, przejść i odrzucania per instancja.
-- [ ] Frustum culling dla siatek (jest tylko dla terenu).
-- [x] Sortowanie paczek G-Buffera po potoku/siatce/materiale - klucz 2 x 64 bity
-  + skrót push constants (`materialBatchHash`), `gbuffer.sortowanie` w profilu.
+- [x] Frustum culling dla siatek — w ekstrakcji (`ENGINE_FRUSTUM_CULL`), komórki + test zasłonięcia.
+- [x] Sortowanie paczek G-Buffera i cieni - klucz 48 bitów + `radixSort`, serie po `materialIndex`.
 - [ ] Nagrywanie komend z wielu wątków (secondary command buffers, osobna pula
   komend na wątek).
-- [ ] Fizyka: równoległe rozwiązywanie niezależnych wysp (kontakty i przeguby
+- [x] Fizyka: równoległe rozwiązywanie (zrobione: `TaskSystem`, `parallelSolver` Islands/Coloring, solver SIMD) niezależnych wysp (kontakty i przeguby
   podzielone po wyspach, rozwiązywane na `JobSystem`). Biblioteka
   `engine3d_physics` jest dziś jednowątkowa i zależy tylko od `core/math.h` —
   trzeba jej podać opcjonalny interfejs puli wątków (domyślnie jeden wątek),
@@ -73,8 +73,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [x] Wyjście HDR na ekran (scRGB/HDR10, `Renderer::setHdrOutput`, opcja w `GameSettingsWindow`).
   Zostaje: suwak jasności bieli/szczytu w ustawieniach, odczyt jasności ekranu z systemu.
 - [ ] Render graph — automatyczne bariery i kolejność przebiegów.
-- [ ] Push constants → SSBO z indeksem, gdy scena urośnie (materiały, dane
-  obiektów).
+- [x] Push constants → SSBO z indeksem - bufor materiałów klatki (`GpuMaterialData`, `materialIndex`) i
+  dane instancji (`GpuInstanceData`); push constants obiektu to 80 B.
 - [ ] Mesh shaders (task + mesh) — culling i generowanie geometrii na GPU.
 - [ ] Data-oriented ECS — komponenty w ciągłych tablicach, logika w systemach
   (ewentualnie EnTT).
@@ -99,9 +99,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 - [ ] Instancing drzew, słupków granicy i jednostek — jeden draw na typ siatki.
 - [ ] Animacje jednostek — szkieletowe albo proste chodzenie/machanie
   narzędziem zamiast przesuwania brył.
-- [ ] Cząsteczki — dym z kominów, pożar przy paleniu budynków, kurz przy
-  budowie.
-- [ ] Statystyki na koniec partii (surowce, armia, straty w czasie).
+- [x] Cząsteczki — efekty warsztatów (`app_particles.cpp`).
+- [x] Statystyki partii (`game_stats.h`, `stats_panel.cpp`, okno F2).
 - [ ] Podgląd zasięgu terytorium nowej wieży przy jej stawianiu.
 
 ---
@@ -122,7 +121,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
 
 ### 7.1. Szybkie i tanie — zrobić najpierw
 
-- [ ] Etykiety i nazwy obiektów Vulkan (`vkCmdBeginDebugUtilsLabelEXT`,
+- [x] Etykiety i nazwy obiektów Vulkan - zrobione (`render/backend/debug_utils.*`, sekcje profilera GPU = etykiety).
+  Było: (`vkCmdBeginDebugUtilsLabelEXT`,
   `vkSetDebugUtilsObjectNameEXT`) w `render/vulkan_util.*` i przebiegach
   (cienie, G-Buffer, deferred, przezroczystość, nakładki, mgła).
   Dlaczego: RenderDoc/NSight pokazują nazwy przebiegów, a walidacja wskazuje
@@ -141,7 +141,8 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   walidacji albo zły obraz; mamy już obejście tylko dla formatów
   skompresowanych. Miejsce: `engine/render/vulkan_util.cpp:340`; wzorzec:
   tutorial `29_mipmapping.cpp`.
-- [ ] Prosty benchmark/CLI do regresji wydajności (rozgrzewka, pomiar klatek,
+- [x] Prosty benchmark/CLI do regresji wydajności - zrobione: `ENGINE_BENCHMARK=<s>` (`core/benchmark.h`),
+  `tools/bench_compare.py`. Było: (rozgrzewka, pomiar klatek,
   zapis CSV) obok istniejącego profilera.
   Dlaczego: porównywanie „przed/po” na tej samej scenie bez ręcznego
   klikania; profiler pokazuje klatkę, ale nie ma powtarzalnego harnessu.
@@ -152,7 +153,8 @@ Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
 
 ### 7.2. Jakość obrazu
 
-- [ ] IBL: BRDF LUT + irradiance cube + prefiltered environment, wpięte
+- [x] IBL (uproszczone: niebo co 30 klatek do sześcianu 128 + rozmycie compute, mip = chropowatość,
+  `renderer_ibl.cpp`; brak BRDF LUT i osobnej irradiancji): BRDF LUT + irradiance cube + prefiltered environment, wpięte
   w `surface_lighting.hlsl` i tablicę bindless.
   Dlaczego: obecny PBR ma tylko światła kierunkowe/lokalne i płaski ambient;
   metaliczne materiały bez odbić otoczenia wyglądają płasko. Jest już
@@ -167,12 +169,14 @@ Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
   `tonemap.hlsl` przed krzywą. `ENGINE_BLOOM=0` wyłącza.
   Zostaje: downsample/upsample z łańcuchem mip i lepsza normalizacja.
   Wzorzec do rozwoju: `examples/bloom/bloom.cpp` i `examples/hdr/hdr.cpp`.
-- [ ] SSAO na G-Bufferze (połowa rozdzielczości + blur).
+- [x] AO na G-Bufferze - zrobione jako GTAO (`renderer_ao.cpp`, `ao/gtao.hlsl`).
   Dlaczego: mamy pozycję świata i normalną w G-Bufferze, więc AO poprawia
   kontakt obiektów bez zmiany formatu G-Buffera. Wzorzec:
   `examples/ssao/ssao.cpp` (kernel w hemisferze + szum, specialization
   constants).
-- [ ] Antyaliasing: najpierw FXAA/SMAA albo TAA; MSAA tylko świadomie.
+- [x] Antyaliasing: FXAA zrobione (`shared/fxaa.hlsl` w przebiegu końcowym). Zostaje ewentualnie TAA
+  (wymaga jittera i wektorów ruchu) - lepsze na migotanie liści przy ruchu kamery.
+  Było: najpierw FXAA/SMAA albo TAA; MSAA tylko świadomie.
   Dlaczego: deferred + MSAA całego G-Buffera jest kosztowny pamięciowo,
   a MSAA samego finalnego obrazu nie wygładza krawędzi G-Buffera. TAA wymaga
   jittera i wektorów ruchu. Wzorzec: tutorial `30_multisampling.cpp`,
@@ -235,3 +239,12 @@ gardłem.
 - Cache potoków graficznych (sekcja 6) — zrobione (`vk::pipelineCache()`).
 - Culling per kaskada cienia (sekcja 1) — źródło `examples/shadowmappingcascade`
   ma czytelny `updateCascades`; porównać z naszym `renderer_shadow_pass.cpp`.
+
+
+### inne
+Do rozważenia później:
+
+Slang zamiast HLSL: mają wszystkie shadery także w Slangu, który ma moduły i generyki. Przy okazji zniknęłyby kłopoty z glslang (atrybuty [[vk::...]], format RWTexture). To jednak migracja wszystkich shaderów.
+Przezroczystość niezależna od kolejności (oit): rozwiązuje warstwy wnętrza złożonych modeli z alfą. U nas obchodzi to depthPrepass.
+Napisy z pól odległości (distancefieldfonts): ostre w każdej skali.
+Wszystkie kaskady w jednym przebiegu (deferredshadows, layered rendering): zmniejsza pracę CPU, a ono nas teraz nie ogranicza.

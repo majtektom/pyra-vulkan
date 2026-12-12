@@ -112,6 +112,7 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     if (needsMipmapGen) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     tex.image = VulkanImage::create2D(vulkanContext_, uploadData.width, uploadData.height,
         uploadData.mipLevels, uploadData.format, usage);
+    tex.image.setName(name);
 
     vk::transitionImageLayout(device, vulkanContext_->commandPool(), vulkanContext_->graphicsQueue(),
                               tex.image.handle(), uploadData.format,

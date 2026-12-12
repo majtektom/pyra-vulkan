@@ -93,6 +93,11 @@ void VulkanBuffer::unmap() {
     vmaUnmapMemory(context_->allocator(), allocation_);
 }
 
+// Nadaje buforowi nazwę do narzędzi graficznych (np. nazwa siatki).
+void VulkanBuffer::setName(std::string_view name) const {
+    if (context_ && buffer_) vk::setObjectName(context_->device(), VK_OBJECT_TYPE_BUFFER, buffer_, name);
+}
+
 void VulkanBuffer::upload(const void* data, VkDeviceSize size) {
     uploadAt(0, data, size);
 }

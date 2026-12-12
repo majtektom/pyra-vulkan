@@ -54,7 +54,8 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     uint iblEnabled;                     // 1 - odbicia z mapy otoczenia environmentMap (renderer_ibl.cpp), 0 - przybliżenie
     float iblMaxLod;                     // ostatni poziom mip mapy otoczenia (= chropowatość 1)
     float iblIntensity;                  // mnożnik jasności odbić otoczenia
-    float iblPadding;
+    uint ambientShIndex;                 // 9 współczynników SH nieba w bindless (renderer_ibl.cpp); 0xFFFFFFFF - otoczenie
+                                         // hemisferyczne z ambientColor/ambientGroundColor
 };
 
 // Tablica wszystkich tekstur (bindless) - indeksy przychodzą w push constants / UBO.

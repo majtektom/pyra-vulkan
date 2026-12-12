@@ -34,6 +34,7 @@ target_link_libraries(engine3d_physics PUBLIC engine3d_threading engine3d_profil
 
 add_library(engine3d SHARED
     core/logger.cpp
+    core/benchmark.cpp
     core/engine.cpp
     core/engine_map.cpp
     core/asset_registry.cpp
@@ -82,6 +83,7 @@ add_library(engine3d SHARED
     render/packet_draw.cpp
     render/material_system.cpp
     render/shader_hot_reload.cpp
+    render/backend/debug_utils.cpp
     render/backend/gpu_profiler.cpp
     render/backend/pipeline_cache.cpp
     render/backend/vulkan_context.cpp
@@ -302,6 +304,7 @@ add_shader_bundle(
 add_shader_bundle(
     ibl
     ibl_prefilter.comp.hlsl=ibl/ibl_prefilter.hlsl@mainPrefilter
+    ibl_sh.comp.hlsl=ibl/ibl_prefilter.hlsl@mainSh
 )
 
 add_shader_bundle(

@@ -1,3 +1,4 @@
+#include "core/benchmark.h"
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"
 #include "platform/image_loader.h"
@@ -21,7 +22,8 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         // ENGINE_NOVSYNC=1: bez synchronizacji pionowej niezależnie od ustawień gry - do pomiarów wydajności GPU.
         // Z VSync karta czeka na monitor i obniża zegary, więc czasy przebiegów (ENGINE_PROFILE) są zawyżone, a mniej
         // pracy często w ogóle nie skraca ich czasu (karta zwalnia jeszcze bardziej).
-        if (std::getenv("ENGINE_NOVSYNC")) presentMode_ = PresentMode::Immediate;
+        // ENGINE_BENCHMARK (core/benchmark.h) - tak samo, i włącza też pomiar GPU.
+        if (std::getenv("ENGINE_NOVSYNC") || Benchmark::requested()) presentMode_ = PresentMode::Immediate;
         swapchain_ = std::make_unique<VulkanSwapchain>(vulkanContext_, platform_->width(), platform_->height(),
                                                        presentMode_ == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                                        presentMode_ == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
@@ -48,7 +50,11 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         // 256 B, więc nie sprawdzamy limitu. Parametry materiału leżą w buforze materiałów (binding 5), nie w push.
         gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
             vulkanContext_->graphicsTimestampValidBits(), kMaxFrames,
-            vk::GpuProfiler::requested(std::getenv("ENGINE_GPU_PROFILE"), std::getenv("ENGINE_PROFILE")));
+            Benchmark::requested() ||
+                vk::GpuProfiler::requested(std::getenv("ENGINE_GPU_PROFILE"), std::getenv("ENGINE_PROFILE")));
+        // Statystyki potoku (piksele = overdraw, trójkąty) razem z czasami; ENGINE_GPU_STATS=0 - same czasy.
+        if (const char* stats = std::getenv("ENGINE_GPU_STATS"); !(stats && stats[0] == '0'))
+            gpuProfiler_->enableStatistics(vulkanContext_->pipelineStatisticsSupported());
         createSyncObjects();
         createCommandBuffers();
         createShadowResources();
@@ -131,7 +137,10 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
 
     gpuProfiler_->beginFrame(cmd, currentFrame_);
     {
-        auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka");
+        // "klatka" obejmuje wszystkie przebiegi - bez statystyk (zapytania statystyk nie mogą się zagnieżdżać).
+        const VkExtent2D screen = swapchain_->extent();
+        gpuProfiler_->setScreenPixels(static_cast<uint64_t>(screen.width) * screen.height);
+        auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka", false);
         uploadFogOfWarIfChanged();
 
         // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute)
@@ -297,7 +306,7 @@ void Renderer::RendererImpl::cleanup() {
 // VSync: FIFO (czeka na odświeżenie monitora), Mailbox (bez rwania obrazu, najnowsza klatka), Immediate (bez
 // czekania - może rwać obraz). Zmiana wymaga nowego swapchaina.
 void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
-    if (std::getenv("ENGINE_NOVSYNC")) mode = PresentMode::Immediate;   // pomiary: wygrywa z ustawieniami gry
+    if (std::getenv("ENGINE_NOVSYNC") || Benchmark::requested()) mode = PresentMode::Immediate;   // pomiary: wygrywa z grą
     if (presentMode_ == mode) return;
     presentMode_ = mode;
     if (swapchain_ && vulkanContext_) {
@@ -596,6 +605,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.iblEnabled = iblActive() ? (iblDebug ? 2u : 1u) : 0u;
     ubo.iblMaxLod = static_cast<float>(kIblMipLevels - 1);
     ubo.iblIntensity = iblIntensity_;
+    ubo.ambientShIndex = ambientShActive() ? ensureBindlessIndex("ibl_ambient_sh") : 0xFFFFFFFFu;
     ubo.shadowsEnabled = shadowsEnabled() ? 1u : 0u;
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
