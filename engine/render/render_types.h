@@ -102,6 +102,8 @@ public:
     virtual float getParallaxDepth() const { return 0.0f; }
     // Przemieszczenie z teselacją (Material::displacementHeight) - renderer powiększa granice i wybiera potok cieni.
     virtual float getDisplacementHeight() const { return 0.0f; }
+    // Materiał z teselacją (relief albo samo wygładzanie Phonga) - cień liczy potok "displacement_shadow".
+    virtual bool isTessellated() const { return false; }
     // Potok "tylko głębokość" dla przezroczystych materiałów z depthPrepass (nullptr = brak prepassu).
     virtual const VulkanPipeline* getDepthPrepassPipeline() const { return nullptr; }
     // Materiał dwustronny (Material::cullMode = Disabled): rysowane obie strony trójkąta, tylna z odwróconą normalną (shader).
@@ -167,7 +169,8 @@ struct RenderPacket {
     TextureHandle heightTextureHandle{};       // paralaksa: mapa wysokości materiału
     uint32_t heightTextureIndex = 0;
     float parallaxDepth = 0.0f;                // głębokość reliefu [jednostki świata], 0 - bez paralaksy
-    float displacementHeight = 0.0f;           // przemieszczenie z teselacją (potok cieni "displacement_shadow"), 0 - brak
+    float displacementHeight = 0.0f;           // przemieszczenie z teselacją [jednostki świata], 0 - brak
+    bool tessellated = false;                  // teselacja (relief lub wygładzanie) - potok cieni "displacement_shadow"
     std::shared_ptr<TerrainSurface> terrain;   // teren / siatka z warstwami tekstur (nullptr - zwykła siatka)
     float bumpIntensity = 1.0f;
     float metallicFactor = 0.0f;

@@ -82,6 +82,7 @@ struct Material {
     float displacementMidLevel = 0.5f;   // wysokość mapy, która zostaje na siatce
     float tessellationEdgePixels = 8.0f; // długość krawędzi po podziale na ekranie
     float tessellationMaxFactor = 16.0f; // najwięcej kawałków na krawędź
+    bool tessellationSmoothing = false;  // samo wygładzanie teselacją Phonga (bez mapy, np. MD2)
 };
 ```
 
@@ -220,6 +221,18 @@ Wymagania wobec siatki i mapy:
   w jednym miejscu ma różne u, więc wysokość przy v = 0 i v = 1 musi być stała,
 * mapa wysokości miękka - wysokość czytana jest tylko w wierzchołkach (co kilka pikseli), więc ostry
   uskok wychodzi schodkami; ostre krawędzie oświetlenia daje mapa normalnych z tej samej wysokości.
+
+#### Samo wygładzanie (modele low-poly, MD2)
+
+`tessellationSmoothing = true` wybiera ten sam program `displacement` bez mapy wysokości (wysokość
+reliefu 0): GPU dzieli trójkąty i kładzie nowe wierzchołki na gładkiej powierzchni wyznaczonej przez
+normalne w rogach (teselacja Phonga). Kanciasty model z kilkuset trójkątów (goblin MD2 z Quake 2) ma
+wtedy okrągłe ramiona, głowę i obrys, a cień - ten sam kształt (potok `displacement_shadow` wybiera
+`RenderPacket::tessellated`). Działa z siatką zmienianą co klatkę (`updateMesh` animacji MD2), bo cała
+praca jest na GPU. Warunek: gładkie normalne wspólne dla rogów sąsiednich trójkątów (MD2 je liczy -
+`computeNormals`); przy płaskich normalnych trójkąt zostaje płaski. Shader czyta mapę wysokości tylko
+przy wysokości > 0 (`displacedVertex`). 03_flyaround: trzeci goblin (`goblin_smooth`, x = -90) obok
+goblina z mapą normalnych i bez niej; siatkę widać w trybie `ENGINE_WIREFRAME=1`.
 
 Galeria 03 pokazuje wypukłości w obu wersjach: rząd bez teselacji (mapa normalnych + paralaksa) i za nim
 te same obiekty z teselacją (przemieszczenie) - w każdej kolumnie para do porównania

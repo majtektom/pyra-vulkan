@@ -203,7 +203,8 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   przemieszczenie z teselacją `displacementHeight`/`displacementMidLevel`/`tessellationEdgePixels`/`tessellationMaxFactor`
   (ta sama `heightMapHandle`; `MaterialManager::add` wybiera wtedy program `displacement`, cienie `displacement_shadow`,
   wspólne funkcje `shared/displacement.hlsl` - podział krawędzi z jej długości na ekranie, teselacja Phonga,
-  odrzucanie trójkątów poza kadrem; siatka bazowa rzadka, z WSPÓLNYMI wierzchołkami (sześcian z `box` pęka na
+  odrzucanie trójkątów poza kadrem; samo wygładzanie Phonga bez mapy: `tessellationSmoothing` (modele MD2 - 03 `goblin_smooth`;
+  cień wybiera `RenderPacket::tessellated`); siatka bazowa rzadka, z WSPÓLNYMI wierzchołkami (sześcian z `box` pęka na
   krawędziach, wierzchołki bieguna kuli mają różne u - wysokość przy v = 0/1 stała), mapa wysokości miękka (ostre
   uskoki = schodki); tylko G-Buffer, bez efektów forward; `ENGINE_DISPLACEMENT=0` - porównanie), szkło `transmission`/`ior`/`refractionStrength` (tylko z `blendMode` != Disabled; czyta
   kopię sceny - `shared/glass.hlsl`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze drugi kanał celu 3 -

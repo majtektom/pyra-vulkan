@@ -119,6 +119,8 @@ public:
     float getDisplacementHeight() const override {
         return data_.heightMapHandle.isValid() ? data_.displacementHeight : 0.0f;
     }
+    // Teselację ma materiał, któremu MaterialManager::add wybrał program "displacement" (relief lub wygładzanie).
+    bool isTessellated() const override { return data_.shaderProgram == "displacement"; }
 
 private:
     Material data_;

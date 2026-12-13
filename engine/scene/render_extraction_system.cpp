@@ -261,6 +261,7 @@ void RenderExtractionSystem::resolvePacketAssetHandles(RenderPacket& packet) {
     packet.heightTextureHandle = packet.material->getHeightMapHandle();
     packet.parallaxDepth = packet.material->getParallaxDepth();
     packet.displacementHeight = packet.material->getDisplacementHeight();
+    packet.tessellated = packet.material->isTessellated();
 }
 
 } // namespace engine3d

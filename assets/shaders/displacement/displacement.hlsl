@@ -2,6 +2,8 @@
 // nowe wierzchołki przesunięte wzdłuż normalnej o wysokość z mapy (shared/displacement.hlsl). Piksele zapisuje ten sam
 // shadeGBuffer co zwykłe siatki (gbuffer_common.hlsl) - tekstury, mapa normalnych, warstwy materiału, oświetlenie
 // deferred bez zmian; inna jest tylko geometria. Cienie: displacement_shadow (ta sama teselacja i przemieszczenie).
+// Ten sam shader robi samo wygładzanie (Material::tessellationSmoothing, wysokość 0): teselacja Phonga zaokrągla
+// kanciastą siatkę (modele MD2), bez mapy wysokości.
 // Parametry z pakietu materiału: materialDisplacement() (wysokość, poziom środka), materialTessellation() (piksele
 // krawędzi, maks. podział); mapa wysokości = material().heightTextureSet (jak paralaksa).
 
@@ -102,9 +104,9 @@ VertexOutput domainMain(PatchConstants pc, float3 bary : SV_DomainLocation, cons
     const float3 normal = normalize(patch[0].worldNormal * bary.x + patch[1].worldNormal * bary.y + patch[2].worldNormal * bary.z);
     const float2 uv = patch[0].texCoord * bary.x + patch[1].texCoord * bary.y + patch[2].texCoord * bary.z;
     const float4 factors = float4(pc.EdgeTessFactor[0], pc.EdgeTessFactor[1], pc.EdgeTessFactor[2], pc.InsideTessFactor);
-    const float lod = displacementLod(material().heightTextureSet, bary, patch[0].texCoord, patch[1].texCoord, patch[2].texCoord, factors);
     const float2 disp = materialDisplacement();
-    const float3 displaced = displacePoint(worldPos, normal, material().heightTextureSet, uv, lod, disp.x, disp.y);
+    const float3 displaced = displacedVertex(worldPos, normal, material().heightTextureSet, bary, patch[0].texCoord,
+                                             patch[1].texCoord, patch[2].texCoord, uv, factors, disp.x, disp.y);
 
     VertexOutput o;
     o.position = mul(proj, mul(view, float4(displaced, 1.0)));

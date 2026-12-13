@@ -159,7 +159,7 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
             d.kind = ShadowDrawKind::TessellatedTerrain;
         } else if (p->boneBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::Skinned;
-        } else if (p->displacementHeight > 0.0f && displacementShadowPipeline_ && tessellationEnabled_ &&
+        } else if (p->tessellated && displacementShadowPipeline_ && tessellationEnabled_ &&
                    p->indexBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::Displaced;   // relief z teselacji rzuca prawdziwy cień
         }

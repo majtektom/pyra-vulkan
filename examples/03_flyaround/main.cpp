@@ -274,7 +274,7 @@ void addGoblins(SceneContext& ctx, Md2Character& goblin) {
     goblin.animation.interpol = 0.0f;
     goblin.animation.speed = 10.0f;
 
-    // Tekstura koloru i mapa normalnych (Dot3) - dwa gobliny: z wypukłościami i bez, dla porównania.
+    // Tekstura koloru i mapa normalnych (Dot3) - gobliny z wypukłościami, bez nich i wygładzony teselacją.
     const TextureHandle color = ctx.renderer->loadTexture("goblin_tex", "assets/models/md2/goblin/goblin.bmp");
     const TextureHandle normals = ctx.renderer->loadTexture("goblin_dot3", "assets/models/md2/goblin/goblinDOT3.bmp");
 
@@ -290,12 +290,21 @@ void addGoblins(SceneContext& ctx, Md2Character& goblin) {
     flat.normalMapHandle = {};
     flat.bumpIntensity = 0.0f;
 
+    // Trzeci goblin: ten sam materiał z wypukłościami + wygładzanie teselacją. Model MD2 ma tylko kilkaset
+    // trójkątów (kanciaste ramiona i głowa) - GPU dzieli je na drobne i układa na gładkiej powierzchni z normalnych
+    // (teselacja Phonga). Porównanie: F6 -> "Siatka" albo ENGINE_WIREFRAME=1.
+    Material smooth = bump;
+    smooth.name = "goblin_smooth";
+    smooth.tessellationSmoothing = true;
+    smooth.tessellationEdgePixels = 6.0f;   // kawałek krawędzi po podziale: ok. 6 pikseli na ekranie
+
     // Model MD2 jest "położony" (oś Z w górę) - obrót o -90 stopni wokół X stawia go pionowo. Kąty obrotu
     // encji są w RADIANACH (dawniej było tu -90.0f wprost = -116,6 stopnia: goblin stał przechylony).
     const Vec3 scale{0.4f, 0.4f, 0.4f};
     const Vec3 upright{radians(-90.0f), 0.0f, 0.0f};
     addMeshEntity(ctx.scene, "goblin_bump", "goblin_md2", ctx.materials->add(bump), {-70.0f, 7.0f, -20.0f}, scale, upright);
     addMeshEntity(ctx.scene, "goblin_flat", "goblin_md2", ctx.materials->add(flat), {-50.0f, 7.0f, -20.0f}, scale, upright);
+    addMeshEntity(ctx.scene, "goblin_smooth", "goblin_md2", ctx.materials->add(smooth), {-90.0f, 7.0f, -20.0f}, scale, upright);
 }
 
 // Nowa klatka animacji MD2 liczona na CPU i wysłana do bufora siatki.

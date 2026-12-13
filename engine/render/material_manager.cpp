@@ -17,11 +17,17 @@ MaterialHandle MaterialManager::add(const Material& material) {
         const char* env = std::getenv("ENGINE_DISPLACEMENT");
         return !(env && env[0] == '0');
     }();
-    if (!displacementAllowed) stored.displacementHeight = 0.0f;
+    if (!displacementAllowed) {
+        stored.displacementHeight = 0.0f;
+        stored.tessellationSmoothing = false;
+    }
+    // Bez mapy wysokości nie ma reliefu - shader nie może czytać pustego indeksu tekstury (wysokość 0 = sama
+    // teselacja Phonga, jeśli materiał prosi o wygładzanie).
+    if (!stored.heightMapHandle.isValid()) stored.displacementHeight = 0.0f;
     const bool standardShader = stored.shaderProgram.empty() || stored.shaderProgram == "default" ||
                                 stored.shaderProgram == "gbuffer";
-    if (stored.displacementHeight > 0.0f && stored.heightMapHandle.isValid() && standardShader &&
-        stored.blendMode == BlendMode::Disabled) {
+    const bool tessellate = stored.displacementHeight > 0.0f || stored.tessellationSmoothing;
+    if (tessellate && standardShader && stored.blendMode == BlendMode::Disabled) {
         stored.shaderProgram = "displacement";
     }
     // Zapisujemy parametry materiału pod jego nazwą.

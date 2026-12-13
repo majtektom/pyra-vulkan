@@ -327,6 +327,12 @@ struct Material {
     float displacementMidLevel = 0.5f;
     float tessellationEdgePixels = 8.0f;
     float tessellationMaxFactor = 16.0f;
+    // Samo wygładzanie teselacją (bez mapy wysokości): ten sam program "displacement", ale wysokość reliefu 0 -
+    // GPU dzieli trójkąty i układa nowe wierzchołki na gładkiej powierzchni z normalnych (teselacja Phonga), więc
+    // kanciasty model low-poly (MD2 z Quake 2, kilkaset trójkątów) dostaje okrągłe ramiona, głowę i obrys.
+    // Gęstość jak wyżej (tessellationEdgePixels, tessellationMaxFactor); cień ma ten sam kształt. Wymaga gładkich
+    // normalnych wspólnych dla rogów sąsiednich trójkątów (MD2 je ma) - z płaskimi normalnymi nic się nie zmieni.
+    bool tessellationSmoothing = false;
 };
 
 // Konfiguracja kamery (perspektywy patrzenia na świat).

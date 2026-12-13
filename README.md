@@ -26,7 +26,7 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 | Przykład | Co pokazuje |
 |---|---|
 | `01_rotating_triangle` | minimalna aplikacja 3D |
-| `03_flyaround` | modele 3DS/MD2/glTF (także animowane), skybox, kamera FPS |
+| `03_flyaround` | modele 3DS/MD2/glTF (także animowane; goblin MD2 wygładzony teselacją), skybox, kamera FPS |
 | `05_gui_demo` | okna, widgety, HUD |
 | `06_terrain` | teren LOD, splatting, ocean, mgła |
 | `07_shadows` | światła i cienie |

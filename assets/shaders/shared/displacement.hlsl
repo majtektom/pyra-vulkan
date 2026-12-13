@@ -91,4 +91,16 @@ float3 displacePoint(float3 worldPos, float3 worldNormal, uint heightTex, float2
     return worldPos + worldNormal * ((h - midLevel) * height);
 }
 
+// Wierzchołek po podziale z reliefem albo bez: height = 0 to samo wygładzanie teselacją Phonga
+// (Material::tessellationSmoothing, np. kanciaste modele MD2) - wtedy materiał nie ma mapy wysokości i NIE wolno
+// jej czytać (indeks tekstury jest pusty). Odczyt tylko w if: w HLSL "?:" liczy obie gałęzie.
+float3 displacedVertex(float3 worldPos, float3 worldNormal, uint heightTex, float3 bary, float2 uv0, float2 uv1,
+                       float2 uv2, float2 uv, float4 factors, float height, float midLevel)
+{
+    if (height <= 0.0)
+        return worldPos;
+    const float lod = displacementLod(heightTex, bary, uv0, uv1, uv2, factors);
+    return displacePoint(worldPos, worldNormal, heightTex, uv, lod, height, midLevel);
+}
+
 #endif

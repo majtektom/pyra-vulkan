@@ -1,5 +1,6 @@
 #include "core/mesh_component.h"
 
+#include <algorithm>
 #include <cmath>
 #include "core/entity.h"
 #include "core/mesh_manager.h"
@@ -95,7 +96,13 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
         packet.material = instance;
         // Przemieszczenie z teselacją wypycha powierzchnię poza siatkę - granice większe o wysokość reliefu,
         // inaczej odrzucanie poza kadrem / zasłonięte ucinałoby wystające fragmenty.
-        if (const float d = instance->getDisplacementHeight(); d > 0.0f && packet.hasBounds) {
+        // Samo wygładzanie Phonga też lekko wybrzusza powierzchnię - zapas 5% rozmiaru granic.
+        float d = instance->getDisplacementHeight();
+        if (instance->isTessellated() && packet.hasBounds) {
+            const Vec3 size = packet.boundsMax - packet.boundsMin;
+            d += 0.05f * std::max(size.x, std::max(size.y, size.z));
+        }
+        if (d > 0.0f && packet.hasBounds) {
             packet.boundsMin = packet.boundsMin - Vec3{d, d, d};
             packet.boundsMax = packet.boundsMax + Vec3{d, d, d};
         }
