@@ -125,6 +125,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     resolveTerrainSurfaces(scene);
     assignMaterialRecords(scene);   // po numerach tekstur terenu - rekord terenu je zawiera
     updateSceneColorNeeded(scene);
+    forwardShadedInView_ = scene.forwardShadedCount() > 0;
     if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
     updateUniformBuffer(view);
     prepareOcclusion(view);
@@ -426,20 +427,26 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
         dst.color[2] = src.color.z;
         dst.color[3] = src.intensity;
 
+        // Rozmiar źródła dla miękkich cieni RT (lightSourceSize w light_types.slang): słońce - tangens promienia
+        // kątowego w params.x (u świateł kierunkowych nieużywane), lokalne - promień w lightViewProj[1] na przekątnej
+        // (ta macierz jest u nich wolna, element 0 to siła cienia z atlasu).
         switch (src.type) {
         case SceneLightType::Directional:
             dst.direction[3] = 1.0f;
             dst.params[3] = 1.0f;   // faktyczną liczbę kaskad wpisuje assignShadowSlots
+            dst.params[0] = std::tan(radians(src.sourceSize >= 0.0f ? src.sourceSize : kDefaultSunAngularRadiusDeg));
             break;
         case SceneLightType::Point:
             dst.direction[3] = 2.0f;
             dst.params[2] = src.range;
+            dst.lightViewProj[1].values[5] = src.sourceSize >= 0.0f ? src.sourceSize : kDefaultLightSourceRadius;
             break;
         case SceneLightType::Spot:
             dst.direction[3] = 3.0f;
             dst.params[0] = std::cos(src.innerAngleDeg * PI / 180.0f);
             dst.params[1] = std::cos(src.outerAngleDeg * PI / 180.0f);
             dst.params[2] = src.range;
+            dst.lightViewProj[1].values[5] = src.sourceSize >= 0.0f ? src.sourceSize : kDefaultLightSourceRadius;
             break;
         }
 
@@ -768,9 +775,11 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
 
     uploadLights(ubo, view);
     // Śledzenie promieni: które wyniki RT czyta deferred (rt_lighting.slang) i gdzie leżą w tablicy bindless.
-    ubo.rtFlags = (rtLightingActive() ? 1u : 0u) | (rtShadowsActive() ? 2u : 0u) | (rtReflectionsActive() ? 4u : 0u);
+    ubo.rtFlags = (rtLightingActive() ? 1u : 0u) | (rtShadowsActive() ? 2u : 0u) | (rtReflectionsActive() ? 4u : 0u) |
+                  (rtShadowsActive() && rtSoftShadows_ ? 8u : 0u);
     ubo.rtReflectionTextureIndex = rtReflectionsActive() ? ensureBindlessIndex("rt_reflections") : 0u;
     ubo.rtShadowTextureIndex = rtShadowsActive() ? ensureBindlessIndex("rt_shadows") : 0u;
+    ubo.rtShadowWindowTextureIndex = rtShadowsActive() && rtSoftShadows_ ? ensureBindlessIndex("rt_shadow_window") : 0u;
     ubo.rtLightingTextureIndex = rtLightingActive() ? ensureBindlessIndex("rt_lighting") : 0u;
     ubo.rtLightingTexelX = rtGiWidth_ ? 1.0f / static_cast<float>(rtGiWidth_) : 0.0f;
     ubo.rtLightingTexelY = rtGiHeight_ ? 1.0f / static_cast<float>(rtGiHeight_) : 0.0f;
@@ -781,6 +790,12 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     // cienia w kadr (ShadowCullVolumes).
     shadowCullVolumes_.valid = true;
     shadowCullVolumes_.shadowsEnabled = shadowsEnabled();
+    // Geometria poza kadrem do BVH: w zasięgu cieni słońca (gra dopasowuje go do swojej skali), ENGINE_RT_REACH wygrywa.
+    static const float rtReachOverride = [] {
+        const char* v = std::getenv("ENGINE_RT_REACH");
+        return v ? static_cast<float>(std::atof(v)) : -1.0f;
+    }();
+    shadowCullVolumes_.rayTracingReach = rtAnyActive() ? (rtReachOverride >= 0.0f ? rtReachOverride : dirShadowHalfSize_) : 0.0f;
     shadowCullVolumes_.cameraView = view.view;
     shadowCullVolumes_.sunCascades.clear();
     shadowCullVolumes_.sunReceivers.clear();

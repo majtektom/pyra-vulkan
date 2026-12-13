@@ -99,6 +99,11 @@ add_executable(occlusion_tests occlusion_tests.cpp)
 target_link_libraries(occlusion_tests PRIVATE engine3d)
 add_test(NAME occlusion_tests COMMAND occlusion_tests)
 
+# Listy paczek klatki (RenderScene): geometria BVH niezależna od cieni - bez okna i GPU.
+add_executable(render_scene_tests render_scene_tests.cpp)
+target_link_libraries(render_scene_tests PRIVATE engine3d)
+add_test(NAME render_scene_tests COMMAND render_scene_tests)
+
 # Symulacja „Imperium Przekładni” (14_imperium) - bez okna i GPU.
 add_executable(imperium_tests imperium_tests.cpp)
 target_link_libraries(imperium_tests PRIVATE imperium_sim)

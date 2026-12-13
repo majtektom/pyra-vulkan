@@ -25,8 +25,9 @@ struct SurfaceData
     float3 anisotropyDirection; // kierunek rozciągnięcia odblasku w świecie (styczny do powierzchni, znormalizowany)
     // Tylko deferred - wyniki śledzenia promieni dla tego piksela (shared/rt_lighting.slang, readRayTracing):
     uint rtFlags;               // bit 0 - rtIrradiance ważne, bit 1 - rtShadowMask/rtCluster ważne, bit 2 - rtReflection
-    uint2 rtShadowMask;         // cienie RT: bit k = k-te światło listy klastra widzi punkt
+    uint3 rtShadowMask;         // cienie RT: bit k = k-te światło listy klastra widzi punkt (84 bity)
     uint rtCluster;             // klaster, z którego wzięto listę świateł do maski
+    float4 rtSoft;              // miękkie cienie RT: do 4 świateł w półcieniu i ich widoczność (rtShadowValue)
     float3 rtIrradiance;        // oświetlenie RT: światło otoczenia zebrane promieniami (zamiast ambientLight x GTAO)
     float4 rtReflection;        // odbicia RT: rgb * waga, a - waga (0 - tylko mapa nieba); zamiast IBL w environmentSpecular
 };
@@ -54,8 +55,9 @@ SurfaceData surfaceDefaults()
     s.anisotropy = 0.0;
     s.anisotropyDirection = float3(1.0, 0.0, 0.0);
     s.rtFlags = 0u;
-    s.rtShadowMask = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
+    s.rtShadowMask = uint3(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
     s.rtCluster = 0u;
+    s.rtSoft = float4(0.0, 0.0, 0.0, 0.0);
     s.rtIrradiance = float3(0.0, 0.0, 0.0);
     s.rtReflection = float4(0.0, 0.0, 0.0, 0.0);
     return s;

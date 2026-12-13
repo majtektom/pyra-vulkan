@@ -65,7 +65,7 @@ private:
     GuiCheckBox* fpsLimit_ = nullptr;     // limit FPS gry; wyłączenie zapamiętuje go w savedFpsLimit_
     int savedFpsLimit_ = 0;
     GuiComboBox* lighting_ = nullptr;     // oświetlenie: klasyczne / RT (Renderer::setRayTracedLighting)
-    GuiComboBox* shadowMode_ = nullptr;   // cienie: mapy cieni / RT (Renderer::setRayTracedShadows)
+    GuiComboBox* shadowMode_ = nullptr;   // cienie: mapy cieni / RT ostre / RT miękkie (setRayTracedShadows, setRayTracedSoftShadows)
     GuiComboBox* reflections_ = nullptr;  // odbicia: mapa nieba / RT (Renderer::setRayTracedReflections)
     GuiComboBox* view_ = nullptr;   // podgląd danych (Renderer::setDebugView)
     // Wiersze raportu GPU w trzech kolumnach (czas, nazwa przebiegu, overdraw i trójkąty) - czcionka jest

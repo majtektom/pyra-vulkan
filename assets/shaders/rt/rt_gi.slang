@@ -63,6 +63,7 @@ void mainTrace(uint3 id : SV_DispatchThreadID)
     const float2 u = frac(offset + float(rt.frame % 4096u) * float2(0.7548776662, 0.5698402910));
     const float3 dir = cosineDirection(N, u.x, u.y);
     uint seed = pcgHash(q.x * 1973u + q.y * 9277u + rt.frame * 26699u);   // losowanie światła lokalnego
+    rtAlphaThreshold = random01(seed);   // przezroczyste obiekty: zasłaniają z szansą = alfa (średnia w czasie)
     const float3 origin = pos + N * rayBias(depth);
 
     RayDesc ray;

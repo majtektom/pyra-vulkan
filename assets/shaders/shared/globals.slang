@@ -60,11 +60,12 @@ import shared.light_types;
     uint lightClusterDebug;              // 1 - mapa cieplna liczby świateł w klastrze (ENGINE_LIGHT_CLUSTERS_DEBUG)
     float clusterFar;                    // daleka płaszczyzna kamery - ostatni plasterek klastrów sięga aż do niej
     uint debugView;                      // podgląd zamiast obrazu (RenderDebugView w renderer.h, shared/debug_view.slang)
-    uint rtFlags;                        // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT, bit 2 - odbicia RT (shared/rt_lighting.slang)
+    uint rtFlags;                        // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT, bit 2 - odbicia RT, bit 3 - miękkie cienie RT (shared/rt_lighting.slang)
     uint rtShadowTextureIndex;           // maska cieni RT w bindless (rt/rt_shadows.slang)
     uint rtLightingTextureIndex;         // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
     float rtLightingTexelX;              // 1 / szerokość i 1 / wysokość obrazu oświetlenia RT (i odbić RT - ten sam rozmiar)
     float rtLightingTexelY;
+    uint rtShadowWindowTextureIndex;     // miękkie cienie RT: półcień świateł piksela (mainShadowWindow w rt/rt_shadows.slang)
 };
 
 // Numery podglądów danych (debugView w UBO) = RenderDebugView w engine/render/renderer.h. 1..kDebugLastSurfaceView

@@ -20,6 +20,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -219,6 +220,15 @@ int main() {
     camera->farPlane = 1200;
     scene->setActiveCamera(camera);
     engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, {0, 2.5f, 2});
+    // SHADOWS_CAM=x,y,z,celX,celY,celZ - kamera do zrzutów (np. z zewnątrz pokoju na cień ścian na ziemi).
+    if (const char* v = std::getenv("SHADOWS_CAM")) {
+        Vec3 pos{};
+        Vec3 target{};
+        if (std::sscanf(v, "%f,%f,%f,%f,%f,%f", &pos.x, &pos.y, &pos.z, &target.x, &target.y, &target.z) == 6) {
+            camera->getOwner()->transform().position = pos;
+            engine.getCameraController()->setPositionAndTarget(pos, target);
+        }
+    }
 
     // F6 - panel debugowania renderera: wybór oświetlenia/cieni (klasyczne albo RT), VSync i limit FPS, czasy GPU
     // każdego przebiegu - tu najłatwiej porównać koszt RT. SHADOWS_RENDER_DEBUG=1 otwiera go od startu.
@@ -231,6 +241,8 @@ int main() {
     if (const char* v = std::getenv("SHADOWS_LIGHTS")) {
         for (int i = 0; i < 3 && v[i]; ++i) lights.enabled[i] = v[i] == '1';
     }
+    // SHADOWS_OFF=1 - start z wyłączonymi cieniami (jak klawisz K): oświetlenie i odbicia RT muszą nadal widzieć scenę.
+    if (const char* v = std::getenv("SHADOWS_OFF"); v && v[0] == '1') engine.setShadowsEnabled(false);
     float time = 0.0f;
     if (const char* v = std::getenv("SHADOWS_TIME")) {
         time = static_cast<float>(std::atof(v));

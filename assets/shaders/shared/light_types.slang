@@ -18,3 +18,12 @@ struct LightData {
     float4 color;       // rgb = kolor światła, w = intensywność (siła świecenia)
     float4 params;      // x = cosinus kąta wewnętrznego, y = cosinus kąta zewnętrznego, z = zasięg (słońce: 1 = cienie gasną przy horyzoncie), w = liczba kaskad
 };
+
+// Rozmiar źródła światła dla miękkich cieni RT (LightComponent::sourceSize, zapis w renderer_core.cpp): słońce -
+// tangens promienia kątowego tarczy (params.x, u świateł kierunkowych wolne), lokalne - promień świecącej kuli
+// w jednostkach świata (lightViewProj[1] na przekątnej - u nich wolna, [0][0] to siła cienia z atlasu).
+float lightSourceSize(LightData light)
+{
+    if (uint(light.direction.w) == 1u) return light.params.x;
+    return light.lightViewProj[1][1][1];
+}

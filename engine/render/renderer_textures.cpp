@@ -23,6 +23,28 @@ bool isBlockCompressedFormat(VkFormat format) {
     }
 }
 
+// Czy tekstura ma przezroczyste miejsca (alfa wyraźnie poniżej 1) - wtedy G-Buffer wycina w niej dziury progiem
+// alfy materiału, więc mapy cieni i BVH śledzenia promieni też muszą ją testować (alphaTested). RGBA 8 bit -
+// sprawdzamy alfę poziomu 0 (raz przy wczytaniu); formaty blokowe z alfą (BC2, BC3, BC7, BC1 RGBA) - zakładamy, że tak.
+bool hasTransparentTexels(const TextureUploadData& data) {
+    switch (data.format) {
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB:
+        case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB: {
+            const size_t texels = std::min<size_t>(static_cast<size_t>(data.width) * data.height, data.pixelBytes.size() / 4);
+            for (size_t i = 0; i < texels; ++i)
+                if (data.pixelBytes[i * 4 + 3] < 250) return true;
+            return false;
+        }
+        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+        case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK:
+        case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace
 
 // Tekstura z pliku (BMP/TGA/DDS/KTX2/PNG/JPG - wybór wg rozszerzenia w TextureAssetLoader) wysłana na GPU.
@@ -172,6 +194,7 @@ TextureHandle Renderer::RendererImpl::uploadTexture(const std::string& name, Tex
     textures_[name] = std::move(tex);
     const auto& uploaded = textures_.at(name);
     registerTextureInBindless(name, uploaded.imageView, uploaded.sampler);
+    textureHasAlpha_[textureNameToIndex_[name]] = !disableAlpha && hasTransparentTexels(uploadData);
     LOG_INFO("Wczytano teksturę: {} (indeks {}, poziomów mip: {})", name, textureNameToIndex_[name], uploadData.mipLevels);
 
     if (assetRegistry_) {
@@ -186,6 +209,7 @@ void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, 
                                                       VkImageLayout layout) {
     const bool reused = textureNameToIndex_.find(name) != textureNameToIndex_.end();
     const uint32_t index = ensureBindlessIndex(name);
+    textureHasAlpha_[index] = 0;   // obraz dodatku / nowa tekstura - uploadTexture ustawi po sprawdzeniu pikseli
 
     if (assetRegistry_) {
         const auto handle = assetRegistry_->registerTexture(name);

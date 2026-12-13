@@ -40,6 +40,19 @@ uint clusterIndexAt(float3 worldPos)
     return (uint(z) * kClusterY + uint(y)) * kClusterX + uint(x);
 }
 
+// Czy punkt świata leży w siatce klastrów (w kadrze kamery, między bliską a daleką płaszczyzną). Tylko wtedy lista
+// klastra jest pełną listą świateł sięgających punktu - poza kadrem clusterIndexAt daje najbliższy brzegowy klaster,
+// do którego światło przy tym punkcie wcale nie musi sięgać (śledzenie promieni trafia też poza kadr).
+bool insideClusterGrid(float3 worldPos)
+{
+    const float4 viewPos = mul(view, float4(worldPos, 1.0));
+    const float depth = -viewPos.z;
+    if (depth < clusterNear || depth > clusterFar) return false;
+    const float4 clip = mul(proj, viewPos);
+    const float2 ndc = clip.xy / clip.w;
+    return all(abs(ndc) <= 1.0);
+}
+
 // Światła działające w punkcie: najpierw kierunkowe (numery 0..directional-1), potem lista klastra.
 // Bez klastrów (ENGINE_LIGHT_CLUSTERS=0): wszystkie światła po kolei - jak dawniej.
 struct LightRange

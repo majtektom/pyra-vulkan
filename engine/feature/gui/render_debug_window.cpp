@@ -16,6 +16,14 @@
 namespace engine3d {
 
 namespace {
+// Pozycja listy "Cienie" dla stanu renderera: 0 - mapy cieni, 1 - RT ostre, 2 - RT miękkie.
+int shadowModeIndex(const Renderer& r) {
+    if (!r.rayTracedShadows() || !r.rayTracingSupported()) return 0;
+    return r.rayTracedSoftShadows() ? 2 : 1;
+}
+}  // namespace
+
+namespace {
 constexpr int kReportLines = 14;      // FPS + klatka + 12 przebiegów
 constexpr float kRefreshSeconds = 0.5f;
 }
@@ -80,11 +88,15 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
         r->setRayTracedLighting(lighting_->selectedIdx() == 1 && r->rayTracingSupported());
         lighting_->setSelected(r->rayTracedLighting() ? 1 : 0);
     });
+    // Cienie RT: ostre (promień do środka światła) albo miękkie (do punktów źródła o rozmiarze sourceSize - półcień).
     shadowMode_ = combo("rdbg_shadow_mode", "Cienie:",
-                        {"mapy cieni", rtSupported ? "RT (promień do światła)" : "RT - brak w karcie"});
+                        {"mapy cieni", rtSupported ? "RT ostre (promień do światła)" : "RT - brak w karcie",
+                         rtSupported ? "RT miękkie (półcień)" : "RT - brak w karcie"});
     shadowMode_->setOnSelect([this, r](const std::string&) {
-        r->setRayTracedShadows(shadowMode_->selectedIdx() == 1 && r->rayTracingSupported());
-        shadowMode_->setSelected(r->rayTracedShadows() ? 1 : 0);
+        const int idx = shadowMode_->selectedIdx();
+        r->setRayTracedShadows(idx >= 1 && r->rayTracingSupported());
+        if (idx >= 1) r->setRayTracedSoftShadows(idx == 2);
+        shadowMode_->setSelected(shadowModeIndex(*r));
     });
     reflections_ = combo("rdbg_reflections", "Odbicia:",
                          {"mapa nieba (IBL)", rtSupported ? "RT (promień odbicia)" : "RT - brak w karcie"});
@@ -138,7 +150,7 @@ void RenderDebugWindow::sync() {
     fpsLimit_->setText(savedFpsLimit_ > 0 ? "Limit FPS (" + std::to_string(savedFpsLimit_) + ")" : "Limit FPS (brak)");
     view_->setSelected(static_cast<int>(r->debugView()));
     lighting_->setSelected(r->rayTracedLighting() && r->rayTracingSupported() ? 1 : 0);
-    shadowMode_->setSelected(r->rayTracedShadows() && r->rayTracingSupported() ? 1 : 0);
+    shadowMode_->setSelected(shadowModeIndex(*r));
     reflections_->setSelected(r->rayTracedReflections() && r->rayTracingSupported() ? 1 : 0);
 }
 

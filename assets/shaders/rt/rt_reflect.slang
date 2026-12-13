@@ -24,21 +24,36 @@ import rt.rt_push_common;
 
 static const float kMaxTracedRoughness = 0.7;   // = koniec przejścia RT -> IBL w rt_reflect_denoise.slang
 
-// Kierunek odbicia rozrzucony wg rozkładu GGX: losujemy normalną mikrościanki H (u - dwie liczby 0..1; przy
-// chropowatości 0 zawsze H = N) i odbijamy względem niej kierunek do kamery. Promień pod powierzchnię (zdarza się
-// przy dużej chropowatości i patrzeniu pod kątem) zastępujemy zwykłym odbiciem.
+// Kierunek odbicia rozrzucony wg rozkładu GGX: losujemy normalną mikrościanki H i odbijamy względem niej kierunek do
+// kamery V. H losujemy z rozkładu mikrościanek WIDOCZNYCH z kierunku V (VNDF, Heitz 2018), a nie wszystkich: przy
+// patrzeniu pod kątem zwykłe losowanie często daje mikrościanki odwrócone od kamery, a ich odbicie ucieka pod
+// powierzchnię - takie promienie trzeba było zastępować lustrem, co rozjaśniało brzegi. Z VNDF zdarza się to rzadko.
+// u - dwie liczby 0..1; przy chropowatości 0 zawsze H = N (czyste lustro).
 float3 sampleReflection(float3 N, float3 V, float roughness, float2 u)
 {
     const float a = max(roughness * roughness, 1e-4);
-    const float a2 = a * a;
-    const float cosTheta = sqrt((1.0 - u.x) / (1.0 + (a2 - 1.0) * u.x));
-    const float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
-    const float phi = 2.0 * PI_RT * u.y;
+    // Układ styczny: t, b w płaszczyźnie powierzchni, N - oś z.
     const float3 t = normalize(abs(N.y) < 0.99 ? cross(N, float3(0.0, 1.0, 0.0)) : cross(N, float3(1.0, 0.0, 0.0)));
     const float3 b = cross(N, t);
-    const float3 H = normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + N * cosTheta);
+    const float3 Ve = float3(dot(V, t), dot(V, b), max(dot(V, N), 1e-4));
+    // V w przestrzeni "rozciągniętej" (półkula zamiast elipsoidy mikrościanek) i baza wokół niego.
+    const float3 Vh = normalize(float3(a * Ve.x, a * Ve.y, Ve.z));
+    const float lensq = Vh.x * Vh.x + Vh.y * Vh.y;
+    float3 T1 = float3(1.0, 0.0, 0.0);
+    if (lensq > 0.0) T1 = float3(-Vh.y, Vh.x, 0.0) / sqrt(lensq);
+    const float3 T2 = cross(Vh, T1);
+    // Punkt na dysku, ściśnięty do części widocznej z V.
+    const float r = sqrt(u.x);
+    const float phi = 2.0 * PI_RT * u.y;
+    const float t1 = r * cos(phi);
+    const float s = 0.5 * (1.0 + Vh.z);
+    const float t2 = lerp(sqrt(max(0.0, 1.0 - t1 * t1)), r * sin(phi), s);
+    const float3 Nh = t1 * T1 + t2 * T2 + sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2)) * Vh;
+    // Z powrotem do elipsoidy i do świata.
+    const float3 He = normalize(float3(a * Nh.x, a * Nh.y, max(0.0, Nh.z)));
+    const float3 H = normalize(t * He.x + b * He.y + N * He.z);
     float3 R = reflect(-V, H);
-    if (dot(R, N) <= 0.0) R = reflect(-V, N);
+    if (dot(R, N) <= 0.0) R = reflect(-V, N);   // rzadkie przy VNDF - promień pod powierzchnią
     return R;
 }
 
@@ -84,6 +99,7 @@ void mainReflect(uint3 id : SV_DispatchThreadID)
     const float2 u = frac(offset + float(rt.frame % 4096u) * float2(0.7548776662, 0.5698402910));
     const float3 R = sampleReflection(N, V, roughness, u);
     uint seed = pcgHash(q.x * 7919u + q.y * 104729u + rt.frame * 26699u);   // losowanie światła lokalnego
+    rtAlphaThreshold = random01(seed);   // przezroczyste obiekty: zasłaniają z szansą = alfa (średnia w czasie)
 
     RayDesc ray;
     ray.Origin = pos + N * rayBias(depth);

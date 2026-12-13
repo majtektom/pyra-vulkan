@@ -69,6 +69,11 @@ float3 giWorldPosition(uint2 q, float depth)
     return gbufferWorldPosition(uv, depth);
 }
 
+// Średnia w czasie BEZ przycinania historii do zakresu sąsiadów (odbicia RT je mają - rt_reflect_denoise.slang).
+// Jeden promień na piksel trafia w małe świecące rzeczy (neon, lampa-kula) rzadko: w większości klatek żaden promień
+// z okolicy piksela ich nie widzi, więc zakres sąsiadów wypada prawie zerowy i przycinanie co klatkę ścinałoby
+// poprawnie uśrednioną poświatę (sprawdzone - poświata neonu i kuli w 07 znikała). Ceną jest wolniejsza reakcja na
+// nagłą zmianę światła (do maxHistory klatek); zasłonięcie i odsłonięcie wykrywa test głębokości i normalnej niżej.
 // Średnia w czasie: nowa wartość + reprojekcja poprzedniej średniej.
 [numthreads(8, 8, 1)]
 void mainTemporal(uint3 id : SV_DispatchThreadID)

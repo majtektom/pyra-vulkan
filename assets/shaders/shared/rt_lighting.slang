@@ -14,7 +14,21 @@ import shared.surface;
 static const uint kRtLightingValid = 1u;   // rtFlags w UBO i SurfaceData: bit 0 - oświetlenie RT
 static const uint kRtShadowsValid = 2u;    //                               bit 1 - cienie RT
 static const uint kRtReflectionsValid = 4u; //                               bit 2 - odbicia RT
-static const uint kRtMaxShadowLights = 64u;   // = kMaxLightsInMask w rt/rt_shadows.slang
+static const uint kRtSoftShadows = 8u;      //                               bit 3 - miękkie cienie RT (rtShadowValue)
+static const uint kRtMaxShadowLights = 84u;   // = kMaxLightsInMask w rt/rt_shadows.slang
+
+// Maska cieni RT piksela: 84 bity w trzech liczbach po 24 bity + 12 starszych bitów w w obok numeru klastra
+// (zapis w rt_shadows.slang). Zwraca maskę, klaster przez cluster.
+uint3 rtLoadShadowMask(int2 pixel, out uint cluster)
+{
+    const float4 m = textures[rtShadowTextureIndex].Load(int3(pixel, 0));
+    const uint w0 = uint(m.x);
+    const uint w1 = uint(m.y);
+    const uint w2 = uint(m.z);
+    const uint w3 = uint(m.w);
+    cluster = w3 & 0xFFFu;
+    return uint3(w0 | (w1 << 24u), (w1 >> 8u) | (w2 << 16u), (w2 >> 16u) | ((w3 >> 12u) << 8u));
+}
 
 // Dane RT piksela G-Buffera (pixel - współrzędne ekranu, uv - te same w 0..1). Maska cieni ma rozmiar ekranu (odczyt
 // dokładnie tego piksela), oświetlenie - połowę (filtrowanie dwuliniowe, jak GTAO).
@@ -23,14 +37,13 @@ void readRayTracing(inout SurfaceData s, uint2 pixel, float2 uv)
     s.rtFlags = 0u;
     if ((rtFlags & kRtShadowsValid) != 0u)
     {
-        const float4 m = textures[rtShadowTextureIndex].Load(int3(pixel, 0));
-        // 64 bity w trzech liczbach po 24/24/16 bitów (zapis w rt_shadows.slang).
-        const uint w0 = uint(m.x);
-        const uint w1 = uint(m.y);
-        const uint w2 = uint(m.z);
-        s.rtShadowMask = uint2(w0 | (w1 << 24u), (w1 >> 8u) | (w2 << 16u));
-        s.rtCluster = uint(m.w);
+        uint cluster;
+        s.rtShadowMask = rtLoadShadowMask(int2(pixel), cluster);
+        s.rtCluster = cluster;
         s.rtFlags |= kRtShadowsValid;
+        // Miękkie cienie: półcień do 4 świateł piksela (mainShadowWindow w rt/rt_shadows.slang).
+        if ((rtFlags & kRtSoftShadows) != 0u)
+            s.rtSoft = textures[rtShadowWindowTextureIndex].Load(int3(int2(pixel), 0));
     }
     if ((rtFlags & kRtLightingValid) != 0u)
     {
@@ -59,11 +72,35 @@ float rtReflectionWeight(SurfaceData s)
 }
 float3 rtReflectionColor(SurfaceData s) { return s.rtReflection.rgb / max(s.rtReflection.a, 1e-4); }
 
-// Cień k-tego światła listy (ta sama kolejność co w rt_shadows.slang): 1 - oświetlone, 0 - w cieniu. Światła
-// dalsze niż 64. pozycja listy promieni nie dostały - świecą bez cienia.
+// Cień k-tego światła listy (ta sama kolejność co w rt_shadows.slang): 1 - oświetlone, 0 - w cieniu. Lista klastra
+// (najwyżej 63 światła lokalne + kierunkowe) mieści się cała, gdy świateł kierunkowych jest najwyżej 21; dalsze
+// pozycje (tylko bez klastrów, ENGINE_LIGHT_CLUSTERS=0) świecą bez cienia.
 float rtShadowBit(SurfaceData s, uint k)
 {
     if (k >= kRtMaxShadowLights) return 1.0;
-    const uint word = k < 32u ? s.rtShadowMask.x : s.rtShadowMask.y;
-    return float((word >> (k & 31u)) & 1u);
+    return float(rtMaskBit(s.rtShadowMask, k));
+}
+
+// Bit k maski 84-bitowej (słowo wybrane przez if - bez indeksowania wektora zmienną).
+uint rtMaskBit(uint3 mask, uint k)
+{
+    uint word = mask.x;
+    if (k >= 64u) word = mask.z;
+    else if (k >= 32u) word = mask.y;
+    return (word >> (k & 31u)) & 1u;
+}
+
+// Cień k-tego światła listy z półcieniem: dla świateł w półcieniu piksela (s.rtSoft - policzone w mainShadowWindow
+// i rozmyte w mainShadowBlurH/V, rt/rt_shadows.slang) część tarczy światła, którą widzi okolica piksela; poza półcieniem
+// bit piksela (jak rtShadowBit). Kanał (encodeSoft): część całkowita = k + 1, ułamek = widoczność x 0,999; 0 - pusty.
+float rtShadowValue(SurfaceData s, uint k)
+{
+    if (k >= kRtMaxShadowLights) return 1.0;
+    [unroll]
+    for (uint c = 0u; c < 4u; ++c)
+    {
+        const float v = s.rtSoft[c];
+        if (v != 0.0 && uint(v) == k + 1u) return saturate(frac(v) / 0.999);
+    }
+    return float(rtMaskBit(s.rtShadowMask, k));
 }

@@ -80,9 +80,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO (materiał x GTAO; podgląd panelu F6). Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
 - Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/09 rozdz. 12a): `renderer_raytracing.cpp` buduje
-  BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS co klatkę z paczek cieni),
-  `renderer_rt_passes.cpp` - cienie RT (`rt/rt_shadows.slang`: maska bitów świateł listy klastra, deferred bierze listę
-  przez `lightsInCluster`; przy cieniach RT światła lokalne nie dostają atlasu map cieni - `assignShadowSlots`, kaskady słońca zostają dla mgły) i oświetlenie RT (`rt/rt_gi.slang` promienie + `rt_gi_denoise.slang` światło/czas/à-trous,
+  BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS co klatkę z OSOBNEJ listy
+  `RenderScene::gatherRayTracingPackets` - niezależnej od cieni i `castShadows`; poza kadrem komórki w zasięgu cieni
+  słońca, `ENGINE_RT_REACH`; test `render_scene_tests`, 07 `SHADOWS_OFF=1`; test alfy w BVH i mapach cieni:
+  `alphaTested` - też tekstura z przezroczystymi tekselami),
+  `renderer_rt_passes.cpp` - cienie RT (`rt/rt_shadows.slang`; miękkie domyślnie - rozmiar źródła `LightComponent::sourceSize`,
+  promienie pikseli okna 4 x 4 do 16 kawałków tarczy światła, `mainShadowWindow` liczy półcień do 4 świateł piksela,
+  `mainShadowBlur` rozmywa go 7 x 7 (tylko kafelki ze znacznikiem półcienia; sąsiad z innego klastra tylko dla świateł kierunkowych - ich bity są wspólne), deferred czyta `rtShadowValue`; `setRayTracedSoftShadows`, `ENGINE_RT_SOFT_SHADOWS=0`; maska bitów świateł listy klastra, deferred bierze listę
+  przez `lightsInCluster`; maska 84 bity = cała lista klastra; przy cieniach RT światła lokalne nie dostają atlasu map cieni - `assignShadowSlots` - chyba że w kadrze są obiekty forward (`forwardShadedCount`), kaskady słońca zostają dla mgły) i oświetlenie RT (`rt/rt_gi.slang` promienie + `rt_gi_denoise.slang` światło/czas/à-trous,
   zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`. Odczyt w deferred: `shared/rt_lighting.slang` -> pola `rt*` w `SurfaceData`.
   Panel F6: listy "Oświetlenie"/"Cienie"/"Odbicia"; `ENGINE_RT_GI=1`, `ENGINE_RT_SHADOWS=1`, `ENGINE_RT_REFLECTIONS=1`, `ENGINE_RAYTRACING=0`. Bufory siatek
   mają przy RT adres GPU (`MeshManager::rtUsage_`), wycofany bufor kasuje BLAS (`setBufferRetiredCallback`). Teren w BVH
@@ -115,7 +120,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `fog_volume.slang` i `fog_composite.slang` razem). `VK_KHR_robustness2`: `ENGINE_ROBUSTNESS=0|1|2` (domyślnie 1 -
   obrazy i puste deskryptory, 2 - też bufory).
 - Panel debugowania renderera `RenderDebugWindow` (`feature/gui/render_debug_window.h`): F6 w 08_game
-  (`GAME08_RENDER_DEBUG=1`), 03_flyaround (`FLY_RENDER_DEBUG=1`), 07_shadows (`SHADOWS_RENDER_DEBUG=1`) i 15_lights_materials (`LM_RENDER_DEBUG=1`) - ptaszki efektów i czasy GPU na ekranie; ptaszki "VSync" i "Limit FPS" (`Engine::frameRateLimit`) - pomiar bez czekania na monitor.
+  (`GAME08_RENDER_DEBUG=1`), 03_flyaround (`FLY_RENDER_DEBUG=1`), 07_shadows (`SHADOWS_RENDER_DEBUG=1`, kamera do zrzutów `SHADOWS_CAM=x,y,z,celX,celY,celZ`) i 15_lights_materials (`LM_RENDER_DEBUG=1`) - ptaszki efektów i czasy GPU na ekranie; ptaszki "VSync" i "Limit FPS" (`Engine::frameRateLimit`) - pomiar bez czekania na monitor.
   Nowy przełącznik efektu renderera = setter + getter w `Renderer` i ptaszek w panelu. Lista "Podgląd" =
   `Renderer::setDebugView(RenderDebugView)` (`ENGINE_DEBUG_VIEW=<numer>`): albedo, normalne, głębia, chropowatość,
   metaliczność, AO, emisja, lakier, samo światło, cień słońca, kaskady, odbicia IBL (liczy `shadeSurface` - deferred

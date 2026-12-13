@@ -494,7 +494,10 @@ atlasy do PNG. Bufory odczytu GPU -> CPU: `VulkanBuffer` z `HOST_CACHED`
 (pamięć write-combined czytała się 650 ms na 8 MB).
 
 Cienie materiałów dwustronnych (liście, impostory) mają próg alfy jak G-Buffer
-(`shadowAlphaCutoff`), nie tylko przezroczyste.
+(`shadowAlphaCutoff`), nie tylko przezroczyste. O tym, czy obiekt ma test alfy w mapach cieni i w BVH, decyduje
+`alphaTested` (renderer_shadow_pass.cpp): przezroczysty, dwustronny, alfa koloru materiału < 1 albo tekstura
+z przezroczystymi tekselami (alfa < 250 - sprawdzane przy wczytaniu; BC1 z alfą, BC2/3/7 zawsze) - ta sama alfa
+tekstury x alfa koloru co odrzucanie w G-Bufferze.
 
 Push constants obiektu: `push_constants.h` (`ObjectPushConstants`, 80 B: macierz,
 `materialIndex`, instancing, `lodFade`). Układ **musi** się zgadzać z
@@ -628,25 +631,80 @@ potoku RT z tablicą shaderów. Pyta strukturę przyspieszającą sceny:
   dopasowywany (refit, `ALLOW_UPDATE`); co 30 dopasowań budowany od nowa (`kRtSkinRebuildInterval`).
   100 postaci w 08_game: 2,56 ms (budowa co klatkę) -> 0,72 ms.
 * **TLAS** (top level) - lista obiektów klatki: BLAS + macierz + numer opisu obiektu (`RtInstanceData`: adresy
-  wierzchołków i indeksów, rekord materiału, flagi). Te same paczki co cienie (`gatherShadowPackets`).
+  wierzchołków i indeksów, rekord materiału, flagi). Paczki z OSOBNEJ listy `RenderScene::gatherRayTracingPackets`
+  (ekstrakcja zbiera ją, gdy `Renderer::rayTracingSceneNeeded()`): cała geometria nieprzezroczysta - także obiekty
+  z `castShadows = false` i przy wyłączonych cieniach (wcześniej BVH powstawało z listy cieni, więc klawisz K w 07
+  zostawiał pusty TLAS, a obiekty bez cienia były dla promieni niewidzialne). Przezroczyste - tylko rzucające cień;
+  zatrzymują promień z szansą równą swojej alfie (przezroczystość stochastyczna, flaga 4 w `RtInstanceData`,
+  `rtAlphaThreshold` w `rt_common.slang`): cienie RT mają próg różny w każdym pikselu okna 4 x 4 (półcień miękkich
+  cieni uśrednia go do cienia o sile ~alfa), oświetlenie i odbicia - losowy co klatkę (średnia w czasie). Wcześniej
+  szkło o alfie >= 0,5 było dla promieni pełną bryłą (czarny cień, nieprzezroczyste w odbiciu).
+  Poza kadrem do BVH trafiają komórki bliżej kamery niż zasięg cieni słońca (`ShadowCullVolumes::rayTracingReach`,
+  `ENGINE_RT_REACH=<j>`) ORAZ wszystkie komórki, które i tak są odwiedzane dla cieni (ich paczki idą na obie listy) -
+  `ENGINE_RT_REACH` ogranicza więc tylko geometrię spoza obszaru cieni. Zasięg liczy `updateUniformBuffer` po
+  ekstrakcji, więc pierwsza klatka po włączeniu RT bierze go z poprzedniej (jednorazowo za mało obiektów).
+  Koszt osobnej listy (08_game, las, widok pomiarowy): TLAS 3786 -> 5417 obiektów (ok. 840 to obiekty bez cienia
+  w kadrze - drobna roślinność, ok. 790 komórki poza kadrem w zasięgu), budowa BVH +0,012 ms, oświetlenie RT
+  +0,06 ms (mediana z 3 przebiegów); w 07 różnica w granicach szumu. Dalsze tło nie odbija się i nie zasłania. Poza BVH: cząsteczki i sprite'y (bufor instancji
+  siatki - kwadraty zwrócone do kamery). Test regresji: `render_scene_tests`, 07 `SHADOWS_OFF=1` (licznik
+  "RT obiekty" w `ENGINE_PROFILE=1`).
 
 Pliki: `renderer_raytracing.cpp` (BVH), `renderer_rt_passes.cpp` (przebiegi), shadery `assets/shaders/rt/*.slang`,
 odczyt w deferred `shared/rt_lighting.slang`.
 
 **Cienie RT** (`rt/rt_shadows.slang`, pełna rozdzielczość): z każdego piksela G-Buffera jeden promień do każdego
-światła z listy jego klastra (kierunkowe + lokalne, do 64). Wynik - maska bitów "światło k widzi piksel" w obrazie
-RGBA32F (3 x 24 bity + numer klastra). Deferred bierze listę świateł z TEGO SAMEGO klastra (`lightsInCluster`),
+światła z listy jego klastra (kierunkowe + lokalne, do 84 - cała lista klastra: 63 lokalne + do 21 kierunkowych).
+Wynik - maska bitów "światło k widzi piksel" w obrazie RGBA32F (3 x 24 bity + numer klastra w 12 bitach i 12 bitów
+maski w czwartej liczbie). Bez klastrów (`ENGINE_LIGHT_CLUSTERS=0`) światła dalsze niż 84. świecą bez cienia. Deferred bierze listę świateł z TEGO SAMEGO klastra (`lightsInCluster`),
 więc bity odpowiadają kolejnym światłom pętli w `shadeSurface`. Cień ma każde światło (nie tylko 4 z atlasu),
 ostry na każdą odległość, bez kaskad i trądziku. Promień do światła lokalnego kończy się `kPointShadowNear`
 przed nim (klosz lampy nie zasłania własnego światła - jak w mapie cieni). Światło schowane w bryle (pod autem)
-jest teraz zasłonięte - mapy cieni tego nie widziały. Obiekty forward (szkło, woda) zostają przy mapach cieni.
-Przy cieniach RT `assignShadowSlots` nie daje światłom lokalnym ćwiartek atlasu - atlasu się nie rysuje (praca
-na darmo), więc obiekty forward dostają od świateł lokalnych światło bez cienia. Kaskady słońca rysujemy dalej:
-czyta je mgła wolumetryczna (promienie słońca) i obiekty forward.
+jest teraz zasłonięte - mapy cieni tego nie widziały. Obiekty forward (szkło, przezroczyste, materiały forward)
+nie mają piksela w masce i zostają przy mapach cieni: gdy w kadrze nie ma żadnego (`RenderScene::forwardShadedCount`),
+`assignShadowSlots` nie daje światłom lokalnym ćwiartek atlasu i atlasu się nie rysuje; gdy są - atlas jest
+liczony jak bez RT (powierzchnie deferred i tak biorą cień z promieni). Ocean (dodatek renderera, nie paczka) się
+nie liczy. Kaskady słońca rysujemy zawsze: czyta je mgła wolumetryczna (promienie słońca) i obiekty forward.
+
+**Miękkie cienie RT** (domyślnie włączone; `Renderer::setRayTracedSoftShadows`, F6 "Cienie: RT miękkie",
+`ENGINE_RT_SOFT_SHADOWS=0|1`). Światło ma rozmiar - `LightComponent::sourceSize`: promień świecącej kuli światła
+lokalnego (domyślnie 0,1) albo promień kątowy tarczy słońca w stopniach (domyślnie 0,5; prawdziwe 0,27). Punkt, który
+widzi tylko część tarczy, leży w półcieniu - półcień jest tym szerszy, im dalej od rzucającego (przy styku cień
+zostaje ostry). Zapis na GPU: słońce - tangens kąta w `params.x`, lokalne - promień w `lightViewProj[1]` na przekątnej
+(`lightSourceSize` w `light_types.slang`).
+1. `mainShadows` - promień każdego piksela biegnie do innego kawałka tarczy: tarcza podzielona na 16 równych części
+   (siatka 4 x 4 przeniesiona na koło mapowaniem koncentrycznym), piksel (x, y) bierze część wg macierzy Bayera
+   z (x % 4, y % 4) i stałe przesunięcie w niej (próbkowanie przeplatane). Każde okno 4 x 4 pikseli zawiera więc
+   wszystkie 16 części raz. Maska bitów ma ten sam układ co przy cieniach ostrych.
+2. `mainShadowWindow` (osobny przebieg compute, sekcja profilera "RT: półcień") - maski kafelka 8 x 8 z obwódką
+   (11 x 11) w pamięci grupy; okno 4 x 4 piksela (przesunięcia -2..1): jeśli wszyscy sąsiedzi z tego samego klastra
+   mają te same bity - półcienia nie ma (większość ekranu), zapis 0. Sąsiad z innego klastra liczy się tylko dla
+   świateł kierunkowych (ich bity 0..directionalLightCount-1 są takie same w każdym klastrze) - bez tego brzeg cienia
+   słońca miał "schodek" na każdej granicy klastra na ekranie (co 80 px i na granicach plastrów głębokości). Inaczej zostają sąsiedzi na płaszczyźnie piksela
+   (cień tła nie rozlewa się na obiekt przed nim) i dla do 4 świateł z różnymi bitami zapis `encodeSoft` (część
+   całkowita = numer światła + 1, ułamek = widoczność). Dalsze światła półcienia piksela dostają jego ostry bit.
+   Grupa zapisuje też znacznik kafelka "jest tu półcień" (obraz 1/8 rozdzielczości).
+3. `mainShadowBlur` ("RT: rozmycie półcienia") - 16 poziomów okna 4 x 4 to ziarno na szerokim półcieniu (cień daleko
+   od rzucającego - wazon na ścianie w 07 wyglądał na poszarpany), więc półcień jest rozmywany 7 x 7 (namiot
+   1 2 3 4 3 2 1): kafelek 14 x 14 do pamięci grupy, rozmycie poziome do pamięci grupy, pionowe do wyniku. Tylko
+   sąsiedzi na płaszczyźnie piksela i z tego samego klastra (dla świateł kierunkowych - z dowolnego); sąsiad bez półcienia dla danego światła daje swój ostry bit, więc półcień
+   przechodzi płynnie w pełny cień. Grupy bez znacznika kafelka zapisują 0 bez wczytywania czegokolwiek.
+4. Deferred - `rtShadowValue` (`rt_lighting.slang`): numer światła w jednym z 4 kanałów - widoczność, inaczej bit piksela.
+Wynik: gładki półcień z jednego promienia na piksel, bez historii - nic nie smuży przy ruchu świateł i kamery ani nie
+miga (wzór próbek jest stały w czasie). Uśrednianie w samym deferred (16 masek sąsiadów) kosztowało tam 0,15-0,22 ms
+także poza półcieniem (większy shader oświetlenia), stąd przebiegi compute. Rozmycie - próby: 7 x 7 w jednym kroku
+0,25 ms (przepustowość pamięci grupy), dwa przebiegi 1D przez obraz podobnie (odczyty pamięci), rozdzielnie w pamięci
+grupy: 5 x 5 0,16 ms, ale na brzegu zostawało drobne ziarno; 7 x 7 kilka setnych ms więcej. Dodatkowe promienie
+pikseli półcienia (8 na światło, do innych kawałków tarczy) wygładzały brzeg podobnie jak 7 x 7, ale kosztowały
++0,7 ms klatki w 15 i +1,5 ms w 08 - odrzucone. Koszt miękkich względem ostrych (cała klatka GPU, RTX 3060 Ti,
+1440 x 900 / 1280 x 800): 07 +0,31 ms, 15 (122 światła) +0,49 ms, 08 z lasem +0,53 ms (las to półcień prawie
+wszędzie). Dalsza oszczędność możliwa: połączenie kroków 2 i 3 w jeden przebieg (maski wczytane raz). Zrzuty
+z 07 do porównań: `SHADOWS_CAM=x,y,z,celX,celY,celZ` + `SHADOWS_TIME=2` (światła zatrzymane) + `SHADOWS_RENDER_DEBUG=1`
+(panel wyłącza obracanie kamery myszą).
 
 **Oświetlenie RT** (globalne oświetlenie, jedno odbicie; połowa rozdzielczości):
 Trafiona powierzchnia oświetlona jest słońcem (drugi promień) i jednym światłem lokalnym: `localLightAt`
-(`rt_gi.slang`) przechodzi listę świateł i losuje jedno z szansą proporcjonalną do jego wkładu bez cienia
+(`rt_common.slang`) przechodzi listę świateł - klastra punktu, gdy leży w kadrze (`insideClusterGrid`; pełna lista
+klastra), inaczej wszystkie lokalne - i losuje jedno z szansą proporcjonalną do jego wkładu bez cienia
 (ważone losowanie rezerwuarem), puszcza do niego promień cienia i dzieli wynik przez szansę wyboru - średnia
 w czasie daje sumę wszystkich świateł. Świecące materiały (emisja) oświetlają otoczenie tą samą drogą.
 
@@ -654,9 +712,13 @@ w czasie daje sumę wszystkich świateł. Świecące materiały (emisja) oświet
    trafienie - barwa powierzchni (materiał x kolor wierzchołków x tekstura z mipa 4; teren - pierwsza warstwa),
    jej normalna, świecenie i drugi promień: czy słońce ją widzi.
 2. `rt_gi_denoise.slang` `mainShade` - światło z kierunku promienia: niebo `ambientLight(kierunek)` albo
-   `barwa x (słońce x cos / pi + niebo x 0,5) + świecenie`.
+   `barwa x (słońce x cos / pi + niebo x 0,5) + świecenie`. 0,5 (`hitSkyScale`) to zgrubne "punkt trafienia widzi
+   połowę nieba" - jedno odbicie nie wie, ile nieba widzi trafiona powierzchnia; `ENGINE_RT_HIT_SKY=<0..1>` - strojenie.
 3. `mainTemporal` - średnia w czasie (reprojekcja macierzą poprzedniej klatki; inna głębokość/normalna = od nowa,
-   do 32 klatek).
+   do 32 klatek). BEZ przycinania historii do zakresu sąsiadów: przy jednym promieniu na piksel małe świecące
+   rzeczy (neon) trafia w danej klatce mało który promień, zakres sąsiadów jest zwykle prawie zerowy i przycinanie
+   (próbowane: średnia +- 2 odchylenia z okna 5 x 5) gasiło ich poświatę. Ceną jest opóźnienie przy nagłej zmianie
+   światła (do 32 klatek).
 4. `mainFilter` x 4 - rozmycie à-trous (odstępy 1, 2, 4, 8) z wagami głębokości i normalnej.
 
 Kierunki promieni idą z ciągu R2 (niskiej rozbieżności) z przesunięciem na piksel: kolejne klatki pokrywają
@@ -664,7 +726,9 @@ półsferę równomiernie, więc średnia w czasie zbiega się szybciej niż prz
 
 **Odbicia RT** (`rt/rt_reflect.slang` + `rt_reflect_denoise.slang`, połowa rozdzielczości): bez RT gładka powierzchnia
 odbija mapę nieba (IBL) - posadzka w pokoju pokazuje niebo zamiast ścian. Z każdego piksela o chropowatości do 0,7
-leci promień w kierunku odbicia, rozrzucony wg rozkładu mikrościanek GGX (przy chropowatości 0 - dokładne lustro).
+leci promień w kierunku odbicia, rozrzucony wg rozkładu mikrościanek GGX widocznych z kierunku kamery (VNDF, Heitz
+2018; przy chropowatości 0 - dokładne lustro). Zwykłe losowanie mikrościanek przy patrzeniu pod kątem często dawało
+odbicie pod powierzchnię, zastępowane lustrem - rozjaśniało brzegi.
 Trafiona powierzchnia jest cieniowana jak w oświetleniu RT (słońce z promieniem cienia, jedno światło lokalne, niebo,
 świecenie - wspólne funkcje w `rt_common.slang`), pudło daje mapę nieba. Odbicie przesuwa się po powierzchni razem
 z kamerą, więc średnia w czasie jest krótka (lustro 4 klatki, chropowate do 24) i przycinana do zakresu bieżących
@@ -679,7 +743,10 @@ wtedy liczone (promienie widzą też to, co poza ekranem).
 o poziom rzadsza i jej duże trójkąty wystają nad powierzchnię - zbocze zacieniało samo siebie). Teren jest w TLAS
 jako "nie pełny" i o trafieniu decyduje shader (`acceptCandidate`): teselowany - punkt musi leżeć pod prawdziwą
 powierzchnią (`terrainHeightAt`, ta sama funkcja co ekran i mapy cieni), bez teselacji - pomijane są trafienia bliżej
-niż `1 + 0,01 x odległość` od piksela. Liście (siatki dwustronne) - test alfy tekstury, jak w G-Bufferze.
+niż `1 + 0,01 x odległość` od piksela (początku promienia - tam siatka BVH różni się od narysowanej; dalsze
+trafienia są na tej samej siatce, którą widać). Obiekty z dziurami z alfy (`alphaTested`: siatki dwustronne,
+przezroczyste i z teksturą koloru z przezroczystymi tekselami - `uploadTexture` sprawdza alfę przy wczytaniu) - test
+alfy tekstury, jak w G-Bufferze; ta sama reguła wybiera próg alfy w mapach cieni.
 
 Koszt (RTX 3060 Ti, 1440 x 900): 08_game, widok z lasem i 100 postaciami - BVH 0,72 ms, cienie RT 0,33 ms,
 oświetlenie RT 0,72 ms (klatka GPU 3,1 -> 4,8 ms; mapy cieni dalej liczone dla obiektów forward);

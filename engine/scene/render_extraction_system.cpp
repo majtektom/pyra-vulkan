@@ -37,6 +37,8 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     RenderScene& renderScene = scene.frameRenderScene();
     renderScene.clear();
     renderScene.setCollectShadows(renderer_.shadowsEnabled());   // cienie wyłączone - bez listy cieni
+    renderScene.setCollectRayTracing(renderer_.rayTracingSceneNeeded());   // BVH - osobna lista, też bez cieni
+    const bool collectRayTracing = renderScene.collectsRayTracing();
     if (scene.getEntities().empty()) return;
 
     // Poziomy szczegółów (MeshComponent::lods) wg odległości od kamery tej klatki (CameraExtractionSystem jest
@@ -122,14 +124,14 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     auto collectEntity = [&](const RenderVisit& visit, std::vector<RenderPacket>& out) {
         Entity* entity = visit.entity;
         if (auto* mc = entity->getComponent<MeshComponent>()) {
-            // Komórka tylko do cieni: obiekt bez cienia nie ma tu nic do zrobienia.
-            if (mc->isActive() && (!visit.shadowOnly || mc->castShadows)) {
+            // Komórka poza kadrem: obiekt bez cienia potrzebny jest tylko w BVH śledzenia promieni.
+            if (mc->isActive() && (!visit.shadowOnly || mc->castShadows || collectRayTracing)) {
                 const size_t prevCount = out.size();
                 mc->collectRenderPackets(out, meshManager_, lodView, lodScale, lodFade);
                 for (size_t pi = prevCount; pi < out.size(); ++pi) {
                     RenderPacket& packet = out[pi];
                     // Poza kadrem kamery: paczka tylko do map cieni (G-Buffer jej nie rysuje; renderer sam
-                    // odrzuci ją w kaskadach, w które nie trafia). Bez cienia RenderScene ją pominie.
+                    // odrzuci ją w kaskadach, w które nie trafia). Bez cienia i bez RT RenderScene ją pominie.
                     if (visit.shadowOnly ||
                         (cullFrustum && packet.hasBounds && !cullFrustum->intersects(packet.boundsMin, packet.boundsMax))) {
                         packet.shadowOnly = true;

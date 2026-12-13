@@ -70,6 +70,10 @@ void Renderer::RendererImpl::createRayTracingImages() {
         image.setName(name);
     };
     make(rtShadowImage_, rtShadowView_, ext.width, ext.height, kRtShadowFormat, "RT maska cieni");
+    make(rtShadowWindowImage_, rtShadowWindowView_, ext.width, ext.height, VK_FORMAT_R32G32B32A32_SFLOAT, "RT półcień");
+    make(rtShadowBlurImage_, rtShadowBlurView_, ext.width, ext.height, VK_FORMAT_R32G32B32A32_SFLOAT, "RT półcień: rozmycie");
+    make(rtShadowTileImage_, rtShadowTileView_, (ext.width + 7) / 8, (ext.height + 7) / 8, VK_FORMAT_R32_SFLOAT,
+         "RT półcień: kafelki");
     rtGiWidth_ = std::max(1u, (ext.width + 1) / 2);
     rtGiHeight_ = std::max(1u, (ext.height + 1) / 2);
     const char* hitNames[3] = {"RT trafienia: barwa", "RT trafienia: normalna", "RT trafienia: świecenie"};
@@ -98,6 +102,12 @@ void Renderer::RendererImpl::createRayTracingImages() {
 void Renderer::RendererImpl::destroyRayTracingImages() {
     rtShadowImage_.reset();
     rtShadowView_ = VK_NULL_HANDLE;
+    rtShadowWindowImage_.reset();
+    rtShadowWindowView_ = VK_NULL_HANDLE;
+    rtShadowBlurImage_.reset();
+    rtShadowBlurView_ = VK_NULL_HANDLE;
+    rtShadowTileImage_.reset();
+    rtShadowTileView_ = VK_NULL_HANDLE;
     rtRadianceImage_.reset();
     rtRadianceView_ = VK_NULL_HANDLE;
     for (int i = 0; i < 3; ++i) {
@@ -135,16 +145,26 @@ void Renderer::RendererImpl::fillRtPush(RtPush& push, uint32_t outWidth, uint32_
     push.filterStep = 1;
     push.historyValid = rtGiHistoryValid_ ? 1u : 0u;
     push.maxHistory = 32.0f;
-    push.hitSkyScale = 0.5f;
+    // Światło nieba na trafionej powierzchni: promień ma tylko jedno odbicie, więc nie wiemy, ile nieba ten punkt
+    // naprawdę widzi (w pokoju - mało, na łące - całe). Pełne niebo (1) rozjaśniałoby wnętrza, zero - przyciemniało
+    // otwarte miejsca; połowa to zgrubne "średnio zasłonięte" (jak AO punktu trafienia). ENGINE_RT_HIT_SKY - strojenie.
+    static const float hitSky = [] {
+        const char* v = std::getenv("ENGINE_RT_HIT_SKY");
+        return v ? std::clamp(static_cast<float>(std::atof(v)), 0.0f, 1.0f) : 0.5f;
+    }();
+    push.hitSkyScale = hitSky;
     // Zasięg promienia: cień może rzucić góra daleko za daleką płaszczyzną kamery.
     push.rayLength = std::max(frameUbo_.clusterFar * 2.0f, 2000.0f);
+    push.softShadows = rtSoftShadows_ ? 1.0f : 0.0f;
 }
 
 // Pierwsze użycie obrazów RT po utworzeniu: z UNDEFINED do GENERAL (zapis i odczyt w compute, odczyt w deferred).
 // Woła go pierwszy przebieg RT klatki (cienie albo oświetlenie - każdy może być wyłączony).
 void Renderer::RendererImpl::prepareRayTracingImages(VkCommandBuffer cmd) {
     if (!rtImagesFresh_) return;
-    VulkanImage* all[] = {&rtShadowImage_, &rtHitImages_[0], &rtHitImages_[1], &rtHitImages_[2], &rtGeometryImages_[0],
+    VulkanImage* all[] = {&rtShadowImage_, &rtShadowWindowImage_, &rtShadowBlurImage_, &rtShadowTileImage_,
+                          &rtHitImages_[0],
+                          &rtHitImages_[1], &rtHitImages_[2], &rtGeometryImages_[0],
                           &rtGeometryImages_[1], &rtRadianceImage_, &rtHistoryImages_[0], &rtHistoryImages_[1],
                           &rtFilterImages_[0], &rtFilterImages_[1], &rtFilterImages_[2], &rtReflectRawImage_,
                           &rtReflectGeometryImages_[0], &rtReflectGeometryImages_[1], &rtReflectHistoryImages_[0],
@@ -173,22 +193,44 @@ void Renderer::RendererImpl::recordRayTracedShadows(VkCommandBuffer cmd) {
     asInfo.accelerationStructureCount = 1;
     asInfo.pAccelerationStructures = &rtTlas_[f].handle;
     const VkDescriptorBufferInfo instances{rtInstanceData_[f]->handle(), 0, VK_WHOLE_SIZE};
-    const VkDescriptorImageInfo normal{rtPointSampler_.handle(), gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    const VkDescriptorImageInfo depth{rtPointSampler_.handle(), gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo normal{VK_NULL_HANDLE, gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo depth{VK_NULL_HANDLE, gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo out{VK_NULL_HANDLE, rtShadowView_, VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet writes[5] = {
+    const VkDescriptorImageInfo window{VK_NULL_HANDLE, rtShadowWindowView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo blur{VK_NULL_HANDLE, rtShadowBlurView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo tiles{VK_NULL_HANDLE, rtShadowTileView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkWriteDescriptorSet writes[8] = {
         tlasDescriptor(0, &asInfo), bufferDescriptor(1, &instances),
-        imageDescriptor(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normal),
-        imageDescriptor(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth),
-        imageDescriptor(4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out)};
+        imageDescriptor(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
+        imageDescriptor(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depth),
+        imageDescriptor(4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out),
+        imageDescriptor(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &window),
+        imageDescriptor(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &blur),
+        imageDescriptor(7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &tiles)};
 
     computeToCompute(cmd);   // maskę czytał deferred poprzedniej klatki
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtShadowPipeline_);
     VkDescriptorSet frameSet = descriptorSets_[f];
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 0, 1, &frameSet, 0, nullptr);
-    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 1, 5, writes);
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 1, 8, writes);
     vkCmdPushConstants(cmd, rtTraceLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, (push.outWidth + 7) / 8, (push.outHeight + 7) / 8, 1);
+    if (rtSoftShadows_) {
+        // Miękkie cienie: drugi krok czyta maski sąsiadów (zapisane wyżej) i liczy półcień świateł piksela.
+        auto timing = gpuProfiler_->scope(cmd, currentFrame_, "RT: półcień");
+        vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtShadowWindowPipeline_);
+        vkCmdDispatch(cmd, (push.outWidth + 7) / 8, (push.outHeight + 7) / 8, 1);
+        // Rozmycie półcienia 5 x 5 (wygładza 16 poziomów okna 4 x 4) - wynik czyta deferred.
+        auto blurTiming = gpuProfiler_->scope(cmd, currentFrame_, "RT: rozmycie półcienia");
+        vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtShadowBlurPipeline_);
+        vkCmdDispatch(cmd, (push.outWidth + 7) / 8, (push.outHeight + 7) / 8, 1);
+        writeBindlessImage(f, ensureBindlessIndex("rt_shadow_window"), rtShadowBlurView_, rtPointSampler_.handle(),
+                           VK_IMAGE_LAYOUT_GENERAL);
+    }
     vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     writeBindlessImage(f, ensureBindlessIndex("rt_shadows"), rtShadowView_, rtPointSampler_.handle(), VK_IMAGE_LAYOUT_GENERAL);
@@ -213,16 +255,16 @@ void Renderer::RendererImpl::recordRayTracedLighting(VkCommandBuffer cmd) {
         asInfo.accelerationStructureCount = 1;
         asInfo.pAccelerationStructures = &rtTlas_[f].handle;
         const VkDescriptorBufferInfo instances{rtInstanceData_[f]->handle(), 0, VK_WHOLE_SIZE};
-        const VkDescriptorImageInfo normal{rtPointSampler_.handle(), gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo depth{rtPointSampler_.handle(), gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo normal{VK_NULL_HANDLE, gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo depth{VK_NULL_HANDLE, gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo hits[3] = {{VK_NULL_HANDLE, rtHitViews_[0], VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, rtHitViews_[1], VK_IMAGE_LAYOUT_GENERAL},
                                                {VK_NULL_HANDLE, rtHitViews_[2], VK_IMAGE_LAYOUT_GENERAL}};
         const VkDescriptorImageInfo geometry{VK_NULL_HANDLE, rtGeometryViews_[cur], VK_IMAGE_LAYOUT_GENERAL};
         const VkWriteDescriptorSet writes[8] = {
             tlasDescriptor(0, &asInfo), bufferDescriptor(1, &instances),
-            imageDescriptor(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normal),
-            imageDescriptor(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth),
+            imageDescriptor(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
+            imageDescriptor(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depth),
             imageDescriptor(4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &hits[0]),
             imageDescriptor(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &hits[1]),
             imageDescriptor(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &hits[2]),
@@ -301,14 +343,14 @@ void Renderer::RendererImpl::recordRayTracedReflections(VkCommandBuffer cmd) {
         asInfo.accelerationStructureCount = 1;
         asInfo.pAccelerationStructures = &rtTlas_[f].handle;
         const VkDescriptorBufferInfo instances{rtInstanceData_[f]->handle(), 0, VK_WHOLE_SIZE};
-        const VkDescriptorImageInfo normal{rtPointSampler_.handle(), gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        const VkDescriptorImageInfo depth{rtPointSampler_.handle(), gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo normal{VK_NULL_HANDLE, gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo depth{VK_NULL_HANDLE, gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorImageInfo raw{VK_NULL_HANDLE, rtReflectRawView_, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo geometry{VK_NULL_HANDLE, rtReflectGeometryViews_[cur], VK_IMAGE_LAYOUT_GENERAL};
         const VkWriteDescriptorSet writes[6] = {
             tlasDescriptor(0, &asInfo), bufferDescriptor(1, &instances),
-            imageDescriptor(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &normal),
-            imageDescriptor(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth),
+            imageDescriptor(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
+            imageDescriptor(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depth),
             imageDescriptor(4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &raw),
             imageDescriptor(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &geometry)};
         computeToCompute(cmd);

@@ -310,6 +310,8 @@ add_shader_bundle(
 add_shader_bundle(
     rt
     rt_shadows.comp.slang=rt/rt_shadows.slang@mainShadows
+    rt_shadow_window.comp.slang=rt/rt_shadows.slang@mainShadowWindow
+    rt_shadow_blur.comp.slang=rt/rt_shadows.slang@mainShadowBlur
     rt_skin.comp.slang=rt/rt_skin.slang@mainSkin
     rt_gi_trace.comp.slang=rt/rt_gi.slang@mainTrace
     rt_gi_shade.comp.slang=rt/rt_gi_denoise.slang@mainShade

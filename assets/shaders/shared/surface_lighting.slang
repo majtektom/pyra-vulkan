@@ -230,7 +230,7 @@ float3 surfaceDebugColor(SurfaceData s, Texture2DArray<float> shadowMap, Sampler
 float sunShadow(SurfaceData s, Texture2DArray<float> shadowMap, SamplerComparisonState shadowCmp, float3 N)
 {
     if (directionalLightCount == 0u) return 1.0;
-    if (rtShadowsValid(s)) return rtShadowBit(s, 0u);   // słońce jest pierwsze na każdej liście świateł
+    if (rtShadowsValid(s)) return rtShadowValue(s, 0u);   // słońce jest pierwsze na każdej liście świateł
     if (shadowsEnabled == 0u) return 1.0;
     return sampleShadowPcf(shadowMap, shadowCmp, sceneLights[0], s.worldPos, N);
 }
@@ -311,7 +311,7 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
         if (NdotL <= 0.0 && subsurface <= 0.0) continue;
         float shadow = 1.0;
         if (rtShadows)
-            shadow = rtShadowBit(s, k);
+            shadow = rtShadowValue(s, k);
         else if (shadowsEnabled != 0u)
             shadow = sampleShadowPcf(shadowMap, shadowCmp, light, s.worldPos, N);
         if (NdotL > 0.0)

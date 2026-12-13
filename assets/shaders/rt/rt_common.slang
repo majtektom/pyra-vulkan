@@ -50,6 +50,12 @@ import shared.light_types;
 static const uint kVertexFloats = 11u;   // sizeof(Vertex) / 4
 static const uint kFlagAlphaTest = 1u;
 static const uint kFlagTerrain = 2u;     // teren - w TLAS jako "nie pełny" (acceptCandidate)
+static const uint kFlagTransparent = 4u; // przezroczysty materiał - zatrzymuje promień z szansą = alfa
+
+// Próg dla przezroczystych obiektów (przezroczystość stochastyczna): trafienie liczy się, gdy alfa > próg. Ustawia go
+// przebieg przed śledzeniem: cienie - stały próg piksela, różny w każdym pikselu okna 4 x 4 (uśrednienie półcienia
+// daje cień o sile ~alfa), oświetlenie i odbicia - losowy co klatkę (średnia w czasie). 0,5 - jak próg map cieni.
+static float rtAlphaThreshold = 0.5;
 
 // Dane punktu na trójkącie: UV, normalna (układ obiektu) i kolor wierzchołków - z wag barycentrycznych.
 struct HitVertex
@@ -88,7 +94,8 @@ float2 materialUvAt(float2 uv)
 
 // Czy kandydat na trafienie zatrzymuje promień. Do shadera trafiają tylko obiekty oznaczone w TLAS jako
 // "nie całkiem pełne" (renderer_raytracing.cpp):
-//   * test alfy (liście, siatki) - alfa tekstury * alfa koloru >= próg, jak odrzucanie w G-Bufferze,
+//   * test alfy (liście, siatki) - alfa tekstury * alfa koloru >= próg, jak odrzucanie w G-Bufferze; przezroczyste
+//     materiały - alfa > rtAlphaThreshold (zatrzymują promień z szansą równą alfie),
 //   * teren - BVH ma siatkę CPU, a na ekranie jest teren teselowany z mapy wysokości (siatka CPU jest wtedy o poziom
 //     rzadsza - jej duże trójkąty potrafią wystawać nad prawdziwą powierzchnię). Teselowany: trafienie liczy się tylko
 //     wtedy, gdy punkt leży pod prawdziwą powierzchnią (ta sama terrainHeightAt co ekran i mapy cieni). Bez teselacji
@@ -113,6 +120,7 @@ bool acceptCandidate(uint instanceId, uint primitive, float2 bary, float t, floa
     const MaterialData m = material();
     const float alpha = textures[NonUniformResourceIndex(m.baseColorTextureSet)]
                             .SampleLevel(globalSampler, materialUvAt(h.uv), 0.0).a * m.baseColorFactor.a;
+    if ((inst.flags & kFlagTransparent) != 0u) return alpha > rtAlphaThreshold;
     return alpha >= m.alphaMaskCutoff;
 }
 
@@ -192,15 +200,28 @@ float luminanceOf(float3 c)
 // proporcjonalnym do jego wkładu bez cienia (ważone losowanie "rezerwuarem" w jednym przejściu listy), i tylko
 // do niego puszczamy promień cienia. Wynik dzielimy przez prawdopodobieństwo wyboru, więc średnia z wielu klatek
 // (mainTemporal) to suma wszystkich świateł. Zwraca natężenie razy cos kąta padania (bez koloru powierzchni).
+// Lista do przejrzenia: światła klastra punktu, gdy leży w kadrze (te same listy co deferred - kilka świateł zamiast
+// wszystkich), poza kadrem albo przy pełnej liście klastra - wszystkie światła lokalne.
 float3 localLightAt(float3 hitPos, float3 hitN, float t, inout uint seed)
 {
+    bool useCluster = lightClustersEnabled != 0u && insideClusterGrid(hitPos);
+    LightRange range = lightsInCluster(0u);
+    if (useCluster)
+    {
+        range = lightsInCluster(clusterIndexAt(hitPos));
+        if (range.total - range.directional >= kClusterMaxLights) useCluster = false;   // lista ucięta - nie pełna
+    }
+    uint localCount = lightCount - directionalLightCount;
+    if (useCluster) localCount = range.total - range.directional;
     float weightSum = 0.0;
     float chosenWeight = 0.0;
     float3 chosenLight = float3(0.0, 0.0, 0.0);
     float3 chosenL = float3(0.0, 1.0, 0.0);
     float chosenDist = 0.0;
-    for (uint i = directionalLightCount; i < lightCount; ++i)
+    for (uint k = 0u; k < localCount; ++k)
     {
+        uint i = directionalLightCount + k;
+        if (useCluster) i = lightClusters[range.clusterBase + 1u + k];   // if, nie ?: - odczyt bufora tylko gdy trzeba
         const LightData light = sceneLights[i];
         float3 L;
         float3 radiance;

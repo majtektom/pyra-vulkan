@@ -14,6 +14,6 @@ struct RtPushData
     float maxHistory;        // najwięcej klatek w średniej
     float hitSkyScale;       // jaka część światła nieba oświetla trafioną powierzchnię
     float rayLength;         // zasięg promieni (słońce, oświetlenie)
-    float pad1;
+    float softShadows;       // cienie RT: 1 - miękkie (punkt na źródle światła), 0 - ostre (środek światła)
 };
 [[vk::push_constant]] ConstantBuffer<RtPushData> rt;

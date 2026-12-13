@@ -42,6 +42,11 @@ struct LightComponent : public Component {
     bool castShadows = true;
     // Pierwszeństwo do mapy cieni: światło o wyższym priorytecie wygrywa z bliższym (np. ognisko = 1, latarnie = 0).
     int shadowPriority = 0;
+    // Rozmiar źródła światła - od niego zależy szerokość półcienia miękkich cieni RT (Renderer::setRayTracedSoftShadows):
+    // światło lokalne - promień świecącej kuli (żarówki, płomienia) w jednostkach świata, kierunkowe - promień kątowy
+    // tarczy w stopniach (prawdziwe słońce 0,27). Ujemny - domyślny (lokalne 0,1, słońce 0,5 st.), 0 - cień ostry.
+    // Mapy cieni go nie używają.
+    float sourceSize = -1.0f;
 };
 
 } // namespace engine3d

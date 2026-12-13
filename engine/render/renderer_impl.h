@@ -91,6 +91,11 @@ constexpr float kPointShadowNear = 0.5f;
 // je do zera na tej odległości). Na tyle samo sięgają mapy cieni - inaczej cienie urywałyby się wcześniej
 // niż światło (= kLightReachFactor w light_types.slang).
 constexpr float kLightReachFactor = 2.5f;
+// Domyślny rozmiar źródła światła dla miękkich cieni RT (LightComponent::sourceSize < 0): promień kuli światła
+// lokalnego w jednostkach świata i promień kątowy tarczy słońca w stopniach (prawdziwe ma 0,27 - trochę więcej,
+// żeby półcień był widoczny także przy niskich obiektach).
+constexpr float kDefaultLightSourceRadius = 0.1f;
+constexpr float kDefaultSunAngularRadiusDeg = 0.5f;
 constexpr uint32_t kShadowLayerCount = kShadowCascades + 1;
 
 struct LightData {
@@ -167,11 +172,12 @@ struct GlobalUBO {
     uint32_t lightClusterDebug;        // mapa cieplna liczby świateł w klastrze
     float clusterFar;                  // daleka płaszczyzna kamery - koniec ostatniego plasterka
     uint32_t debugView;                // RenderDebugView - podgląd danych zamiast obrazu (panel F6)
-    uint32_t rtFlags;                  // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT (rt_lighting.slang)
+    uint32_t rtFlags;                  // śledzenie promieni: bity jak kRt* w rt_lighting.slang (3 - miękkie cienie)
     uint32_t rtShadowTextureIndex;     // maska cieni RT w bindless (rt/rt_shadows.slang)
     uint32_t rtLightingTextureIndex;   // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
     float rtLightingTexelX;            // 1 / rozmiar obrazu oświetlenia RT
     float rtLightingTexelY;
+    uint32_t rtShadowWindowTextureIndex;   // miękkie cienie RT: półcień świateł piksela w bindless (rt_shadows.slang)
 };
 
 // Parametry przebiegów śledzenia promieni (RtPushData w rt/rt_push_common.slang) - jeden blok dla promieni cieni,
@@ -187,7 +193,7 @@ struct RtPush {
     float maxHistory;         // najwięcej klatek w średniej
     float hitSkyScale;        // ile światła nieba dostaje trafiona powierzchnia
     float rayLength;          // zasięg promieni
-    float pad1;
+    float softShadows;        // cienie RT: 1 - promienie do losowego punktu źródła (półcień), 0 - do środka (ostre)
 };
 static_assert(sizeof(RtPush) == 112, "układ jak RtPushData w rt/rt_push_common.slang");
 
@@ -397,6 +403,8 @@ public:
     [[nodiscard]] bool rayTracedReflections() const { return rtReflectionsEnabled_; }
     void setRayTracedShadows(bool enabled) { rtShadowsEnabled_ = enabled; }
     [[nodiscard]] bool rayTracedShadows() const { return rtShadowsEnabled_; }
+    void setRayTracedSoftShadows(bool enabled) { rtSoftShadows_ = enabled; }
+    [[nodiscard]] bool rayTracedSoftShadows() const { return rtSoftShadows_; }
     // Cienie RT działają też bez oświetlenia (tryb "sama tekstura + cień" - lightingEnabled == 0 w shadeSurface).
     [[nodiscard]] bool rtShadowsActive() const { return rtShadowsEnabled_ && rtPipelinesReady_; }
     [[nodiscard]] bool rtLightingActive() const { return rtLightingEnabled_ && rtPipelinesReady_ && lightingEnabled_; }
@@ -710,6 +718,13 @@ public:
      * Pozostałe światła oświetlają scenę normalnie, ale bez cienia (position.w = -1).
      */
     void assignShadowSlots(const Vec3& cameraPos);
+    bool forwardShadedInView_ = false;   // w kadrze są obiekty forward (RenderScene::forwardShadedCount) - atlas przy cieniach RT
+    // Czy obiekt ma dziury z alfy tekstury (G-Buffer wycina piksele poniżej progu materiału): przezroczysty materiał,
+    // siatka dwustronna (liście, impostory) albo tekstura koloru z przezroczystymi miejscami. Mapy cieni i BVH
+    // testują wtedy alfę - inaczej dziura na ekranie rzucałaby cień i zasłaniała promienie.
+    [[nodiscard]] bool alphaTested(const RenderPacket& p) const;
+    // Próg alfy w mapie cieni (0 - bez odczytu tekstury) - wg alphaTested.
+    [[nodiscard]] float shadowAlphaCutoff(const RenderPacket& p) const;
     // Punkt, wokół którego światła lokalne dostają cienie (gra z bohaterem: jego pozycja). Bez wywołania - kamera.
     void setShadowFocus(const Vec3& focus) { shadowFocus_ = focus; shadowFocusSet_ = true; }
     void clearShadowFocus() { shadowFocusSet_ = false; }
@@ -970,6 +985,8 @@ private:
     std::unordered_map<std::string, TextureResources> textures_;
     std::unordered_map<std::string, uint32_t> textureNameToIndex_;
     std::vector<uint32_t> textureHandleToIndex_;
+    // Czy tekstura pod danym numerem bindless ma przezroczyste miejsca (uploadTexture sprawdza piksele) - alphaTested.
+    std::array<uint8_t, kBindlessTextureCount> textureHasAlpha_{};
     uint32_t nextTextureIndex_ = 0;
 
     uint32_t defaultDiffuseIndex_ = 0;
@@ -1144,6 +1161,7 @@ private:
     vk::RayTracingFunctions rtFn_;
     bool rtPipelinesReady_ = false;     // karta ma RT i shadery się wczytały
     bool rtShadowsEnabled_ = false;     // Renderer::setRayTracedShadows / ENGINE_RT_SHADOWS
+    bool rtSoftShadows_ = true;         // Renderer::setRayTracedSoftShadows / ENGINE_RT_SOFT_SHADOWS
     bool rtLightingEnabled_ = false;    // Renderer::setRayTracedLighting / ENGINE_RT_GI
     bool rtReflectionsEnabled_ = false; // Renderer::setRayTracedReflections / ENGINE_RT_REFLECTIONS
     bool rtSceneBuilt_ = false;         // TLAS tej klatki gotowy (przebiegi RT mogą biec)
@@ -1213,6 +1231,8 @@ private:
     VkPipelineLayout rtSkinLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout rtGiLayout_ = VK_NULL_HANDLE;
     VkPipeline rtShadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtShadowWindowPipeline_ = VK_NULL_HANDLE;   // rt_shadows.slang@mainShadowWindow (układ rtTraceLayout_)
+    VkPipeline rtShadowBlurPipeline_ = VK_NULL_HANDLE;     // rt_shadows.slang@mainShadowBlur - rozmycie półcienia 5 x 5
     VkPipeline rtGiTracePipeline_ = VK_NULL_HANDLE;
     VkPipeline rtSkinPipeline_ = VK_NULL_HANDLE;
     VkPipeline rtGiShadePipeline_ = VK_NULL_HANDLE;
@@ -1221,11 +1241,19 @@ private:
     VkPipeline rtReflectPipeline_ = VK_NULL_HANDLE;           // rt_reflect.slang (układ rtTraceLayout_)
     VkPipeline rtReflectTemporalPipeline_ = VK_NULL_HANDLE;   // rt_reflect_denoise.slang (układ rtGiLayout_)
     VkPipeline rtReflectFilterPipeline_ = VK_NULL_HANDLE;
-    VulkanSampler rtPointSampler_;    // G-Buffer w przebiegach GLSL (texelFetch)
+    VulkanSampler rtPointSampler_;    // maska cieni RT w tablicy bindless (odczyt Load dokładnie piksela)
     VulkanSampler rtLinearSampler_;   // wynik GI w deferred (połowa rozdzielczości)
     // Obrazy (rozmiar ekranu): maska cieni (pełna rozdzielczość) i GI (połowa): trafienia, światło, historia, rozmycie.
     VulkanImage rtShadowImage_;
     VkImageView rtShadowView_ = VK_NULL_HANDLE;
+    // Miękkie cienie RT: półcień do 4 świateł piksela (mainShadowWindow w rt_shadows.slang), po rozmyciu w
+    // rtShadowBlurImage_; deferred czyta rozmyty z bindless "rt_shadow_window" (rtShadowValue w rt_lighting.slang).
+    VulkanImage rtShadowWindowImage_;
+    VkImageView rtShadowWindowView_ = VK_NULL_HANDLE;
+    VulkanImage rtShadowBlurImage_;                 // półcień po rozmyciu (mainShadowBlur) - bindless "rt_shadow_window"
+    VkImageView rtShadowBlurView_ = VK_NULL_HANDLE;
+    VulkanImage rtShadowTileImage_;                 // znaczniki kafelków 8 x 8 z półcieniem (mainShadowWindow)
+    VkImageView rtShadowTileView_ = VK_NULL_HANDLE;
     VulkanImage rtHitImages_[3];        // barwa+słońce, normalna+odległość, świecenie
     VkImageView rtHitViews_[3] = {};
     VulkanImage rtGeometryImages_[2];   // normalna + głębokość piksela GI (bieżąca / poprzednia klatka)

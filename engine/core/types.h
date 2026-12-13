@@ -428,6 +428,7 @@ struct SceneLight {
     float outerAngleDeg = 30.0f;
     bool castShadows = true;   // false - światło lokalne nigdy nie dostaje mapy cieni (LightComponent::castShadows)
     int shadowPriority = 0;    // LightComponent::shadowPriority
+    float sourceSize = -1.0f;  // LightComponent::sourceSize (promień źródła / promień kątowy słońca w stopniach)
     // Stały numer światła między klatkami (adres komponentu) - renderer pamięta po nim, które światło ma które
     // miejsce w atlasie cieni (płynne pojawianie się cienia). 0 - brak, renderer użyje numeru na liście.
     uint64_t id = 0;

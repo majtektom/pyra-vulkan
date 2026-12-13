@@ -66,6 +66,7 @@ VkDescriptorBufferInfo wholeBuffer(VkBuffer buffer) { return {buffer, 0, VK_WHOL
 // są wtedy nieaktywne. ENGINE_RT_SHADOWS / ENGINE_RT_GI = 0|1 - włączenie od startu (porównania, zrzuty).
 void Renderer::RendererImpl::createRayTracingResources() {
     if (const char* v = std::getenv("ENGINE_RT_SHADOWS")) rtShadowsEnabled_ = v[0] != '0';
+    if (const char* v = std::getenv("ENGINE_RT_SOFT_SHADOWS")) rtSoftShadows_ = v[0] != '0';
     if (const char* v = std::getenv("ENGINE_RT_GI")) rtLightingEnabled_ = v[0] != '0';
     if (const char* v = std::getenv("ENGINE_RT_REFLECTIONS")) rtReflectionsEnabled_ = v[0] != '0';
     if (!vulkanContext_->rayQueryEnabled()) return;
@@ -77,7 +78,7 @@ void Renderer::RendererImpl::createRayTracingResources() {
     try {
         rtTraceSetLayout_ = createComputePushSetLayout(device, {
             VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // G-Buffer: tylko Load, bez samplera
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE});
         rtSkinSetLayout_ = createComputePushSetLayout(device, {
@@ -94,6 +95,10 @@ void Renderer::RendererImpl::createRayTracingResources() {
                                                VK_SHADER_STAGE_COMPUTE_BIT, "rt_gi");
         const std::string dir = "bin/assets/shaders/rt/";
         rtShadowPipeline_ = vk::createComputePipeline(device, rtTraceLayout_, dir + "rt_shadows.comp.spv", "mainShadows");
+        rtShadowWindowPipeline_ = vk::createComputePipeline(device, rtTraceLayout_, dir + "rt_shadow_window.comp.spv",
+                                                            "mainShadowWindow");
+        rtShadowBlurPipeline_ = vk::createComputePipeline(device, rtTraceLayout_, dir + "rt_shadow_blur.comp.spv",
+                                                          "mainShadowBlur");
         rtGiTracePipeline_ = vk::createComputePipeline(device, rtTraceLayout_, dir + "rt_gi_trace.comp.spv", "mainTrace");
         rtSkinPipeline_ = vk::createComputePipeline(device, rtSkinLayout_, dir + "rt_skin.comp.spv", "mainSkin");
         rtGiShadePipeline_ = vk::createComputePipeline(device, rtGiLayout_, dir + "rt_gi_shade.comp.spv", "mainShade");
@@ -134,7 +139,7 @@ void Renderer::RendererImpl::destroyRayTracingResources() {
         rtInstanceData_[f].reset();
         rtScratch_[f].reset();
     }
-    for (VkPipeline* p : {&rtShadowPipeline_, &rtGiTracePipeline_, &rtSkinPipeline_, &rtGiShadePipeline_,
+    for (VkPipeline* p : {&rtShadowPipeline_, &rtShadowWindowPipeline_, &rtShadowBlurPipeline_, &rtGiTracePipeline_, &rtSkinPipeline_, &rtGiShadePipeline_,
                           &rtGiTemporalPipeline_, &rtGiFilterPipeline_, &rtReflectPipeline_,
                           &rtReflectTemporalPipeline_, &rtReflectFilterPipeline_}) {
         if (*p) vkDestroyPipeline(device, *p, nullptr);
@@ -201,7 +206,7 @@ void Renderer::RendererImpl::recordRayTracingScene(VkCommandBuffer cmd, const Re
     const uint64_t retireValue = vulkanContext_->graphicsTimeline().submittedValue() + 1;
     ++rtFrameCounter_;
 
-    scene.gatherShadowPackets(rtPackets_);
+    scene.gatherRayTracingPackets(rtPackets_);   // osobna lista - niezależna od cieni (RenderScene)
     std::vector<VkAccelerationStructureInstanceKHR> instances;
     std::vector<RtInstanceData> instanceData;
     instances.reserve(rtPackets_.size());
@@ -328,16 +333,19 @@ void Renderer::RendererImpl::recordRayTracingScene(VkCommandBuffer cmd, const Re
         inst.instanceCustomIndex = static_cast<uint32_t>(instanceData.size());
         inst.mask = 0xFF;
         inst.instanceShaderBindingTableRecordOffset = 0;
-        // Liście i kartki (siatki dwustronne) mają dziury z alfy tekstury, a teren w BVH jest rzadszy niż na ekranie -
-        // o ich trafieniach decyduje shader (acceptCandidate w rt_common.slang); reszta jest pełna (szybciej).
-        const bool alphaTest = p->doubleSided;
+        // Obiekty z dziurami z alfy tekstury (liście, kraty - alphaTested, ta sama reguła co mapy cieni), a teren w BVH
+        // jest rzadszy niż na ekranie - o ich trafieniach decyduje shader (acceptCandidate w rt_common.slang); reszta
+        // jest pełna (szybciej). Przezroczyste (szkło, hologram) zatrzymują promień z szansą równą swojej alfie
+        // (bit 2) - częściowy cień i częściowe zasłonięcie w odbiciach i oświetleniu RT zamiast pełnej bryły.
+        const bool alphaTest = alphaTested(*p);
+        const bool transparent = p->material && p->material->isTransparent();
         const bool shaderDecides = alphaTest || p->terrain != nullptr;
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
                      (shaderDecides ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
         inst.accelerationStructureReference = blasAddress;
         instances.push_back(inst);
         instanceData.push_back({vertexAddress, indexAddress, p->materialIndex,
-                                (alphaTest ? 1u : 0u) | (p->terrain ? 2u : 0u), 0, 0});
+                                (alphaTest ? 1u : 0u) | (p->terrain ? 2u : 0u) | (transparent ? 4u : 0u), 0, 0});
     }
 
     // Postacie nieużywane od kilku klatek (zniknęły ze sceny) - ich bufory i BVH do kolejki wycofanych.
@@ -453,9 +461,14 @@ void Renderer::setRayTracedLighting(bool enabled) { impl_->setRayTracedLighting(
 bool Renderer::rayTracedLighting() const { return impl_->rayTracedLighting(); }
 void Renderer::setRayTracedReflections(bool enabled) { impl_->setRayTracedReflections(enabled); }
 bool Renderer::rayTracedReflections() const { return impl_->rayTracedReflections(); }
+// Któryś przebieg RT włączony (i karta go ma) - ekstrakcja zbiera geometrię do BVH.
+bool Renderer::rayTracingSceneNeeded() const { return impl_->rtAnyActive(); }
 // Cienie RT zamiast map cieni (panel F6).
 void Renderer::setRayTracedShadows(bool enabled) { impl_->setRayTracedShadows(enabled); }
 bool Renderer::rayTracedShadows() const { return impl_->rayTracedShadows(); }
+// Miękkie cienie RT (półcień z rozmiaru źródła światła) albo ostre - panel F6.
+void Renderer::setRayTracedSoftShadows(bool enabled) { impl_->setRayTracedSoftShadows(enabled); }
+bool Renderer::rayTracedSoftShadows() const { return impl_->rayTracedSoftShadows(); }
 // Bufor siatki wycofany przez MeshManager - usuwa zbudowane z niego BVH.
 void Renderer::forgetRayTracingBuffer(VkBuffer buffer) { impl_->forgetRayTracingBuffer(buffer); }
 

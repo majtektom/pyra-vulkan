@@ -285,17 +285,23 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
     }
 }
 
-// Rysuje gotową listę casterów do bieżącej warstwy. Bindowanie jest cache'owane w obrębie listy.
-namespace {
-// Próg alfy w mapie cieni: przezroczyste materiały i dwustronne (liście, impostory drzew - G-Buffer odrzuca ich
-// piksele poniżej Material::alphaCutoff) nie rzucają cienia tam, gdzie tekstura jest przezroczysta. Reszta bez
-// odczytu tekstury (0 - shader cieni pomija próbkowanie).
-float shadowAlphaCutoff(const RenderPacket& p) {
-    if (!p.material) return 0.0f;
-    if (p.material->isTransparent()) return 0.5f;
-    return p.doubleSided ? p.material->getAlphaCutoff() : 0.0f;
+// Czy o kształcie obiektu w mapach cieni i w BVH decyduje alfa (jak odrzucanie w G-Buffera: alfa tekstury x alfa
+// koloru materiału < Material::alphaCutoff): przezroczyste, dwustronne (liście, kartki), materiał z alfą koloru
+// poniżej 1 i tekstura z przezroczystymi tekselami (sprawdzana przy wczytaniu - textureHasAlpha_). Reszta jest pełna -
+// bez odczytu tekstury w shaderze cieni i bez wołania shadera przy trafieniu promienia (szybciej).
+bool Renderer::RendererImpl::alphaTested(const RenderPacket& p) const {
+    if (!p.material) return false;
+    if (p.material->isTransparent() || p.doubleSided || p.materialColor[3] < 1.0f) return true;
+    return p.diffuseTextureIndex < textureHasAlpha_.size() && textureHasAlpha_[p.diffuseTextureIndex] != 0;
 }
-} // namespace
+
+// Próg alfy w mapie cieni: obiekty z dziurami z alfy (alphaTested - liście, impostory, kraty z tekstury) nie rzucają
+// cienia tam, gdzie tekstura jest przezroczysta - ten sam próg co G-Buffer (Material::alphaCutoff), przezroczyste
+// materiały 0,5. Reszta bez odczytu tekstury (0 - shader cieni pomija próbkowanie).
+float Renderer::RendererImpl::shadowAlphaCutoff(const RenderPacket& p) const {
+    if (!alphaTested(p)) return 0.0f;
+    return p.material->isTransparent() ? 0.5f : p.material->getAlphaCutoff();
+}
 
 // Nagrywa rysowanie casterów jednej mapy cieni (kaskady albo ćwiartki atlasu) - sama głębokość, z instancingiem serii.
 void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task) {
@@ -303,7 +309,7 @@ void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const Sha
     DrawBindCache bound;
     // Instancing: kolejne zwykłe siatki z tymi samymi buforami i tą samą teksturą albedo (lista jest posortowana
     // po siatce - sortShadowDraws) rysujemy jednym poleceniem, macierze idą do bufora instancji klatki.
-    auto alphaCutoff = [](const RenderPacket& p) { return shadowAlphaCutoff(p); };
+    auto alphaCutoff = [this](const RenderPacket& p) { return shadowAlphaCutoff(p); };
     const auto& draws = task.draws;
     for (size_t i = 0; i < draws.size();) {
         const RenderPacket& a = *draws[i]->packet;
@@ -582,7 +588,9 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
     }
 
     // Cienie RT: atlas niepotrzebny - od razu zwalniamy ćwiartki (bez wygaszania - promienie dają cień od tej klatki).
-    if (rtShadowsActive()) {
+    // Wyjątek: w kadrze są obiekty cieniowane forward (szkło, przezroczyste) - nie mają piksela w masce cieni RT,
+    // więc światła lokalne rzucają na nie cień zwykłą mapą (powierzchnie deferred i tak biorą cień z promieni).
+    if (rtShadowsActive() && !forwardShadedInView_) {
         for (auto& slot : localShadowSlots_) slot = {};
         return;
     }

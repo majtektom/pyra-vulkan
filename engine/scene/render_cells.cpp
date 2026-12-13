@@ -57,6 +57,14 @@ uint64_t cellKey(int64_t x, int64_t z) {
     return (static_cast<uint64_t>(x) << 32) | (static_cast<uint64_t>(z) & 0xffffffffu);
 }
 
+// Czy prostopadłościan leży w zasięgu BVH śledzenia promieni (kula wokół kamery, ShadowCullVolumes::rayTracingReach):
+// poza kadrem nie widać go na ekranie, ale promień odbicia albo oświetlenia może w niego trafić.
+bool withinRayTracingReach(const Vec3& min, const Vec3& max, const Vec3& camera, const ShadowCullVolumes& v) {
+    if (v.rayTracingReach <= 0.0f) return false;
+    const Vec3 nearest{std::clamp(camera.x, min.x, max.x), std::clamp(camera.y, min.y, max.y), std::clamp(camera.z, min.z, max.z)};
+    return lengthSq(nearest - camera) <= v.rayTracingReach * v.rayTracingReach;
+}
+
 // Czy prostopadłościan może rzucić cień w kadr: trafia w kwadrat którejś kaskady słońca i w obszar jej odbiorców
 // (shadow_receivers.h) albo w zasięg światła lokalnego z cieniem. Dane są z poprzedniej klatki (kamera mogła się
 // przesunąć albo obrócić), więc zapas jest duży: 10% mapy w x/y i 10% szerokości kaskady w głębokości.
@@ -274,7 +282,8 @@ void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frust
             const bool outside = !frustum->intersects(block.min, block.max);
             const bool occluded = !outside && hiz && hizOccluded(*hiz, block.min, block.max, hizCameraMove);
             if (outside || occluded) {
-                const bool casts = block.anyShadows && castsIntoShadowVolumes(block.min, block.max, shadows, useReceivers);
+                const bool casts = (block.anyShadows && castsIntoShadowVolumes(block.min, block.max, shadows, useReceivers)) ||
+                                   withinRayTracingReach(block.min, block.max, camera, shadows);
                 if (occluded || casts)
                     debugBox(block.min, block.max, occluded ? RenderCellDebugState::Occluded : RenderCellDebugState::ShadowOnly, true);
                 if (!casts) {
@@ -297,7 +306,8 @@ void RenderCells::gather(std::vector<RenderVisit>& out, const ViewFrustum* frust
                     ++stats_.occludedCells;
                 }
                 if (hidden) {
-                    const bool casts = cell.anyShadows && castsIntoShadowVolumes(cell.min, cell.max, shadows, useReceivers);
+                    const bool casts = (cell.anyShadows && castsIntoShadowVolumes(cell.min, cell.max, shadows, useReceivers)) ||
+                                       withinRayTracingReach(cell.min, cell.max, camera, shadows);
                     if (occluded || casts)
                         debugBox(cell.min, cell.max, occluded ? RenderCellDebugState::Occluded : RenderCellDebugState::ShadowOnly, false);
                     if (!casts) continue;

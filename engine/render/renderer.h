@@ -83,6 +83,9 @@ struct ShadowCullVolumes {
     std::vector<Matrix4> sunCascades;                 // widok-projekcja kaskad słońca (ortho, x/y w [-1, 1])
     std::vector<CascadeReceivers> sunReceivers;       // obszar odbiorców każdej kaskady (shadow_receivers.h)
     std::vector<std::pair<Vec3, float>> localLights;  // światła lokalne z cieniem: pozycja i zasięg mapy cieni
+    // Śledzenie promieni włączone: komórki poza kadrem bliżej kamery niż ten promień idą do BVH (odbicia, oświetlenie
+    // i cienie RT widzą też to, czego nie ma w kadrze). 0 - RT wyłączone.
+    float rayTracingReach = 0.0f;
     // Kamera, dla której policzono odbiorców - po dużym ruchu (szybki obrót myszą) obszar odbiorców jest
     // nieaktualny i ekstrakcja testuje wtedy same kwadraty kaskad (receiversUsable).
     Matrix4 cameraView{};
@@ -260,7 +263,7 @@ public:
     [[nodiscard]] bool antialiasing() const;
     // Śledzenie promieni (ray query, karta z VK_KHR_ray_query - rayTracingSupported()). Oświetlenie RT: światło
     // otoczenia zebrane promieniami (niebo + jedno odbicie od okolicznych powierzchni) zamiast nieba x GTAO.
-    // Cienie RT: promień do każdego światła zamiast map cieni (wszystkie światła, ostre na każdą odległość). Dotyczy
+    // Cienie RT: promień do każdego światła zamiast map cieni (wszystkie światła, bez kaskad; miękkie - niżej). Dotyczy
     // sceny nieprzezroczystej (deferred); szkło i woda zostają przy mapach cieni. ENGINE_RT_GI=0|1, ENGINE_RT_SHADOWS=0|1
     // - stan od startu, ENGINE_RAYTRACING=0 - bez RT w ogóle.
     [[nodiscard]] bool rayTracingSupported() const;
@@ -268,10 +271,19 @@ public:
     [[nodiscard]] bool rayTracedLighting() const;
     void setRayTracedShadows(bool enabled);
     [[nodiscard]] bool rayTracedShadows() const;
+    // Miękkie cienie RT (domyślnie włączone): promień każdego piksela biegnie do innego punktu źródła światła
+    // (LightComponent::sourceSize), deferred uśrednia sąsiednie piksele w półcieniu - cień rozmywa się z odległością
+    // od rzucającego, a przy styku zostaje ostry. Wyłączone - ostre cienie z promienia do środka światła.
+    // ENGINE_RT_SOFT_SHADOWS=0|1 - stan od startu.
+    void setRayTracedSoftShadows(bool enabled);
+    [[nodiscard]] bool rayTracedSoftShadows() const;
     // Odbicia RT: gładkie i średnio chropowate powierzchnie (do chropowatości 0,7) odbijają prawdziwe otoczenie
     // zamiast mapy nieba (IBL) - posadzka pokazuje ściany i bryły. ENGINE_RT_REFLECTIONS=0|1 - stan od startu.
     void setRayTracedReflections(bool enabled);
     [[nodiscard]] bool rayTracedReflections() const;
+    // Czy w tej klatce potrzebne jest BVH sceny (włączony któryś przebieg RT) - ekstrakcja zbiera wtedy osobną listę
+    // geometrii (RenderScene::setCollectRayTracing), niezależną od cieni.
+    [[nodiscard]] bool rayTracingSceneNeeded() const;
     // Bufor siatki zwolniony przez MeshManager - zbudowane z niego BVH idą do usunięcia (woła Engine).
     void forgetRayTracingBuffer(VkBuffer buffer);
     // Światła w klastrach: piksel liczy tylko światła lokalne, które do niego sięgają (do 256 świateł w scenie,
