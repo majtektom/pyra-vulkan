@@ -207,6 +207,12 @@ Tutorial `37_multithreading.cpp` łańcuchowo przekazuje pracę między wątkami
 i psuje sens wielowątkowości. Najpierw zmierzyć, czy recording jest wąskim
 gardłem.
 
+- [x] Światła w klastrach (clustered shading, `renderer_lights.cpp`) - zrobione: do 256 świateł, 16x9x24 klastry,
+  250 świateł 30,5 -> 3,6 ms GPU. Dalej można: światła lokalne z cieniem poza atlasem 4 (więcej map cieni),
+  ~~klastry także dla froxeli mgły~~ (zrobione - lampy w mgle, `ENGINE_FOG_LIGHTS`); lampy w Osadnikach i Imperium.
+- [x] `VK_KHR_robustness2` (`ENGINE_ROBUSTNESS`) i panel debugowania renderera w grze (`RenderDebugWindow`, F6) -
+  zrobione (wnioski z porównania z Vulkan-Tutorial `simple_engine`).
+
 ### 7.4. Opcjonalne / przyszłość
 
 - [ ] Ray query (BLAS/TLAS) do opcjonalnych cieni i refleksji.

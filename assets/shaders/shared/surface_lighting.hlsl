@@ -14,6 +14,7 @@
 #include "shared/shadow_pcf.hlsl"
 #include "shared/fog_of_war.hlsl"
 #include "shared/sh9.hlsl"
+#include "shared/light_clusters.hlsl"
 
 // Ile światła otoczenia odbija powierzchnia (całka BRDF po półkuli) dla danego F0, chropowatości i kąta patrzenia -
 // druga połowa metody "split sum" (pierwsza to rozmyta mapa otoczenia). Dokładnie to tabela 2D liczona z góry;
@@ -69,12 +70,12 @@ float3 environmentSpecular(SurfaceData s, float3 V, float NdotV, float3 F0)
     float3 result = sky * Fenv * gloss * s.ao;
     // Słońce: plama wokół kierunku odbicia. Wykładnik rośnie z gładkością (ostry błysk na lakierze),
     // a jasność bierzemy z pierwszego światła kierunkowego (radiance = kolor * intensywność).
-    const uint count = min(lightCount, 16u);
-    for (uint i = 0; i < count; i++)
+    // Światła kierunkowe leżą na początku tablicy sceneLights.
+    for (uint i = 0; i < directionalLightCount; i++)
     {
-        if (uint(lights[i].direction.w) != 1u) continue;
-        const float3 L = normalize(lights[i].direction.xyz);
-        const float3 radiance = lights[i].color.rgb * lights[i].color.w;
+        const LightData light = sceneLights[i];
+        const float3 L = normalize(light.direction.xyz);
+        const float3 radiance = light.color.rgb * light.color.w;
         const float cosR = saturate(dot(R, L));
         const float exponent = exp2(9.0 * smoothness);           // gładkie: 512, chropowate: 1
         const float lobe = pow(cosR, exponent) * gloss;
@@ -146,28 +147,117 @@ float sheenVisibility(float NdotL, float NdotV)
 }
 
 // Światło padające na powierzchnię: wszystkie źródła (PBR Cook-Torrance) z cieniami + światło otoczenia + emisja.
+// =====================================================================================
+// Podglądy danych (panel F6, Renderer::setDebugView, ENGINE_DEBUG_VIEW=<numer>) - numery kDebug* w globals.hlsl
+// = RenderDebugView w engine/render/renderer.h. Zamiast oświetlonego obrazu powierzchnia pokazuje jedną swoją
+// wielkość. Liczy je shadeSurface, więc działają tak samo dla G-Buffera (deferred) i obiektów forward (szkło, woda).
+// =====================================================================================
+// Czy bieżący podgląd zastępuje kolor powierzchni (wtedy bez mgły i atmosfery).
+bool surfaceDebugViewActive()
+{
+    return debugView != 0u && debugView <= kDebugLastSurfaceView;
+}
+
+// Wartość 0..1 jako szarość, której JASNOŚĆ NA EKRANIE odpowiada liczbie (swapchain sRGB rozjaśnia ciemne
+// wartości liniowe - potęga 2,2 to znosi): chropowatość 0,5 wygląda jak szarość 50%.
+float3 debugScalar(float v)
+{
+    return pow(saturate(v), 2.2).xxx;
+}
+
+// Barwa kaskady cieni słońca: czerwona, zielona, niebieska, żółta; poza zasięgiem cieni - szara.
+float3 cascadeColor(float3 worldPos)
+{
+    const float viewDepth = abs(mul(view, float4(worldPos, 1.0)).z);
+    const uint count = max(1u, directionalShadowCascadeCount);
+    if (shadowsEnabled == 0u || viewDepth > directionalShadowSplits[count - 1u]) return float3(0.25, 0.25, 0.25);
+    uint index = 0u;
+    [unroll]
+    for (uint i = 0u; i + 1u < 4u; ++i)
+    {
+        if (i + 1u >= count) break;
+        index += (viewDepth > directionalShadowSplits[i]) ? 1u : 0u;
+    }
+    const float3 colors[4] = {float3(1.0, 0.25, 0.25), float3(0.25, 1.0, 0.25), float3(0.3, 0.45, 1.0), float3(1.0, 1.0, 0.25)};
+    return colors[min(index, 3u)];
+}
+
+// Kolor podglądu danej powierzchni (debugView 1..12 poza "samym światłem", które liczy shadeSurface).
+float3 surfaceDebugColor(SurfaceData s, Texture2DArray<float> shadowMap, SamplerComparisonState shadowCmp)
+{
+    if (debugView == kDebugAlbedo) return s.albedo;
+    if (debugView == kDebugNormals) return pow(saturate(s.normal * 0.5 + 0.5), 2.2);   // x czerwień, y zieleń, z błękit
+    if (debugView == kDebugDepth)
+    {
+        // Odległość od kamery (pierwiastek - więcej odcieni blisko): blisko biało, ciemno przy końcu zasięgu cieni słońca (tyle
+        // gra uważa za "bliską okolicę"; bez cieni - daleka płaszczyzna). Ciemne linie co podwojenie odległości
+        // (1, 2, 4, 8... jednostek) - widać kolejne odległości także dalej, gdzie szarość już się nie zmienia.
+        const float d = distance(cameraPos.xyz, s.worldPos);
+        const uint count = max(1u, directionalShadowCascadeCount);
+        const float range = shadowsEnabled != 0u ? max(directionalShadowSplits[count - 1u], 10.0) : max(clusterFar, 10.0);
+        const float octave = log2(1.0 + d);
+        const float grey = 1.0 - 0.9 * sqrt(saturate(d / range));
+        const float contour = 1.0 - 0.6 * saturate(1.0 - abs(frac(octave) - 0.5) * 2.0 / max(fwidth(octave) * 1.5, 1e-4));
+        return debugScalar(grey * contour);
+    }
+    if (debugView == kDebugRoughness) return debugScalar(s.roughness);
+    if (debugView == kDebugMetallic) return debugScalar(s.metallic);
+    if (debugView == kDebugOcclusion) return debugScalar(s.ao);   // AO materiału razy GTAO (deferred mnoży przed)
+    if (debugView == kDebugEmission) return s.emissive;
+    if (debugView == kDebugClearcoat) return debugScalar(s.clearcoat);
+    if (debugView == kDebugSunShadow)
+    {
+        float shadow = 1.0;
+        if (shadowsEnabled != 0u && directionalLightCount > 0u)
+            shadow = sampleShadowPcf(shadowMap, shadowCmp, sceneLights[0], s.worldPos, s.normal);
+        return debugScalar(shadow);
+    }
+    if (debugView == kDebugOverdraw) return float3(0.0, 0.0, 0.0);   // licznik ma tylko G-Buffer (deferred.hlsl)
+    if (debugView == kDebugCascades)
+    {
+        // Barwa kaskady na szarości albedo - widać, który obiekt leży w której kaskadzie.
+        const float grey = 0.35 + 0.65 * dot(s.albedo, float3(0.2126, 0.7152, 0.0722));
+        return cascadeColor(s.worldPos) * grey;
+    }
+    // kDebugReflections: każda powierzchnia jak lustro - widać samą mapę otoczenia (czy niebo trafiło do niej
+    // we właściwych kierunkach).
+    const float3 V = normalize(cameraPos.xyz - s.worldPos);
+    return environmentMap.SampleLevel(environmentSampler, reflect(-V, s.normal), 0.0).rgb;
+}
+
 // shadowMap / shadowCmp: tablica map cieni (deferred ma ją w set 1, forward - globalShadowMap z set 0).
 float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerComparisonState shadowCmp)
 {
+    if (surfaceDebugViewActive())
+    {
+        if (debugView != kDebugLightingOnly) return surfaceDebugColor(s, shadowMap, shadowCmp);
+        // Samo światło: ta sama scena, ale każda powierzchnia jasnoszara, matowa i bez emisji - widać, skąd
+        // przychodzi światło i gdzie są cienie, bez tekstur.
+        s.albedo = float3(0.7, 0.7, 0.7);
+        s.metallic = 0.0;
+        s.roughness = 0.8;
+        s.emissive = float3(0.0, 0.0, 0.0);
+        s.clearcoat = 0.0;
+        s.sheenColor = float3(0.0, 0.0, 0.0);
+        s.iridescence = 0.0;
+        s.anisotropy = 0.0;
+    }
     float3 N = s.normal;
     if (lightingEnabled == 0u)
     {
         // Bez oświetlenia: sama tekstura; cień tylko przyciemnia, z siłą zależną od siły słońca (noc - bez cieni).
         float3 color = s.albedo;
-        if (shadowsEnabled != 0u && lightCount > 0u)
+        if (shadowsEnabled != 0u && directionalLightCount > 0u)
         {
-            float shadow = sampleShadowPcf(shadowMap, shadowCmp, lights[0], s.worldPos, N);
-            float strength = saturate(lights[0].color.w * 0.5);
+            const LightData sun = sceneLights[0];
+            float shadow = sampleShadowPcf(shadowMap, shadowCmp, sun, s.worldPos, N);
+            float strength = saturate(sun.color.w * 0.5);
             color *= lerp(1.0, lerp(0.35, 1.0, shadow), strength);
         }
         return color;
     }
 
     float3 V = normalize(cameraPos.xyz - s.worldPos);
-    // ENGINE_IBL_DEBUG=1 (iblEnabled == 2): każda powierzchnia jak lustro - widać samą mapę otoczenia (czy niebo
-    // trafiło do niej we właściwych kierunkach).
-    if (iblEnabled == 2u)
-        return environmentMap.SampleLevel(environmentSampler, reflect(-V, N), 0.0).rgb;
     float NdotV = max(dot(N, V), 0.0);
     float roughness = max(s.roughness, 0.04);
     float3 F0 = lerp(float3(0.04, 0.04, 0.04), s.albedo, s.metallic);
@@ -190,19 +280,21 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
 
     float3 Lo = float3(0.0, 0.0, 0.0);
     float3 coatLo = float3(0.0, 0.0, 0.0);
-    uint count = min(lightCount, 16u);
-    for (uint i = 0; i < count; i++)
+    // Światła działające w tym punkcie: kierunkowe + lista klastra (shared/light_clusters.hlsl).
+    const LightRange range = lightsAt(s.worldPos);
+    for (uint k = 0; k < range.total; k++)
     {
+        const LightData light = sceneLights[lightIndexIn(range, k)];
         float3 L;
         float3 radiance;
         uint valid;
-        unpackDirectLight(lights[i], s.worldPos, L, radiance, valid);
+        unpackDirectLight(light, s.worldPos, L, radiance, valid);
         if (valid == 0u) continue;
         // Światło padające od tyłu powierzchni (N·L <= 0) jej nie oświetla - nie marnuj próbek mapy cieni.
         // Wyjątek: rozpraszanie podpowierzchniowe - światło przechodzi przez materiał na stronę w cieniu.
         const float NdotL = dot(N, L);
         if (NdotL <= 0.0 && subsurface <= 0.0) continue;
-        float shadow = (shadowsEnabled != 0u) ? sampleShadowPcf(shadowMap, shadowCmp, lights[i], s.worldPos, N) : 1.0;
+        float shadow = (shadowsEnabled != 0u) ? sampleShadowPcf(shadowMap, shadowCmp, light, s.worldPos, N) : 1.0;
         if (NdotL > 0.0)
         {
             if (s.anisotropy > 0.0)
@@ -254,12 +346,17 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
         coatEnv = environmentSpecular(coatSurface, V, NdotV, coatF0) * coat;
     }
     const float3 underCoat = (ambient + Lo + envSpecular) * (1.0 - coatFresnel);
-    return max(underCoat + coatLo + coatEnv + s.emissive, 0.0);
+    const float3 lit = max(underCoat + coatLo + coatEnv + s.emissive, 0.0);
+    // Podgląd klastrów: barwa liczby świateł lokalnych w klastrze tego punktu na tle przyciemnionej sceny.
+    if (lightClusterDebug != 0u && lightClustersEnabled != 0u)
+        return lerp(lit * 0.3, lightClusterHeat(range.total - range.directional), 0.6);
+    return lit;
 }
 
 // To, co leży między kamerą a powierzchnią: mgła odległości i mgła wojny (nieodkryty teren).
 float3 applyAtmosphere(float3 color, float3 worldPos)
 {
+    if (surfaceDebugViewActive()) return color;   // podgląd danych bez mgły
     if (fogEnabled != 0u)
     {
         float dist = distance(cameraPos.xyz, worldPos);

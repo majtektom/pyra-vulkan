@@ -65,7 +65,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - GTAO (`renderer_ao.cpp`, `ao/gtao.hlsl`): po G-Bufferze, wynik w bindless "gtao", deferred mnoży nim tylko
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
-  `ENGINE_AO_DEBUG=1` - samo AO. Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
+  `ENGINE_AO_DEBUG=1` - samo AO (materiał x GTAO; podgląd panelu F6). Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
 - Etykiety Vulkan (RenderDoc/Nsight): sekcje profilera GPU (`gpuProfiler_->scope`) są też etykietami; własne -
   `vk::DebugLabel`, nazwy obiektów `VulkanImage::setName`/`VulkanBuffer::setName`/`vk::setObjectName`
   (`render/backend/debug_utils.h`, bez zależności od biblioteki Vulkana - linkują go testy). `ENGINE_DEBUG_LABELS=0` wyłącza.
@@ -82,6 +82,26 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.hlsl`; działa
   tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.hlsl`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.hlsl` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.hlsl`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/sh9.hlsl`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `surface_lighting.hlsl`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
+- Światła w klastrach (`renderer_lights.cpp`, `lighting/light_cluster_build.hlsl`, `shared/light_clusters.hlsl`):
+  do 256 świateł (`kMaxLights`) w buforze `sceneLights` (binding 6 setu 0, kierunkowe pierwsze), compute co klatkę
+  wpisuje do 16x9x24 klastrów (binding 7) światła lokalne sięgające klastra (maks. 63). Nowa pętla po światłach w
+  shaderze: `lightsAt(pozycja)` + `lightIndexIn` - nie `for (i < lightCount)`. W HLSL `?:` liczy obie gałęzie -
+  odczyt bufora tylko w `if` (inaczej zawieszenie karty). `ENGINE_LIGHT_CLUSTERS=0`, `ENGINE_LIGHT_CLUSTERS_DEBUG=1`
+  (mapa cieplna); pokaz ponad 120 świateł: 15_lights_materials. Cień: atlas ma 4 miejsca - dostają je światła wg
+  `LightComponent::shadowPriority`, potem najbliższe `Renderer::setShadowFocus` (bohater; domyślnie kamera), z płynnym
+  przejściem 0,3 s (siła w `lightViewProj[1][0][0]` świateł lokalnych); `castShadows = false` - nigdy. Mgła wolumetryczna świeci wokół świateł lokalnych (te same klastry): `Engine::setVolumetricFogLightGlow`,
+  mapa `fog.lightGlow`, `ENGINE_FOG_LIGHTS=<siła>|0`; plastry froxeli w odległości t^2 x zasięg (zmiana rozkładu =
+  `fog_volume.hlsl` i `fog_composite.hlsl` razem). `VK_KHR_robustness2`: `ENGINE_ROBUSTNESS=0|1|2` (domyślnie 1 -
+  obrazy i puste deskryptory, 2 - też bufory).
+- Panel debugowania renderera `RenderDebugWindow` (`feature/gui/render_debug_window.h`): F6 w 08_game
+  (`GAME08_RENDER_DEBUG=1`), 03_flyaround (`FLY_RENDER_DEBUG=1`) i 15_lights_materials (`LM_RENDER_DEBUG=1`) - ptaszki efektów i czasy GPU na ekranie.
+  Nowy przełącznik efektu renderera = setter + getter w `Renderer` i ptaszek w panelu. Lista "Podgląd" =
+  `Renderer::setDebugView(RenderDebugView)` (`ENGINE_DEBUG_VIEW=<numer>`): albedo, normalne, głębia, chropowatość,
+  metaliczność, AO, emisja, lakier, samo światło, cień słońca, kaskady, odbicia IBL (liczy `shadeSurface` - deferred
+  i forward razem, `surfaceDebugColor` w `surface_lighting.hlsl`), overdraw G-Buffera (`packGBuffer` pisze 1, potoki
+  dodają na celu 1 - przebudowa; gry przełączają przez `Engine::setRenderDebugView`), mapy cieni i mapa HDR (tonemap).
+  Nowy podgląd = wartość enum (renderer.h), stała `kDebug*` w `globals.hlsl` i nazwa w `renderDebugViewName`.
+  Ptaszek "Siatka" w panelu idzie przez `Engine::setWireframeEnabled` (sam renderer nie przełącza potoków terenu). Dawne `ENGINE_AO/IBL/HDR_DEBUG` to ten sam tryb.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
 - Walidacja Vulkan jest WYŁĄCZONA w buildzie Release (zjadała ~90% czasu klatki na CPU); Debug domyślnie włącza
@@ -206,7 +226,7 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   `uvScrollSpeed` używa `timeSeconds` z UBO. Do paczki parametry trafiają przez `MaterialShaderParams` (`render_types.h`,
   `shaderParams`). Nowy shader zwykłych siatek: tekstury przez `sampleMaterialTexture`/`materialNormal`/
   `materialEmission`, UV przez `materialUv` (`shared/material_sampling.hlsl`). Galeria wszystkich materiałów:
-  03_flyaround (`material_gallery.cpp`, `FLY_CAMERA=0,7,-24,0,1,-44`).
+  15_lights_materials (`material_gallery.cpp`, `LM_VIEW=2`; kamera `LM_CAMERA=x,y,z,celX,celY,celZ`).
 - Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
   idą wtedy potokiem `gbufferDoubleSidedPipeline_`, a `shadeGBuffer` odwraca normalną tylnej strony (`SV_IsFrontFace`).
 - Obraz zapisywany z compute (`RWTexture*`): glslang bez atrybutu deklaruje format `Rgba32f` - obraz innego formatu
@@ -335,7 +355,8 @@ teren przez `TerrainQuery`, wejście jako `HeroCommand`), `app/` (`RpgApp`: mode
 HUD), `test/`. Moment trafienia ciosu liczy symulacja (`AttackDef::impact`), animacja dostaje tempo
 `czas klipu / AttackDef::duration`. Menu (`app_menus.cpp`: menu główne, pauza, sterowanie, `GameSettingsWindow`; ustawienia w `save/rpg_settings.json`),
 teren z 8 warstw z reguł (`app_terrain.cpp`). Tryby: `RPG_UITEST=1` (start w menu, klika 'Nowa gra'; testy symulacji na KOPII `World`, bez śladów w grze),
-`RPG_AUTOPLAY=<s>` + `RPG_SPEED=<x>` (bot przechodzi misję, log `[autoplay]`), `RPG_CAMERA=<odl>`, `RPG_OPEN=game|pause|settings|controls`, `RPG_SHOWCASE=1` (modele roślin w rzędzie), `RPG_HOUR=<godzina>` (start o danej porze; zegar `World::clockHours`, pora dnia - `app_daynight.cpp`).
+`RPG_AUTOPLAY=<s>` + `RPG_SPEED=<x>` (bot przechodzi misję, log `[autoplay]`), `RPG_CAMERA=<odl>`, `RPG_OPEN=game|pause|settings|controls`, `RPG_SHOWCASE=1` (modele roślin w rzędzie), `RPG_HOUR=<godzina>` (start o danej porze; zegar `World::clockHours`, pora dnia - `app_daynight.cpp`; latarnie,
+okna i pochodnie nocą - `app_lights.cpp`; `RPG_HERO_AT=house|tent` - bohater przy lampie, do zrzutów cieni).
 Roślinność: modele drzew/krzewów/trawy (`app_vegetation.cpp`), drzewa to rekwizyty świata z kolizją, krzewy i trawa - dekoracja aplikacji.
 Teren: `assets/teren/rpg_wyspa/terrain.json` (heightmapa wyspy, gęstsze kafelkowanie tekstur), mapa `assets/maps/rpg_dolina.map`.
 Fizyka (`world/world_physics.cpp`): rekwizyty statyczne, żywe postacie = kinematyczne kapsuły (ruch liczy gra), skrzynie/beczki/mikstury

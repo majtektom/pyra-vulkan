@@ -58,6 +58,7 @@ note right
   lokalne wolumeny (doliny)
   kierunek słońca
   mapa cieni słońca (promienie)
+  światła lokalne z klastrów (lampy)
 end note
 :tekstura 3D z rozproszeniem;
 :composite (fog_composite)\npróbkuje froxele na pikselu ekranu;
@@ -105,6 +106,21 @@ ciemniejszą mgłę. Zestaw 0 compute to dane klatki (`globals.hlsl`: UBO ze
 `ENGINE_FOG_SHADOWS=0` - jak dawniej (porównania). Rozdzielczość froxeli
 (160 x 90) daje miękkie smugi - ostre promienie przez pojedyncze liście wymagałyby
 gęstszej siatki albo marszu promieni w pełnej rozdzielczości.
+
+### Plastry gęściej przy kamerze
+
+Plaster `z` (z 64) leży w odległości `t^2 * fogRadius`, gdzie `t = (z + 0,5) / 64` - przy zasięgu 1500
+pierwszy plaster ma 0,4 m, na 20 m plaster ma ok. 5 m, na 1000 m ok. 38 m (dawniej wszędzie 23 m).
+`fog_composite.hlsl` liczy odwrotnie: `t = sqrt(odległość / fogRadius)`. Zmiana rozkładu = oba pliki naraz.
+
+### Lampy w mgle
+
+Froxel dodaje też światło lamp, ognisk i pochodni (`localLightsInFog`): bierze listę świateł swojego klastra
+(te same klastry co oświetlenie powierzchni, [09](09_render_potoki.md#światła-w-klastrach)), jasność z
+`unpackDirectLight` (tłumienie, stożek reflektora) i rozpraszanie równe we wszystkie strony (1/4pi), bez cieni -
+łuna świeci kulą także za ścianą. Fizycznie (siła 1) w rzadkiej mgle prawie jej nie widać, więc gra podaje
+mnożnik: `Engine::setVolumetricFogLightGlow(12)` (11_rpg), mapa JSON `fog.lightGlow`, `ENGINE_FOG_LIGHTS=<siła>`
+(0 wyłącza, wygrywa z grą). Koszt w nocnej wiosce 11_rpg (12 świateł): ok. 0,015 ms GPU.
 
 `setSunDirection` ma sens, gdy jest słońce (kierunkowe światło). `Engine` robi to
 automatycznie w `renderFrame`, jeśli mgła jest dodana.

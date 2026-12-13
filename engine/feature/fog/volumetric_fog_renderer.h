@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdlib>
+#include <algorithm>
 
 #include <array>
 #include <cstdint>
@@ -57,6 +59,11 @@ public:
     // Promienie słońca: mgła w cieniu (drzew, gór) dostaje tylko światło nieba, oświetlona - też słońce.
     // ENGINE_FOG_SHADOWS=0 wyłącza przy starcie (porównania).
     void setSunShadows(bool enabled) { sunShadows_ = enabled; }
+    // Poświata świateł lokalnych (lampy, ogniska) w mgle - z list klastrów świateł, bez cieni. 1 = rozpraszanie
+    // fizyczne (w rzadkiej mgle prawie niewidoczne), więcej - wyraźniejsze kule światła; 0 wyłącza.
+    // ENGINE_FOG_LIGHTS=<siła> wygrywa z grą (porównania).
+    void setLocalLightGlow(float strength) { if (!std::getenv("ENGINE_FOG_LIGHTS")) localLightGlow_ = std::max(strength, 0.0f); }
+    [[nodiscard]] float localLightGlow() const { return localLightGlow_; }
     bool sunShadows() const { return sunShadows_; }
     void setLocalVolumes(std::vector<LocalFogVolume> volumes);
     const std::vector<LocalFogVolume>& localVolumes() const { return localVolumes_; }
@@ -98,6 +105,7 @@ private:
     float waterLevel_ = 0.0f;
     bool hasWater_ = false;
     bool sunShadows_ = true;
+    float localLightGlow_ = 1.0f;
     Vec3 fogColor_{0.575f, 0.68f, 0.88f};
     Vec3 sunDirection_ = normalize(Vec3{0.32f, -0.77f, 0.56f}); // ~50° nad horyzontem
     std::vector<LocalFogVolume> localVolumes_;

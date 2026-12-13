@@ -27,6 +27,8 @@
 [[vk::binding(1, 0)]] Texture2D<float4> uiColor;      // warstwa GUI: kolor liniowy przemnożony przez alfę
 [[vk::binding(1, 0)]] SamplerState uiSampler;
 [[vk::binding(2, 0)]] Texture2D<float4> bloomColor;   // poświata jasnych miejsc (połowa rozdzielczości, post/bloom.hlsl)
+[[vk::binding(3, 0)]] Texture2DArray<float> shadowMaps;   // mapy cieni (kaskady słońca + atlas świateł) - podgląd F6
+[[vk::binding(3, 0)]] SamplerState shadowPreviewSampler;
 
 [[vk::push_constant]] cbuffer TonemapPush
 {
@@ -36,11 +38,11 @@
     uint uiPresent;         // 0 - w tej klatce nie było nakładek (warstwa GUI nieczyszczona - nie czytać)
     float paperWhiteNits;   // jasność bieli papieru (1,0 sceny) w nitach - ekran HDR
     float peakNits;         // jasność szczytowa ekranu HDR w nitach
-    uint debugView;         // ENGINE_HDR_DEBUG=1: mapa jasności zamiast obrazu (ile pikseli jest jaśniejszych od bieli)
+    uint debugView;         // 1 - mapa jasności zamiast obrazu (ile pikseli jest jaśniejszych od bieli), 2 - mapy cieni
     float bloomIntensity;   // ile poświaty dodać przed krzywą (0 = bloom wyłączony)
     uint antialiasing;      // 1 - FXAA (Renderer::setAntialiasing, ENGINE_FXAA)
-    uint pushPad0;
-    uint pushPad1;
+    uint shadowCascades;    // ile kaskad słońca jest w użyciu (podgląd map cieni)
+    uint shadowLocalLayer;  // warstwa atlasu cieni świateł lokalnych (kLocalShadowLayer)
     uint pushPad2;
 };
 
@@ -133,7 +135,7 @@ float3 sceneDisplayColor(int2 p)
     // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
     if (bloomIntensity > 0.0)
         hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * bloomIntensity;
-    if (debugView != 0u) {
+    if (debugView == 1u) {
         // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:
         // zielony 1-2x, żółty 2-4x, pomarańczowy 4-8x, czerwony > 8x. Tylko kolorowe miejsca zyskują na ekranie HDR.
         const float m = max(hdr.r, max(hdr.g, hdr.b));
@@ -157,11 +159,65 @@ float3 sceneDisplayColor(int2 p)
     return hdrShoulder(hdr, peakNits / paperWhiteNits);
 }
 
+// Podgląd map cieni (debugView == 2): ekran podzielony na 3 x 2 pola - kaskady słońca (ramki w barwach podglądu
+// "Kaskady cieni": czerwona, zielona, niebieska, żółta) i atlas 2 x 2 świateł lokalnych (biała ramka).
+// Jasno - blisko światła, czarno - nic nie rzuca cienia (bufor wyczyszczony do 1).
+float3 shadowMapPreview(int2 pixel)
+{
+    uint w, h;
+    hdrColor.GetDimensions(w, h);
+    const float2 cell = float2(w, h) / float2(3.0, 2.0);
+    const int2 cellIndex = min(int2(float2(pixel) / cell), int2(2, 1));
+    const uint tile = uint(cellIndex.y * 3 + cellIndex.x);
+    // Kwadrat na środku pola z marginesem; współrzędne 0..1 wewnątrz kwadratu.
+    const float side = min(cell.x, cell.y) * 0.92;
+    const float2 origin = (float2(cellIndex) + 0.5) * cell - side * 0.5;
+    const float2 uv = (float2(pixel) + 0.5 - origin) / side;
+    const float3 background = float3(0.02, 0.02, 0.03);
+    if (any(uv < 0.0) || any(uv > 1.0)) return background;
+
+    uint layer;
+    float3 frame;
+    const float3 cascadeFrames[4] = {float3(1.0, 0.25, 0.25), float3(0.25, 1.0, 0.25), float3(0.3, 0.45, 1.0), float3(1.0, 1.0, 0.25)};
+    if (tile < min(shadowCascades, 4u)) { layer = tile; frame = cascadeFrames[tile]; }
+    else if (tile == 4u) { layer = shadowLocalLayer; frame = float3(1.0, 1.0, 1.0); }
+    else return background;
+    // Ramka 3 px; atlas świateł ma też linie podziału na ćwiartki.
+    const float border = 3.0 / side;
+    if (any(uv < border) || any(uv > 1.0 - border)) return frame;
+    if (tile == 4u && any(abs(uv - 0.5) < border * 0.5)) return frame * 0.5;
+    // Automatyczny kontrast: scena zajmuje zwykle wąski pasek głębokości mapy (kaskada sięga daleko za nią,
+    // atlas ma perspektywę - prawie wszystko blisko 1). Najbliższa i najdalsza głębokość z siatki 6 x 6 próbek pola
+    // (w atlasie - z ćwiartki), bez pustych tekseli (1 = nic nie rzuca cienia) - jasno najbliżej światła.
+    const float depth = shadowMaps.SampleLevel(shadowPreviewSampler, float3(uv, layer), 0.0);
+    if (depth >= 1.0) return float3(0.0, 0.0, 0.0);
+    const float2 area = tile == 4u ? float2(0.5, 0.5) : float2(1.0, 1.0);
+    const float2 areaStart = tile == 4u ? floor(uv * 2.0) * 0.5 : float2(0.0, 0.0);
+    float nearest = 1.0;
+    float farthest = 0.0;
+    for (int y = 0; y < 6; ++y)
+    {
+        for (int x = 0; x < 6; ++x)
+        {
+            const float2 p = areaStart + (float2(x, y) + 0.5) / 6.0 * area;
+            const float d = shadowMaps.SampleLevel(shadowPreviewSampler, float3(p, layer), 0.0);
+            if (d < 1.0) { nearest = min(nearest, d); farthest = max(farthest, d); }
+        }
+    }
+    nearest = min(nearest, depth);
+    farthest = max(farthest, depth);
+    return (0.15 + 0.85 * (1.0 - saturate((depth - nearest) / max(farthest - nearest, 1e-5)))).xxx;
+}
+
 // Piksel ekranu: scena (ekspozycja, krzywa, FXAA), nałożenie GUI, kodowanie dla ekranu (outputMode).
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     const int3 pixel = int3(input.position.xy, 0);
-    float3 color = sceneDisplayColor(pixel.xy);
+    float3 color;
+    if (debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
+        color = shadowMapPreview(pixel.xy);
+    else
+        color = sceneDisplayColor(pixel.xy);
     // FXAA: piksel na krawędzi mieszamy z sąsiadem po drugiej stronie krawędzi (po krzywej - jasne miejsca nie
     // dominują średniej). Większość pikseli kończy na pierwszym teście (brak krawędzi).
     if (antialiasing != 0u && debugView == 0u) {

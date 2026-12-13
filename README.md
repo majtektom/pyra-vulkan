@@ -26,14 +26,15 @@ Lista pakietów dla Fedory i Ubuntu znajduje się w dokumentacji.
 | Przykład | Co pokazuje |
 |---|---|
 | `01_rotating_triangle` | minimalna aplikacja 3D |
-| `03_flyaround` | modele 3DS/MD2/glTF, skybox, kamera FPS, galeria materiałów (szkło, metale, emisja, mapy, triplanar, paralaksa, metal szczotkowany, wypukłości bez teselacji i z teselacją) z napisami |
+| `03_flyaround` | modele 3DS/MD2/glTF (także animowane), skybox, kamera FPS |
 | `05_gui_demo` | okna, widgety, HUD |
 | `06_terrain` | teren LOD, splatting, ocean, mgła |
 | `07_shadows` | światła i cienie |
 | `09_vegetation` | roślinność i wiatr |
 | `10_settlers` | pełna gra RTS z AI, ekonomią i mgłą wojny |
 | `12_physics` | plac zabaw własnego silnika fizyki: stosy, przeguby (most i huśtawka na zawiasach, kołyska Newtona i druga na dwóch linach), ragdoll, CCD, kontroler postaci, basen z wodą i wyzwalaczem, domino z dwoma łukami, laboratorium (rzut, wahadło, sprężyna, odbicia), wielowątkowa fizyka + profil silnika (ENGINE_PROFILE=1; PHYS_SINGLE_THREAD=1 wyłącza wątki), zerwalna lina i ruchoma platforma, auto na promieniach, liny i tkaniny XPBD (flaga na wietrze, hamak łapiący skrzynię, skrzynia na linie), rozpad brył Voronoi (mur, kolumny i kryształ pękają od kuli, pocisku i wybuchu); strzelanie, chwytanie i rzucanie ciałami, wybuchy; debuger fizyki (F3) |
-| `11_rpg` | RPG akcji z kamerą z trzeciej osoby: postać glTF z animacjami zgranymi z ruchem, walka z goblinami, dwie misje (druga z wybuchami beczek z prochem), własna fizyka (skrzynie, beczki, ragdolle z kości modelu) |
+| `11_rpg` | RPG akcji z kamerą z trzeciej osoby: postać glTF z animacjami zgranymi z ruchem, walka z goblinami, dwie misje (druga z wybuchami beczek z prochem), własna fizyka (skrzynie, beczki, ragdolle z kości modelu), doba z nocą: latarnie, świecące okna, pochodnie i łuna w mgle |
+| `15_lights_materials` | światła i materiały: galeria kul (szkło, metale, lakier, emisja, mapy, triplanar, paralaksa, metal szczotkowany, wypukłości bez teselacji i z teselacją) z napisami, samochodzik ToyCar (lakier, szyby, meszek z glTF) i ponad 120 świateł naraz - ruchome, zmieniające barwę, reflektory z cieniem, parkiet 8 x 8, świetliki; dzień / noc (N), widoki 1-4 |
 | `13_space` | gra kosmiczna "Szlak Orbitalny" na silniku fizyki, misje na dwie planety (dalej i bliżej gwiazdy) i z powrotem, na Iskrę z asystą grawitacyjną Żaru i na daleki Szron (planista porównuje asystę z lotem wprost w pełnej grawitacji - metoda Encke'a; planety, księżyce i gwiazda też przyciągają się nawzajem), do punktu Lagrange'a L1 między Modrą a Perłą z utrzymaniem się w nim: start trzystopniowej rakiety, zakręt grawitacyjny, orbita, okno startowe i przelot na drugą planetę, korekty kursu, lądowanie na nogach (także precyzyjne przy bazie, z medalami), cumowanie do stopnia czekającego na orbicie, powrót przez atmosferę z nagrzewaniem poszycia (osłona ablacyjna dna, wejście dziobem przy dużej prędkości spala statek) na spadochronie; mapa z planowaniem wielu manewrów naraz (klik na torze dodaje kolejny, także w trakcie zapłonu), przyspieszenie czasu, autopilot etapów i całej misji (`J`, `SPACE_TEST=1`), samouczek pierwszej orbity; opis fizyki i podręcznik pilota: [examples/13_space/doc](examples/13_space/doc/README.md) |
 
 W Osadnikach zamek zapewnia 30 miejsc dla ludności, a każdy ukończony dom
@@ -48,6 +49,8 @@ Na monitorze lub telewizorze HDR (z HDR włączonym w ustawieniach systemu, np. 
 (słońce odbite w wodzie, niebo) świecą jaśniej. Jasne miejsca dostają poświatę (bloom), a metale i lakier
 odbijają prawdziwe niebo z chmurami (mapa otoczenia IBL odświeżana co pół sekundy; `ENGINE_IBL=0` wyłącza,
 `ENGINE_IBL_DEBUG=1` pokazuje każdą powierzchnię jak lustro). Bez HDR w systemie pole wraca do stanu wyłączonego.
+Panel debugowania renderera (przełączanie efektów, czasy GPU na ekranie): F6 w `03_flyaround` i `08_game`.
+
 Do testów: `ENGINE_HDR=1` (gry bez opcji HDR, np. 03_flyaround, 08_game), jasność
 `ENGINE_HDR_PEAK=<nity>` i `ENGINE_HDR_PAPER_WHITE=<nity>`;
 bloom: `ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY`, `ENGINE_BLOOM_THRESHOLD`, `ENGINE_BLOOM_KNEE`.

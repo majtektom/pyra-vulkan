@@ -44,5 +44,7 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 // Set compute shadera z jednym obrazem do zapisu (binding 0 = STORAGE_IMAGE), np. tablica nieba (skydome_renderer.cpp).
 // Push descriptor.
 [[nodiscard]] VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device);
+// Set z jednym buforem do zapisu w compute (push descriptor) - listy świateł klastrów.
+[[nodiscard]] VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device);
 
 }  // namespace engine3d

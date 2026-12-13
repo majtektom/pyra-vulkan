@@ -32,7 +32,8 @@ inline constexpr const char* kMoveDown = "move.down";
 void bindDefaultKeys(InputActionMap& map);
 
 // Obrót myszą i ruch akcjami dla aktywnej kamery sceny. Nic nie robi, gdy scena nie ma kamery.
-void update(Engine& engine, float deltaTime, float moveSpeed);
+// mouseLook = false - tylko ruch klawiszami (np. otwarty panel GUI, w który mysz klika).
+void update(Engine& engine, float deltaTime, float moveSpeed, bool mouseLook = true);
 
 } // namespace FlyCamera
 

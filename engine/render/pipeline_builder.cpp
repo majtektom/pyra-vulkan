@@ -187,6 +187,14 @@ void setFragmentShadingRateEnabled(bool enabled) { gFragmentShadingRate = enable
 // Czy coarseShading w ogóle zadziała (karta + ENGINE_VRS) - do logu i porównań.
 bool fragmentShadingRateEnabled() { return gFragmentShadingRate; }
 
+namespace {
+bool gCoarseShadingActive = true;
+}
+// Wybór potoku zgrubnego w trakcie gry (patrz nagłówek).
+void setCoarseShadingActive(bool active) { gCoarseShadingActive = active; }
+// Czy dodatki mają teraz rysować potokiem zgrubnym (i czy karta go ma).
+bool coarseShadingActive() { return gCoarseShadingActive && gFragmentShadingRate; }
+
 VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layout, const std::string& name) const {
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;

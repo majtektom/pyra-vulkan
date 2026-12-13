@@ -25,6 +25,7 @@
 #include "feature/gui/gui_static_text.h"
 #include "feature/gui/gui_track_bar.h"
 #include "feature/gui/gui_list_box.h"
+#include "feature/gui/render_debug_window.h"
 #include <filesystem>
 #include "object/gltf/model_gltf.h"
 #include "object/model_3ds.h"
@@ -55,6 +56,7 @@ constexpr const char* kActionMoveDown = "move.down";
 constexpr const char* kActionToggleDebug = "debug.toggle_overlay";
 constexpr const char* kActionToggleCells = "debug.render_cells";   // F4: podgląd bloków i komórek odrzucania
 constexpr const char* kActionFreezeCells = "debug.freeze_cells";   // F5: zamrożenie podglądu (obejrzenie z boku)
+constexpr const char* kActionRenderDebug = "debug.renderer";       // F6: panel debugowania renderera
 
 /**
  * @brief Stany maszyny UI / przepływu gry (UI Mode State Machine).
@@ -187,6 +189,7 @@ private:
         map.bindKey(kActionToggleDebug, SDL_SCANCODE_F2);
         map.bindKey(kActionToggleCells, SDL_SCANCODE_F4);
         map.bindKey(kActionFreezeCells, SDL_SCANCODE_F5);
+        map.bindKey(kActionRenderDebug, SDL_SCANCODE_F6);
     }
 
     /**
@@ -342,6 +345,11 @@ private:
 
             mapSelectionWindow_->setVisible(false);
         }
+
+        // Panel debugowania renderera (F6; GAME08_RENDER_DEBUG=1 - otwarty od startu, do zrzutów).
+        renderDebug_ = std::make_unique<RenderDebugWindow>(*guiMgr_, engine_);
+        renderDebug_->window()->setPosition(20, 240);   // pod nakładką debug (F2)
+        if (const char* v = std::getenv("GAME08_RENDER_DEBUG"); v && v[0] == '1') renderDebug_->toggle();
 
         wireGuiCallbacks();
         return true;
@@ -651,6 +659,8 @@ private:
             cellsFrozen_ = false;
         }
         if (e.actionPressed(kActionFreezeCells) && cellsDebug_) cellsFrozen_ = !cellsFrozen_;
+        if (e.actionPressed(kActionRenderDebug)) renderDebug_->toggle();
+        renderDebug_->update(dt);
 
         if (uiMode_ == UiMode::Game) {
             updateGameplay(dt, e, snap);
@@ -673,8 +683,10 @@ private:
         if (controller) {
             controller->moveSpeed = 152.0f;
             const float sensitivity = controller->mouseSensitivity;
-            controller->rotateYaw(-static_cast<float>(snap.mouseDeltaX) * sensitivity);
-            controller->rotatePitch(-static_cast<float>(snap.mouseDeltaY) * sensitivity);
+            if (!renderDebug_->visible()) {   // przy otwartym panelu F6 mysz klika w panel, nie obraca kamery
+                controller->rotateYaw(-static_cast<float>(snap.mouseDeltaX) * sensitivity);
+                controller->rotatePitch(-static_cast<float>(snap.mouseDeltaY) * sensitivity);
+            }
 
             const float velocity = controller->moveSpeed * dt;
             if (e.actionDown(kActionMoveForward)) controller->moveForward(velocity);
@@ -847,7 +859,7 @@ private:
 
         drawRenderCellsDebug(e);
         if (!debugOverlayEnabled_) {
-            e.setTextLabel("F2: debug", "ui", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
+            e.setTextLabel("F2: debug  F6: renderer", "ui", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
             return;
         }
 
@@ -861,7 +873,7 @@ private:
         const std::size_t activeEntities = active ? active->getEntities().size() : 0;
         const std::size_t gameEntities = gameScene_ ? gameScene_->getEntities().size() : 0;
 
-        e.setTextLabel("F2: debug ON", "ui", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
+        e.setTextLabel("F2: debug ON  F6: renderer", "ui", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
 
         std::ostringstream line1;
         line1 << "mode=" << modeText
@@ -1056,6 +1068,7 @@ private:
     GuiWindow* menuMainWindow_ = nullptr;
     GuiWindow* menuPauseWindow_ = nullptr;
     GuiWindow* settingsWindow_ = nullptr;
+    std::unique_ptr<RenderDebugWindow> renderDebug_;   // F6 - przełączniki efektów i czasy GPU
 
     GuiButton* btnNewGame_ = nullptr;
     GuiButton* btnSettingsMain_ = nullptr;

@@ -35,6 +35,13 @@ struct LightComponent : public Component {
     // Katy stozka (w stopniach) dla Spot.
     float innerAngleDeg = 20.0f;
     float outerAngleDeg = 30.0f;
+
+    // Czy światło lokalne może dostać mapę cieni (atlas ma tylko 4 miejsca - dostają je najbliższe kamerze).
+    // false dla drobnych świateł (latarnie, okna, iskry): nie zabierają miejsca ważniejszym (ognisko),
+    // a cienie nie przeskakują między lampami, gdy kamera się porusza. Słońce rzuca cień zawsze.
+    bool castShadows = true;
+    // Pierwszeństwo do mapy cieni: światło o wyższym priorytecie wygrywa z bliższym (np. ognisko = 1, latarnie = 0).
+    int shadowPriority = 0;
 };
 
 } // namespace engine3d

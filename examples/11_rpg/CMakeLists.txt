@@ -12,6 +12,7 @@ add_executable(11_rpg_example
     app/app_core.cpp
     app/app_characters.cpp
     app/app_props.cpp
+    app/app_lights.cpp
     app/app_effects.cpp
     app/app_camera.cpp
     app/app_hud.cpp

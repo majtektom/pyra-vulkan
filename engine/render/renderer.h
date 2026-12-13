@@ -50,6 +50,33 @@ struct ImpostorBakeResult;
 // AgX - neutralniejsza krzywa z Blendera (jasne kolory blakną w stronę bieli).
 enum class ToneMapping : uint32_t { None = 0, Aces = 1, AgX = 2 };
 
+// Podgląd danych renderera zamiast obrazu (panel F6, Renderer::setDebugView, ENGINE_DEBUG_VIEW=<numer>).
+// Numery = stałe kDebug* w assets/shaders/shared/globals.hlsl. Widoki powierzchni (Albedo..Reflections) liczy
+// shadeSurface - deferred i obiekty forward (szkło, woda) tak samo; Overdraw - G-Buffer i deferred (wymaga przebudowy
+// potoków - zmieniać przez Engine::setRenderDebugView); ShadowMap i HdrLuminance - przebieg końcowy.
+// W podglądzie tonemapowanie jest wyłączone (krzywa, ekspozycja, bloom i FXAA zmieniałyby wartości).
+enum class RenderDebugView : uint32_t {
+    None = 0,
+    Albedo,             // kolor materiału (tekstura x kolor), bez światła
+    Normals,            // normalna w świecie: x - czerwień, y - zieleń, z - błękit
+    Depth,              // odległość od kamery (logarytmicznie: blisko biało)
+    Roughness,          // chropowatość 0..1
+    Metallic,           // metaliczność 0..1
+    AmbientOcclusion,   // zasłonięcie otoczenia: mapa AO materiału x GTAO
+    Emission,           // świecenie własne
+    Clearcoat,          // siła lakieru
+    LightingOnly,       // samo światło: wszystkie powierzchnie jasnoszare i matowe
+    SunShadow,          // cień słońca (biel - oświetlone)
+    ShadowCascades,     // kaskada cieni słońca: czerwona, zielona, niebieska, żółta
+    Reflections,        // mapa otoczenia (IBL) w odbiciu lustrzanym
+    Overdraw,           // ile razy shader G-Buffera policzył piksel (mapa cieplna; przezroczyste - czarne)
+    ShadowMap,          // same mapy cieni: kaskady słońca i atlas świateł lokalnych
+    HdrLuminance,       // mapa jasności HDR: szarości do bieli, kolory - ile razy jaśniej od bieli
+    Count
+};
+// Polska nazwa podglądu (lista w panelu F6).
+[[nodiscard]] const char* renderDebugViewName(RenderDebugView view);
+
 struct ShadowCullVolumes {
     bool valid = false;
     bool shadowsEnabled = true;
@@ -126,6 +153,8 @@ public:
 
     // Ostatnia zakończona próbka; odczyt nie czeka na GPU.
     GpuProfileSnapshot gpuProfile() const;
+    // Włącza pomiar czasów GPU w trakcie gry (bez raportu w logu) - dla panelu debugowania (RenderDebugWindow).
+    void enableGpuProfiling();
 
     /**
      * @brief Rejestruje dodatkową funkcję graficzną (np. Skybox, Ocean, GUI).
@@ -188,6 +217,11 @@ public:
     void configureDirectionalShadow(float halfSize, float startDistance = 0.0f, float splitLambda = 0.6f);
     // false: cienie także od światła skierowanego w górę (kosmos - oś Y nie jest "górą"). Domyślnie true.
     void setSunHorizonEnabled(bool enabled);
+    // Cienie świateł lokalnych (atlas ma 4 miejsca) dostają światła najbliżej tego punktu - w grze z bohaterem
+    // jego pozycja (co klatkę), żeby cienie dawały lampy, przy których stoi postać. Bez wywołania - kamera.
+    // Pierwszeństwo przed odległością ma LightComponent::shadowPriority; zmiana miejsca to płynne przejście cienia.
+    void setShadowFocus(const Vec3& focus);
+    void clearShadowFocus();
 
     // Włączanie/wyłączanie oświetlenia dynamicznego na scenie.
     void setLightingEnabled(bool enabled);
@@ -206,6 +240,16 @@ public:
     // intensity <= 0 / updateInterval <= 0 - bez zmiany. ENGINE_IBL=0|1, ENGINE_IBL_INTENSITY, ENGINE_IBL_INTERVAL wygrywają.
     void setImageBasedLighting(bool enabled, float intensity = 0.0f, int updateInterval = 0);
     [[nodiscard]] bool imageBasedLightingActive() const;
+    // Ustawienie (włączone przez grę), w odróżnieniu od imageBasedLightingActive (mapa jest też już wypełniona).
+    [[nodiscard]] bool imageBasedLightingEnabled() const;
+    // Światło otoczenia z nieba w 9 harmonikach sferycznych (domyślnie włączone; ENGINE_AMBIENT_SH wygrywa).
+    // false - dawne dwie barwy góra/dół (porównanie).
+    void setSkyAmbient(bool enabled);
+    [[nodiscard]] bool skyAmbient() const;
+    // Poświata jasnych miejsc (bloom); false - tonemapowanie bez niej. Wyłączony ENGINE_BLOOM=0 nie ma obrazów
+    // i włączenie nic nie zmieni.
+    void setBloomEnabled(bool enabled);
+    [[nodiscard]] bool bloomEnabled() const;
     // Scena jest liczona w HDR i na końcu tonemapowana (ToneMapping). exposure - mnożnik jasności przed krzywą.
     // ENGINE_TONEMAP=none|aces|agx i ENGINE_EXPOSURE=<x> nadpisują wybór gry (porównania zrzutów).
     void setToneMapping(ToneMapping mode, float exposure = 1.0f);
@@ -214,6 +258,18 @@ public:
     // ENGINE_FXAA=0|1 wygrywa z grą.
     void setAntialiasing(bool enabled);
     [[nodiscard]] bool antialiasing() const;
+    // Światła w klastrach: piksel liczy tylko światła lokalne, które do niego sięgają (do 256 świateł w scenie,
+    // do 63 w jednym klastrze). setLightClustersEnabled(false) - każdy piksel liczy wszystkie (porównanie);
+    // setLightClusterDebug - mapa cieplna liczby świateł w klastrze. ENGINE_LIGHT_CLUSTERS=0, ENGINE_LIGHT_CLUSTERS_DEBUG=1.
+    void setLightClustersEnabled(bool enabled);
+    [[nodiscard]] bool lightClustersEnabled() const;
+    void setLightClusterDebug(bool enabled);
+    [[nodiscard]] bool lightClusterDebug() const;
+    // Podgląd danych zamiast obrazu (RenderDebugView); None - zwykły obraz. Overdraw przebudowuje też potoki
+    // materiałów - gry wołają Engine::setRenderDebugView, nie to wprost. ENGINE_DEBUG_VIEW=<numer> od startu,
+    // dawne ENGINE_AO_DEBUG / ENGINE_IBL_DEBUG / ENGINE_HDR_DEBUG to AmbientOcclusion / Reflections / HdrLuminance.
+    void setDebugView(RenderDebugView view);
+    [[nodiscard]] RenderDebugView debugView() const;
     // Prawdziwe wyjście HDR na ekran/telewizor HDR (swapchain scRGB albo HDR10). Wymaga ekranu z włączonym HDR
     // w systemie; bez tego obraz zostaje SDR i hdrOutputActive() zwraca false. Zmiana odtwarza swapchain.
     // ENGINE_HDR=0|1 wygrywa z grą. setHdrLuminance - jasność szczytowa ekranu i biel papieru (zwykła biel

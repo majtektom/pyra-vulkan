@@ -304,7 +304,12 @@ vk::GraphicsPipelineBuilder Renderer::RendererImpl::gbufferPipelineBase() const 
     vk::GraphicsPipelineBuilder builder;
     builder.polygonMode(wireframeEnabled_ ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL)
         .depthFormat(swapchain_->depthFormat());
-    for (int i = 0; i < kGBufferAttachments; i++) builder.colorFormat(gbufferAttachmentFormat(i));
+    // Podgląd overdrawu: cel 1 (normalna) dodaje to, co wpisze packGBuffer (1 w tym trybie) - licznik fragmentów.
+    const bool countOverdraw = debugView_ == RenderDebugView::Overdraw;
+    for (int i = 0; i < kGBufferAttachments; i++) {
+        builder.colorFormat(gbufferAttachmentFormat(i),
+                            countOverdraw && i == 1 ? vk::BlendMode::Additive : vk::BlendMode::Opaque);
+    }
     return builder;
 }
 

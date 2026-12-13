@@ -1,0 +1,166 @@
+// Panel debugowania renderera: przełączniki efektów w trakcie gry i raport czasów GPU na ekranie.
+#include "feature/gui/render_debug_window.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+#include "core/engine.h"
+#include "feature/gui/gui.h"
+#include "feature/gui/gui_check_box.h"
+#include "feature/gui/gui_combo_box.h"
+#include "feature/gui/gui_static_text.h"
+#include "render/pipeline_builder.h"
+#include "render/renderer.h"
+
+namespace engine3d {
+
+namespace {
+constexpr int kReportLines = 14;      // FPS + klatka + 12 przebiegów
+constexpr float kRefreshSeconds = 0.5f;
+}
+
+// Okno 620 x 580: dwie kolumny ptaszków (każdy od razu zmienia renderer), lista podglądów, pod nią raport GPU.
+RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), engine_(engine) {
+    window_ = gui_.addWindow("Renderer (debug)", 20, 180, 620, 580);
+    GuiWindow* w = window_;
+    Renderer* r = engine_.getRenderer();
+    int y = 26;
+    // Ptaszek z podpisem i działaniem; kolumna 0 - lewa, 1 - prawa.
+    auto check = [&](const char* name, const char* text, int column, auto onToggle) {
+        auto* c = new GuiCheckBox(w, name, column == 0 ? 12 : 320, y);
+        c->setText(text);
+        c->setOnToggle(onToggle);
+        if (column == 1) y += 26;
+        return c;
+    };
+    clusters_ = check("rdbg_clusters", "Światła w klastrach", 0, [r](bool on) { r->setLightClustersEnabled(on); });
+    clusterHeat_ = check("rdbg_heat", "Mapa klastrów", 1, [r](bool on) { r->setLightClusterDebug(on); });
+    ao_ = check("rdbg_ao", "GTAO", 0, [r](bool on) { r->setAmbientOcclusion(on); });
+    ibl_ = check("rdbg_ibl", "Odbicia nieba (IBL)", 1, [r](bool on) { r->setImageBasedLighting(on); });
+    skyAmbient_ = check("rdbg_sh", "Otoczenie z nieba (SH)", 0, [r](bool on) { r->setSkyAmbient(on); });
+    fxaa_ = check("rdbg_fxaa", "FXAA", 1, [r](bool on) { r->setAntialiasing(on); });
+    bloom_ = check("rdbg_bloom", "Bloom", 0, [r](bool on) { r->setBloomEnabled(on); });
+    vrs_ = check("rdbg_vrs", "Zgrubne niebo (VRS)", 1, [](bool on) { vk::setCoarseShadingActive(on); });
+    shadows_ = check("rdbg_shadows", "Cienie", 0, [this](bool on) { engine_.setShadowsEnabled(on); });
+    // Przez Engine, nie Renderer: siatkę muszą przełączyć też potoki materiałów (teren, roślinność - MaterialCompiler).
+    wireframe_ = check("rdbg_wire", "Siatka", 1, [this](bool on) { engine_.setWireframeEnabled(on); });
+
+    // Podgląd danych: lista wszystkich RenderDebugView, wybór od razu przełącza obraz.
+    y += 16;
+    auto* label = new GuiStaticText(w, "rdbg_view_label", 12, y + 9);
+    label->setText("Podgląd:");
+    view_ = new GuiComboBox(w, "rdbg_view", 110, y, 300);
+    for (uint32_t i = 0; i < static_cast<uint32_t>(RenderDebugView::Count); ++i) {
+        view_->addItem(renderDebugViewName(static_cast<RenderDebugView>(i)));
+    }
+    // Przez Engine: overdraw przebudowuje też potoki materiałów (teren).
+    view_->setOnSelect([this](const std::string&) {
+        engine_.setRenderDebugView(static_cast<RenderDebugView>(view_->selectedIdx()));
+    });
+    y += 52;
+    constexpr int kColumnX[3] = {12, 120, 400};
+    for (int i = 0; i < kReportLines; ++i) {
+        std::array<GuiStaticText*, 3> line{};
+        for (int c = 0; c < 3; ++c) {
+            line[c] = new GuiStaticText(w, "rdbg_line" + std::to_string(i) + "_" + std::to_string(c), kColumnX[c],
+                                        y + i * 22);
+            line[c]->color_ = i < 2 ? std::array<float, 4>{1.0f, 0.9f, 0.6f, 1.0f}
+                                    : std::array<float, 4>{0.85f, 0.9f, 1.0f, 1.0f};
+        }
+        lines_.push_back(line);
+    }
+    w->setVisible(false);
+}
+
+// Ptaszki <- bieżący stan renderera (zmienne ENGINE_* mogły coś wyłączyć przy starcie).
+void RenderDebugWindow::sync() {
+    Renderer* r = engine_.getRenderer();
+    clusters_->setChecked(r->lightClustersEnabled());
+    clusterHeat_->setChecked(r->lightClusterDebug());
+    ao_->setChecked(r->ambientOcclusionEnabled());
+    ibl_->setChecked(r->imageBasedLightingEnabled());
+    skyAmbient_->setChecked(r->skyAmbient());
+    fxaa_->setChecked(r->antialiasing());
+    bloom_->setChecked(r->bloomEnabled());
+    vrs_->setChecked(vk::coarseShadingActive());
+    shadows_->setChecked(r->shadowsEnabled());
+    wireframe_->setChecked(engine_.isWireframeEnabled());
+    view_->setSelected(static_cast<int>(r->debugView()));
+}
+
+// Pokazanie okna włącza pomiar GPU (raz, potem zostaje) - bez niego raport byłby pusty - i kursor GUI
+// (gra z kamerą na myszy go chowa); zamknięcie przywraca poprzedni stan kursora.
+void RenderDebugWindow::toggle() {
+    const bool show = !visible();
+    if (show) {
+        engine_.getRenderer()->enableGpuProfiling();
+        sync();
+        refreshTimer_ = 0.0f;
+        cursorBefore_ = gui_.isCursorEnabled();
+        gui_.enableCursor(true);
+    } else {
+        gui_.enableCursor(cursorBefore_);
+    }
+    window_->setVisible(show);
+}
+
+// Czy okno jest teraz na ekranie.
+bool RenderDebugWindow::visible() const { return window_ && window_->isVisible(); }
+
+// Liczy czas do następnego odświeżenia napisów; przy ukrytym oknie nic nie robi.
+void RenderDebugWindow::update(float dt) {
+    if (!visible()) return;
+    refreshTimer_ -= dt;
+    if (refreshTimer_ > 0.0f) return;
+    refreshTimer_ = kRefreshSeconds;
+    refreshReport();
+}
+
+// Liczba trójkątów czytelnie: do 10 tysięcy wprost, wyżej w tysiącach.
+std::string RenderDebugWindow::formatCount(uint64_t count) {
+    if (count < 10000) return std::to_string(count);
+    return std::to_string(count / 1000) + " tys.";
+}
+
+// Wiersze raportu: FPS, czas całej klatki GPU, potem przebiegi od najdroższego (ms, overdraw, trójkąty).
+void RenderDebugWindow::refreshReport() {
+    const GpuProfileSnapshot profile = engine_.getRenderer()->gpuProfile();
+    auto setLine = [this](int i, const std::string& a, const std::string& b, const std::string& c) {
+        lines_[i][0]->setText(a);
+        lines_[i][1]->setText(b);
+        lines_[i][2]->setText(c);
+    };
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.0f", engine_.getCurrentFPS());
+    setLine(0, "FPS", buffer, "");
+    std::vector<const GpuTiming*> passes;
+    double frameMs = 0.0;
+    for (const GpuTiming& t : profile.timings) {
+        if (t.name == "klatka") frameMs = t.milliseconds;
+        else passes.push_back(&t);
+    }
+    std::snprintf(buffer, sizeof(buffer), "%.2f ms", frameMs);
+    setLine(1, "GPU", profile.enabled ? std::string("klatka ") + buffer : "pomiar niedostępny", "px x, trójkąty");
+    std::sort(passes.begin(), passes.end(),
+              [](const GpuTiming* a, const GpuTiming* b) { return a->milliseconds > b->milliseconds; });
+    for (int i = 2; i < kReportLines; ++i) {
+        const size_t index = static_cast<size_t>(i - 2);
+        if (index >= passes.size()) {
+            setLine(i, "", "", "");
+            continue;
+        }
+        const GpuTiming& t = *passes[index];
+        std::snprintf(buffer, sizeof(buffer), "%.2f ms", t.milliseconds);
+        std::string stats;
+        if (t.hasStatistics && t.fragmentsPerPixel > 0.0) {
+            char px[32];
+            std::snprintf(px, sizeof(px), "x%.1f", t.fragmentsPerPixel);
+            stats = px;
+            if (t.primitives > 0) stats += "  " + formatCount(t.primitives);
+        }
+        setLine(i, buffer, t.name, stats);
+    }
+}
+
+} // namespace engine3d

@@ -235,7 +235,7 @@ void GpuProfiler::flushReport() {
             }
         }
     }
-    LOG_INFO("[profil GPU] {}", report);
+    if (logReport_) LOG_INFO("[profil GPU] {}", report);
     averages_.clear();
     windowSamples_ = 0;
     windowStart_ = std::chrono::steady_clock::now();

@@ -32,7 +32,7 @@ package "Silnik" {
 |---|---|---|
 | `01_rotating_triangle` | minimalna aplikacja: siatka, materiał, kamera, `onUpdate` | zaczynasz |
 | `02_rotating_cube` | tekstura, UV, obrót 3D | chcesz teksturę |
-| `03_flyaround` | skybox, 3DS, MD2, glTF, PBR, galeria materiałów, kamera FPS | uczysz się modeli i materiałów |
+| `03_flyaround` | skybox, 3DS, MD2, glTF (także animowane), PBR, kamera FPS | uczysz się wczytywania modeli |
 | `04_particles` | system cząsteczek, pliki `.particle` | robisz efekty |
 | `05_gui_demo` | wszystkie widgety, paski, okna, ustawienia | robisz interfejs |
 | `06_terrain` | teren LOD, splatting, ocean, skydome, mgła | robisz świat |
@@ -42,6 +42,7 @@ package "Silnik" {
 | `10_settlers` | RTS: ekonomia, AI, transport, mgła wojny | robisz grę strategiczną |
 | `11_rpg` | RPG akcji: kamera z trzeciej osoby, postać glTF z animacjami zgranymi z ruchem (`GltfAnimator`), walka, misja | robisz grę akcji z jedną postacią |
 | `12_physics` | plac zabaw silnika fizyki: stosy, przeguby, ragdoll, CCD, woda, wyzwalacze, pojazd, liny i tkaniny (chwyt prawym przyciskiem), rozpad brył, debuger | uczysz się fizyki i chcesz ją przetestować; lekcja: [33_fizyka.md](33_fizyka.md) |
+| `15_lights_materials` | galeria materiałów, ToyCar, ponad 120 świateł (ruch, zmiana barwy, reflektory z cieniem) | uczysz się materiałów i świateł |
 | `13_space` | mechanika orbitalna i lot na silniku fizyki: start, orbita, przelot między planetami, lądowanie; planety LOD, atmosfera, mapa orbit, autopilot | robisz grę kosmiczną, duży świat (double + ruchomy układ fizyki) albo lot z ciągiem i oporem; równania, mapa obliczeń i podręcznik pilota: [examples/13_space/doc](../examples/13_space/doc/README.md) |
 
 ### 01 — minimalna aplikacja
@@ -70,17 +71,8 @@ feature'ów i logiki w `onUpdate`.
 
 ### 03 — modele
 
-Galeria materiałów (`material_gallery.cpp`, kamera: `FLY_CAMERA=0,7,-24,0,1,-44`, noc: klawisz N
-albo `FLY_NIGHT=1`) to 43 kule w pięciu rzędach , szósty rząd z paralaksą (kule i kostki: cegły, bruk, płytki, blacha z nitami) , siódmy z metalem
-szczotkowanym (anizotropia: stal w dwóch kierunkach, miedź, pokrywka garnka) oraz wypukłości w dwóch
-rzędach - te same obiekty (kula z cegieł, mur, bruk, kamień, płytki) bez teselacji (mapa normalnych + paralaksa)
-i za nimi z teselacją (przemieszczenie); para w jednej kolumnie, z napisami: szkło czyste, matowe, barwione,
-mleczne, "diament" i kryształ z rozszczepieniem, przezroczystość, wycinanie alfa, hologram,
-metale, lakier, emisja, kolor wierzchołków, tekstura na UV i jej skala, mapy normalnych,
-chropowatości, metaliczności, emisji i AO, mapowanie trójplanarne, cieniowanie płaskie, drewno,
-granit, ceramika, guma, rdza, mokre i suche, lawa (przesuwanie UV), aksamit, tkanina, wosk,
-jadeit, skóra, bańka mydlana, pancerz żuka, tytan anodowany. Tekstury
-są liczone w kodzie (`makeTexture`, `makeNormalMap` - mapa normalnych z mapy wysokości).
+F6 (w 03, 08_game i 15) - panel debugowania renderera (`RenderDebugWindow`): ptaszki efektów, mapa klastrów
+i czasy GPU na ekranie. Galeria materiałów i pokaz świateł są w `15_lights_materials` (niżej).
 
 `03_flyaround` jest podzielony na funkcje-kroki (`setupLightingAndSky`,
 `createFloorAndCubes`, `add3dsModels`, `addGoblins`, `addStaticGltf`,
@@ -103,6 +95,34 @@ z `KHR_texture_transform` (transformacja UV jest wpiekana w siatkę) i materiał
 `Fringe` w trybie `alphaMode = BLEND`.
 Czytaj `main()` od góry — każdy krok buduje kolejny element sceny.
 Sterowanie: WASD + mysz, spacja/Ctrl, L — światło i cienie, Esc — wyjście.
+
+### 15 — światła i materiały
+
+Scena nocą (`LM_DAY=1` - dzień, klawisz N): galeria materiałów na środku, samochodzik ToyCar po prawej,
+parkiet ze świateł po lewej. Klawisze 1-4 - widoki (całość, galeria, samochód, parkiet; `LM_VIEW=<n>` od startu),
+P - pauza pokazu, `LM_TIME=<s>` - chwila pokazu na starcie (powtarzalne zrzuty), `LM_CAMERA=x,y,z,celX,celY,celZ`.
+
+Pokaz świateł (`light_show.cpp`, 122 światła ze słońcem) liczy wszystko wprost z czasu: lampy na słupach przy
+galerii (z cieniem), sześć kul krążących nad galerią, pierścień ośmiu świateł wokół auta przesuwający się po kole
+barw, trzy reflektory na masztach omiatające auto (`shadowPriority = 1` - zawsze dostają mapy cieni), parkiet
+8 x 8 świateł nad jasną lakierowaną posadzką (fala barwy i pulsowanie) oraz świetliki błądzące z szumu.
+Świecąca kulka zmienia barwę podmianą materiału z palety 24 barw (`materialHandle` + `materialInstance.reset()`),
+bo materiał w silniku jest niezmienny. `ENGINE_LIGHT_CLUSTERS_DEBUG=1` - mapa cieplna świateł w klastrach;
+porównanie `ENGINE_LIGHT_CLUSTERS=0`: klatka GPU 13,2 ms bez klastrów, 3,3 ms z nimi (widok 1, RTX 3060 Ti).
+
+ToyCar (`toy_car.cpp`) wczytuje prymitywy glTF ręcznie, z `applyGltfMaterialExtensions` (lakier, szyby, meszek) -
+`loadStaticModelGltf` rozszerzeń materiałów nie przenosi.
+
+Galeria materiałów (`material_gallery.cpp`, widok 2) to 43 kule w pięciu rzędach , szósty rząd z paralaksą (kule i kostki: cegły, bruk, płytki, blacha z nitami) , siódmy z metalem
+szczotkowanym (anizotropia: stal w dwóch kierunkach, miedź, pokrywka garnka) oraz wypukłości w dwóch
+rzędach - te same obiekty (kula z cegieł, mur, bruk, kamień, płytki) bez teselacji (mapa normalnych + paralaksa)
+i za nimi z teselacją (przemieszczenie); para w jednej kolumnie, z napisami: szkło czyste, matowe, barwione,
+mleczne, "diament" i kryształ z rozszczepieniem, przezroczystość, wycinanie alfa, hologram,
+metale, lakier, emisja, kolor wierzchołków, tekstura na UV i jej skala, mapy normalnych,
+chropowatości, metaliczności, emisji i AO, mapowanie trójplanarne, cieniowanie płaskie, drewno,
+granit, ceramika, guma, rdza, mokre i suche, lawa (przesuwanie UV), aksamit, tkanina, wosk,
+jadeit, skóra, bańka mydlana, pancerz żuka, tytan anodowany. Tekstury
+są liczone w kodzie (`makeTexture`, `makeNormalMap` - mapa normalnych z mapy wysokości).
 
 ### 06 — teren
 

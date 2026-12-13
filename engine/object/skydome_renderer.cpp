@@ -191,7 +191,8 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
 // Potok nieba dla tej klatki: zgrubny, gdy słońce jest nad horyzontem (gwiazd nie widać), nocą i o zmierzchu pełny.
 VkPipeline SkydomeRenderer::skyPipeline() const {
     const bool starsVisible = sunElevationDegrees() < 2.0f && starBrightness_ > 0.0f;
-    return starsVisible && pipelineFine_ != VK_NULL_HANDLE ? pipelineFine_ : pipeline_;
+    const bool fine = starsVisible || !vk::coarseShadingActive();   // panel debugowania może wyłączyć VRS w locie
+    return fine && pipelineFine_ != VK_NULL_HANDLE ? pipelineFine_ : pipeline_;
 }
 
 // Jedna ściana mapy otoczenia: to samo niebo (bez przebiegu chmur przed terenem), kierunki pikseli z numeru ściany.

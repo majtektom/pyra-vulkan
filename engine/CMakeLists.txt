@@ -71,6 +71,7 @@ add_library(engine3d SHARED
     render/renderer_occlusion.cpp
     render/renderer_ao.cpp
     render/renderer_ibl.cpp
+    render/renderer_lights.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
@@ -130,6 +131,7 @@ add_library(engine3d SHARED
     feature/gui/gui_pixel_icon.cpp
     feature/gui/gui_toolbar.cpp
     feature/gui/game_settings_window.cpp
+    feature/gui/render_debug_window.cpp
     feature/gui/debug_lines_overlay.cpp
     feature/gui/shape_overlay.cpp
     feature/space/space_sky.cpp
@@ -305,6 +307,11 @@ add_shader_bundle(
     ibl
     ibl_prefilter.comp.hlsl=ibl/ibl_prefilter.hlsl@mainPrefilter
     ibl_sh.comp.hlsl=ibl/ibl_prefilter.hlsl@mainSh
+)
+
+add_shader_bundle(
+    lighting
+    light_cluster_build.comp.hlsl=lighting/light_cluster_build.hlsl@mainClusters
 )
 
 add_shader_bundle(

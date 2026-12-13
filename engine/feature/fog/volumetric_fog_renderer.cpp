@@ -60,6 +60,7 @@ void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes)
 void VolumetricFogRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
     if (const char* v = std::getenv("ENGINE_FOG_SHADOWS")) sunShadows_ = v[0] != '0';
+    if (const char* v = std::getenv("ENGINE_FOG_LIGHTS")) localLightGlow_ = std::max(static_cast<float>(std::atof(v)), 0.0f);
     if (!enabled_) { ready_ = false; return; }
 
     VkDevice device = renderer_->device();
@@ -148,7 +149,7 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     }
 
     // Set 0 = dane klatki (UBO ze światłami i kaskadami, mapa cieni), set 1 = wolumen i lokalne wolumeny mgły.
-    computePipelineLayout_ = vk::createPipelineLayout(device, {renderer_->descriptorSetLayout(), computeDescriptorSetLayout_}, 128,
+    computePipelineLayout_ = vk::createPipelineLayout(device, {renderer_->descriptorSetLayout(), computeDescriptorSetLayout_}, 144,
                                                       VK_SHADER_STAGE_COMPUTE_BIT, "fog_volume");
 
     computePipeline_ = vk::createComputePipeline(device, computePipelineLayout_, shaderDir_ + "/fog_volume.comp.spv");
@@ -295,7 +296,9 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
         float fogHeightFalloff;
         float seaLevel;
         float fogRadius;
+        float localLights[4];   // x - siła poświaty świateł lokalnych (fogLocalLights w shaderze)
     } push{};
+    static_assert(sizeof(FogPush) == 144, "układ = FogPushConstants w fog_volume.hlsl");
 
     push.invViewProj = inverse(multiply(view.projection, view.view));
     std::memcpy(push.cameraPos, &view.cameraPosition, sizeof(Vec3));
@@ -304,12 +307,13 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
     push.lightDir[0] = sunDirection_.x;
     push.lightDir[1] = sunDirection_.y;
     push.lightDir[2] = sunDirection_.z;
-    // w = liczba lokalnych wolumenów (push constants mają już maksymalne 128 B, brak miejsca na osobne pole).
+    // w = liczba lokalnych wolumenów (zostało tak z czasów limitu 128 B push constants).
     push.lightDir[3] = static_cast<float>(localVolumes_.size());
     push.fogDensity = fogDensity_;
     push.fogHeightFalloff = fogHeightFalloff_;
     push.seaLevel = seaLevel_;
     push.fogRadius = fogRadius_;
+    push.localLights[0] = localLightGlow_;
 
     vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT,
                        0, sizeof(push), &push);

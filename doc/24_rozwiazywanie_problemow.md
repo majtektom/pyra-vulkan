@@ -103,7 +103,7 @@ liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.hlsl`, opis w [09](0
 | Objaw | Przyczyna / naprawa |
 |---|---|
 | plamy za duże / za słabe | promień w jednostkach świata nie pasuje do skali gry: `Renderer::setAmbientOcclusion(true, promień, siła)`; na próbę `ENGINE_AO_RADIUS=<j>` / `ENGINE_AO_STRENGTH=<s>` (wygrywają z grą) |
-| chcesz zobaczyć samo AO | `ENGINE_AO_DEBUG=1` - obraz w skali szarości |
+| chcesz zobaczyć samo AO | `ENGINE_AO_DEBUG=1` - obraz w skali szarości (albo lista "Podgląd" w panelu F6 - też albedo, normalne, głębia, cienie, kaskady...) |
 | porównanie bez AO | `ENGINE_AO=0` |
 | daleko AO znika | promień w pikselach maleje z odległością; poniżej 1 piksela GTAO zwraca 1 (brak przyciemnienia) - tak ma być |
 | przeszkody "za daleko" nie przyciemniają | wpływ przeszkody wygasza się w ostatniej części promienia (`falloff`) - zwiększ promień |

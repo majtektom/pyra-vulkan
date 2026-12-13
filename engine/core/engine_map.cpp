@@ -248,6 +248,8 @@ void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     volumetricFogRenderer_->setSeaLevel(fog.value("seaLevel", 0.0f));
     if (currentOcean_) volumetricFogRenderer_->setWaterLevel(root["ocean"].value("waterLevel", 20.0f));
     volumetricFogRenderer_->setFogRadius(fog.value("radius", 1500.0f));
+    volumetricFogLightGlow_ = fog.value("lightGlow", volumetricFogLightGlow_);
+    volumetricFogRenderer_->setLocalLightGlow(volumetricFogLightGlow_);
     if (fog.contains("color")) {
         const Vec3 c = readColor(fog, "color", {0.575f, 0.68f, 0.88f});
         volumetricFogRenderer_->setFogColor({c.x, c.y, c.z});

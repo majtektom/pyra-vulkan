@@ -1,9 +1,9 @@
 #pragma once
 
 /**
- * material_gallery - galeria kul z różnymi materiałami w przykładzie 03_flyaround.
+ * material_gallery - galeria kul z różnymi materiałami w przykładzie 15_lights_materials.
  *
- * Pięć rzędów kul przed kolorową ścianą (przez szkło widać ją załamaną):
+ * Dziewięć rzędów kul przed kolorową ścianą (przez szkło widać ją załamaną):
  *  - szkło i przezroczystość: szkło czyste, matowe, barwione, mleczne, "diament" (duży współczynnik załamania),
  *    kula półprzezroczysta (zwykłe mieszanie alfa), wycinanie alfa, hologram (mieszanie dodające),
  *  - PBR bez tekstur: mat, plastik, chrom, złoto, miedź, metal chropowaty, świecenie, kolor z wierzchołków,

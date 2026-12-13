@@ -73,6 +73,9 @@ public:
     void invalidatePipelinesForShader(const std::string& shaderName);
     void setWireframe(bool enabled);
     bool isWireframe() const { return wireframe_; }
+    // Podgląd overdrawu: potoki piszące G-Buffer (teren) dodają cel 1 zamiast go nadpisać - licznik fragmentów
+    // (shared/gbuffer_output.hlsl). Zmiana unieważnia potoki, jak tryb siatki.
+    void setOverdrawCount(bool enabled);
     void invalidateAllPipelines();
     // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy klatki, które mogły ich używać.
     void collectGarbage();
@@ -140,6 +143,7 @@ private:
     VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;     // Set 0: UBO + Bindless Samplers + Shadow Map
     VkDescriptorSetLayout boneDescriptorSetLayout_ = VK_NULL_HANDLE; // Set 1: macierze kości (push descriptor)
     bool wireframe_ = false;
+    bool overdrawCount_ = false;   // podgląd overdrawu (setOverdrawCount)
     bool tessellationEnabled_ = true;
 };
 

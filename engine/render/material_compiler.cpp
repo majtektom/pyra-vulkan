@@ -121,7 +121,10 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
 
     // Cele koloru. Shader piszący G-Buffer (np. teren): 4 tekstury bez mieszania; inaczej jeden kolor (ekran).
     if (writesGBuffer(shaderName) && !transparent) {
-        for (int a = 0; a < kGBufferAttachmentCount; ++a) builder.colorFormat(gbufferAttachmentFormat(a));
+        for (int a = 0; a < kGBufferAttachmentCount; ++a) {
+            builder.colorFormat(gbufferAttachmentFormat(a),
+                                overdrawCount_ && a == 1 ? vk::BlendMode::Additive : vk::BlendMode::Opaque);
+        }
     } else if (materialData.blendMode == BlendMode::Additive) {
         builder.colorFormat(colorFormat_, vk::BlendMode::Additive);        // ogień, wybuchy
     } else if (materialData.blendMode == BlendMode::Alpha) {
@@ -184,6 +187,14 @@ void MaterialCompiler::invalidatePipelinesForShader(const std::string& shaderNam
 void MaterialCompiler::setWireframe(bool enabled) {
     if (wireframe_ != enabled) {
         wireframe_ = enabled;
+        invalidateAllPipelines();
+    }
+}
+
+// Podgląd overdrawu: inne mieszanie celu 1 G-Buffera - stare potoki do zniszczenia, nowe zbudują się same.
+void MaterialCompiler::setOverdrawCount(bool enabled) {
+    if (overdrawCount_ != enabled) {
+        overdrawCount_ = enabled;
         invalidateAllPipelines();
     }
 }

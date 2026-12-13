@@ -6,7 +6,7 @@
 namespace engine3d {
 
 VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t bindlessTextureCount) {
-    VkDescriptorSetLayoutBinding bindings[6] = {};
+    VkDescriptorSetLayoutBinding bindings[8] = {};
 
     // Binding 0: UBO klatki - kamera, światła, mgła (wszystkie etapy potoku; compute - mgła wolumetryczna).
     bindings[0].binding = 0;
@@ -49,22 +49,31 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
                              VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
+    // Binding 6: światła sceny (StructuredBuffer<LightData> sceneLights w globals.hlsl) - osobny bufor na klatkę.
+    // Binding 7: listy świateł klastrów (shared/light_clusters.hlsl) - zapisuje je compute na początku klatki.
+    for (uint32_t b = 6; b <= 7; ++b) {
+        bindings[b].binding = b;
+        bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        bindings[b].descriptorCount = 1;
+        bindings[b].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+
     // UPDATE_UNUSED_WHILE_PENDING: nowe tekstury dopisujemy do setów używanych przez klatki w locie -
     // wolno ruszać tylko te elementy tablicy, których te klatki nie czytają.
-    VkDescriptorBindingFlags bindingFlags[6] = {0,
+    VkDescriptorBindingFlags bindingFlags[8] = {0,
         VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
             VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
-        0, 0, 0, 0};
+        0, 0, 0, 0, 0, 0};
     VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
     flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flagsInfo.bindingCount = 6;
+    flagsInfo.bindingCount = 8;
     flagsInfo.pBindingFlags = bindingFlags;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.pNext = &flagsInfo;
     layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    layoutInfo.bindingCount = 6;
+    layoutInfo.bindingCount = 8;
     layoutInfo.pBindings = bindings;
 
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
@@ -172,6 +181,26 @@ VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device) {
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć układu deskryptorów obrazu do zapisu");
+    }
+    return layout;
+}
+
+// Jeden bufor do zapisu w compute (RWStructuredBuffer, binding 0), podawany przez push descriptor - np. listy
+// świateł klastrów (lighting/light_cluster_build.hlsl).
+VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device) {
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+    layoutInfo.bindingCount = 1;
+    layoutInfo.pBindings = &binding;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się utworzyć układu deskryptorów bufora do zapisu");
     }
     return layout;
 }

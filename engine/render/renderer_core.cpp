@@ -33,6 +33,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createDescriptorResources();
         createDefaultTextures();
         createIblResources();   // mapa otoczenia (binding 4) musi być w setach, zanim cokolwiek zostanie narysowane
+        createLightClusterResources();
 
         defaultDiffuseIndex_ = getTextureIndex("default");
         defaultNormalIndex_ = getTextureIndex("default_normal");
@@ -151,6 +152,10 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
             }
         }
 
+        {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "klastry świateł");
+            recordLightClusters(cmd);
+        }
         instancesUsed_ = 0;   // bufor instancji tej klatki - od początku (GPU skończyło już poprzednie użycie slotu)
         if (shadowsEnabled()) {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
@@ -260,6 +265,7 @@ void Renderer::RendererImpl::cleanup() {
 
     destroySceneColorResources();
     destroyIblResources();
+    destroyLightClusterResources();
     destroyTonemapPipeline();
     destroyBloomResources();
     destroyHdrTargets();
@@ -318,36 +324,41 @@ void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
     }
 }
 
-// Tryb siatki: potoki G-Buffera z innym polygonMode - niszczymy stare (po waitIdle) i budujemy nowe.
+// Tryb siatki: potoki G-Buffera z innym polygonMode - trzeba je zbudować od nowa.
 void Renderer::RendererImpl::setWireframeEnabled(bool enabled) {
-    if (wireframeEnabled_ != enabled) {
-        wireframeEnabled_ = enabled;
-        waitIdle();
-        VkDevice device = vulkanContext_->device();
-        if (gbufferPipeline_) {
-            vkDestroyPipeline(device, gbufferPipeline_, nullptr);
-            gbufferPipeline_ = VK_NULL_HANDLE;
-        }
-        if (gbufferDoubleSidedPipeline_) {
-            vkDestroyPipeline(device, gbufferDoubleSidedPipeline_, nullptr);
-            gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE;
-        }
-        if (gbufferSkinnedPipeline_) {
-            vkDestroyPipeline(device, gbufferSkinnedPipeline_, nullptr);
-            gbufferSkinnedPipeline_ = VK_NULL_HANDLE;
-        }
-        // create*Pipeline() tworzą też nowe layouty — stare trzeba zniszczyć, inaczej wyciekają.
-        if (gbufferPipelineLayout_) {
-            vkDestroyPipelineLayout(device, gbufferPipelineLayout_, nullptr);
-            gbufferPipelineLayout_ = VK_NULL_HANDLE;
-        }
-        if (gbufferSkinnedPipelineLayout_) {
-            vkDestroyPipelineLayout(device, gbufferSkinnedPipelineLayout_, nullptr);
-            gbufferSkinnedPipelineLayout_ = VK_NULL_HANDLE;
-        }
-        createGBufferPipeline();
-        createGBufferSkinnedPipeline();
+    if (wireframeEnabled_ == enabled) return;
+    wireframeEnabled_ = enabled;
+    rebuildGBufferPipelines();
+}
+
+// Podgląd danych. Przełączenie overdrawu zmienia mieszanie celu 1 G-Buffera (gbufferPipelineBase) - przebudowa
+// potoków zwykłych siatek; potoki materiałów (teren) przebudowuje Engine::setRenderDebugView przez MaterialSystem.
+void Renderer::RendererImpl::setDebugView(RenderDebugView view) {
+    if (view == RenderDebugView::Overdraw && !vulkanContext_->isIndependentBlendSupported()) {
+        LOG_WARN("Podgląd overdrawu wymaga independentBlend - karta go nie ma");
+        return;
     }
+    const bool overdrawChanged = (view == RenderDebugView::Overdraw) != (debugView_ == RenderDebugView::Overdraw);
+    debugView_ = view;
+    if (overdrawChanged && gbufferPipeline_) rebuildGBufferPipelines();
+}
+
+// Niszczy potoki G-Buffera zwykłych siatek i ich layouty (po waitIdle - mogą być w użyciu) i buduje nowe
+// z bieżącymi ustawieniami (siatka, licznik overdrawu).
+void Renderer::RendererImpl::rebuildGBufferPipelines() {
+    waitIdle();
+    VkDevice device = vulkanContext_->device();
+    for (VkPipeline* pipeline : {&gbufferPipeline_, &gbufferDoubleSidedPipeline_, &gbufferSkinnedPipeline_}) {
+        if (*pipeline) vkDestroyPipeline(device, *pipeline, nullptr);
+        *pipeline = VK_NULL_HANDLE;
+    }
+    // create*Pipeline() tworzą też nowe layouty — stare trzeba zniszczyć, inaczej wyciekają.
+    for (VkPipelineLayout* layout : {&gbufferPipelineLayout_, &gbufferSkinnedPipelineLayout_}) {
+        if (*layout) vkDestroyPipelineLayout(device, *layout, nullptr);
+        *layout = VK_NULL_HANDLE;
+    }
+    createGBufferPipeline();
+    createGBufferSkinnedPipeline();
 }
 
 // Przepisuje światła sceny (najwyżej kMaxLights) do formatu tablicy świateł w UBO. Mapy cieni (kaskady słońca,
@@ -358,12 +369,26 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
     storedLightCount_ = 0;
     memset(storedLights_, 0, sizeof(storedLights_));
 
-    for (const auto& src : lights) {
+    // Kierunkowe najpierw (shadery liczą je zawsze: numery 0..directionalLightCount-1), potem lokalne - te trafiają
+    // do list klastrów. Kolejność w obrębie grupy - jak w scenie (pierwsze słońce dostaje kaskady cieni).
+    std::vector<const SceneLight*> ordered;
+    ordered.reserve(lights.size());
+    for (const auto& l : lights) if (l.type == SceneLightType::Directional) ordered.push_back(&l);
+    for (const auto& l : lights) if (l.type != SceneLightType::Directional) ordered.push_back(&l);
+    if (ordered.size() > static_cast<size_t>(kMaxLights) && !lightLimitWarned_) {
+        LOG_WARN("Scena ma {} świateł - renderer bierze pierwsze {} (kMaxLights)", ordered.size(), kMaxLights);
+        lightLimitWarned_ = true;
+    }
+    for (const SceneLight* srcPtr : ordered) {
         if (storedLightCount_ >= kMaxLights) {
             break;
         }
+        const SceneLight& src = *srcPtr;
 
         auto& dst = storedLights_[storedLightCount_];
+        storedLightShadows_[storedLightCount_] = src.castShadows;
+        storedLightPriority_[storedLightCount_] = src.shadowPriority;
+        storedLightIds_[storedLightCount_] = src.id != 0 ? src.id : storedLightCount_ + 1u;
         dst.position[3] = -1.0f;   // warstwę mapy cieni przydziela assignShadowSlots (co klatkę)
         dst.params[3] = 1.0f;
         dst.position[0] = src.position.x;
@@ -437,6 +462,13 @@ void Renderer::RendererImpl::createUniformBuffers() {
         materialBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, VkDeviceSize{kMaxMaterialsPerFrame} * sizeof(GpuMaterialData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        // Światła klatki (LightData, 320 B; 256 świateł = 80 KB) i listy klastrów (VRAM, zapisuje compute; ok. 880 KB).
+        lightBuffers_.push_back(std::make_unique<VulkanBuffer>(
+            vulkanContext_, VkDeviceSize{kMaxLights} * sizeof(LightData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
+        clusterBuffers_.push_back(std::make_unique<VulkanBuffer>(
+            vulkanContext_, VkDeviceSize{kLightClusterCount} * kLightClusterStride * sizeof(uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
     }
     const char* inst = std::getenv("ENGINE_INSTANCING");
     instancingEnabled_ = !(inst && inst[0] == '0');
@@ -589,8 +621,8 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.fowSize = fowSize_;
     ubo.fowExplored = fowExplored_;
     ubo.fowTextureIndex = fowBindless_[currentFrame_];
-    static const bool aoDebug = std::getenv("ENGINE_AO_DEBUG") != nullptr;   // podgląd samego AO
-    ubo.aoEnabled = aoActive() && lightingEnabled_ ? (aoDebug ? 2u : 1u) : 0u;
+    ubo.aoEnabled = aoActive() && (lightingEnabled_ || debugView_ == RenderDebugView::AmbientOcclusion) ? 1u : 0u;
+    ubo.debugView = static_cast<uint32_t>(debugView_);
     ubo.aoTextureIndex = aoActive() ? ensureBindlessIndex("gtao") : 0u;
     ubo.aoTexelX = aoWidth_ ? 1.0f / static_cast<float>(aoWidth_) : 0.0f;
     ubo.aoTexelY = aoHeight_ ? 1.0f / static_cast<float>(aoHeight_) : 0.0f;
@@ -601,8 +633,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     // Czas dla animowanych materiałów; shader bierze frac(prędkość * czas), więc duże wartości nie psują UV.
     static const auto start = std::chrono::steady_clock::now();
     ubo.timeSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
-    static const bool iblDebug = std::getenv("ENGINE_IBL_DEBUG") != nullptr;   // podgląd samej mapy otoczenia
-    ubo.iblEnabled = iblActive() ? (iblDebug ? 2u : 1u) : 0u;
+    ubo.iblEnabled = iblActive() ? 1u : 0u;
     ubo.iblMaxLod = static_cast<float>(kIblMipLevels - 1);
     ubo.iblIntensity = iblIntensity_;
     ubo.ambientShIndex = ambientShActive() ? ensureBindlessIndex("ibl_ambient_sh") : 0xFFFFFFFFu;
@@ -714,7 +745,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
         }
     }
 
-    std::memcpy(ubo.lights, storedLights_, sizeof(storedLights_));
+    uploadLights(ubo, view);
     uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
 
     // Obszary cieni tej klatki - w następnej ekstrakcja odrzuci nimi komórki obiektów, które nie mogą rzucić
@@ -806,7 +837,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
     VkDescriptorPoolSize poolSizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxFrames},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(kMaxBindlessTextures * kMaxFrames + 2 * kMaxFrames)},   // + mapa cieni i mapa otoczenia
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kMaxFrames}   // macierze instancji (binding 3) i materiały (binding 5)
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kMaxFrames}   // instancje (3), materiały (5), światła (6), klastry (7)
     };
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -849,7 +880,10 @@ void Renderer::RendererImpl::createDescriptorResources() {
         materialInfo.offset = 0;
         materialInfo.range = VK_WHOLE_SIZE;
 
-        VkWriteDescriptorSet w[3]{};
+        const VkDescriptorBufferInfo lightInfo{lightBuffers_[i]->handle(), 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo clusterInfo{clusterBuffers_[i]->handle(), 0, VK_WHOLE_SIZE};
+
+        VkWriteDescriptorSet w[5]{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstSet = descriptorSets_[i];
         w[0].dstBinding = 0;
@@ -863,7 +897,13 @@ void Renderer::RendererImpl::createDescriptorResources() {
         w[2] = w[1];
         w[2].dstBinding = 5;
         w[2].pBufferInfo = &materialInfo;
-        vkUpdateDescriptorSets(device, 3, w, 0, nullptr);
+        w[3] = w[1];
+        w[3].dstBinding = 6;
+        w[3].pBufferInfo = &lightInfo;
+        w[4] = w[1];
+        w[4].dstBinding = 7;
+        w[4].pBufferInfo = &clusterInfo;
+        vkUpdateDescriptorSets(device, 5, w, 0, nullptr);
     }
 }
 
@@ -959,6 +999,28 @@ void Renderer::cleanup() { impl_->cleanup(); }
 GpuProfileSnapshot Renderer::gpuProfile() const {
     return impl_->gpuProfile();
 }
+
+// Włącza pomiar czasów GPU w trakcie gry (panel debugowania), gdy nie włączyła go zmienna środowiskowa.
+// Wyłączony profiler nie ma pul zapytań, więc można go podmienić między klatkami bez czekania na GPU.
+// Nowy nie pisze raportu do logu co 3 s - wyniki pokazuje panel przez gpuProfile().
+void Renderer::RendererImpl::enableGpuProfiling() {
+    if (gpuProfiler_ && gpuProfiler_->enabled()) return;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(vulkanContext_->physicalDevice(), &properties);
+    gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
+                                                     vulkanContext_->graphicsTimestampValidBits(), kMaxFrames, true);
+    gpuProfiler_->setLogReport(false);
+    if (const char* stats = std::getenv("ENGINE_GPU_STATS"); !(stats && stats[0] == '0'))
+        gpuProfiler_->enableStatistics(vulkanContext_->pipelineStatisticsSupported());
+}
+void Renderer::enableGpuProfiling() { impl_->enableGpuProfiling(); }
+void Renderer::setShadowFocus(const Vec3& focus) { impl_->setShadowFocus(focus); }
+void Renderer::clearShadowFocus() { impl_->clearShadowFocus(); }
+void Renderer::setBloomEnabled(bool enabled) { impl_->setBloomEnabled(enabled); }
+bool Renderer::bloomEnabled() const { return impl_->bloomEnabled(); }
+void Renderer::setSkyAmbient(bool enabled) { impl_->setSkyAmbient(enabled); }
+bool Renderer::skyAmbient() const { return impl_->skyAmbient(); }
+bool Renderer::imageBasedLightingEnabled() const { return impl_->imageBasedLightingEnabled(); }
 void Renderer::render(RenderScene& s, const RenderView& v) {
     impl_->render(s, v);
 }

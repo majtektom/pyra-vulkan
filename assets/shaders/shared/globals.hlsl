@@ -22,10 +22,9 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     float4 ambientColor;
     float ambientStrength;
     uint lightingEnabled;
-    uint lightCount;
+    uint lightCount;                     // wszystkie światła w sceneLights (kierunkowe na początku tablicy)
     uint shadowsEnabled;
     float4 ambientGroundColor;           // otoczenie od ziemi (ambient hemisferyczny); ambientColor = od nieba
-    LightData lights[16];
     float4 directionalShadowSplits;      // granice kaskad cieni słońca
     uint directionalShadowCascadeCount;
     uint shadowFilterQuality;            // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
@@ -43,7 +42,7 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     float fowExplored;
     uint fowEnabled;
     uint fowTextureIndex;                // tekstura widoczności bieżącej klatki w tablicy bindless
-    uint aoEnabled;                      // GTAO (ao/gtao.hlsl): 1 - włączone, 2 - podgląd samego AO (ENGINE_AO_DEBUG)
+    uint aoEnabled;                      // GTAO (ao/gtao.hlsl): 1 - włączone (podgląd AO: debugView)
     uint aoTextureIndex;                 // wynik GTAO bieżącej klatki w tablicy bindless (połowa rozdzielczości)
     float aoTexelX;                      // 1 / szerokość i 1 / wysokość obrazu AO
     float aoTexelY;
@@ -56,7 +55,33 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     float iblIntensity;                  // mnożnik jasności odbić otoczenia
     uint ambientShIndex;                 // 9 współczynników SH nieba w bindless (renderer_ibl.cpp); 0xFFFFFFFF - otoczenie
                                          // hemisferyczne z ambientColor/ambientGroundColor
+    uint directionalLightCount;          // ile pierwszych świateł sceneLights to światła kierunkowe (słońce, księżyc)
+    uint lightClustersEnabled;           // 1 - światła lokalne z list klastrów (shared/light_clusters.hlsl), 0 - wszystkie
+    float clusterNear;                   // głębokość widoku początku pierwszego plasterka klastrów
+    float clusterLogScale;               // liczba plasterków / ln(daleko / blisko) - plasterek = ln(d / near) * skala
+    uint lightClusterDebug;              // 1 - mapa cieplna liczby świateł w klastrze (ENGINE_LIGHT_CLUSTERS_DEBUG)
+    float clusterFar;                    // daleka płaszczyzna kamery - ostatni plasterek klastrów sięga aż do niej
+    uint debugView;                      // podgląd zamiast obrazu (RenderDebugView w renderer.h, shared/debug_view.hlsl)
+    uint clusterPadding1;
 };
+
+// Numery podglądów danych (debugView w UBO) = RenderDebugView w engine/render/renderer.h. 1..kDebugLastSurfaceView
+// zastępują kolor powierzchni (shadeSurface w surface_lighting.hlsl, overdraw - deferred.hlsl), dalsze - przebieg
+// końcowy (post/tonemap.hlsl).
+static const uint kDebugAlbedo = 1u;
+static const uint kDebugNormals = 2u;
+static const uint kDebugDepth = 3u;
+static const uint kDebugRoughness = 4u;
+static const uint kDebugMetallic = 5u;
+static const uint kDebugOcclusion = 6u;
+static const uint kDebugEmission = 7u;
+static const uint kDebugClearcoat = 8u;
+static const uint kDebugLightingOnly = 9u;
+static const uint kDebugSunShadow = 10u;
+static const uint kDebugCascades = 11u;
+static const uint kDebugReflections = 12u;
+static const uint kDebugOverdraw = 13u;          // ile razy shader G-Buffera policzył piksel (packGBuffer + mieszanie)
+static const uint kDebugLastSurfaceView = 13u;
 
 // Tablica wszystkich tekstur (bindless) - indeksy przychodzą w push constants / UBO.
 SamplerState globalSampler : register(s1, space0);
@@ -81,5 +106,12 @@ struct InstanceData
     float4 extra;               // x - lodFade obiektu (przejście poziomów szczegółów), yzw - wolne
 };
 [[vk::binding(3, 0)]] StructuredBuffer<InstanceData> instanceData;
+
+// Wszystkie światła sceny (do kRendererMaxLights), najpierw kierunkowe (directionalLightCount), potem lokalne.
+// Osobny bufor na klatkę - zapisuje go CPU w updateUniformBuffer (renderer_core.cpp).
+[[vk::binding(6, 0)]] StructuredBuffer<LightData> sceneLights;
+// Listy świateł lokalnych na klaster widoku (shared/light_clusters.hlsl) - liczy je compute lighting/light_clusters.hlsl
+// na początku klatki.
+[[vk::binding(7, 0)]] StructuredBuffer<uint> lightClusters;
 
 #endif

@@ -140,6 +140,17 @@ constexpr float kCampfireLightRange = 22.0f;
 constexpr float kCampfireDayIntensity = 3.0f;  // w dzień ledwie widać
 constexpr float kCampfireNightIntensity = 9.0f;
 
+// --- Latarnie przy domach i pochodnie przy namiotach (app_lights.cpp) ---
+// Cień dostają 4 światła najbliżej bohatera (ognisko zawsze - shadowPriority); światła liczy renderer
+// w klastrach, więc kilkanaście lamp kosztuje niewiele.
+constexpr float kLanternLightRange = 7.0f;        // latarnia przy drzwiach: krąg przed domem
+constexpr float kLanternNightIntensity = 5.0f;    // w dzień zgaszona
+constexpr float kTorchLightRange = 8.0f;          // pochodnia przy wejściu do namiotu goblinów
+constexpr float kTorchDayIntensity = 1.0f;
+constexpr float kTorchNightIntensity = 6.0f;
+constexpr float kLampsOnDaylight = 0.45f;         // poniżej tej jasności dnia zapalają się latarnie i okna
+constexpr float kFogLightGlow = 12.0f;            // poświata lamp w mgle (Engine::setVolumetricFogLightGlow)
+
 // --- Czas gry: doba i pory dnia ---
 constexpr float kDayLengthSeconds = 1200.0f;   // pełna doba (24 h gry) trwa 20 minut
 constexpr float kStartHour = 9.0f;             // nowa gra zaczyna się rano

@@ -98,7 +98,7 @@ renderer kopiuje kolor sceny po oświetleniu (przed przezroczystymi), a shader
 (`shared/glass.hlsl`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
 (`refract`, prawo Snella), uśrednia 16 próbek z koła o promieniu rosnącym
 z `roughnessFactor` (szkło matowe), dodaje odbicie wg Fresnela i barwi wynik kolorem
-materiału. Wszystkie rodzaje obok siebie: galeria w `03_flyaround`.
+materiału. Wszystkie rodzaje obok siebie: galeria w `15_lights_materials`.
 
 Świadome uproszczenia:
 * kopia nie zawiera innych przezroczystych obiektów - szkło za szkłem (i cząsteczki

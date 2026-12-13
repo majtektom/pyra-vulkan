@@ -1,6 +1,8 @@
 #define FROXEL_Z 64
 
 #include "shared/globals.hlsl"   // set 0: UBO klatki (światła, kaskady cieni) i mapa cieni - promienie słońca
+#include "shared/light_eval.hlsl"       // unpackDirectLight - jasność światła lokalnego w punkcie (jak na powierzchni)
+#include "shared/light_clusters.hlsl"   // lightsAt - tylko światła lokalne sięgające tego miejsca
 
 // Nazwy z przedrostkiem fog: globals.hlsl ma już pola invViewProj, cameraPos, fogColor, fogDensity (mgła odległości).
 [[vk::push_constant]]
@@ -14,6 +16,7 @@ cbuffer FogPushConstants
     float fogHeightFalloff;
     float seaLevel;
     float fogRadius;
+    float4 fogLocalLights;  // x - siła poświaty świateł lokalnych w mgle (0 - wyłączona)
 };
 
 // RWTexture3D<float4> kompiluje się do formatu Rgba32f — obraz po stronie C++ musi mieć R32G32B32A32_SFLOAT.
@@ -50,9 +53,9 @@ float localFogDensity(float3 worldPos, uint volumeCount)
 // filtrowanie wolumenu). Za ostatnią kaskadą albo bez słońca z cieniem - 1.
 float sunShadowInFog(float3 worldPos)
 {
-    [loop] for (uint i = 0u; i < min(lightCount, 16u); ++i)
+    [loop] for (uint i = 0u; i < directionalLightCount; ++i)   // kierunkowe są na początku sceneLights
     {
-        LightData light = lights[i];
+        LightData light = sceneLights[i];
         if (light.direction.w != 1.0) continue;
         if (shadowsEnabled == 0u || light.position.w < 0.0) return 1.0;
 
@@ -76,6 +79,23 @@ float sunShadowInFog(float3 worldPos)
         return lerp(1.0, shadow, horizon * (1.0 - fade));
     }
     return 1.0;
+}
+
+// Światło lokalnych lamp rozproszone w punkcie mgły: suma świateł z klastra punktu (te same listy co dla
+// powierzchni), tłumienie i stożek reflektora z unpackDirectLight, rozpraszanie równomierne we wszystkie strony
+// (1 / 4pi). Bez cieni - mgła wokół lampy świeci kulą także za ścianą (drobny błąd, za to tanio).
+float3 localLightsInFog(float3 worldPos)
+{
+    float3 light = 0.0;
+    const LightRange range = lightsAt(worldPos);
+    [loop] for (uint k = range.directional; k < range.total; ++k)
+    {
+        float3 L, radiance;
+        uint valid;
+        unpackDirectLight(sceneLights[lightIndexIn(range, k)], worldPos, L, radiance, valid);
+        light += radiance;
+    }
+    return light * (1.0 / (4.0 * 3.14159265));
 }
 
 // Szum przeplatanego gradientu (Jimenez) - przesunięcie próbki cienia wewnątrz plasterka, żeby promienie nie
@@ -112,12 +132,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
     float4 farWorld4 = mul(fogInvViewProj, float4(ndc, 1.0, 1.0));
     float3 farWorld = farWorld4.xyz / farWorld4.w;
 
-    // Plasterki rozłożone równomiernie w odległości od kamery, do fogRadius.
+    // Plasterki gęściej przy kamerze: odległość = t^2 * zasięg (fog_composite.hlsl liczy odwrotnie t = sqrt).
+    // Przy zasięgu 1500 pierwszy plaster ma 0,4 m, na 20 m plaster ma ok. 5 m, a na 1000 m - ok. 38 m: poświata
+    // lampy (kilkanaście metrów) mieści się w kilku plastrach, a daleka mgła i tak jest gładka.
     float t = (z + 0.5) / slices;
     float3 viewDir = normalize(farWorld - fogCameraPos.xyz);
     float maxDist = min(length(farWorld - fogCameraPos.xyz), fogRadius);
-    float3 worldPos = fogCameraPos.xyz + viewDir * t * maxDist;
-    distances[z] = t * maxDist;
+    float3 worldPos = fogCameraPos.xyz + viewDir * t * t * maxDist;
+    distances[z] = t * t * maxDist;
 
     // Gęstość: globalna mgła wysokościowa + lokalne wolumeny (sumowane, nie zamiast).
     uint localVolumeCount = min((uint)round(lightDir.w), 32u);
@@ -134,17 +156,18 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
     float VdotL = dot(viewDir, -lightDir.xyz);
     float sunPhase = 0.85 * max(0.0, VdotL);
     float sunLit = 1.0;
+    // Próbka cienia i lamp przesunięta losowo wewnątrz plastra (grubość plastra = pochodna t^2 * zasięg).
+    float jitter = interleavedGradient(float2(x, y) + float(z) * 5.588238) - 0.5;
+    float sliceLength = 2.0 * t * maxDist / slices;
+    float3 samplePos = worldPos + viewDir * jitter * sliceLength;
     if (fogCameraPos.w > 0.5 && sunPhase > 0.0)
-    {
-        float jitter = interleavedGradient(float2(x, y) + float(z) * 5.588238) - 0.5;
-        float sliceLength = maxDist / slices;
-        float3 shadowPos = worldPos + viewDir * jitter * sliceLength;
-        sunLit = sunShadowInFog(shadowPos);
-    }
+        sunLit = sunShadowInFog(samplePos);
     float phase = 0.15 + sunPhase * sunLit;
 
     densities[z] = density;
     inscatter[z] = fogTint.rgb * phase; // radiancja rozpraszana przez ośrodek (bez gęstości)
+    if (fogLocalLights.x > 0.0)
+        inscatter[z] += localLightsInFog(samplePos) * fogLocalLights.x;
 
     GroupMemoryBarrierWithGroupSync();
 

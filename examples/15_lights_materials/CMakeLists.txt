@@ -1,0 +1,2 @@
+add_executable(15_lights_materials_example main.cpp material_gallery.cpp light_show.cpp toy_car.cpp)
+target_link_libraries(15_lights_materials_example PRIVATE engine3d)

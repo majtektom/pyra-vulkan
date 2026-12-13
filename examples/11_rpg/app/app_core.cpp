@@ -176,6 +176,19 @@ void RpgApp::newGame() {
     createPropEntities();
     // RPG_HOUR=<godzina> - start o danej porze dnia (zrzuty ekranu nocy, zmierzchu).
     if (const char* hour = std::getenv("RPG_HOUR")) world_.clockHours = static_cast<float>(std::atof(hour));
+    // RPG_HERO_AT=house|tent - bohater obok latarni pierwszego domu / pochodni pierwszego namiotu, kamera za nim
+    // patrzy na rekwizyt (zrzuty ekranu cieni lamp nocą).
+    if (const char* at = std::getenv("RPG_HERO_AT")) {
+        const PropKind kind = std::string(at) == "tent" ? PropKind::Tent : PropKind::House;
+        for (const Prop& p : world_.props) {
+            if (p.kind != kind) continue;
+            Vec3 pos = p.pos + rotateY(Vec3{kind == PropKind::Tent ? 5.0f : 2.0f, 0.0f, 13.0f}, p.yaw);
+            pos.y = world_.heightAt(pos.x, pos.z);
+            world_.hero.pos = pos;
+            world_.hero.yaw = std::atan2(p.pos.x - pos.x, p.pos.z - pos.z);
+            break;
+        }
+    }
     camYaw_ = world_.hero.yaw;
     camInitialized_ = false;
     floating_.clear();

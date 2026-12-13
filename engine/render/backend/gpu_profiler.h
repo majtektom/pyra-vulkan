@@ -48,6 +48,8 @@ public:
     void enableStatistics(bool supported);
     // Liczba pikseli ekranu (szerokość x wysokość) - do przeliczenia wywołań shadera pikseli na "overdraw".
     void setScreenPixels(uint64_t pixels) { screenPixels_ = pixels; }
+    // false: bez raportu "[profil GPU]" w logu co 3 s (pomiar tylko dla panelu w grze - RenderDebugWindow).
+    void setLogReport(bool enabled) { logReport_ = enabled; }
     void submitted(uint32_t slot, uint64_t completionValue);
     // completedValue pochodzi z timeline. Nigdy nie używa WAIT_BIT ani nie czeka na GPU.
     void collect(uint64_t completedValue);
@@ -77,6 +79,7 @@ private:
     VkQueryPool pool_ = VK_NULL_HANDLE;
     VkQueryPool statisticsPool_ = VK_NULL_HANDLE;   // zapytania statystyk potoku (jedno na sekcję)
     uint64_t screenPixels_ = 0;
+    bool logReport_ = true;
     void readStatistics(uint32_t slot, uint32_t scope, GpuTiming& timing);
     float period_;
     uint32_t validBits_;

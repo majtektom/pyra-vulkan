@@ -280,9 +280,41 @@ promień do swojej skali: `Renderer::setAmbientOcclusion(true, promień, siła)`
 AO w skali szarości. Koszt 08_game: ok. 0,12 ms GPU (1440x900).
 
 Oświetlenie widocznej powierzchni jest liczone w pełnoekranowym przebiegu,
-po wybraniu geometrii zapisanej w G-Bufferze. Shader nadal wykonuje pętlę
-po światłach (do 16), więc koszt rośnie z ich liczbą. Zysk deferred polega
-na ograniczeniu powtarzania pełnego oświetlenia dla zasłoniętych powierzchni.
+po wybraniu geometrii zapisanej w G-Bufferze. Zysk deferred polega
+na ograniczeniu powtarzania pełnego oświetlenia dla zasłoniętych powierzchni,
+a światła w klastrach (niżej) - na tym, że piksel liczy tylko światła, które do niego sięgają.
+
+### Światła w klastrach
+
+Kod: [`renderer_lights.cpp`](../engine/render/renderer_lights.cpp),
+[`light_cluster_build.hlsl`](../assets/shaders/lighting/light_cluster_build.hlsl),
+[`light_clusters.hlsl`](../assets/shaders/shared/light_clusters.hlsl).
+
+* Światła (do `kMaxLights = 256`) leżą w buforze `sceneLights` (binding 6 setu 0), kierunkowe na początku
+  (`directionalLightCount` w UBO) - te liczy każdy piksel.
+* Widok dzielimy na 16 x 9 kafli ekranu x 24 plastry głębokości. Plastry rosną logarytmicznie
+  (`clusterNear * exp(z / clusterLogScale)`, 0,5 .. 3000 j.), bo z bliska klastry muszą być małe, a w oddali
+  światło i tak zajmuje mało pikseli.
+* Compute `mainClusters` (przebieg "klastry świateł", jeden wątek na klaster) liczy pudełko klastra w układzie
+  kamery i zapisuje do `lightClusters` (binding 7) listę świateł lokalnych, których kula `range * kLightReachFactor`
+  je przecina: `[liczba, 63 indeksy]` (64 słowa na klaster).
+* `shadeSurface`: `LightRange r = lightsAt(s.worldPos); for (k < r.total) sceneLights[lightIndexIn(r, k)]` -
+  ten sam kod dla deferred, przezroczystych i wody.
+* Klaster ma najwyżej 63 światła - przy większym tłoku najdalsze w kolejności listy giną (mapa cieplna
+  pokazuje taki klaster na biało).
+* `ENGINE_LIGHT_CLUSTERS=0` - każdy piksel liczy wszystkie światła (porównanie), `ENGINE_LIGHT_CLUSTERS_DEBUG=1`
+  lub ptaszek w panelu F6 - mapa cieplna (granat 0, zieleń, czerwień 16+ świateł).
+* 122 światła w 15_lights_materials (widok 1, noc): klatka GPU 13,2 ms bez klastrów, 3,3 ms z nimi (oświetlenie
+  10,7 -> 1,8 ms, przezroczystość 1,07 -> 0,12 ms, budowa klastrów 0,05 ms).
+* Cień dostają najwyżej 4 światła lokalne (`assignShadowSlots`): najpierw wyższy `LightComponent::shadowPriority`,
+  potem najbliższe punktowi `Renderer::setShadowFocus` (11_rpg: bohater; domyślnie kamera). Miejsca w atlasie są
+  stałe: światło, które przestaje być potrzebne, wygasza cień przez 0,3 s, zanim odda ćwiartkę, a nowe swój
+  rozjaśnia - siła cienia jedzie w `lightViewProj[1][0][0]` (dla świateł lokalnych nieużywana macierz).
+  Światło z miejscem liczy się o 25% zasięgu bliżej (bez przerzucania cienia przy drobnych ruchach).
+  `castShadows = false` - światło nigdy nie dostaje cienia.
+* Mgła wolumetryczna korzysta z tych samych list: froxel dodaje światło lamp swojego klastra
+  (`localLightsInFog`, bez cieni) razy `fogLocalLights.x` (`Engine::setVolumetricFogLightGlow`, mapa `fog.lightGlow`,
+  `ENGINE_FOG_LIGHTS`). Klastry budują się przed cieniami, a mgła liczy się po nich - listy są gotowe.
 
 ---
 
@@ -534,6 +566,41 @@ nocą niebo wraca do pełnego potoku, bo gwiazdy w blokach 2 x 2 byłyby kwadrat
 które same porównują głębię w shaderze (chmury przed terenem, mgła) - ich krawędzie dostałyby schodki.
 `ENGINE_VRS=0` - porównanie.
 
+Panel debugowania w grze (`RenderDebugWindow`, F6 w 08_game, 03_flyaround i 15_lights_materials) pokazuje ten sam
+raport na ekranie (czas klatki GPU, 12 najdroższych przebiegów z overdrawem i trójkątami) i ma ptaszki do przełączania
+efektów (klastry, mapa klastrów, GTAO, IBL, SH, FXAA, bloom, VRS, cienie, siatka) - porównanie "z efektem / bez" bez
+restartu. Otwarcie włącza pomiar GPU (`Renderer::enableGpuProfiling`, bez wpisów w logu).
+
+Lista "Podgląd" w panelu (`Renderer::setDebugView`, `RenderDebugView` w `renderer.h`; od startu
+`ENGINE_DEBUG_VIEW=<numer>`) pokazuje zamiast obrazu dane, z których renderer go liczy:
+
+| Nr | Podgląd | Co widać |
+|---|---|---|
+| 1 | Albedo | kolor materiału bez światła (tekstura x kolor) |
+| 2 | Normalne | normalna w świecie: x czerwień, y zieleń, z błękit (podłoga zielona) |
+| 3 | Głębia | odległość od kamery: biało blisko, ciemno przy końcu zasięgu cieni; linie co podwojenie odległości |
+| 4, 5 | Chropowatość, metaliczność | szarość = wartość 0..1 |
+| 6 | AO | mapa AO materiału razy GTAO (dawne `ENGINE_AO_DEBUG`) |
+| 7, 8 | Emisja, lakier | świecenie własne, siła warstwy lakieru |
+| 9 | Samo światło | cała scena jasnoszara i matowa - tylko światła, cienie i otoczenie |
+| 10 | Cień słońca | biel - oświetlone, czerń - w cieniu |
+| 11 | Kaskady cieni | kaskada słońca: czerwona, zielona, niebieska, żółta; szara - poza zasięgiem cieni |
+| 12 | Odbicia (IBL) | każda powierzchnia jak lustro - sama mapa otoczenia (dawne `ENGINE_IBL_DEBUG`) |
+| 13 | Overdraw G-Buffera | ile razy shader G-Buffera policzył piksel: granat 1, błękit 2, zieleń 3, żółć 4, pomarańcz 6, czerwień 8, biel 12+; obiekty forward (szkło, meszek) czarne |
+| 14 | Mapy cieni | kaskady słońca (ramki w barwach podglądu 11) i atlas 2 x 2 świateł lokalnych; jasno - blisko światła, kontrast dobrany do pola |
+| 15 | Mapa jasności HDR | ile razy piksel jest jaśniejszy od bieli (dawne `ENGINE_HDR_DEBUG`) |
+
+Overdraw: w tym trybie `packGBuffer` wpisuje 1 do celu normalnej, a potoki piszące G-Buffer (zwykłe siatki w rendererze
+i materiały terenu w `MaterialCompiler`) są przebudowane z mieszaniem dodającym na tym celu (`independentBlend`) -
+po przebiegu cel trzyma liczbę fragmentów, które przeszły test głębokości (early-Z zostaje - shader nie pisze do
+pamięci). Dlatego zmiana idzie przez `Engine::setRenderDebugView`, nie wprost do renderera. Mapy cieni rysuje
+przebieg końcowy (`shadowMapPreview` w `post/tonemap.hlsl`, mapa podpięta z samplerem bez porównania).
+
+Widoki 1-12 liczy `shadeSurface` (`surfaceDebugColor` w `shared/surface_lighting.hlsl`) - ten sam kod dla G-Buffera
+w deferred i dla obiektów forward (szkło, woda), bez mgły (`applyAtmosphere`, `fog_composite`). Wartości trafiają na
+ekran bez tonemapowania, ekspozycji, bloomu i FXAA; szarości są podniesione do potęgi 2,2, żeby jasność na ekranie
+sRGB odpowiadała liczbie (chropowatość 0,5 = szarość 50%). Numer w UBO: `debugView` (`globals.hlsl`).
+
 Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 (liczba świateł, rozmiar G-Buffera, rozdzielczość cieni), potem na `update`.
 
@@ -541,7 +608,10 @@ Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 
 ## 13. Pułapki
 
-* **Nie dodawaj świateł ponad `kMaxLights = 16`** — nadmiar jest cicho ignorowany.
+* **Nie dodawaj świateł ponad `kMaxLights = 256`** — nadmiar jest pomijany (ostrzeżenie raz w logu),
+  a w jednym klastrze mieści się 63 światła lokalne.
+* **`?:` w HLSL liczy obie gałęzie** — odczyt bufora z indeksem, który ma sens tylko w jednej z nich
+  (`lightIndexIn`), wychodzi poza bufor i może zawiesić kartę. Tylko `if`.
 * **`depthClamp` tylko dla kaskad słońca** — w perspektywie psuje obcinanie.
 * **Głębokość w G-Bufferze (cel 3) musi być 32-bitowa** — pozycja z 16 bitów daje shadow acne.
 * **Cienie terenu muszą używać tej samej teselacji i wysokości** co ekran

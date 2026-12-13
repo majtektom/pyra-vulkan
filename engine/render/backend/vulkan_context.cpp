@@ -497,6 +497,9 @@ void VulkanContext::createLogicalDevice() {
     // Statystyki potoku (profiler GPU: ile pikseli i trójkątów policzył przebieg) - tylko diagnostyka.
     pipelineStatisticsSupported_ = supported.pipelineStatisticsQuery == VK_TRUE;
     features.pipelineStatisticsQuery = supported.pipelineStatisticsQuery;
+    // Różne mieszanie celów jednego potoku - podgląd overdrawu (cel 1 G-Buffera dodaje, reszta nadpisuje).
+    independentBlendSupported_ = supported.independentBlend == VK_TRUE;
+    features.independentBlend = supported.independentBlend;
     if (!supported.fillModeNonSolid) {
         LOG_WARN("[VulkanContext] karta nie obsługuje fillModeNonSolid - tryb siatki (wireframe) niedostępny");
     }
@@ -568,10 +571,55 @@ void VulkanContext::createLogicalDevice() {
     rateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
     rateFeatures.pNext = &features14;
     rateFeatures.pipelineFragmentShadingRate = VK_TRUE;
+    const void* featureChain = fragmentShadingRateEnabled_ ? static_cast<const void*>(&rateFeatures) : &features14;
+
+    // Odporność na błędy indeksów (VK_KHR_robustness2 / VK_EXT_robustness2): odczyt obrazu poza zakresem i pusty
+    // deskryptor (nullDescriptor) dają zero zamiast śmieci albo zawieszenia karty. Na poziomie 2 także bufory - odczyt
+    // poza buforem daje 0, zapis jest pomijany (wymaga starego robustBufferAccess, sprawdzanie granic przy każdym
+    // odczycie). ENGINE_ROBUSTNESS=0|1|2 (domyślnie 1). To siatka bezpieczeństwa, nie zamiennik poprawnego kodu.
+    const char* robustEnv = std::getenv("ENGINE_ROBUSTNESS");
+    const int robustLevel = robustEnv ? std::clamp(std::atoi(robustEnv), 0, 2) : 1;
+    const char* robustExtension = nullptr;
+    {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
+        for (const auto& e : available) {
+            if (std::strcmp(e.extensionName, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME) == 0) robustExtension = VK_KHR_ROBUSTNESS_2_EXTENSION_NAME;
+        }
+        if (!robustExtension) {
+            for (const auto& e : available) {
+                if (std::strcmp(e.extensionName, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == 0) robustExtension = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+            }
+        }
+    }
+    VkPhysicalDeviceRobustness2FeaturesKHR supportedRobust{};
+    supportedRobust.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR;
+    if (robustExtension && robustLevel > 0) {
+        VkPhysicalDeviceFeatures2 robustQuery{};
+        robustQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        robustQuery.pNext = &supportedRobust;
+        vkGetPhysicalDeviceFeatures2(physicalDevice_, &robustQuery);
+    }
+    VkPhysicalDeviceRobustness2FeaturesKHR robustFeatures{};
+    robustFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR;
+    robustFeatures.pNext = const_cast<void*>(featureChain);
+    robustFeatures.nullDescriptor = supportedRobust.nullDescriptor;
+    robustFeatures.robustImageAccess2 = supportedRobust.robustImageAccess2;
+    if (robustLevel >= 2 && supported.robustBufferAccess && supportedRobust.robustBufferAccess2) {
+        robustFeatures.robustBufferAccess2 = VK_TRUE;
+        features.robustBufferAccess = VK_TRUE;
+    }
+    const bool robustEnabled = robustExtension && robustLevel > 0 &&
+                               (robustFeatures.nullDescriptor || robustFeatures.robustImageAccess2);
+    if (robustEnabled) featureChain = &robustFeatures;
+    LOG_INFO("[VulkanContext] Odporność (robustness2): {}", !robustEnabled ? "wyłączona" :
+             robustFeatures.robustBufferAccess2 ? "obrazy, puste deskryptory i bufory" : "obrazy i puste deskryptory");
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    createInfo.pNext = fragmentShadingRateEnabled_ ? static_cast<const void*>(&rateFeatures) : &features14;
+    createInfo.pNext = featureChain;
     createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
     createInfo.pQueueCreateInfos = queueCreateInfos.data();
     createInfo.pEnabledFeatures = &features;
@@ -590,6 +638,7 @@ void VulkanContext::createLogicalDevice() {
         }
     }
     if (fragmentShadingRateEnabled_) deviceExtensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    if (robustEnabled) deviceExtensions.push_back(robustExtension);
     createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 

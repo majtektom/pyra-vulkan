@@ -36,6 +36,12 @@ void MaterialSystem::collectGarbage() {
     if (compiler_) compiler_->collectGarbage();
 }
 
+// Licznik overdrawu w potokach G-Buffera materiałów; instancje materiałów trzymają stare potoki - czyścimy je.
+void MaterialSystem::setOverdrawCount(bool enabled) {
+    if (compiler_) compiler_->setOverdrawCount(enabled);
+    materialCache_.clear();
+}
+
 // Tryb siatki dla wszystkich materiałów: przekazanie do kompilatora i wyczyszczenie pamięci gotowych materiałów.
 void MaterialSystem::setWireframe(bool enabled) {
     if (compiler_) {

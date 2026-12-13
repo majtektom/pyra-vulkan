@@ -23,7 +23,7 @@ Vec3 mix(const Vec3& a, const Vec3& b, float t) { return {a.x + (b.x - a.x) * t,
 //  2. światło kierunkowe: w dzień słońce (kierunek, barwa i siła z modelu nieba), w nocy słaby, chłodny
 //     księżyc z przeciwnej strony - bez niego noc byłaby czarna i nie dałoby się grać,
 //  3. otoczenie i mgła przechodzą między kolorami dnia i nocy (daylight 0..1 z wysokości słońca),
-//  4. ognisko w obozie świeci mocniej, gdy jest ciemno.
+//  4. ognisko w obozie świeci mocniej, gdy jest ciemno, a o zmroku zapalają się latarnie, okna i pochodnie.
 void RpgApp::updateDayNight() {
     auto sky = engine_.getSkydome();
     const float hour = world_.hourOfDay();
@@ -72,6 +72,7 @@ void RpgApp::updateDayNight() {
     engine_.setFogColor(fog.x, fog.y, fog.z);
 
     updateCampfireLight(daylight);
+    updateLamps(daylight);
 }
 
 // Ogień nie świeci równo jak żarówka. Jasność = baza (dzień / noc) x migotanie z szumu wartości:

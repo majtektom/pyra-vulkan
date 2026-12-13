@@ -93,6 +93,8 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         }
 
         materialSystem->setFormats(renderer->colorFormat(), renderer->depthFormat());
+        // ENGINE_DEBUG_VIEW=<overdraw> przeczytał renderer - potoki materiałów muszą liczyć fragmenty od startu.
+        materialSystem->setOverdrawCount(renderer->debugView() == RenderDebugView::Overdraw);
 
         textOverlayRenderer_ = std::make_shared<TextOverlayRenderer>();
         renderer->addFeature(textOverlayRenderer_);
@@ -533,6 +535,19 @@ void Engine::setWireframeEnabled(bool enabled) {
     reloadShader("");
 }
 
+// Podgląd danych: renderer przełącza widok (i swoje potoki G-Buffera), a potoki materiałów (teren, roślinność
+// piszące G-Buffer) budują się od nowa z licznikiem overdrawu albo bez - jak przy trybie siatki.
+void Engine::setRenderDebugView(RenderDebugView view) {
+    if (!renderer) return;
+    const bool before = renderer->debugView() == RenderDebugView::Overdraw;
+    renderer->setDebugView(view);   // może odmówić (overdraw bez independentBlend) - liczy się stan po wywołaniu
+    const bool overdraw = renderer->debugView() == RenderDebugView::Overdraw;
+    if (overdraw != before && materialSystem) {
+        materialSystem->setOverdrawCount(overdraw);
+        reloadShader("");
+    }
+}
+
 bool Engine::isWireframeEnabled() const {
     return materialSystem ? materialSystem->isWireframe() : false;
 }
@@ -598,6 +613,12 @@ void Engine::setAmbientGroundColor(float r, float g, float b) {
 
 void Engine::setFogEnabled(bool enabled) {
     if (renderer) renderer->setFogEnabled(enabled);
+}
+
+// Siła poświaty świateł lokalnych w mgle - zapamiętana dla następnych map i podana bieżącej mgle.
+void Engine::setVolumetricFogLightGlow(float strength) {
+    volumetricFogLightGlow_ = strength;
+    if (volumetricFogRenderer_) volumetricFogRenderer_->setLocalLightGlow(strength);
 }
 
 void Engine::setVolumetricFogEnabled(bool enabled) {

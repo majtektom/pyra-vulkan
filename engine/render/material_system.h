@@ -42,6 +42,8 @@ public:
     // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy ich używać.
     void collectGarbage();
     void setWireframe(bool enabled);
+    // Podgląd overdrawu w potokach materiałów piszących G-Buffer (MaterialCompiler::setOverdrawCount).
+    void setOverdrawCount(bool enabled);
     bool isWireframe() const;
     void setTessellationEnabled(bool enabled);
     bool isTessellationEnabled() const;

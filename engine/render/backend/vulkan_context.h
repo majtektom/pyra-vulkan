@@ -68,6 +68,8 @@ public:
     VkCommandPool commandPool() const { return commandPool_; }
     VmaAllocator allocator() const { return allocator_; }
     bool isTessellationSupported() const { return tessellationSupported_; }
+    // Różne mieszanie celów w jednym potoku (podgląd overdrawu G-Buffera).
+    bool isIndependentBlendSupported() const { return independentBlendSupported_; }
     // Zapytania o statystyki potoku (VkPhysicalDeviceFeatures::pipelineStatisticsQuery) - profiler GPU.
     bool pipelineStatisticsSupported() const { return pipelineStatisticsSupported_; }
     // Zgrubne cieniowanie (VK_KHR_fragment_shading_rate, szybkość z potoku) włączone - ENGINE_VRS=0 wyłącza.
@@ -111,6 +113,7 @@ private:
     bool synchronizationValidationEnabled_ = false;
     std::shared_ptr<vk::ValidationDiagnostics> validationDiagnostics_ = std::make_shared<vk::ValidationDiagnostics>();
     bool tessellationSupported_ = false;
+    bool independentBlendSupported_ = false;
     bool pipelineStatisticsSupported_ = false;
     bool fragmentShadingRateEnabled_ = false;
     bool depthClampSupported_ = false;

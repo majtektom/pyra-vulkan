@@ -31,6 +31,7 @@
 #include "render/shadow_quality.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -60,7 +61,13 @@ namespace engine3d {
 constexpr int kMaxFrames = Renderer::kMaxFrames;
 constexpr int kMaxDescriptorSets = 64;
 
-constexpr int kMaxLights = 16;
+// Najwięcej świateł w klatce (kierunkowe + lokalne). Leżą w buforze sceneLights (binding 6 setu klatki), a światła
+// lokalne liczy się tylko w klastrach, do których sięgają (renderer_lights.cpp, shared/light_clusters.hlsl).
+constexpr int kMaxLights = 256;
+// Klastry widoku: 16 x 9 prostokątów ekranu x 24 plasterki głębokości, na klaster 64 liczby (liczba + 63 numery
+// świateł) - te same stałe w shared/light_clusters.hlsl.
+constexpr uint32_t kLightClusterCount = 16 * 9 * 24;
+constexpr uint32_t kLightClusterStride = 64;
 constexpr int kShadowCascades = 4;
 
 // --- Układ pamięci map cieni (jedna tablica tekstur głębokości kShadowMapSize x kShadowMapSize) ---
@@ -69,6 +76,11 @@ constexpr int kShadowCascades = 4;
 // każde dostaje ćwiartkę (kShadowMapSize/2). Cień dostają tylko najbliższe kamerze światła lokalne.
 // Wcześniej każde z 16 świateł miało 4 warstwy (64 warstwy = ok. 1 GB VRAM), dziś 5 warstw (ok. 80 MB).
 constexpr uint32_t kLocalShadowSlots = 4;
+// Cień światła lokalnego pojawia się / znika przez tyle sekund, gdy światło dostaje albo traci miejsce w atlasie.
+constexpr float kShadowFadeSeconds = 0.3f;
+// Światło, które ma już miejsce, liczy się tyle zasięgu bliżej - drobne ruchy bohatera nie przerzucają cienia
+// między dwiema podobnie odległymi lampami w tę i z powrotem.
+constexpr float kShadowKeepBonus = 0.25f;
 constexpr uint32_t kLocalShadowLayer = kShadowCascades;
 // Światło punktowe ma kostkę cieni: 6 widoków po 90 stopni w kafelkach 3x2 swojej ćwiartki atlasu
 // (shader: shared/shadow_pcf.hlsl, ta sama bliska płaszczyzna kPointShadowNear w light_types.hlsl).
@@ -116,7 +128,6 @@ struct GlobalUBO {
     uint32_t lightCount;
     uint32_t shadowsEnabled;
     float ambientGroundColor[4];   // ambient hemisferyczny: kolor od ziemi (ambientColor = od nieba)
-    LightData lights[kMaxLights];
     float directionalShadowSplits[4];
     uint32_t directionalShadowCascadeCount;
     uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
@@ -147,6 +158,14 @@ struct GlobalUBO {
     float iblMaxLod;                   // ostatni poziom mip mapy otoczenia
     float iblIntensity;                // mnożnik jasności odbić
     uint32_t ambientShIndex;           // harmoniki sferyczne nieba w bindless (światło otoczenia); 0xFFFFFFFF - brak
+    uint32_t directionalLightCount;    // pierwsze światła tablicy świateł to kierunkowe (setLights je tak układa)
+    uint32_t lightClustersEnabled;     // światła lokalne z list klastrów (renderer_lights.cpp)
+    float clusterNear;                 // początek pierwszego plasterka klastrów [głębokość widoku]
+    float clusterLogScale;             // liczba plasterków / ln(daleko / blisko)
+    uint32_t lightClusterDebug;        // mapa cieplna liczby świateł w klastrze
+    float clusterFar;                  // daleka płaszczyzna kamery - koniec ostatniego plasterka
+    uint32_t debugView;                // RenderDebugView - podgląd danych zamiast obrazu (panel F6)
+    uint32_t clusterPadding1;
 };
 
 struct TextureResources {
@@ -315,6 +334,18 @@ public:
     // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
     // 6 ścian sześcianu, compute rozmywa je dla kolejnych chropowatości (poziomy mip) - environmentSpecular czyta wynik
     // z bindingu 4 setu klatki. ENGINE_IBL=0 - wyłączone, ENGINE_IBL_INTERVAL=<klatki>, ENGINE_IBL_INTENSITY=<x>.
+    // Światła w klastrach (renderer_lights.cpp, lighting/light_cluster_build.hlsl): bufor świateł klatki (binding 6)
+    // i listy świateł na klaster (binding 7), liczone compute na początku klatki. ENGINE_LIGHT_CLUSTERS=0 - każdy
+    // piksel liczy wszystkie światła (porównanie), ENGINE_LIGHT_CLUSTERS_DEBUG=1 - mapa cieplna klastrów.
+    void createLightClusterResources();
+    void destroyLightClusterResources();
+    void uploadLights(GlobalUBO& ubo, const RenderView& view);
+    void recordLightClusters(VkCommandBuffer cmd);
+    void setLightClusterDebug(bool enabled) { lightClusterDebug_ = enabled; }
+    [[nodiscard]] bool lightClusterDebug() const { return lightClusterDebug_; }
+    void setLightClustersEnabled(bool enabled) { lightClustersEnabled_ = enabled; }
+    [[nodiscard]] bool lightClustersEnabled() const { return lightClustersEnabled_; }
+
     void createIblResources();
     void destroyIblResources();
     void recordEnvironmentCapture(VkCommandBuffer cmd, const RenderView& view);
@@ -322,6 +353,14 @@ public:
     [[nodiscard]] bool iblActive() const { return iblEnabled_ && iblFilled_; }
     // Światło otoczenia z nieba w harmonikach sferycznych (zamiast dwóch barw góra/dół) - gdy mapa jest wypełniona.
     [[nodiscard]] bool ambientShActive() const { return iblActive() && ambientShEnabled_ && iblShPipeline_; }
+    // Przełączniki w trakcie gry (panel debugowania RenderDebugWindow); zmienna ENGINE_AMBIENT_SH wygrywa.
+    void setSkyAmbient(bool enabled) { if (!std::getenv("ENGINE_AMBIENT_SH")) ambientShEnabled_ = enabled; }
+    [[nodiscard]] bool skyAmbient() const { return ambientShEnabled_; }
+    [[nodiscard]] bool imageBasedLightingEnabled() const { return iblEnabled_; }
+    void setBloomEnabled(bool enabled) { bloomEnabled_ = enabled; }
+    [[nodiscard]] bool bloomEnabled() const { return bloomEnabled_; }
+    void enableGpuProfiling();
+    // Ustawienie odbić nieba przez grę (patrz Renderer::setImageBasedLighting).
     void setImageBasedLighting(bool enabled, float intensity, int updateInterval) {
         // Zmienne ENGINE_IBL* (porównania) wygrywają z ustawieniem gry.
         if (!std::getenv("ENGINE_IBL")) iblEnabled_ = enabled;
@@ -396,6 +435,8 @@ public:
     [[nodiscard]] bool hdrOutputSupported() const;
     [[nodiscard]] float hdrHeadroom() const;
     [[nodiscard]] ToneMapping toneMapping() const { return toneMapping_; }
+    void setDebugView(RenderDebugView view);
+    [[nodiscard]] RenderDebugView debugView() const { return debugView_; }
     VkFormat depthFormat() const { return swapchain_ ? swapchain_->depthFormat() : VK_FORMAT_UNDEFINED; }
 
     VkDescriptorSetLayout descriptorSetLayout() const { return descriptorSetLayout_; }
@@ -526,6 +567,8 @@ public:
     }
     [[nodiscard]] ShadowQuality shadowQuality() const { return shadowQuality_; }
     void setWireframeEnabled(bool enabled);
+    // Odbudowa potoków G-Buffera zwykłych siatek po zmianie ich stanu (siatka, licznik overdrawu).
+    void rebuildGBufferPipelines();
     bool isWireframeEnabled() const { return wireframeEnabled_; }
 
     void setLightingEnabled(bool enabled) { lightingEnabled_ = enabled; }
@@ -592,6 +635,9 @@ public:
      * Pozostałe światła oświetlają scenę normalnie, ale bez cienia (position.w = -1).
      */
     void assignShadowSlots(const Vec3& cameraPos);
+    // Punkt, wokół którego światła lokalne dostają cienie (gra z bohaterem: jego pozycja). Bez wywołania - kamera.
+    void setShadowFocus(const Vec3& focus) { shadowFocus_ = focus; shadowFocusSet_ = true; }
+    void clearShadowFocus() { shadowFocusSet_ = false; }
     IRenderFeature* getFeature(const std::string& name);
     void removeFeature(const std::string& name);
 
@@ -739,10 +785,12 @@ private:
         uint32_t uiPresent;
         float paperWhiteNits;
         float peakNits;
-        uint32_t debugView;       // ENGINE_HDR_DEBUG - mapa jasności
+        uint32_t debugView;       // 1 - mapa jasności HDR, 2 - mapy cieni (RenderDebugView)
         float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
         uint32_t antialiasing;    // 1 - FXAA (shared/fxaa.hlsl)
-        uint32_t pad[3];
+        uint32_t shadowCascades;  // podgląd map cieni: kaskady słońca w użyciu
+        uint32_t shadowLocalLayer; // podgląd map cieni: warstwa atlasu świateł lokalnych
+        uint32_t pad;
     };
     static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
     // Push constants przebiegu bloom (post/bloom.hlsl): próg jasności, rozmycie i ekspozycja.
@@ -822,6 +870,15 @@ private:
     // Mapa skrót -> numer rekordu żyje między klatkami (bez alokacji), czyszczona na początku każdej.
     static constexpr uint32_t kMaxMaterialsPerFrame = 8192;
     std::vector<std::unique_ptr<VulkanBuffer>> materialBuffers_;
+    // Światła klatki (LightData, CPU zapisuje) i listy klastrów (VRAM, zapisuje compute) - po jednym na klatkę w locie.
+    std::vector<std::unique_ptr<VulkanBuffer>> lightBuffers_;
+    std::vector<std::unique_ptr<VulkanBuffer>> clusterBuffers_;
+    VkDescriptorSetLayout clusterSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout clusterLayout_ = VK_NULL_HANDLE;
+    VkPipeline clusterPipeline_ = VK_NULL_HANDLE;
+    bool lightClustersEnabled_ = true;
+    bool lightClusterDebug_ = false;
+    bool lightLimitWarned_ = false;   // ostrzeżenie o przekroczeniu kMaxLights tylko raz
     std::unordered_map<uint64_t, uint32_t> materialRecordIndex_;
     uint32_t materialsUsed_ = 0;                // rekordy zapisane w tej klatce (profiler)
     bool materialOverflowWarned_ = false;
@@ -889,6 +946,20 @@ private:
     float windStrength_ = 0.3f;
 
     LightData storedLights_[kMaxLights] = {};
+    bool storedLightShadows_[kMaxLights] = {};   // SceneLight::castShadows dla świateł z storedLights_
+    int storedLightPriority_[kMaxLights] = {};    // SceneLight::shadowPriority
+    uint64_t storedLightIds_[kMaxLights] = {};    // SceneLight::id (albo numer na liście + 1)
+    // Miejsce w atlasie cieni świateł lokalnych: które światło je ma i jak mocny jest jego cień (0..1 - cień
+    // pojawia się i znika płynnie przez kShadowFadeSeconds zamiast przeskakiwać między lampami).
+    struct LocalShadowSlot {
+        uint64_t id = 0;
+        float fade = 0.0f;
+        bool used = false;
+    };
+    std::array<LocalShadowSlot, kLocalShadowSlots> localShadowSlots_{};
+    Vec3 shadowFocus_{};
+    bool shadowFocusSet_ = false;                 // false - wybór świateł z cieniem względem kamery
+    std::chrono::steady_clock::time_point lastShadowAssign_{};
     std::vector<ShadowCaster> shadowCasters_;   // światła rzucające cień w bieżącej klatce
     uint32_t storedLightCount_ = 0;
     JobSystem* jobSystem_ = nullptr;
@@ -1013,7 +1084,12 @@ private:
     std::vector<ShadowDraw> shadowUnsorted_;       // paczki cieni przed sortowaniem (sortujemy klucze)
     std::vector<SortKey64> shadowSortKeys_;
     std::vector<const RenderPacket*> shadowPacketPtrs_;
-    std::vector<std::pair<uint32_t, float>> shadowCandidates_;   // assignShadowSlots - bez alokacji co klatkę
+    struct ShadowCandidate {
+        uint32_t light;
+        int priority;
+        float score;   // odległość punktu skupienia od zasięgu światła (mniej = ważniejsze)
+    };
+    std::vector<ShadowCandidate> shadowCandidates_;   // assignShadowSlots - bez alokacji co klatkę
     VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
 
     // GBuffer skinned pipeline
@@ -1054,7 +1130,7 @@ private:
     bool hdrPeakFixed_ = false;                       // szczyt z ENGINE_HDR_PEAK / gry, nie z ekranu
     bool hdrPaperWhiteFixed_ = false;                 // biel papieru z ENGINE_HDR_PAPER_WHITE / gry
     float hdrMetadataPeakNits_ = 0.0f;                // szczyt ostatnio wysłany w metadanych swapchaina
-    bool hdrDebugView_ = false;                       // ENGINE_HDR_DEBUG=1 - mapa jasności sceny
+    RenderDebugView debugView_ = RenderDebugView::None;   // podgląd danych (panel F6, ENGINE_DEBUG_VIEW)
     bool hdrRequested_ = false;                       // gra/ENGINE_HDR prosi o wyjście HDR
     float hdrPeakNits_ = 1000.0f;                     // jasność szczytowa ekranu HDR
     // Biel papieru (1,0 sceny i GUI) w nitach. Domyślnie trochę jaśniejsza od bieli SDR (203 nity), żeby
@@ -1065,6 +1141,7 @@ private:
     VulkanImage sceneColorImages_[kMaxFrames];
     VkImageView sceneColorViews_[kMaxFrames] = {};
     VulkanSampler sceneColorSampler_;
+    VulkanSampler shadowPreviewSampler_;   // mapy cieni bez porównania - podgląd w przebiegu końcowym
 
 };
 

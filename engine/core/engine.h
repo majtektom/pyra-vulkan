@@ -149,6 +149,8 @@ public:
     bool shadowsEnabled() const;
 
     void setWireframeEnabled(bool enabled);
+    // Podgląd danych renderera (panel F6): Renderer::setDebugView + potoki materiałów (overdraw zmienia ich mieszanie).
+    void setRenderDebugView(RenderDebugView view);
     bool isWireframeEnabled() const;
     void setTessellationEnabled(bool enabled);
     bool isTessellationEnabled() const;
@@ -174,6 +176,9 @@ public:
     // Mgła wolumetryczna z mapy (pas mgły przy ziemi i w dolinach) - osobno od odległościowej (setFogEnabled), żeby je porównywać.
     void setVolumetricFogEnabled(bool enabled);
     bool isVolumetricFogEnabled() const { return volumetricFogEnabled_; }
+    // Siła poświaty lamp i ognisk w mgle wolumetrycznej (VolumetricFogRenderer::setLocalLightGlow; mapa JSON:
+    // fog.lightGlow). Zostaje po zmianie mapy, jeśli mapa jej nie podaje.
+    void setVolumetricFogLightGlow(float strength);
     void setFogColor(float r, float g, float b);
     void setFogStart(float start);
     void setFogEnd(float end);
@@ -246,6 +251,7 @@ private:
     std::shared_ptr<TextOverlayRenderer> textOverlayRenderer_;
     std::shared_ptr<VolumetricFogRenderer> volumetricFogRenderer_;
     bool volumetricFogEnabled_ = true;
+    float volumetricFogLightGlow_ = 1.0f;
     std::unique_ptr<ShaderHotReload> shaderHotReload_;
     std::unique_ptr<AudioSystem> audio_;
     std::unique_ptr<class Benchmark> benchmark_;   // ENGINE_BENCHMARK - pomiar wydajności, potem wyjście (core/benchmark.h)

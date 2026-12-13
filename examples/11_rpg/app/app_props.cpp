@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/entity.h"
+#include "core/light_component.h"
 #include "core/mesh_builder.h"
 #include "core/mesh_component.h"
 #include "render/renderer.h"
@@ -157,6 +158,7 @@ void RpgApp::buildPropMeshes() {
     solid.metallicFactor = 0.0f;
     solid.cullMode = CullMode::Back;
     solidMaterial_ = engine_.getMaterialManager()->add(solid);
+    buildLampMeshes();
 }
 
 // Encje rekwizytów bieżącego świata (przy nowej grze stare są usuwane): budynki i obóz z MeshBuilder, drzewa z modeli
@@ -175,6 +177,7 @@ void RpgApp::createPropEntities() {
     extraEntities_.clear();
     looseEntities_.clear();
     campfireLight_ = nullptr;
+    lamps_.clear();   // ich encje są w extraEntities_ (usunięte wyżej)
     static int generation = 0;
     ++generation;
     const std::string tag = "prop_" + std::to_string(generation) + "_";
@@ -194,10 +197,13 @@ void RpgApp::createPropEntities() {
             campfireLightPos_ = {p.pos.x, p.pos.y + 4.0f, p.pos.z};
             campfireLight_ = scene_->createPointLight("campfire_light_" + std::to_string(generation), campfireLightPos_,
                                                       {1.0f, 0.6f, 0.25f}, 6.0f, kCampfireLightRange);
+            // Ognisko ma pierwszeństwo do mapy cieni przed latarniami i pochodniami (app_lights.cpp).
+            if (auto* l = campfireLight_->getComponent<LightComponent>()) l->shadowPriority = 1;
             extraEntities_.push_back(campfireLight_);
             placeCampfireEffects(p.pos);
         }
     }
+    createLamps(tag);
     spawnDecoration(generation);
 }
 

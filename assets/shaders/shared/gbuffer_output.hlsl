@@ -44,6 +44,10 @@ GBufferOutput packGBuffer(SurfaceData s)
     GBufferOutput o;
     o.albedoMetallic = float4(s.albedo, s.metallic);
     o.normalRoughness = float4(s.normal * 0.5 + 0.5, s.roughness);
+    // Podgląd overdrawu: cel normalnej dostaje 1, a potoki w tym trybie DODAJĄ go do bufora (mieszanie ONE + ONE,
+    // Renderer::setDebugView przebudowuje potoki) - po przebiegu cel 1 trzyma liczbę fragmentów na piksel.
+    // Gałąź zależy tylko od UBO, bez zapisu do pamięci, więc test głębokości dalej idzie przed shaderem (early-Z).
+    if (debugView == kDebugOverdraw) o.normalRoughness = float4(1.0, 1.0, 1.0, 1.0);
     o.occlusionEmissive = float4(s.ao, s.emissive);
     // Kamera patrzy w -Z swojego układu, więc głębokość (odległość wzdłuż osi widzenia) = -z.
     o.depthClearcoat = float2(-mul(view, float4(s.worldPos, 1.0)).z, encodeClearcoat(s.clearcoat, s.clearcoatRoughness));

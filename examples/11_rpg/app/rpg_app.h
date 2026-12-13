@@ -16,6 +16,7 @@
  *   app_menus.cpp      - menu główne, pauza, sterowanie, ustawienia (GameSettingsWindow z silnika)
  *   app_vegetation.cpp - drzewa, krzewy i trawa z modeli 3DS / glTF (skala z granic modelu), RPG_SHOWCASE
  *   app_daynight.cpp   - pora dnia: niebo, słońce / księżyc, otoczenie, mgła, ognisko (zegar World::clockHours)
+ *   app_lights.cpp     - latarnie przy domach, świecące okna nocą, pochodnie przy namiotach (światła w klastrach)
  *   app_terrain.cpp    - 8 warstw tekstur terenu z reguł (trawa, łąka, ściółka, plaża, ścieżka, bruk, skała, śnieg)
  *   test/app_tests.cpp - RPG_UITEST (scenariusz testowy) i RPG_AUTOPLAY (bot przechodzi misję)
  */
@@ -128,6 +129,10 @@ private:
     // app_daynight.cpp
     void updateDayNight();
     void updateCampfireLight(float daylight);
+    // app_lights.cpp - lampy wioski i obozu
+    void buildLampMeshes();
+    void createLamps(const std::string& tag);
+    void updateLamps(float daylight);
 
     // app_characters.cpp
     bool loadCharacterModels();
@@ -194,6 +199,18 @@ private:
     Entity* sun_ = nullptr;
     Entity* campfireLight_ = nullptr;
     Vec3 campfireLightPos_{};        // środek, wokół którego drga migoczące światło ogniska
+    // Lampa: światło punktowe i część świecąca (szybka latarni, okna, płomień) włączana nocą.
+    struct LampView {
+        Entity* light = nullptr;
+        Entity* glow = nullptr;      // nullptr - płomień pochodni (świeci zawsze, jest częścią modelu)
+        Entity* windows = nullptr;   // okna domu (tylko latarnie przy domach)
+        Vec3 pos{};                  // środek światła (pochodnia drga wokół niego)
+        bool torch = false;
+        float seed = 0.0f;           // przesunięcie szumu migotania - każda pochodnia migocze inaczej
+    };
+    std::vector<LampView> lamps_;
+    engine3d::MaterialHandle glowMaterial_{};    // świecące szybki i okna (emisja > 1 - bloom)
+    engine3d::MaterialHandle flameMaterial_{};   // płomień pochodni
     World world_;
     float waterLevel_ = 20.0f;
 

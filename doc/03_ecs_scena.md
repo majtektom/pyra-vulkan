@@ -232,7 +232,8 @@ w `Renderer::render` na jednym wątku.
 * dla każdej aktywnej encji z `LightComponent` kopiuje dane do `SceneLight`,
 * pozycję bierze z `TransformComponent`, kierunek normalizuje.
 
-Maksymalnie **16 świateł** trafia do GPU (`kMaxLights`). Nadmiar jest ignorowany.
+Maksymalnie **256 świateł** trafia do GPU (`kMaxLights`, bufor `sceneLights`); nadmiar jest pomijany z jednym ostrzeżeniem w logu.
+Piksel liczy tylko światła lokalne swojego klastra (do 63) - patrz [09](09_render_potoki.md#światła-w-klastrach).
 
 `CameraExtractionSystem`:
 

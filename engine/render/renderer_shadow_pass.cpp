@@ -526,19 +526,28 @@ void Renderer::RendererImpl::updateVisibleDepthRange(const RenderScene& scene, c
 /**
  * Wybiera światła rzucające cień w tej klatce i przydziela im miejsce w tablicy map cieni:
  *  - pierwsze światło kierunkowe (słońce) -> kaskady w warstwach 0..kShadowCascades-1,
- *  - światła lokalne (reflektor, punktowe): do kLocalShadowSlots najbliższych kamerze, których zasięg
- *    sięga w obszar cieni (odległość - zasięg < zasięg cieni) -> ćwiartki atlasu w warstwie kLocalShadowLayer.
- * Pozostałe światła oświetlają scenę normalnie, ale bez cienia (position.w = -1).
+ *  - światła lokalne z castShadows (reflektor, punktowe), których zasięg sięga w obszar cieni: do
+ *    kLocalShadowSlots o najwyższym priorytecie, a przy równym - najbliższych punktowi skupienia (bohater gry,
+ *    setShadowFocus; bez niego kamera) -> ćwiartki atlasu w warstwie kLocalShadowLayer.
+ * Miejsca są stałe między klatkami: światło, które traci miejsce, wygasza cień przez kShadowFadeSeconds i dopiero
+ * wtedy oddaje ćwiartkę następnemu, który swój cień rozjaśnia (siła w lightViewProj[1][0][0] - dla świateł
+ * lokalnych ta macierz jest wolna; shader: localShadowStrength). Pozostałe światła świecą bez cienia (position.w = -1).
  */
 void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
     shadowCasters_.clear();
+    const auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - lastShadowAssign_).count();
+    lastShadowAssign_ = now;
+    dt = std::clamp(dt, 0.0f, 0.1f);   // pierwsza klatka / zatrzymanie w debugerze - bez skoku
     if (!shadowsEnabled()) {
         // Cienie wyłączone: żadne światło nie ma warstwy w mapie cieni (shader i tak sprawdza shadowsEnabled).
         for (uint32_t i = 0; i < storedLightCount_; ++i) storedLights_[i].position[3] = -1.0f;
+        for (auto& slot : localShadowSlots_) slot = {};
         return;
     }
-    auto& local = shadowCandidates_;   // (indeks światła, odległość kamery od zasięgu)
-    local.clear();
+    const Vec3 focus = shadowFocusSet_ ? shadowFocus_ : cameraPos;
+    auto& candidates = shadowCandidates_;
+    candidates.clear();
     bool sunAssigned = false;
     for (uint32_t i = 0; i < storedLightCount_; ++i) {
         LightData& l = storedLights_[i];
@@ -560,21 +569,67 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
             continue;
         }
         const float range = l.params[2] * kLightReachFactor;   // dokąd sięga światło i jego cień
-        if (range <= 0.0f) continue;
-        const Vec3 d{l.position[0] - cameraPos.x, l.position[1] - cameraPos.y, l.position[2] - cameraPos.z};
-        const float distanceToRange = std::sqrt(dot(d, d)) - range;   // < 0: kamera w zasięgu światła
-        if (distanceToRange > dirShadowHalfSize_) continue;             // światło za daleko - cień niewidoczny
-        local.emplace_back(i, distanceToRange);
+        if (range <= 0.0f || !storedLightShadows_[i]) continue;   // drobne światła bez cienia (castShadows)
+        const Vec3 pos{l.position[0], l.position[1], l.position[2]};
+        if (length(pos - cameraPos) - range > dirShadowHalfSize_) continue;   // za daleko od kamery - cienia nie widać
+        float score = length(pos - focus) - range;
+        for (const auto& slot : localShadowSlots_)
+            if (slot.used && slot.id == storedLightIds_[i]) score -= range * kShadowKeepBonus;
+        candidates.push_back({i, storedLightPriority_[i], score});
     }
-    // Potrzebujemy tylko activeLocalShadowSlots_ najbliższych - częściowe sortowanie zamiast pełnego.
-    const size_t take = std::min<size_t>(local.size(), activeLocalShadowSlots_);
-    std::partial_sort(local.begin(), local.begin() + static_cast<std::ptrdiff_t>(take), local.end(),
-                      [](const auto& a, const auto& b) { return a.second < b.second; });
-    for (uint32_t slot = 0; slot < take; ++slot) {
-        LightData& l = storedLights_[local[slot].first];
+
+    // Chciane: activeLocalShadowSlots_ najważniejszych (priorytet, potem odległość) - częściowe sortowanie.
+    const size_t take = std::min<size_t>(candidates.size(), activeLocalShadowSlots_);
+    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(take), candidates.end(),
+                      [](const ShadowCandidate& a, const ShadowCandidate& b) {
+                          return a.priority != b.priority ? a.priority > b.priority : a.score < b.score;
+                      });
+    auto lightIndexOf = [&](uint64_t id) -> int {
+        for (uint32_t i = 0; i < storedLightCount_; ++i)
+            if (storedLightIds_[i] == id) return static_cast<int>(i);
+        return -1;
+    };
+    auto wanted = [&](uint64_t id) {
+        for (size_t k = 0; k < take; ++k)
+            if (storedLightIds_[candidates[k].light] == id) return true;
+        return false;
+    };
+    const float step = dt / kShadowFadeSeconds;
+    // 1. Zajęte miejsca: chciane rozjaśniają cień, pozostałe go wygaszają i po wygaszeniu zwalniają ćwiartkę.
+    for (uint32_t s = 0; s < kLocalShadowSlots; ++s) {
+        LocalShadowSlot& slot = localShadowSlots_[s];
+        if (!slot.used) continue;
+        const int index = lightIndexOf(slot.id);
+        if (index < 0 || s >= activeLocalShadowSlots_ || !storedLightShadows_[index]) {
+            slot = {};   // światło zniknęło ze sceny albo mniej miejsc (preset) - bez wygaszania
+            continue;
+        }
+        slot.fade = wanted(slot.id) ? std::min(1.0f, slot.fade + step) : slot.fade - step;
+        if (slot.fade <= 0.0f) slot = {};
+    }
+    // 2. Chciane bez miejsca dostają wolną ćwiartkę (jeśli żadna nie jest wolna - czekają, aż któraś wygaśnie).
+    for (size_t k = 0; k < take; ++k) {
+        const uint64_t id = storedLightIds_[candidates[k].light];
+        bool has = false;
+        for (const auto& slot : localShadowSlots_) has = has || (slot.used && slot.id == id);
+        if (has) continue;
+        for (uint32_t s = 0; s < activeLocalShadowSlots_; ++s) {
+            if (localShadowSlots_[s].used) continue;
+            localShadowSlots_[s] = {id, std::min(1.0f, step), true};
+            break;
+        }
+    }
+    // 3. Wpis do danych świateł: warstwa atlasu, numer ćwiartki i siła cienia.
+    for (uint32_t s = 0; s < activeLocalShadowSlots_; ++s) {
+        const LocalShadowSlot& slot = localShadowSlots_[s];
+        if (!slot.used) continue;
+        const int index = lightIndexOf(slot.id);
+        if (index < 0) continue;
+        LightData& l = storedLights_[index];
         l.position[3] = static_cast<float>(kLocalShadowLayer);
-        l.params[3] = static_cast<float>(slot);
-        shadowCasters_.push_back({local[slot].first, kLocalShadowLayer, 1u, static_cast<int>(slot)});
+        l.params[3] = static_cast<float>(s);
+        l.lightViewProj[1].values[0] = slot.fade;
+        shadowCasters_.push_back({static_cast<uint32_t>(index), kLocalShadowLayer, 1u, static_cast<int>(s)});
     }
 }
 

@@ -34,6 +34,9 @@ void LightSystem::update(Scene& scene, float /*deltaTime*/) {
         out.range = light->range;
         out.innerAngleDeg = light->innerAngleDeg;
         out.outerAngleDeg = light->outerAngleDeg;
+        out.castShadows = light->castShadows;
+        out.shadowPriority = light->shadowPriority;
+        out.id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(light));
 
         // Krok 5: Mapujemy typ światła z ECS-owego komponentu na typ niskopoziomowego renderera.
         switch (light->type) {

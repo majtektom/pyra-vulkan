@@ -134,6 +134,10 @@ private:
 // rozszerzenie włączone i funkcja pipelineFragmentShadingRate dostępna, a ENGINE_VRS nie zaczyna się od '0'.
 void setFragmentShadingRateEnabled(bool enabled);
 [[nodiscard]] bool fragmentShadingRateEnabled();
+// Przełącznik w trakcie gry (panel debugowania): czy rysować potokami zgrubnymi, gdy dodatek ma też zwykły
+// (SkydomeRenderer). Same potoki powstają przy starcie - to tylko wybór, którym rysować.
+void setCoarseShadingActive(bool active);
+[[nodiscard]] bool coarseShadingActive();
 
 /**
  * @brief Układ potoku (pipeline layout): jakie sety deskryptorów i jaki zakres push constants widzi shader.

@@ -13,6 +13,19 @@
 [[vk::binding(4, 1)]] Texture2DArray<float> shadowMapArray;        // Tablica map cieni słońca
 [[vk::binding(4, 1)]] SamplerComparisonState shadowSampler;
 
+// Barwa liczby fragmentów: 1 - granat, 2 - błękit, 3 - zieleń, 4 - żółć, 6 - pomarańcz, 8 - czerwień, 12+ - biel.
+float3 overdrawHeat(float count)
+{
+    const float3 stops[7] = {float3(0.02, 0.02, 0.25), float3(0.0, 0.35, 1.0), float3(0.0, 0.8, 0.2), float3(1.0, 0.9, 0.0),
+                             float3(1.0, 0.45, 0.0), float3(0.9, 0.0, 0.0), float3(1.0, 1.0, 1.0)};
+    const float counts[7] = {1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0};
+    float3 color = stops[0];
+    [unroll]
+    for (int i = 1; i < 7; ++i)
+        color = lerp(color, stops[i], saturate((count - counts[i - 1]) / (counts[i] - counts[i - 1])));
+    return pow(color, 2.2);   // ekran sRGB rozjaśnia wartości liniowe - barwy jak na legendzie
+}
+
 struct VertexOutput
 {
     float4 position : SV_Position;
@@ -55,6 +68,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
 
     // Głębokość 0: w tym pikselu nie ma geometrii (tło / niebo) - nic do oświetlenia.
     if (depthClearcoat.x <= 0.0) discard;
+    // Podgląd overdrawu: cel normalnej trzyma liczbę fragmentów G-Buffera w tym pikselu (gbuffer_output.hlsl).
+    if (debugView == kDebugOverdraw) return float4(overdrawHeat(normalRoughness.r), 1.0);
 
     SurfaceData s = surfaceDefaults();
     s.albedo = albedoMetallic.rgb;
@@ -69,7 +84,6 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     {
         const float2 half = float2(aoTexelX, aoTexelY) * 0.5;
         const float ao = textures[aoTextureIndex].SampleLevel(globalSampler, clamp(input.uv, half, 1.0 - half), 0).r;
-        if (aoEnabled == 2u) return float4(ao, ao, ao, 1.0);   // ENGINE_AO_DEBUG=1: sam obraz AO (szarości)
         s.ao *= ao;
     }
     s.emissive = occlusionEmissive.gba;

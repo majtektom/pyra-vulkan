@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 namespace engine3d {
 
@@ -47,7 +48,9 @@ void Renderer::RendererImpl::destroyHdrTargets() {
 // ustawień ze zmiennych środowiskowych. Sam potok zależy od formatu swapchaina - createTonemapPipeline.
 void Renderer::RendererImpl::createTonemapResources() {
     VkDevice device = vulkanContext_->device();
-    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 3);
+    // Wejścia: scena HDR, warstwa GUI, bloom i mapy cieni (podgląd F6 - sampler bez porównania).
+    tonemapSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 4);
+    shadowPreviewSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_NEAREST));
     tonemapLayout_ = vk::createPipelineLayout(device, {tonemapSetLayout_}, sizeof(TonemapPush), VK_SHADER_STAGE_FRAGMENT_BIT,
                                               "tonemap");
     // Zmienne środowiskowe wygrywają z ustawieniem gry (setToneMapping / setHdrOutput je wtedy pomijają).
@@ -67,7 +70,15 @@ void Renderer::RendererImpl::createTonemapResources() {
         hdrPaperWhiteFixed_ = true;
     }
     swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
-    if (const char* env = std::getenv("ENGINE_HDR_DEBUG")) hdrDebugView_ = std::atoi(env) != 0;
+    // Podgląd danych od startu: ENGINE_DEBUG_VIEW=<numer RenderDebugView> albo dawne zmienne pojedynczych podglądów.
+    if (const char* env = std::getenv("ENGINE_AO_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::AmbientOcclusion;
+    if (const char* env = std::getenv("ENGINE_IBL_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::Reflections;
+    if (const char* env = std::getenv("ENGINE_HDR_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::HdrLuminance;
+    if (const char* env = std::getenv("ENGINE_DEBUG_VIEW")) {
+        const int view = std::atoi(env);
+        // Przez setDebugView: overdraw przebuduje potoki G-Buffera, jeśli już powstały.
+        if (view >= 0 && view < static_cast<int>(RenderDebugView::Count)) setDebugView(static_cast<RenderDebugView>(view));
+    }
     if (const char* env = std::getenv("ENGINE_HDR")) hdrRequested_ = std::atoi(env) != 0;
     if (hdrRequested_) {
         // Gra (albo ENGINE_HDR) poprosiła o HDR przed startem renderera - swapchain powstał jako SDR, odtwarzamy go.
@@ -95,6 +106,7 @@ void Renderer::RendererImpl::createTonemapPipeline() {
 // Niszczy potok, układ i układ setu przebiegu końcowego (przy zamknięciu renderera).
 void Renderer::RendererImpl::destroyTonemapPipeline() {
     VkDevice device = vulkanContext_->device();
+    shadowPreviewSampler_.reset();
     if (tonemapPipeline_) { vkDestroyPipeline(device, tonemapPipeline_, nullptr); tonemapPipeline_ = VK_NULL_HANDLE; }
     if (tonemapLayout_) { vkDestroyPipelineLayout(device, tonemapLayout_, nullptr); tonemapLayout_ = VK_NULL_HANDLE; }
     if (tonemapSetLayout_) { vkDestroyDescriptorSetLayout(device, tonemapSetLayout_, nullptr); tonemapSetLayout_ = VK_NULL_HANDLE; }
@@ -223,12 +235,14 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tonemapPipeline_);
-    const VkDescriptorImageInfo inputs[3] = {
+    // Mapa cieni jest po przebiegu deferred w SHADER_READ_ONLY_OPTIMAL (tak samo podaje ją renderer_deferred_pass).
+    const VkDescriptorImageInfo inputs[4] = {
         {sceneColorSampler_.handle(), hdrColorViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {sceneColorSampler_.handle(), uiViews_[currentFrame_], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {bloomSampler_.handle(), bloomViews_[currentFrame_][0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {shadowPreviewSampler_.handle(), shadowMapView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
-    vk::pushImageSamplers(cmd, tonemapLayout_, 0, inputs, 3);
+    vk::pushImageSamplers(cmd, tonemapLayout_, 0, inputs, 4);
     const float paperWhite = effectiveHdrPaperWhiteNits();
     const float peak = effectiveHdrPeakNits();
     if (hdrOutputActive() && peak != hdrMetadataPeakNits_) {
@@ -236,10 +250,16 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
         swapchain_->setHdrLuminance(peak, paperWhite);   // telewizor/kompozytor dostaje bieżący szczyt
         LOG_INFO("HDR: biel {:.0f} nitów, szczyt {:.0f} nitów (zapas {:.2f}x)", paperWhite, peak, peak / paperWhite);
     }
-    const TonemapPush push{exposure_, static_cast<uint32_t>(toneMapping_),
+    // Podgląd danych powierzchni: wartości na ekran wprost - bez krzywej, ekspozycji, poświaty i FXAA.
+    const bool rawView = debugView_ != RenderDebugView::None && debugView_ != RenderDebugView::HdrLuminance;
+    const uint32_t finalView = debugView_ == RenderDebugView::HdrLuminance ? 1u
+                               : debugView_ == RenderDebugView::ShadowMap  ? 2u : 0u;
+    const TonemapPush push{rawView ? 1.0f : exposure_,
+                           rawView ? static_cast<uint32_t>(ToneMapping::None) : static_cast<uint32_t>(toneMapping_),
                            static_cast<uint32_t>(swapchain_->outputColorSpace()), uiDrawn ? 1u : 0u,
-                           paperWhite, peak, hdrDebugView_ ? 1u : 0u,
-                           bloomEnabled_ ? bloomIntensity_ : 0.0f, antialiasing_ ? 1u : 0u, {0u, 0u, 0u}};
+                           paperWhite, peak, finalView,
+                           bloomEnabled_ && !rawView ? bloomIntensity_ : 0.0f, antialiasing_ && !rawView ? 1u : 0u,
+                           activeShadowCascades_, kLocalShadowLayer, 0u};
     vkCmdPushConstants(cmd, tonemapLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
@@ -250,6 +270,19 @@ void Renderer::RendererImpl::recordTonemapPass(VkCommandBuffer cmd, uint32_t ima
 void Renderer::setToneMapping(ToneMapping mode, float exposure) { impl_->setToneMapping(mode, exposure); }
 ToneMapping Renderer::toneMapping() const { return impl_->toneMapping(); }
 void Renderer::setAntialiasing(bool enabled) { impl_->setAntialiasing(enabled); }
+void Renderer::setDebugView(RenderDebugView view) { impl_->setDebugView(view); }
+RenderDebugView Renderer::debugView() const { return impl_->debugView(); }
+
+// Nazwy podglądów w kolejności RenderDebugView (lista wyboru w panelu F6).
+const char* renderDebugViewName(RenderDebugView view) {
+    static constexpr const char* kNames[] = {
+        "Obraz (bez podglądu)", "Albedo", "Normalne", "Głębia", "Chropowatość", "Metaliczność",
+        "AO (materiał x GTAO)", "Emisja", "Lakier", "Samo światło", "Cień słońca", "Kaskady cieni",
+        "Odbicia (mapa IBL)", "Overdraw G-Buffera", "Mapy cieni", "Mapa jasności HDR"};
+    static_assert(std::size(kNames) == static_cast<size_t>(RenderDebugView::Count), "nazwa dla każdego podglądu");
+    const auto i = static_cast<size_t>(view);
+    return i < std::size(kNames) ? kNames[i] : "?";
+}
 bool Renderer::antialiasing() const { return impl_->antialiasing(); }
 VkFormat Renderer::overlayColorFormat() const { return impl_->overlayColorFormat(); }
 void Renderer::setHdrOutput(bool enabled) { impl_->setHdrOutput(enabled); }

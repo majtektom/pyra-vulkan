@@ -19,7 +19,7 @@ void bindDefaultKeys(InputActionMap& map) {
     map.bindKey(kMoveDown, SDL_SCANCODE_LCTRL);
 }
 
-void update(Engine& engine, float deltaTime, float moveSpeed) {
+void update(Engine& engine, float deltaTime, float moveSpeed, bool mouseLook) {
     CameraController* controller = engine.getCameraController();
     Scene* scene = engine.getSceneManager()->activeScene();
     CameraComponent* camera = scene ? scene->activeCamera() : nullptr;
@@ -28,8 +28,10 @@ void update(Engine& engine, float deltaTime, float moveSpeed) {
     // Mysz: ruch w poziomie obraca w lewo/prawo (yaw), w pionie pochyla (pitch).
     const auto& input = engine.input();
     controller->moveSpeed = moveSpeed;
-    controller->rotateYaw(-static_cast<float>(input.mouseDeltaX) * controller->mouseSensitivity);
-    controller->rotatePitch(-static_cast<float>(input.mouseDeltaY) * controller->mouseSensitivity);
+    if (mouseLook) {
+        controller->rotateYaw(-static_cast<float>(input.mouseDeltaX) * controller->mouseSensitivity);
+        controller->rotatePitch(-static_cast<float>(input.mouseDeltaY) * controller->mouseSensitivity);
+    }
 
     const float step = moveSpeed * deltaTime;
     if (engine.actionDown(kMoveForward)) controller->moveForward(step);

@@ -262,6 +262,9 @@ float sampleShadowPcf(Texture2DArray<float> shadowMaps,
     {
         float rangeFrac = saturate(length(light.position.xyz - worldPos) / max(light.params.z * kLightReachFactor, 0.001));
         shadow = lerp(shadow, 1.0, smoothstep(0.8, 1.0, rangeFrac));
+        // Siła cienia 0..1: światło właśnie dostało albo oddaje miejsce w atlasie (assignShadowSlots) - cień
+        // pojawia się i znika płynnie. Dla świateł lokalnych macierz lightViewProj[1] jest wolna.
+        shadow = lerp(1.0, shadow, saturate(light.lightViewProj[1][0][0]));
     }
 
     return shadow;

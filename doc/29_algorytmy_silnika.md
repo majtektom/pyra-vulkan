@@ -67,9 +67,23 @@ pozycję świata, potem `SurfaceData`, i wywołuje wspólne `shadeSurface`.
 Głębokość jest w 32-bitowym floacie, bo mała precyzja RGBA16F przy dużych
 współrzędnych powodowała błędy cieni (dawniej cała pozycja w RGBA32F - 16 B).
 
-**Koszt nadal rośnie z liczbą świateł**: shader wykonuje pętlę po maksymalnie
-16 źródłach na piksel. „Jeden przebieg” nie znaczy „stały koszt niezależny od
-świateł”. To nie jest clustered/tiled deferred z listą świateł na obszar ekranu.
+**Koszt rośnie z liczbą świateł, które sięgają piksela** - dlatego światła są
+w klastrach (clustered shading). „Jeden przebieg” nie znaczy „stały koszt
+niezależny od świateł”: bez klastrów każdy piksel liczyłby pętlę po wszystkich
+256 światłach, choć zwykle sięga go kilka.
+
+**Klastry.** Bryłę widzenia kamery tniemy na 16 x 9 kafli ekranu i 24 plastry
+głębokości - razem 3456 pudełek. Plastry rosną wykładniczo z odległością
+(`z_i = near * (far/near)^(i/24)`), więc każdy ma podobny rozmiar na ekranie
+i w głąb. Raz na klatkę compute (jeden wątek na pudełko) sprawdza każde światło
+lokalne: czy jego kula zasięgu przecina pudełko (najbliższy punkt pudełka
+do środka kuli bliżej niż promień), i zapisuje pasujące indeksy na liście
+klastra. Piksel liczy swój klaster z pozycji na ekranie i głębokości
+(`clusterIndexAt`) i przechodzi tylko po tej liście. Koszt budowy: 3456 x liczba
+świateł prostych testów (0,09 ms przy 250 światłach) zamiast pętli po 250
+światłach w każdym z milionów pikseli. To ta sama idea co Forward+ (tiled), ale
+z podziałem także w głąb - kafel ekranu zawierający bliską ścianę i daleki
+horyzont nie zbiera świateł z całej głębokości.
 
 Przezroczystość wymaga mieszania kilku powierzchni, których pojedynczy wpis
 G-Buffera nie opisuje. Dlatego część przezroczysta używa forward i sortowania

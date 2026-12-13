@@ -109,6 +109,7 @@ crash em.
 | `hostImageCopy` | kopiowanie pikseli z CPU prosto do obrazu (mgła wojny, minimapa) |
 | teselacja | teren (opcjonalna, sprawdzana) |
 | `depthClamp` | kaskady słońca (opcjonalny) |
+| `robustness2` (KHR, zapasowo EXT) | `nullDescriptor` + `robustImageAccess2`: odczyt poza obrazem i pusty deskryptor = 0 zamiast zawieszenia; `ENGINE_ROBUSTNESS=0` wyłącza, `=2` dodaje `robustBufferAccess2` (bufory, szukanie błędów indeksów) |
 
 ---
 
