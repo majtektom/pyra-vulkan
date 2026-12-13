@@ -14,8 +14,11 @@ extern float4x4 drawModel();       // macierz pojedynczej paczki
 extern uint drawInstanceBase();    // pierwsza macierz serii w buforze instancji
 extern uint drawUseInstances();    // != 0: seria instancji
 
-// Macierz świata obiektu nr instanceId w rysowaniu.
+// Macierz świata obiektu nr instanceId w rysowaniu. Zwykłe if, nie "warunek ? a : b": przy wartościach z funkcji
+// kompilator liczy wtedy obie strony (select), czyli czytałby bufor instancji także dla pojedynczej paczki.
 float4x4 objectModel(uint instanceId)
 {
-    return drawUseInstances() != 0u ? instanceData[drawInstanceBase() + instanceId].model : drawModel();
+    if (drawUseInstances() != 0u)
+        return instanceData[drawInstanceBase() + instanceId].model;
+    return drawModel();
 }

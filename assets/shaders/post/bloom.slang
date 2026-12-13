@@ -9,7 +9,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> source;
 [[vk::binding(0, 0)]] SamplerState sourceSampler;
 
-[[vk::push_constant]] cbuffer BloomPush
+struct BloomPush
 {
     float invSizeX;      // 1 / szerokość obrazu bloom (mapowanie piksela na UV)
     float invSizeY;      // 1 / wysokość obrazu bloom
@@ -20,14 +20,15 @@
     float exposure;      // ekspozycja sceny - próg liczony na tych samych wartościach co tonemapowanie
     float pad;
 };
+[[vk::push_constant]] ConstantBuffer<BloomPush> push;
 
 // Próg jasności: ciemne piksele dają zero, jasne zachowują całą jasność (miękkie przejście na `knee`).
 float4 prefilterMain(float4 position : SV_Position) : SV_Target0
 {
-    const float2 uv = (position.xy + 0.5) * float2(invSizeX, invSizeY);
-    const float3 c = max(source.SampleLevel(sourceSampler, uv, 0).rgb * exposure, 0.0);
+    const float2 uv = (position.xy + 0.5) * float2(push.invSizeX, push.invSizeY);
+    const float3 c = max(source.SampleLevel(sourceSampler, uv, 0).rgb * push.exposure, 0.0);
     const float m = max(c.r, max(c.g, c.b));
-    const float weight = saturate((m - threshold) / max(knee, 0.0001));
+    const float weight = saturate((m - push.threshold) / max(push.knee, 0.0001));
     return float4(c * weight, 1.0);
 }
 
@@ -35,8 +36,8 @@ float4 prefilterMain(float4 position : SV_Position) : SV_Target0
 // filtrze separowalnym - suma = 1, więc poświata nie zmienia średniej jasności, tylko ją rozlewa.
 float4 blurMain(float4 position : SV_Position) : SV_Target0
 {
-    const float2 uv = (position.xy + 0.5) * float2(invSizeX, invSizeY);
-    const float2 step = float2(dirX * invSizeX, dirY * invSizeY);
+    const float2 uv = (position.xy + 0.5) * float2(push.invSizeX, push.invSizeY);
+    const float2 step = float2(push.dirX * push.invSizeX, push.dirY * push.invSizeY);
     const float3 center = source.SampleLevel(sourceSampler, uv, 0).rgb * 0.2270270270;
     const float3 a = source.SampleLevel(sourceSampler, uv + step, 0).rgb +
                      source.SampleLevel(sourceSampler, uv - step, 0).rgb;

@@ -4,8 +4,7 @@ import shared.surface_lighting;   // applyAtmosphere: mgła odległości i mgła
 import shared.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 // Parametry oceanu przesyłane co klatkę
-[[vk::push_constant]]
-cbuffer OceanPushConstants
+struct OceanPushConstants
 {
     float4 cameraPosition;
     float time;             // Czas animacji fal
@@ -19,6 +18,7 @@ cbuffer OceanPushConstants
     float dudvMapIndex;
     float4 lightDir;        // Kierunek słońca (do odblasków specularity)
 };
+[[vk::push_constant]] ConstantBuffer<OceanPushConstants> push;
 
 
 // Punkt świata widoczny w pikselu uv: głębokość sceny + odwrotność macierzy widok-rzut (valid = false dla nieba).
@@ -70,7 +70,7 @@ struct FragmentInput
 float3 gerstnerWave(float3 p, float2 dir, float steepness, float waveLen, float amp, float speed, inout float3 tangent, inout float3 binormal)
 {
     float freq = 6.283185307 / waveLen; // Liczba falowa (k)
-    float phase = freq * dot(dir, p.xz) + time * speed; // Faza fali
+    float phase = freq * dot(dir, p.xz) + push.time * speed; // Faza fali
     float c = cos(phase);
     float s = sin(phase);
 
@@ -99,13 +99,13 @@ VertexOutput vertexMain(VertexInput input)
     float3 displaced = float3(0, 0, 0);
 
     // Sumowanie 5 fal Gerstnera o malejących amplitudach i rosnących prędkościach (fraktalność fal)
-    displaced += gerstnerWave(p, float2(0.7, 0.7), 0.3, 40.0 / waveFrequency, 1.5 * waveAmplitude, 0.6 * waveSpeed, tangent, binormal);
-    displaced += gerstnerWave(p, float2(-0.3, 0.9), 0.2, 25.0 / waveFrequency, 1.0 * waveAmplitude, 0.8 * waveSpeed, tangent, binormal);
-    displaced += gerstnerWave(p, float2(0.5, -0.5), 0.15, 15.0 / waveFrequency, 0.6 * waveAmplitude, 1.2 * waveSpeed, tangent, binormal);
-    displaced += gerstnerWave(p, float2(-0.8, 0.2), 0.1, 10.0 / waveFrequency, 0.3 * waveAmplitude, 1.5 * waveSpeed, tangent, binormal);
-    displaced += gerstnerWave(p, float2(0.2, 0.85), 0.05, 6.0 / waveFrequency, 0.15 * waveAmplitude, 2.0 * waveSpeed, tangent, binormal);
+    displaced += gerstnerWave(p, float2(0.7, 0.7), 0.3, 40.0 / push.waveFrequency, 1.5 * push.waveAmplitude, 0.6 * push.waveSpeed, tangent, binormal);
+    displaced += gerstnerWave(p, float2(-0.3, 0.9), 0.2, 25.0 / push.waveFrequency, 1.0 * push.waveAmplitude, 0.8 * push.waveSpeed, tangent, binormal);
+    displaced += gerstnerWave(p, float2(0.5, -0.5), 0.15, 15.0 / push.waveFrequency, 0.6 * push.waveAmplitude, 1.2 * push.waveSpeed, tangent, binormal);
+    displaced += gerstnerWave(p, float2(-0.8, 0.2), 0.1, 10.0 / push.waveFrequency, 0.3 * push.waveAmplitude, 1.5 * push.waveSpeed, tangent, binormal);
+    displaced += gerstnerWave(p, float2(0.2, 0.85), 0.05, 6.0 / push.waveFrequency, 0.15 * push.waveAmplitude, 2.0 * push.waveSpeed, tangent, binormal);
 
-    p.y = waterLevel; // Ustawienie bazowego poziomu morza
+    p.y = push.waterLevel; // Ustawienie bazowego poziomu morza
     float3 worldPos = p + displaced; // Nałożenie przesunięć falowych
     
     output.position = mul(proj, mul(view, float4(worldPos, 1.0)));
@@ -133,8 +133,8 @@ VertexOutput vertexMain(VertexInput input)
 float4 fragmentMain(FragmentInput input) : SV_Target0
 {
     float3 N = normalize(input.normal);
-    float3 L = normalize(lightDir.xyz);
-    float3 V = normalize(cameraPosition.xyz - input.worldPos);
+    float3 L = normalize(push.lightDir.xyz);
+    float3 V = normalize(push.cameraPosition.xyz - input.worldPos);
 
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.0);
@@ -149,13 +149,13 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
     float2 screenUV = clipPos.xy / clipPos.w * float2(0.5, 0.5) + 0.5;
 
     // KROK 2: SUMOWANIE KOLORU GŁĘBI I PŁYCIZNY (Water body absorption)
-    uint sceneIdx = (uint)sceneColorIndex;
-    uint depthIdx = (uint)sceneDepthIndex;
-    uint dudvIdx = (uint)dudvMapIndex;
+    uint sceneIdx = (uint)push.sceneColorIndex;
+    uint depthIdx = (uint)push.sceneDepthIndex;
+    uint dudvIdx = (uint)push.dudvMapIndex;
 
     // Animated dUdV distortion (two layers for complex wave motion)
-    float2 dudvUV1 = input.texCoord * 0.06 + float2(time * 0.004, time * 0.002);
-    float2 dudvUV2 = input.texCoord * 0.1 + float2(time * -0.003, time * 0.005);
+    float2 dudvUV1 = input.texCoord * 0.06 + float2(push.time * 0.004, push.time * 0.002);
+    float2 dudvUV2 = input.texCoord * 0.1 + float2(push.time * -0.003, push.time * 0.005);
     float2 dudv1 = textures[dudvIdx].Sample(globalSampler, dudvUV1).rg;
     float2 dudv2 = textures[dudvIdx].Sample(globalSampler, dudvUV2).rg;
     float2 dudvOffset = ((dudv1 + dudv2) * 0.5 - 0.5) * 0.035;
@@ -166,12 +166,12 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
     float2 refractUV = saturate(screenUV + dudvOffset * (0.35 + 0.65 * (1.0 - NdotV)));
     bool validBottom;
     float3 bottomPos = sceneWorldPosition(refractUV, depthIdx, validBottom);
-    validBottom = validBottom && bottomPos.y < waterLevel;
+    validBottom = validBottom && bottomPos.y < push.waterLevel;
     if (!validBottom)
     {
         refractUV = screenUV;
         bottomPos = sceneWorldPosition(refractUV, depthIdx, validBottom);
-        validBottom = validBottom && bottomPos.y < waterLevel;
+        validBottom = validBottom && bottomPos.y < push.waterLevel;
     }
 
     float waterDepth = validBottom ? distance(input.worldPos, bottomPos) : 80.0;
@@ -185,7 +185,7 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
 
     // Odbicie ekranowe: promień odbity jest porównywany bezpośrednio
     // z pozycją świata zapisaną w G-bufferze.
-    float3 incident = normalize(input.worldPos - cameraPosition.xyz);
+    float3 incident = normalize(input.worldPos - push.cameraPosition.xyz);
     float3 reflectionRay = normalize(reflect(incident, N));
     float2 reflectionUV = screenUV;
     float reflectionConfidence = 0.0;
@@ -204,7 +204,7 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
 
         bool validScenePosition;
         float3 scenePosition = sceneWorldPosition(rayUV, depthIdx, validScenePosition);
-        if (validScenePosition && scenePosition.y > waterLevel + waveAmplitude * 0.25)
+        if (validScenePosition && scenePosition.y > push.waterLevel + push.waveAmplitude * 0.25)
         {
             float rayViewDepth = -mul(view, float4(rayPosition, 1.0)).z;
             float sceneViewDepth = -mul(view, float4(scenePosition, 1.0)).z;
@@ -233,7 +233,7 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
                 float2 hitUV = hitClip.xy / hitClip.w * 0.5 + 0.5;
                 bool validHit;
                 float3 hitScene = sceneWorldPosition(hitUV, depthIdx, validHit);
-                if (validHit && hitScene.y > waterLevel + waveAmplitude * 0.25)
+                if (validHit && hitScene.y > push.waterLevel + push.waveAmplitude * 0.25)
                 {
                     reflectionUV = hitUV + dudvOffset * 0.12;
                     float edge = max(abs(hitUV.x - 0.5), abs(hitUV.y - 0.5)) * 2.0;
@@ -257,7 +257,7 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
         {
             bool validFallbackScene;
             float3 fallbackScenePos = sceneWorldPosition(projectedFallbackUV, depthIdx, validFallbackScene);
-            if (validFallbackScene && fallbackScenePos.y > waterLevel - 0.5)
+            if (validFallbackScene && fallbackScenePos.y > push.waterLevel - 0.5)
             {
                 fallbackReflectionUV = projectedFallbackUV + dudvOffset * 0.08;
                 float shorelineBoost = 1.0 - smoothstep(10.0, 42.0, waterDepth);
@@ -302,7 +302,7 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
 
     // KROK 6: RYSOWANIE PIANY NA GRZBIETACH FAL (Foam rendering)
     // Jeśli fala jest odpowiednio wysoko (displaced.y > foamThreshold), nanosimy pianę
-    float foam = smoothstep(foamThreshold, foamThreshold + 0.4, input.height);
+    float foam = smoothstep(push.foamThreshold, push.foamThreshold + 0.4, input.height);
     float3 foamColor = float3(0.92, 0.94, 0.96);
 
     // Kompozycja końcowa piksela wody

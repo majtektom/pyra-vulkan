@@ -6,8 +6,7 @@
 [[vk::binding(0, 0)]] Texture2D<float4> baseColorTexture;   // tekstura części modelu (push descriptor)
 [[vk::binding(0, 0)]] SamplerState baseColorSampler;
 
-[[vk::push_constant]]
-cbuffer BakePush
+struct BakePush
 {
     float4 origin;      // środek klatki w układzie modelu
     float4 right;       // xyz - kierunek "w prawo" klatki, w - 1 / połowa szerokości
@@ -16,6 +15,7 @@ cbuffer BakePush
     float4 colorFactor; // kolor materiału części
     float alphaCutoff;  // piksele o mniejszej alfie są odrzucane (jak w G-Bufferze)
 };
+[[vk::push_constant]] ConstantBuffer<BakePush> push;
 
 struct VertexInput
 {
@@ -43,23 +43,23 @@ struct BakeOutput
 // normalna zapisana w układzie klatki - impostor odtworzy z niej oświetlenie.
 VertexOutput vertexMain(VertexInput input)
 {
-    const float3 p = input.position - origin.xyz;
+    const float3 p = input.position - push.origin.xyz;
     VertexOutput output;
     // Rzut prostokątny: współrzędne ekranu wprost z odległości wzdłuż osi klatki. Y w Vulkanie rośnie w dół,
     // więc "góra" klatki to -y; bliżej patrzącego = mniejsza głębokość.
-    output.position = float4(dot(p, right.xyz) * right.w, -dot(p, up.xyz) * up.w,
-                             0.5 - 0.5 * dot(p, toViewer.xyz) * toViewer.w, 1.0);
+    output.position = float4(dot(p, push.right.xyz) * push.right.w, -dot(p, push.up.xyz) * push.up.w,
+                             0.5 - 0.5 * dot(p, push.toViewer.xyz) * push.toViewer.w, 1.0);
     output.color = input.color;
     output.texCoord = input.texCoord;
-    output.frameNormal = float3(dot(input.normal, right.xyz), dot(input.normal, up.xyz), dot(input.normal, toViewer.xyz));
+    output.frameNormal = float3(dot(input.normal, push.right.xyz), dot(input.normal, push.up.xyz), dot(input.normal, push.toViewer.xyz));
     return output;
 }
 
 // Kolor (alpha-test jak liście w grze) i normalna klatki do dwóch tekstur atlasu.
 BakeOutput fragmentMain(VertexOutput input)
 {
-    const float4 base = baseColorTexture.Sample(baseColorSampler, input.texCoord) * float4(input.color, 1.0) * colorFactor;
-    if (base.a < alphaCutoff) discard;
+    const float4 base = baseColorTexture.Sample(baseColorSampler, input.texCoord) * float4(input.color, 1.0) * push.colorFactor;
+    if (base.a < push.alphaCutoff) discard;
     // Liście są dwustronne: widoczna strona ma normalną zwróconą do patrzącego (jak odwracanie tylnej strony
     // w shadeGBuffer), niezależnie od kolejności wierzchołków w pliku modelu.
     float3 n = normalize(input.frameNormal);

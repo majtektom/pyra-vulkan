@@ -179,7 +179,7 @@ Warto je włączyć ręcznie przy większych zmianach (patrz
 ### Kompilacja shaderów
 
 Jedynym kompilatorem i językiem jest Slang (`slangc` z `tools/install_slang.sh`) - wszystkie shadery to pliki
-`.slang` kompilowane w trybie natywnym. Na liście do zrobienia: moduły (`import` zamiast `#include`). Format obrazu zapisywanego z compute podajemy atrybutem
+`.slang` kompilowane w trybie natywnym, pliki wspólne to moduły (`import shared.globals;`). Format obrazu zapisywanego z compute podajemy atrybutem
 `[[vk::image_format("rgba16f")]]` - bez niego Slang też deklaruje `Rgba32f`.
 
 ---

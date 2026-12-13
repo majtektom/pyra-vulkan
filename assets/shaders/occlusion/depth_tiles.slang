@@ -1,13 +1,13 @@
 // depth_tiles.slang - najdalsza i najbliższa głębokość w kaflach 16 x 16 pikseli (test zasłonięcia na CPU,
 // engine/render/hiz_occlusion.h). Jedna grupa wątków = jeden kafel, jeden wątek = jeden piksel.
 
-[[vk::push_constant]]
-cbuffer DepthTilesPush
+struct DepthTilesPush
 {
     uint2 screenSize;   // rozmiar obrazu głębokości w pikselach
     uint tilesX;        // kafli w wierszu
     uint pad;
 };
+[[vk::push_constant]] ConstantBuffer<DepthTilesPush> push;
 
 [[vk::binding(0, 0)]] Texture2D<float> sceneDepth;
 // Na kafel dwie liczby: [0] najdalsza głębokość, [1] najbliższa. CPU czyta ten bufor bezpośrednio.
@@ -32,7 +32,7 @@ void main(uint3 groupId : SV_GroupID, uint3 pixel : SV_DispatchThreadID, uint in
     GroupMemoryBarrierWithGroupSync();
 
     // Piksele poza ekranem (ostatni rząd/kolumna kafli) nie wpływają na wynik.
-    if (all(pixel.xy < screenSize))
+    if (all(pixel.xy < push.screenSize))
     {
         const float d = saturate(sceneDepth.Load(int3(pixel.xy, 0)));
         InterlockedMax(gFarthest, asuint(d));
@@ -42,7 +42,7 @@ void main(uint3 groupId : SV_GroupID, uint3 pixel : SV_DispatchThreadID, uint in
 
     if (index == 0)
     {
-        const uint tile = groupId.y * tilesX + groupId.x;
+        const uint tile = groupId.y * push.tilesX + groupId.x;
         tileDepth[tile * 2 + 0] = asfloat(gFarthest);
         tileDepth[tile * 2 + 1] = asfloat(gNearest);
     }

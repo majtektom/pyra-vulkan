@@ -17,8 +17,8 @@
 namespace engine3d {
 
 /**
- * Dane "na polecenie rysowania" obiektu - w shaderach blok assets/shaders/shared/object_push.slang (include
- * w default, G-Buffer, terrain, vegetation, particle, sprite, displacement). Tylko to, co różni się między
+ * Dane "na polecenie rysowania" obiektu - w shaderach blok assets/shaders/shared/object_push.slang (moduł
+ * importowany w default, G-Buffer, terrain, vegetation, particle, sprite, displacement). Tylko to, co różni się między
  * kolejnymi rysowaniami: macierz, numer rekordu materiału, instancing i przejście LOD. Parametry materiału
  * (kolor, tekstury, emisja, szkło, lakier, warstwy terenu...) leżą w buforze materiałów klatki (GpuMaterialData
  * niżej, binding 5 setu 0) - push constants mają tylko 128-256 B, a rekordów w buforze może być dowolnie dużo.

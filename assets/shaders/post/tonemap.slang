@@ -30,7 +30,7 @@ import shared.fxaa;
 [[vk::binding(3, 0)]] Texture2DArray<float> shadowMaps;   // mapy cieni (kaskady słońca + atlas świateł) - podgląd F6
 [[vk::binding(3, 0)]] SamplerState shadowPreviewSampler;
 
-[[vk::push_constant]] cbuffer TonemapPush
+struct TonemapPush
 {
     float exposure;         // mnożnik jasności sceny przed krzywą
     uint mode;              // krzywa SDR: 0 None, 1 ACES, 2 AgX
@@ -45,6 +45,7 @@ import shared.fxaa;
     uint shadowLocalLayer;  // warstwa atlasu cieni świateł lokalnych (kLocalShadowLayer)
     uint pushPad2;
 };
+[[vk::push_constant]] ConstantBuffer<TonemapPush> push;
 
 struct VertexOutput
 {
@@ -130,12 +131,12 @@ float3 encodePq(float3 y)
 float3 sceneDisplayColor(int2 p)
 {
     const int3 pixel = int3(p, 0);   // Load - dokładnie ten piksel, bez filtrowania
-    float3 hdr = max(hdrColor.Load(pixel).rgb * exposure, 0.0);
+    float3 hdr = max(hdrColor.Load(pixel).rgb * push.exposure, 0.0);
     // Poświata (bloom) liczona z jasnych pikseli sceny - dodawana przed krzywą, więc na ekranie HDR może
     // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
-    if (bloomIntensity > 0.0)
-        hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * bloomIntensity;
-    if (debugView == 1u) {
+    if (push.bloomIntensity > 0.0)
+        hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * push.bloomIntensity;
+    if (push.debugView == 1u) {
         // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:
         // zielony 1-2x, żółty 2-4x, pomarańczowy 4-8x, czerwony > 8x. Tylko kolorowe miejsca zyskują na ekranie HDR.
         const float m = max(hdr.r, max(hdr.g, hdr.b));
@@ -149,14 +150,14 @@ float3 sceneDisplayColor(int2 p)
             return float3(1.0, 0.4, 0.0);
         return float3(1.0, 0.0, 0.0);
     }
-    if (outputMode == 0u) {
-        if (mode == 1u)
+    if (push.outputMode == 0u) {
+        if (push.mode == 1u)
             return tonemapAces(hdr);
-        if (mode == 2u)
+        if (push.mode == 2u)
             return tonemapAgx(hdr);
         return saturate(hdr);
     }
-    return hdrShoulder(hdr, peakNits / paperWhiteNits);
+    return hdrShoulder(hdr, push.peakNits / push.paperWhiteNits);
 }
 
 // Podgląd map cieni (debugView == 2): ekran podzielony na 3 x 2 pola - kaskady słońca (ramki w barwach podglądu
@@ -179,8 +180,8 @@ float3 shadowMapPreview(int2 pixel)
     uint layer;
     float3 frame;
     const float3 cascadeFrames[4] = {float3(1.0, 0.25, 0.25), float3(0.25, 1.0, 0.25), float3(0.3, 0.45, 1.0), float3(1.0, 1.0, 0.25)};
-    if (tile < min(shadowCascades, 4u)) { layer = tile; frame = cascadeFrames[tile]; }
-    else if (tile == 4u) { layer = shadowLocalLayer; frame = float3(1.0, 1.0, 1.0); }
+    if (tile < min(push.shadowCascades, 4u)) { layer = tile; frame = cascadeFrames[tile]; }
+    else if (tile == 4u) { layer = push.shadowLocalLayer; frame = float3(1.0, 1.0, 1.0); }
     else return background;
     // Ramka 3 px; atlas świateł ma też linie podziału na ćwiartki.
     const float border = 3.0 / side;
@@ -214,14 +215,14 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     const int3 pixel = int3(int2(input.position.xy), 0);
     float3 color;
-    if (debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
+    if (push.debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
         color = shadowMapPreview(pixel.xy);
     else
         color = sceneDisplayColor(pixel.xy);
     // FXAA: piksel na krawędzi mieszamy z sąsiadem po drugiej stronie krawędzi (po krzywej - jasne miejsca nie
     // dominują średniej). Większość pikseli kończy na pierwszym teście (brak krawędzi).
-    if (antialiasing != 0u && debugView == 0u) {
-        const FxaaResult aa = fxaaEdge(hdrColor, hdrSampler, pixel.xy, exposure);
+    if (push.antialiasing != 0u && push.debugView == 0u) {
+        const FxaaResult aa = fxaaEdge(hdrColor, hdrSampler, pixel.xy, push.exposure);
         if (aa.blend > 0.0) {
             uint w, h;
             hdrColor.GetDimensions(w, h);
@@ -231,19 +232,19 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     }
 
     // GUI "nad" sceną: kolor przemnożony przez alfę + scena * (1 - alfa). W HDR GUI ma jasność bieli papieru.
-    if (uiPresent != 0u) {
+    if (push.uiPresent != 0u) {
         const float4 ui = uiColor.Load(pixel);
         color = color * (1.0 - ui.a) + ui.rgb;
     }
 
-    if (outputMode == 1u)
-        return float4(color * (paperWhiteNits / 80.0), 1.0);   // scRGB: 1,0 = 80 nitów
-    if (outputMode == 2u) {
+    if (push.outputMode == 1u)
+        return float4(color * (push.paperWhiteNits / 80.0), 1.0);   // scRGB: 1,0 = 80 nitów
+    if (push.outputMode == 2u) {
         // sRGB/BT.709 -> BT.2020 (szersze barwy podstawowe HDR10), potem jasność w nitach i krzywa PQ.
         const float3x3 bt709To2020 = float3x3(0.6274, 0.3293, 0.0433,
                                               0.0691, 0.9195, 0.0114,
                                               0.0164, 0.0880, 0.8956);
-        const float3 nits = mul(bt709To2020, color) * paperWhiteNits;
+        const float3 nits = mul(bt709To2020, color) * push.paperWhiteNits;
         return float4(encodePq(nits / 10000.0), 1.0);
     }
     return float4(color, 1.0);

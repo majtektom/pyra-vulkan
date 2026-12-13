@@ -12,6 +12,7 @@
 // =====================================================================================
 
 import rt.rt_common;
+import shared.noise;
 import shared.material_data;
 import shared.surface_lighting;   // ambientLight - światło nieba (te same harmoniki co deferred)
 import shared.light_types;

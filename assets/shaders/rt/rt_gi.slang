@@ -13,6 +13,7 @@
 // =====================================================================================
 
 import rt.rt_common;
+import shared.noise;
 import shared.material_data;
 import shared.globals;
 import rt.rt_push_common;

@@ -13,7 +13,7 @@
 #   -warnings-disable 39001      - tekstura i sampler pod jednym numerem (binding) to celowo jeden deskryptor
 #                                  "combined image sampler" (np. textures[] + globalSampler w globals.slang).
 
-# Pliki dołączane (#include / import) - CMake nie analizuje ich w shaderach, więc ich zmiana musi jawnie
+# Moduły wspólne (import) - CMake nie analizuje ich w shaderach, więc ich zmiana musi jawnie
 # przebudować wszystkie shadery.
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.slang"

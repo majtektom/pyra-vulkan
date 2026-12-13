@@ -2,8 +2,7 @@
 // Układ = ShadowPushConstants w engine/render/push_constants.h (144 B).
 import shared.instancing;
 
-[[vk::push_constant]]
-cbuffer PushConstants
+struct PushConstants
 {
     column_major float4x4 model;         // macierz transformacji obiektu
     column_major float4x4 lightViewProj; // widok-projekcja światła (kaskada słońca albo światło lokalne)
@@ -12,8 +11,9 @@ cbuffer PushConstants
     uint instanceBase;                   // instancing: pierwsza macierz w buforze instancji (shared/instancing.slang)
     uint useInstances;                   // != 0: macierz obiektu z bufora instancji zamiast pola model
 };
+[[vk::push_constant]] ConstantBuffer<PushConstants> push;
 
 // Dostawcy pól instancingu dla shared/instancing.slang (objectModel).
-export float4x4 drawModel() { return model; }
-export uint drawInstanceBase() { return instanceBase; }
-export uint drawUseInstances() { return useInstances; }
+export float4x4 drawModel() { return push.model; }
+export uint drawInstanceBase() { return push.instanceBase; }
+export uint drawUseInstances() { return push.useInstances; }

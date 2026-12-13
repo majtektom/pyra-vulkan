@@ -1,8 +1,7 @@
 import shared.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 
 // Szybki blok push constants przesyłany bezpośrednio przed rysowaniem skyboxa
-[[vk::push_constant]]
-cbuffer SkyboxPushConstants
+struct SkyboxPushConstants
 {
     float4 cameraPosition; // Pozycja kamery (używana do przesunięcia geometrii skyboxa)
     float exposure;         // Ekspozycja (mnożnik jasności)
@@ -11,6 +10,7 @@ cbuffer SkyboxPushConstants
     uint capturePad;
     column_major float4x4 captureViewProj;   // kierunek -> ściana sześcianu (zamiast kamery)
 };
+[[vk::push_constant]] ConstantBuffer<SkyboxPushConstants> push;
 
 // Globalne zasoby powiązane w Vulkan
 
@@ -46,14 +46,14 @@ VertexOutput vertexMain(VertexInput input)
 
     float3 worldPosition = input.position;
     // Przesunięcie pozycji wierzchołka o pozycję kamery w świecie
-    worldPosition.x += cameraPosition.x;
-    worldPosition.y += cameraPosition.y;
-    worldPosition.z += cameraPosition.z;
+    worldPosition.x += push.cameraPosition.x;
+    worldPosition.y += push.cameraPosition.y;
+    worldPosition.z += push.cameraPosition.z;
 
     // Przekształcenie do przestrzeni ekranu. Przy przechwyceniu do mapy otoczenia kostka stoi wokół punktu (0,0,0),
     // a macierz ściany zamienia kierunek na punkt ściany sześcianu.
-    if (capture != 0u)
-        output.position = mul(captureViewProj, float4(input.position, 1.0));
+    if (push.capture != 0u)
+        output.position = mul(push.captureViewProj, float4(input.position, 1.0));
     else
         output.position = mul(proj, mul(view, float4(worldPosition, 1.0)));
     output.texCoord = input.texCoord;
@@ -63,11 +63,11 @@ VertexOutput vertexMain(VertexInput input)
 /**
  * @brief Shader pikseli Skyboxa.
  * 
- * Pobiera piksel z tekstury nieba na podstawie indeksu `skyboxIndex` przekazanego z C++
+ * Pobiera piksel z tekstury nieba na podstawie indeksu `push.skyboxIndex` przekazanego z C++
  * i mnoży go przez współczynnik jasności (ekspozycji).
  */
 float4 fragmentMain(FragmentInput input) : SV_Target0
 {
     // Próbkowanie z tablicy bindless textures na podstawie indeksu
-    return textures[skyboxIndex].Sample(globalSampler, input.texCoord) * exposure;
+    return textures[push.skyboxIndex].Sample(globalSampler, input.texCoord) * push.exposure;
 }

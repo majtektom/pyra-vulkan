@@ -3,10 +3,11 @@ static const uint kMaxBones = 64u;   // najwięcej kości szkieletu (= kMaxBones
 import shared.shadow_push;   // blok push constants (układ jak w push_constants.h)
 
 // Bufor macierzy transformacji kości (Set 1 / space1)
-[[vk::binding(0, 1)]] cbuffer BoneBuffer
+struct BoneBuffer
 {
     column_major float4x4 boneMatrices[kMaxBones];
 };
+[[vk::binding(0, 1)]] ConstantBuffer<BoneBuffer> bones;
 
 struct VertexInput
 {
@@ -44,17 +45,17 @@ VertexOutput vertexMain(VertexInput input)
     else w = float4(1.0, 0.0, 0.0, 0.0);
 
     // LBS: weighted sum of 4 bone matrices
-    float4x4 skinMat = boneMatrices[clampedJoints.x] * w.x
-                     + boneMatrices[clampedJoints.y] * w.y
-                     + boneMatrices[clampedJoints.z] * w.z
-                     + boneMatrices[clampedJoints.w] * w.w;
+    float4x4 skinMat = bones.boneMatrices[clampedJoints.x] * w.x
+                     + bones.boneMatrices[clampedJoints.y] * w.y
+                     + bones.boneMatrices[clampedJoints.z] * w.z
+                     + bones.boneMatrices[clampedJoints.w] * w.w;
 
     // Deformacja pozycji wierzchołka kośćmi (Skinning)
     float4 skinnedPos = mul(skinMat, float4(input.position, 1.0));
-    float4 worldPos = mul(model, skinnedPos);
+    float4 worldPos = mul(push.model, skinnedPos);
 
     VertexOutput output;
-    output.position = mul(lightViewProj, worldPos);
+    output.position = mul(push.lightViewProj, worldPos);
     output.texCoord = input.texCoord;
     return output;
 }
@@ -64,10 +65,10 @@ VertexOutput vertexMain(VertexInput input)
  */
 void fragmentMain(VertexOutput input)
 {
-    if (alphaCutoff > 0.0)
+    if (push.alphaCutoff > 0.0)
     {
-        float alpha = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord).a;
-        if (alpha < alphaCutoff)
+        float alpha = textures[push.baseColorTextureSet].Sample(globalSampler, input.texCoord).a;
+        if (alpha < push.alphaCutoff)
             discard;
     }
 }

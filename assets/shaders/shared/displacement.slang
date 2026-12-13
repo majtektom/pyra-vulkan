@@ -5,7 +5,7 @@
 // Etapy: shader wierzchołków przekazuje punkty w świecie -> shader kadłuba (hull) mówi, na ile kawałków podzielić
 // każdą krawędź (displacementEdgeTess) -> sprzętowy teselator tworzy nowe wierzchołki -> shader domeny (domain)
 // liczy ich położenie z wag barycentrycznych i przesuwa wzdłuż normalnej o wysokość z mapy (displacePoint).
-// Wymaga shared/globals.slang (kamera, rzutowanie, tablica tekstur).
+// Korzysta z shared/globals.slang (kamera, rzutowanie, tablica tekstur) - import niżej.
 // =====================================================================================
 
 import shared.globals;

@@ -6,10 +6,11 @@ import shared.gbuffer_output;
 import shared.object_push;
 
 // Bufor macierzy kości w przestrzeni 1 (Set 1 / space1)
-[[vk::binding(0, 1)]] cbuffer BoneBuffer
+struct BoneBuffer
 {
     column_major float4x4 boneMatrices[kMaxBones];
 };
+[[vk::binding(0, 1)]] ConstantBuffer<BoneBuffer> bones;
 
 struct VertexInput
 {
@@ -39,19 +40,19 @@ VertexOutput vertexMain(VertexInput input)
     else w = float4(1.0, 0.0, 0.0, 0.0);
 
     // LBS: weighted sum of 4 bone matrices
-    float4x4 skinMat = boneMatrices[clampedJoints.x] * w.x
-                     + boneMatrices[clampedJoints.y] * w.y
-                     + boneMatrices[clampedJoints.z] * w.z
-                     + boneMatrices[clampedJoints.w] * w.w;
+    float4x4 skinMat = bones.boneMatrices[clampedJoints.x] * w.x
+                     + bones.boneMatrices[clampedJoints.y] * w.y
+                     + bones.boneMatrices[clampedJoints.z] * w.z
+                     + bones.boneMatrices[clampedJoints.w] * w.w;
 
     // Position: skinning then entity transform
     float4 skinnedPos = mul(skinMat, float4(input.position, 1.0));
-    float4 worldPos4 = mul(model, skinnedPos);
+    float4 worldPos4 = mul(push.model, skinnedPos);
 
     // Normalna: kości (w = 0 - bez przesunięcia; kości to obrót i skala równa), potem macierz normalnych modelu -
     // poprawna także przy nierównej skali encji (shared/normal_matrix.slang).
     float3 skinnedNormal = mul(skinMat, float4(input.normal, 0.0)).xyz;
-    float3 worldNormal = mul(normalMatrix(model), skinnedNormal);
+    float3 worldNormal = mul(normalMatrix(push.model), skinnedNormal);
 
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));

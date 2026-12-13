@@ -25,7 +25,7 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
 {
     VertexOutput output;
     float4 worldPos = mul(objectModel(instanceId), float4(input.position, 1.0));
-    output.position = mul(lightViewProj, worldPos);
+    output.position = mul(push.lightViewProj, worldPos);
     output.texCoord = input.texCoord;
     return output;
 }
@@ -41,13 +41,13 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
  */
 void fragmentMain(VertexOutput input)
 {
-    if (alphaCutoff > 0.0)
+    if (push.alphaCutoff > 0.0)
     {
         // Pobranie wartości alfa z tekstury
-        float alpha = textures[baseColorTextureSet].Sample(globalSampler, input.texCoord).a;
+        float alpha = textures[push.baseColorTextureSet].Sample(globalSampler, input.texCoord).a;
         
         // Odrzucenie piksela (brak zapisu głębokości do mapy cieni), jeśli jest przezroczysty
-        if (alpha < alphaCutoff)
+        if (alpha < push.alphaCutoff)
             discard;
     }
 }

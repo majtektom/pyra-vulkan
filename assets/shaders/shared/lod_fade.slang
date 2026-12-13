@@ -20,7 +20,7 @@ float lodDitherNoise(float2 pixel)
 // pojedyncza paczka - z push constants. Do piksela przekazać jako nointerpolation (stała dla trójkąta).
 float objectLodFade(uint instanceId)
 {
-    return useInstances != 0u ? instanceData[instanceBase + instanceId].extra.x : lodFade;
+    return push.useInstances != 0u ? instanceData[push.instanceBase + instanceId].extra.x : push.lodFade;
 }
 
 // Odrzuca piksel, który w tej chwili przejścia należy do drugiego poziomu. pixel = SV_Position.xy,

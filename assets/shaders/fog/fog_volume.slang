@@ -6,8 +6,7 @@ import shared.light_clusters;   // lightsAt - tylko światła lokalne sięgając
 import shared.light_types;
 
 // Nazwy z przedrostkiem fog: globals.slang ma już pola invViewProj, cameraPos, fogColor, fogDensity (mgła odległości).
-[[vk::push_constant]]
-cbuffer FogPushConstants
+struct FogPushConstants
 {
     float4x4 fogInvViewProj;
     float4 fogCameraPos;    // w = 1 - promienie słońca (cień w mgle), 0 - wyłączone (ENGINE_FOG_SHADOWS=0)
@@ -19,6 +18,7 @@ cbuffer FogPushConstants
     float fogRadius;
     float4 fogLocalLights;  // x - siła poświaty świateł lokalnych w mgle (0 - wyłączona)
 };
+[[vk::push_constant]] ConstantBuffer<FogPushConstants> push;
 
 // RWTexture3D<float4> kompiluje się do formatu Rgba32f — obraz po stronie C++ musi mieć R32G32B32A32_SFLOAT.
 [[vk::binding(0, 1)]] RWTexture3D<float4> fogVolume;
@@ -130,21 +130,21 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
     float2 ndc = screenUV * 2.0 - 1.0;
 
     // Punkt na dalekiej płaszczyźnie (clip-space depth = 1.0) wyznacza kierunek promienia.
-    float4 farWorld4 = mul(fogInvViewProj, float4(ndc, 1.0, 1.0));
+    float4 farWorld4 = mul(push.fogInvViewProj, float4(ndc, 1.0, 1.0));
     float3 farWorld = farWorld4.xyz / farWorld4.w;
 
     // Plasterki gęściej przy kamerze: odległość = t^2 * zasięg (fog_composite.slang liczy odwrotnie t = sqrt).
     // Przy zasięgu 1500 pierwszy plaster ma 0,4 m, na 20 m plaster ma ok. 5 m, a na 1000 m - ok. 38 m: poświata
     // lampy (kilkanaście metrów) mieści się w kilku plastrach, a daleka mgła i tak jest gładka.
     float t = (z + 0.5) / slices;
-    float3 viewDir = normalize(farWorld - fogCameraPos.xyz);
-    float maxDist = min(length(farWorld - fogCameraPos.xyz), fogRadius);
-    float3 worldPos = fogCameraPos.xyz + viewDir * t * t * maxDist;
+    float3 viewDir = normalize(farWorld - push.fogCameraPos.xyz);
+    float maxDist = min(length(farWorld - push.fogCameraPos.xyz), push.fogRadius);
+    float3 worldPos = push.fogCameraPos.xyz + viewDir * t * t * maxDist;
     distances[z] = t * t * maxDist;
 
     // Gęstość: globalna mgła wysokościowa + lokalne wolumeny (sumowane, nie zamiast).
-    uint localVolumeCount = min((uint)round(lightDir.w), 32u);
-    float density = fogBaseDensity * exp(-fogHeightFalloff * max(0.0, worldPos.y - seaLevel));
+    uint localVolumeCount = min((uint)round(push.lightDir.w), 32u);
+    float density = push.fogBaseDensity * exp(-push.fogHeightFalloff * max(0.0, worldPos.y - push.seaLevel));
     if (localVolumeCount > 0u)
         density += localFogDensity(worldPos, localVolumeCount);
 
@@ -154,21 +154,21 @@ void main(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
     // lightDir = kierunek promieni słońca; patrząc pod słońce (viewDir ≈ -lightDir) rozpraszanie rośnie.
     // Część od nieba (0,15) świeci wszędzie, część od słońca tylko tam, gdzie słońce dociera - mgła w cieniu
     // drzew i gór jest ciemniejsza, a między nimi widać jasne smugi (promienie słońca, "god rays").
-    float VdotL = dot(viewDir, -lightDir.xyz);
+    float VdotL = dot(viewDir, -push.lightDir.xyz);
     float sunPhase = 0.85 * max(0.0, VdotL);
     float sunLit = 1.0;
     // Próbka cienia i lamp przesunięta losowo wewnątrz plastra (grubość plastra = pochodna t^2 * zasięg).
     float jitter = interleavedGradient(float2(x, y) + float(z) * 5.588238) - 0.5;
     float sliceLength = 2.0 * t * maxDist / slices;
     float3 samplePos = worldPos + viewDir * jitter * sliceLength;
-    if (fogCameraPos.w > 0.5 && sunPhase > 0.0)
+    if (push.fogCameraPos.w > 0.5 && sunPhase > 0.0)
         sunLit = sunShadowInFog(samplePos);
     float phase = 0.15 + sunPhase * sunLit;
 
     densities[z] = density;
-    inscatter[z] = fogTint.rgb * phase; // radiancja rozpraszana przez ośrodek (bez gęstości)
-    if (fogLocalLights.x > 0.0)
-        inscatter[z] += localLightsInFog(samplePos) * fogLocalLights.x;
+    inscatter[z] = push.fogTint.rgb * phase; // radiancja rozpraszana przez ośrodek (bez gęstości)
+    if (push.fogLocalLights.x > 0.0)
+        inscatter[z] += localLightsInFog(samplePos) * push.fogLocalLights.x;
 
     GroupMemoryBarrierWithGroupSync();
 

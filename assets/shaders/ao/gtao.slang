@@ -11,8 +11,7 @@
 // Liczymy w połowie rozdzielczości, z szumem kąta w kwadracie 4 x 4 pikseli, a drugi przebieg (mainBlur) uśrednia
 // ten kwadrat z poszanowaniem krawędzi (różnica głębokości) - szum znika, krawędzie zostają.
 
-[[vk::push_constant]]
-cbuffer AoPush
+struct AoPush
 {
     column_major float4x4 view;   // świat -> kamera (x w prawo, y w górę, kamera patrzy w -Z)
     float projX;                  // macierz rzutu [0][0] - ogniskowa w jednostkach NDC (poziomo)
@@ -28,6 +27,7 @@ cbuffer AoPush
     uint pad0;
     uint pad1;
 };
+[[vk::push_constant]] ConstantBuffer<AoPush> push;
 
 [[vk::binding(0, 0)]] Texture2D<float4> inputA;      // mainAo: głębokość w układzie kamery (G-Buffer, .x), mainBlur: surowe AO
 [[vk::binding(1, 0)]] Texture2D<float4> inputB;      // mainAo: normalna (G-Buffer, [0,1])
@@ -45,8 +45,8 @@ float4 viewPosAt(int2 pixel)
 {
     const float depth = inputA.Load(int3(pixel, 0)).x;
     if (depth <= 0.0) return float4(0, 0, 0, 0);
-    const float2 ndc = (float2(pixel) + 0.5) / float2(fullW, fullH) * 2.0 - 1.0;
-    return float4(ndc.x / projX * depth, -ndc.y / projY * depth, -depth, 1.0);
+    const float2 ndc = (float2(pixel) + 0.5) / float2(push.fullW, push.fullH) * 2.0 - 1.0;
+    return float4(ndc.x / push.projX * depth, -ndc.y / push.projY * depth, -depth, 1.0);
 }
 
 // Szum 4 x 4 (macierz Bayera) - kolejne wartości możliwie daleko od siebie; rozmycie 4 x 4 go uśrednia.
@@ -62,8 +62,8 @@ float bayer4(uint2 p)
 // punkt i tym ciemniej (całka z cosinusem po łuku między horyzontami). Wynik: widoczność 0..1 i głębokość do rozmycia.
 void mainAo(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= aoW || id.y >= aoH) return;
-    const float2 scale = float2(fullW, fullH) / float2(aoW, aoH);
+    if (id.x >= push.aoW || id.y >= push.aoH) return;
+    const float2 scale = float2(push.fullW, push.fullH) / float2(push.aoW, push.aoH);
     const int2 center = int2((float2(id.xy) + 0.5) * scale);
     const float4 P4 = viewPosAt(center);
     if (P4.w == 0.0)
@@ -74,22 +74,22 @@ void mainAo(uint3 id : SV_DispatchThreadID)
     const float3 P = P4.xyz;
     const float distance = -P.z;
     const float3 Nw = normalize(inputB.Load(int3(center, 0)).xyz * 2.0 - 1.0);
-    const float3 N = normalize(mul((float3x3)view, Nw));
+    const float3 N = normalize(mul((float3x3)push.view, Nw));
     const float3 V = normalize(-P);
 
     // Promień w pikselach obrazu AO: rzut promienia w świecie z tej odległości.
-    float radiusPixels = radius * projY * 0.5 * float(aoH) / max(distance, 1e-3);
+    float radiusPixels = push.radius * push.projY * 0.5 * float(push.aoH) / max(distance, 1e-3);
     if (radiusPixels < 1.0)
     {
         aoRaw[id.xy] = float2(1.0, distance);   // obiekt tak daleko, że promień to mniej niż piksel
         return;
     }
-    radiusPixels = min(radiusPixels, maxPixels);
+    radiusPixels = min(radiusPixels, push.maxPixels);
 
     // Wygaszanie wpływu przeszkody między (1 - falloff) * radius a radius od punktu.
-    const float falloffRange = max(falloff * radius, 1e-3);
+    const float falloffRange = max(push.falloff * push.radius, 1e-3);
     const float falloffMul = -1.0 / falloffRange;
-    const float falloffAdd = (radius - falloffRange) / falloffRange + 1.0;
+    const float falloffAdd = (push.radius - falloffRange) / falloffRange + 1.0;
 
     const float noiseAngle = bayer4(id.xy);
     const float noiseStep = frac(noiseAngle * 7.0 + 0.37);
@@ -122,7 +122,7 @@ void mainAo(uint3 id : SV_DispatchThreadID)
             const float2 offset = dir * max(s * radiusPixels, float(step) + 1.0) * scale;
             const int2 q0 = int2(float2(center) + offset);
             const int2 q1 = int2(float2(center) - offset);
-            if (all(q0 >= 0) && all(q0 < int2(fullW, fullH)))
+            if (all(q0 >= 0) && all(q0 < int2(push.fullW, push.fullH)))
             {
                 const float4 S = viewPosAt(q0);
                 if (S.w > 0.0)
@@ -134,7 +134,7 @@ void mainAo(uint3 id : SV_DispatchThreadID)
                     horizonCos0 = max(horizonCos0, c);
                 }
             }
-            if (all(q1 >= 0) && all(q1 < int2(fullW, fullH)))
+            if (all(q1 >= 0) && all(q1 < int2(push.fullW, push.fullH)))
             {
                 const float4 S = viewPosAt(q1);
                 if (S.w > 0.0)
@@ -158,7 +158,7 @@ void mainAo(uint3 id : SV_DispatchThreadID)
         visibility += projNLength * (arc0 + arc1);
     }
     visibility = saturate(visibility / float(kSlices));
-    aoRaw[id.xy] = float2(pow(visibility, strength), distance);
+    aoRaw[id.xy] = float2(pow(visibility, push.strength), distance);
 }
 
 // Uśrednienie kwadratu 4 x 4 (okres szumu) z wagą podobieństwa odległości - nie miesza obiektu z tłem.
@@ -167,7 +167,7 @@ void mainAo(uint3 id : SV_DispatchThreadID)
 // znika, a krawędzie obiektów zostają ostre.
 void mainBlur(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= aoW || id.y >= aoH) return;
+    if (id.x >= push.aoW || id.y >= push.aoH) return;
     const float2 c = inputA.Load(int3(id.xy, 0)).xy;
     float sum = 0.0;
     float weightSum = 0.0;
@@ -177,7 +177,7 @@ void mainBlur(uint3 id : SV_DispatchThreadID)
         [unroll]
         for (int x = -2; x <= 1; ++x)
         {
-            const int2 q = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(aoW - 1, aoH - 1));
+            const int2 q = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(push.aoW - 1, push.aoH - 1));
             const float2 s = inputA.Load(int3(q, 0)).xy;
             const float w = saturate(1.0 - abs(s.y - c.y) / (0.05 * c.y + 0.1));
             sum += s.x * w;

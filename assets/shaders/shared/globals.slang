@@ -1,7 +1,7 @@
 // =====================================================================================
 // Wspólne dane wszystkich shaderów (set 0): bufor jednolity klatki, tablica tekstur bindless i jej sampler.
 //
-// JEDNO miejsce deklaracji - każdy shader dołącza ten plik zamiast kopiować cbuffer. Nowe pole UBO:
+// JEDNO miejsce deklaracji - każdy shader importuje ten moduł (import shared.globals;) zamiast kopiować cbuffer. Nowe pole UBO:
 // dopisać na końcu tutaj ORAZ w struct GlobalUBO w engine/render/renderer_impl.h (ta sama kolejność).
 // Pola skalarne (float, uint) układają się w HLSL i C++ tak samo; float4/float4x4 wyrównane do 16 bajtów.
 // =====================================================================================

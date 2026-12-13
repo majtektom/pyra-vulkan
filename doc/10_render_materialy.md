@@ -391,7 +391,25 @@ Shadery są w `assets/shaders/<bundle>/`, kompilowane do
 | `fog` | mgła wolumetryczna (compute + composite) |
 | `text_overlay` | tekst 2D |
 
-### Wspólne include (`assets/shaders/shared/`)
+### Wspólne moduły (`assets/shaders/shared/`)
+
+Pliki wspólne to moduły Slanga: shader pisze `import shared.globals;` (kropka = katalog), a nie `#include`.
+Moduł kompiluje się raz na program i nie zależy od tego, co stoi przed nim w pliku; widać w nim tylko to, co
+sam zaimportuje (import nie przechodzi dalej). Gdy moduł potrzebuje danych, które zna dopiero shader
+rysujący - np. `material_data` numeru rekordu materiału z push constants - deklaruje funkcję bez treści
+(`extern uint currentMaterialIndex();`), a moduł z blokiem push constants ją dostarcza
+(`export uint currentMaterialIndex() { return push.materialIndex; }`). Slang wkleja jej treść przy łączeniu
+programu, więc kod wynikowy jest taki sam jak przy bezpośrednim odczycie pola.
+
+Push constants to struktura + `ConstantBuffer` - pola czyta się z prefiksem:
+
+```slang
+struct PushConstants { column_major float4x4 model; uint materialIndex; /* ... */ };
+[[vk::push_constant]] ConstantBuffer<PushConstants> push;
+float4 world = mul(push.model, float4(pos, 1.0));
+```
+
+Tylko UBO klatki (`globals.slang`) jest blokiem `cbuffer` - jego pola czyta się bez prefiksu (`cameraPos`).
 
 | Plik | Rola |
 |---|---|
@@ -507,8 +525,11 @@ obiektu i rekord materiału przez `shared/object_push.slang` (`material().pole`)
 * **`depthPrepass` na nieprzezroczystym** — bez efektu (jest tylko dla blend).
 * **Nowy shader zapominający o `packGBuffer`** — trafi do forward zamiast
   deferred albo nie zapisze nic sensownego.
-* **Kopiowanie bloku push constants do shadera** — używaj include, inaczej
-  układ się rozjedzie.
-* **Hot reload przy zmianie include** — CMake śledzi `shared/*.slang` przy
-  budowaniu, ale hot reload kompiluje tylko zmieniony plik; po zmianie include
+* **Kopiowanie bloku push constants do shadera** — importuj moduł
+  (`import shared.object_push;`), inaczej układ się rozjedzie.
+* **`?:` z odczytem bufora w module** — gdy strony są wartościami funkcji,
+  Slang liczy obie (select) i czyta bufor także wtedy, gdy warunek jest fałszywy;
+  odczyt bufora tylko w `if`.
+* **Hot reload przy zmianie modułu** — CMake śledzi `shared/*.slang` przy
+  budowaniu, ale hot reload kompiluje tylko zmieniony plik; po zmianie modułu
   przebuduj projekt.

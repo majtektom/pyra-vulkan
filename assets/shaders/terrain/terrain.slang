@@ -66,11 +66,11 @@ HS_INPUT vertexMain(VertexInput input)
 // Wariant bez teselacji: zwykłe przekształcenie wierzchołka siatki terenu (wysokość już w siatce z CPU).
 VertexOutput vertexMainNoTess(VertexInput input)
 {
-    float4 worldPos4 = mul(model, float4(input.position, 1.0));
+    float4 worldPos4 = mul(push.model, float4(input.position, 1.0));
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
-    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    output.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     output.color = input.color;
     output.texCoord = input.texCoord;
     output.matColor = material().baseColorFactor;
@@ -95,9 +95,9 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip)
         output.InsideTessFactor  = mat.tessellationFactor;
         return output;
     }
-    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
-    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
-    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
+    output.EdgeTessFactor[0] = terrainEdgeTess(ip[1].position, ip[2].position, push.model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
+    output.EdgeTessFactor[1] = terrainEdgeTess(ip[2].position, ip[0].position, push.model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
+    output.EdgeTessFactor[2] = terrainEdgeTess(ip[0].position, ip[1].position, push.model, textures[mat.terrainHeightmapTextureSet], mat.layerWorldSize, mat.tessellationEdgePixels);
     output.InsideTessFactor  = max(output.EdgeTessFactor[0], max(output.EdgeTessFactor[1], output.EdgeTessFactor[2]));
     return output;
 }
@@ -151,11 +151,11 @@ VertexOutput domainMain(HS_CONSTANT_DATA_OUTPUT input, float3 barycentricCoords 
         normal = terrainNormalAt(textures[mat.terrainHeightmapTextureSet], globalSampler, position.xz, mat.layerWorldSize, mat.terrainScaleY);
     }
     
-    float4 worldPos4 = mul(model, float4(position, 1.0));
+    float4 worldPos4 = mul(push.model, float4(position, 1.0));
     
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
-    output.worldNormal = normalize(mul(normalMatrix(model), normal));
+    output.worldNormal = normalize(mul(normalMatrix(push.model), normal));
     output.color = color;
     output.texCoord = texCoord;
     output.matColor = material().baseColorFactor;

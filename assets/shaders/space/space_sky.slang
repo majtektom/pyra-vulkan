@@ -4,11 +4,12 @@ import shared.night_sky; // gwiazdy, droga mleczna, tarcza słońca (wspólne ze
 // Niebo kosmosu: gwiazdy, droga mleczna i tarcza słońca - pełnoekranowy trójkąt rysowany PRZED sceną.
 // Wszystko jest funkcją kierunku patrzenia, więc nie ma żadnej geometrii "kopuły", w którą można by wlecieć.
 
-[[vk::push_constant]] cbuffer PushConstants
+struct PushConstants
 {
     float4 sun;      // xyz - kierunek do słońca, w - promień kątowy tarczy [rad]
     float4 params;   // x - jasność gwiazd, y - jasność słońca (poświata), z - jasność drogi mlecznej
 };
+[[vk::push_constant]] ConstantBuffer<PushConstants> push;
 
 struct VertexOutput
 {
@@ -34,8 +35,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     float3 dir = normalize(nearPoint.xyz / nearPoint.w - cameraPos.xyz);
     float pixel = length(fwidth(dir)) * 0.8;
 
-    float3 c = nightSky(dir, pixel, params.x, params.z);
-    c += sunDisc(dir, sun.xyz, sun.w) * params.y;
+    float3 c = nightSky(dir, pixel, push.params.x, push.params.z);
+    c += sunDisc(dir, push.sun.xyz, push.sun.w) * push.params.y;
     // Bez obcinania do 1: tarcza słońca jest ok. 10x jaśniejsza od bieli - ma świecić na ekranie HDR
     // (na SDR i tak obcina ją przebieg końcowy). Wcześniejszy saturate gasił cały HDR w kosmosie.
     return float4(max(c, 0.0), 1.0);

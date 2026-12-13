@@ -14,6 +14,7 @@ import shared.terrain_height;    // terrainHeightAt - prawdziwa powierzchnia ter
 import shared.light_eval;        // unpackDirectLight - te same wzory zasięgu i stożka co deferred
 
 import shared.material_data;
+import shared.noise;           // pcgHash - liczby losowe promieni
 
 // Rekord materiału trafionego obiektu: material_data.slang czyta materials[currentMaterialIndex()] - tu numer
 // to zmienna ustawiana przed odczytem (useMaterial), a nie pole push constants rysowanego obiektu.
@@ -156,13 +157,8 @@ float3 pixelWorldPosition(uint2 p, float depth)
     return gbufferWorldPosition((float2(p) + 0.5) / float2(rt.fullWidth, rt.fullHeight), depth);
 }
 
-// Liczby losowe (PCG hash): to samo ziarno = ta sama liczba; różne piksele i klatki - różne kierunki promieni.
-uint pcgHash(uint v)
-{
-    const uint state = v * 747796405u + 2891336453u;
-    const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
+// Liczby losowe z pcgHash (shared/noise.slang): to samo ziarno = ta sama liczba; różne piksele i klatki - różne
+// kierunki promieni.
 float random01(inout uint seed)
 {
     seed = pcgHash(seed);

@@ -16,8 +16,7 @@ import shared.sh9;        // harmoniki sferyczne (mainSh)
 // bezpośrednie w surface_lighting.slang) - "importance sampling": próbki gęściej tam, gdzie odbicie jest silne.
 // =====================================================================================
 
-[[vk::push_constant]]
-cbuffer IblPrefilterPush
+struct IblPrefilterPush
 {
     float roughness;      // chropowatość tego poziomu mip (0 - zwykła kopia)
     uint faceSize;        // rozmiar ściany poziomu docelowego [piksele]
@@ -25,6 +24,7 @@ cbuffer IblPrefilterPush
     uint sampleCount;     // liczba próbek na piksel
     float4 groundColor;   // rgb - jasność ziemi widzianej w odbiciu (dolna półkula); w - wolne
 };
+[[vk::push_constant]] ConstantBuffer<IblPrefilterPush> push;
 
 // Niebo przechwycone w tej klatce (6 ścian z mipmapami) i jeden poziom mapy docelowej do zapisu.
 [[vk::binding(0, 0)]] TextureCube<float4> sourceCube;
@@ -41,7 +41,7 @@ float3 sourceRadiance(float3 dir, float lod)
 {
     const float3 sky = sourceCube.SampleLevel(sourceSampler, dir, lod).rgb;
     const float ground = smoothstep(0.0, 0.12, -dir.y / max(length(dir), 1e-4));
-    return lerp(sky, groundColor.rgb, ground);
+    return lerp(sky, push.groundColor.rgb, ground);
 }
 
 // Ciąg Hammersleya: równomiernie rozłożone punkty w kwadracie [0,1)^2 (lepsze od losowych - mniej szumu).
@@ -76,29 +76,29 @@ float distributionGgx(float NdotH, float a)
 [numthreads(8, 8, 1)]
 void mainPrefilter(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= faceSize || id.y >= faceSize) return;
-    const float2 st = (float2(id.xy) + 0.5) / float(faceSize) * 2.0 - 1.0;
+    if (id.x >= push.faceSize || id.y >= push.faceSize) return;
+    const float2 st = (float2(id.xy) + 0.5) / float(push.faceSize) * 2.0 - 1.0;
     const float3 N = normalize(cubeFaceDirection(id.z, st));
-    if (roughness <= 0.0)
+    if (push.roughness <= 0.0)
     {
         target[id] = float4(sourceRadiance(N, 0.0), 1.0);
         return;
     }
-    const float a = roughness * roughness;
+    const float a = push.roughness * push.roughness;
     // Kąt bryłowy jednego piksela źródła - próbka "pokrywająca" większy kąt czyta mniejszy (rozmyty) poziom mip
     // źródła, inaczej 64 próbki dałyby ziarniste, migoczące odbicie.
-    const float texelSolidAngle = 4.0 * kPi / (6.0 * sourceSize * sourceSize);
+    const float texelSolidAngle = 4.0 * kPi / (6.0 * push.sourceSize * push.sourceSize);
     float3 sum = float3(0.0, 0.0, 0.0);
     float weight = 0.0;
-    for (uint i = 0u; i < sampleCount; ++i)
+    for (uint i = 0u; i < push.sampleCount; ++i)
     {
-        const float3 H = importanceSampleGgx(hammersley(i, sampleCount), N, a);
+        const float3 H = importanceSampleGgx(hammersley(i, push.sampleCount), N, a);
         const float3 L = 2.0 * dot(N, H) * H - N;
         const float NdotL = dot(N, L);
         if (NdotL <= 0.0) continue;
         const float NdotH = saturate(dot(N, H));
         const float pdf = distributionGgx(NdotH, a) * 0.25 + 1e-4;   // V = N, więc VdotH = NdotH i skraca się
-        const float sampleSolidAngle = 1.0 / (float(sampleCount) * pdf);
+        const float sampleSolidAngle = 1.0 / (float(push.sampleCount) * pdf);
         const float lod = max(0.5 * log2(sampleSolidAngle / texelSolidAngle) + 1.0, 0.0);
         sum += sourceRadiance(L, lod) * NdotL;
         weight += NdotL;
@@ -122,7 +122,7 @@ groupshared float shWeight[kShThreads];
 void mainSh(uint3 tid : SV_GroupThreadID)
 {
     const uint thread = tid.x;
-    const float lod = log2(max(sourceSize / float(kShFaceSize), 1.0));
+    const float lod = log2(max(push.sourceSize / float(kShFaceSize), 1.0));
     float3 sum[9];
     for (uint k = 0u; k < 9u; ++k) sum[k] = float3(0.0, 0.0, 0.0);
     float weight = 0.0;

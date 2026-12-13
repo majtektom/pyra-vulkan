@@ -16,7 +16,7 @@ import shared.atmosphere_scatter;   // rozpraszanie Rayleigha i Mie (wspólne ze
 
 #define MAX_ATMOSPHERES 2
 
-[[vk::push_constant]] cbuffer PushConstants
+struct PushConstants
 {
     float4 planet[MAX_ATMOSPHERES];     // xyz - środek względem kamery [m], w - promień poziomu 0
     float4 shape[MAX_ATMOSPHERES];      // x - grubość atmosfery, y - skala wysokości, z - rozpraszanie Mie, w - kierunkowość Mie (g)
@@ -25,6 +25,7 @@ import shared.atmosphere_scatter;   // rozpraszanie Rayleigha i Mie (wspólne ze
     float4 zones;                       // x - koniec strefy 1 (odl. z bufora), y - mnożnik, z - koniec strefy 2, w - mnożnik
     float4 misc;                        // x - indeks tekstury głębokości, y - do tej odległości obiekty są w skali 1, z - ekspozycja
 };
+[[vk::push_constant]] ConstantBuffer<PushConstants> push;
 
 struct VertexOutput
 {
@@ -46,13 +47,13 @@ VertexOutput vertexMain(uint vid : SV_VertexID)
 AtmosphereLayer layer(int k)
 {
     AtmosphereLayer a;
-    a.center = planet[k].xyz;
-    a.radius = planet[k].w;
-    a.height = shape[k].x;
-    a.scaleHeight = shape[k].y;
-    a.mie = shape[k].z;
-    a.mieG = shape[k].w;
-    a.rayleigh = rayleigh[k].rgb;
+    a.center = push.planet[k].xyz;
+    a.radius = push.planet[k].w;
+    a.height = push.shape[k].x;
+    a.scaleHeight = push.shape[k].y;
+    a.mie = push.shape[k].z;
+    a.mieG = push.shape[k].w;
+    a.rayleigh = push.rayleigh[k].rgb;
     return a;
 }
 
@@ -65,16 +66,16 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     float3 dir = normalize(nearPoint.xyz / nearPoint.w - cameraPos.xyz);
 
     // Odległość do sceny: głębokość -> punkt w świecie -> prawdziwe metry (strefy skali).
-    float depth = textures[(uint)misc.x].Load(int3(int2(input.position.xy), 0)).r;
+    float depth = textures[(uint)push.misc.x].Load(int3(int2(input.position.xy), 0)).r;
     float tScene = 1e12;
     bool background = depth >= 1.0;
     if (!background)
     {
         float4 world = mul(invViewProj, float4(input.ndc, depth, 1.0));
         float d = distance(world.xyz / world.w, cameraPos.xyz);
-        if (d < misc.y) tScene = d;
-        else if (d < zones.x) tScene = d * zones.y;
-        else if (d < zones.z) tScene = d * zones.w;
+        if (d < push.misc.y) tScene = d;
+        else if (d < push.zones.x) tScene = d * push.zones.y;
+        else if (d < push.zones.z) tScene = d * push.zones.w;
     }
 
     // Szum niebieski udawany: drobne przesunięcie próbek ukrywa paski na gradientach.
@@ -83,9 +84,9 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     // Atmosfery posortowane od dalszej do bliższej.
     for (int k = 0; k < MAX_ATMOSPHERES; ++k)
     {
-        if (rayleigh[k].w > 0.0) scatterAtmosphere(layer(k), dir, tScene, jitter, sun.xyz, sun.w, light, transmittance);
+        if (push.rayleigh[k].w > 0.0) scatterAtmosphere(layer(k), dir, tScene, jitter, push.sun.xyz, push.sun.w, light, transmittance);
     }
-    float3 color = 1.0 - exp(-light * misc.z);
+    float3 color = 1.0 - exp(-light * push.misc.z);
     float alpha = 1.0 - dot(transmittance, float3(0.333, 0.334, 0.333));
     // Jasne niebo zasłania gwiazdy (oko się do niego przyzwyczaja), choć powietrze jest przezroczyste.
     if (background) alpha = max(alpha, saturate(dot(color, float3(0.3, 0.5, 0.2)) * 9.0));

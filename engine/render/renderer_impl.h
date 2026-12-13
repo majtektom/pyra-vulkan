@@ -852,7 +852,7 @@ private:
     static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kUiColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
     static constexpr VkFormat kBloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    // Push constants przebiegu końcowego - ten sam układ co cbuffer TonemapPush w post/tonemap.slang.
+    // Push constants przebiegu końcowego - ten sam układ co struktura TonemapPush w post/tonemap.slang.
     struct TonemapPush {
         float exposure;
         uint32_t mode;            // ToneMapping

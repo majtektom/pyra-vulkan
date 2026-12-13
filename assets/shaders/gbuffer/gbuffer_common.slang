@@ -44,7 +44,7 @@ GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
     if (terrainLayerCount() > 0)
     {
         float invWorldSize = (mat.layerWorldSize > 0.0001) ? (1.0 / mat.layerWorldSize) : 0.0;
-        float2 maskUv = (input.worldPos.xz - model[3].xz) * invWorldSize;
+        float2 maskUv = (input.worldPos.xz - push.model[3].xz) * invWorldSize;
 
         uint n = min(terrainLayerCount(), 12u);
         float4 result = textures[layerBaseTextureSet(0u)].Sample(globalSampler, input.texCoord);

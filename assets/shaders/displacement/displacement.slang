@@ -44,8 +44,8 @@ struct PatchConstants
 ControlPoint vertexMain(VertexInput input)
 {
     ControlPoint o;
-    o.worldPos = mul(model, float4(input.position, 1.0)).xyz;
-    o.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    o.worldPos = mul(push.model, float4(input.position, 1.0)).xyz;
+    o.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     o.color = input.color;
     o.texCoord = materialUv(input.texCoord);
     return o;
@@ -54,11 +54,11 @@ ControlPoint vertexMain(VertexInput input)
 // Bez teselacji (karta jej nie ma albo wyłączona): zwykła siatka jak w gbuffer.slang, bez reliefu.
 VertexOutput vertexMainNoTess(VertexInput input)
 {
-    const float4 worldPos4 = mul(model, float4(input.position, 1.0));
+    const float4 worldPos4 = mul(push.model, float4(input.position, 1.0));
     VertexOutput o;
     o.position = mul(proj, mul(view, worldPos4));
     o.worldPos = worldPos4.xyz;
-    o.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    o.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     o.color = input.color;
     o.texCoord = materialUv(input.texCoord);
     o.lodFade = 0.0;

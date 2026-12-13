@@ -37,12 +37,12 @@ VertexOutput vertexMain(VertexInput input)
     pos.x += wind * pos.y * 0.15;
     pos.z += wind * pos.y * 0.08;
 
-    float4 worldPos4 = mul(model, float4(pos, 1.0));
+    float4 worldPos4 = mul(push.model, float4(pos, 1.0));
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
 
-    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    output.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);   // Material::uvScale/uvOffset/uvScrollSpeed
     output.matColor = material().baseColorFactor;

@@ -13,7 +13,7 @@
 // Wynik (połowa rozdzielczości) czyta deferred jako światło otoczenia zamiast ambientLight x GTAO (rt_lighting.slang).
 // =====================================================================================
 
-import shared.surface_lighting;   // ambientLight, sceneLights, PI
+import shared.surface_lighting;   // ambientLight - światło nieba
 import shared.gbuffer_output;     // gbufferWorldPosition
 import rt.rt_push_common;        // parametry przebiegu (rt.*)
 import shared.light_types;

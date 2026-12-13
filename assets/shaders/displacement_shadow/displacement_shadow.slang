@@ -3,20 +3,20 @@
 // prawdziwy cień - wypukłości na siebie nawzajem i na sąsiednie obiekty.
 // Układ push constants = DisplacementShadowPushConstants (push_constants.h).
 
-[[vk::push_constant]]
-cbuffer PushConstants
+struct PushConstants
 {
     column_major float4x4 model;          // macierz obiektu
     column_major float4x4 lightViewProj;  // widok-projekcja światła (kaskada / światło lokalne)
     uint materialIndex;                   // rekord materiału: mapa wysokości, wysokość reliefu, teselacja, UV
 };
+[[vk::push_constant]] ConstantBuffer<PushConstants> push;
 
 // Rekord materiału (te same parametry co shader na ekranie - shared/material_data.slang): ten blok push constants
 // dostarcza mu numer rekordu.
 import shared.material_data;
 export uint currentMaterialIndex()
 {
-    return materialIndex;
+    return push.materialIndex;
 }
 
 import shared.globals;
@@ -52,8 +52,8 @@ struct DomainOutput
 ControlPoint vertexMain(VertexInput input)
 {
     ControlPoint o;
-    o.worldPos = mul(model, float4(input.position, 1.0)).xyz;
-    o.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    o.worldPos = mul(push.model, float4(input.position, 1.0)).xyz;
+    o.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     o.texCoord = input.texCoord * materialUvTransform().xy + materialUvTransform().zw;
     return o;
 }
@@ -70,7 +70,7 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip)
     const float2 disp = materialDisplacement();
     PatchConstants o;
     // Trójkąt poza mapą cieni tej kaskady / światła - odrzucony (podział 0).
-    if (displacementPatchOutside(lightViewProj, ip[0].worldPos, ip[1].worldPos, ip[2].worldPos,
+    if (displacementPatchOutside(push.lightViewProj, ip[0].worldPos, ip[1].worldPos, ip[2].worldPos,
                                  ip[0].worldNormal, ip[1].worldNormal, ip[2].worldNormal, disp.x, disp.y))
     {
         o.EdgeTessFactor[0] = o.EdgeTessFactor[1] = o.EdgeTessFactor[2] = o.InsideTessFactor = 0.0;
@@ -108,7 +108,7 @@ DomainOutput domainMain(PatchConstants pc, float3 bary : SV_DomainLocation, cons
     const float3 displaced = displacedVertex(worldPos, normal, material().heightTextureSet, bary, patch[0].texCoord,
                                              patch[1].texCoord, patch[2].texCoord, uv, factors, disp.x, disp.y);
     DomainOutput o;
-    o.position = mul(lightViewProj, float4(displaced, 1.0));
+    o.position = mul(push.lightViewProj, float4(displaced, 1.0));
     return o;
 }
 

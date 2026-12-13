@@ -13,8 +13,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - Binarki trafiają do `bin/`, shadery kompiluje **Slang** (`slangc`; `tools/install_slang.sh` pobiera go do
   `third_party/slang-<wersja>/` - pakiety `slang`/`slang-devel` Fedory to inna biblioteka) do `bin/assets/shaders/`.
   Wszystkie shadery są w natywnym Slangu (`.slang`, wpis `nazwa.comp.slang=katalog/plik.slang@funkcja`; `.hlsl` nie jest
-  przyjmowane - włączałoby tryb zgodności HLSL). Bloki `cbuffer` (UBO klatki w `globals.slang`, push constants) zostały -
-  to poprawna składnia Slanga, a pola UBO są czytane bez prefiksu. Bindingi tylko `[[vk::binding(n, set)]]` (nie `register`); tekstura + sampler pod jednym bindingiem = jeden
+  przyjmowane - włączałoby tryb zgodności HLSL). Push constants (i bufory kości) to `struct` + `[[vk::push_constant]] ConstantBuffer<T> push;` - pola
+  czytane z prefiksem `push.` (`push.model`, kości `bones.`); tylko UBO klatki w `globals.slang` zostało `cbuffer` (pola bez
+  prefiksu, czytane w setkach miejsc). Pliki wspólne to MODUŁY: `import shared.globals;`
+  (nie `#include`, bez strażników `#ifndef`); import nie przechodzi dalej - plik importuje wszystko, czego sam używa.
+  Moduł, który potrzebuje pól push constants shadera rysującego, deklaruje funkcję `extern`, a moduł bloku ją `export`uje
+  (`currentMaterialIndex` - `material_data`; `drawModel/drawInstanceBase/drawUseInstances` - `instancing`; dostawcy:
+  `object_push`, `shadow_push`, `displacement_shadow`, `rt_common`). W module `?:` z wartości funkcji to select (obie
+  gałęzie) - odczyt bufora tylko w `if`. Bindingi tylko `[[vk::binding(n, set)]]` (nie `register`); tekstura + sampler pod jednym bindingiem = jeden
   combined image sampler (ostrzeżenie 39001 wyłączone). Skille Slanga: `slang-port-hlsl`, `slang-port-hlsl-templates`,
   `slang-numeric-generics` (`.agents/skills/`). Slang wymaga funkcji karty `shaderFloat16`/`shaderInt16` (f16tof32),
   `shaderDemoteToHelperInvocation` (discard), `shaderDrawParameters` (SV_InstanceID) - sprawdza je wybór karty.
@@ -96,7 +102,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.slang`; działa
-  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.slang`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.slang` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.slang`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/sh9.slang`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `surface_lighting.slang`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = cbuffery w shaderach.
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.slang`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.slang` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.slang`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/sh9.slang`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `surface_lighting.slang`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = struktury `ConstantBuffer` w shaderach.
 - Światła w klastrach (`renderer_lights.cpp`, `lighting/light_cluster_build.slang`, `shared/light_clusters.slang`):
   do 256 świateł (`kMaxLights`) w buforze `sceneLights` (binding 6 setu 0, kierunkowe pierwsze), compute co klatkę
   wpisuje do 16x9x24 klastrów (binding 7) światła lokalne sięgające klastra (maks. 63). Nowa pętla po światłach w
@@ -268,8 +274,8 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   (`transferTimeline()`), a grafika robi acquire dopiero po jej wartości. Zwalnianie buforów obrazów i siatek
   planuj przez `resource_retirement` na `graphicsTimeline()`, nie przez odliczanie klatek CPU.
 - Push constants: struktury w `render/push_constants.h` (static_assert na rozmiar) muszą mieć ten sam układ co blok
-  w shaderze - obiekt: `shared/object_push.slang` (dołącza `shared/material_data.slang`), cienie: `shared/shadow_push.slang`
-  (include, nie kopiować bloku do shadera); nowe pole dopisać w obu miejscach. Do push constants trafia tylko to, co
+  w shaderze - obiekt: `shared/object_push.slang` (dostarcza `shared/material_data.slang` numer rekordu), cienie: `shared/shadow_push.slang`
+  (import, nie kopiować bloku do shadera); nowe pole dopisać w obu miejscach. Do push constants trafia tylko to, co
   różni się między rysowaniami - parametry materiału idą do rekordu w buforze materiałów.
 - Dane terenu w paczce to `RenderPacket::terrain` (`TerrainSurface`, wspólny dla paczek jednego terenu); indeksy
   tekstur warstw ustala `resolveTerrainSurfaces` w `render()` (jeden wątek) - nie zmieniać go w `prepareRenderPacket`
@@ -415,7 +421,7 @@ Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gw
 Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Misja L1 (`MissionKind::Lagrange`): punkt `sim/lagrange.h`, planista `planner_lagrange.cpp` (`toLagrange`, `holdL1`, `aimAtL1`), autopilot `AutoTask::Lagrange`, cele `ReachL1`/`HoldL1` (`updateL1Hold`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
 `PlanetTerrain::baseDir`, `FlightSim::baseDistance`, ocena lądowania `sim/landing_score.h`; autopilot celuje w bazę (`Autopilot::aimAtBase`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
 Pułapki: ciała połączone przegubem nie zderzają się (zaczepy wyrzutni trzyma osobne ciało `anchor_`, nie platforma); blok push
-constants to `[[vk::push_constant]] cbuffer` (albo `[[vk::push_constant]] ConstantBuffer<T>` - pola z prefiksem); swapchain jest sRGB - kolory HUD liniowe
+constants to `[[vk::push_constant]] ConstantBuffer<T> push;` (pola z prefiksem `push.`); swapchain jest sRGB - kolory HUD liniowe
 (ciemne = bardzo małe wartości); mgła odległości wyłączona (`setFogEnabled(false)` po `applyAll`), bo zastępuje ją atmosfera;
 kosmos wymaga `Renderer::setSunHorizonEnabled(false)`, inaczej światło z dołu (y < 0) nie rzuca cieni;
 `LightComponent::direction` światła kierunkowego to kierunek DO słońca.

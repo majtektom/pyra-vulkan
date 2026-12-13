@@ -37,14 +37,14 @@ struct VertexOutput
  */
 VertexOutput vertexMain(VertexInput input)
 {
-    float4 worldPos4 = mul(model, float4(input.position, 1.0));
+    float4 worldPos4 = mul(push.model, float4(input.position, 1.0));
     VertexOutput output;
     output.position = mul(proj, mul(view, worldPos4));
     output.worldPos = worldPos4.xyz;
     
     // Transformacja wektora normalnego do przestrzeni świata.
     // Normalną mnożymy przez macierz normalnych (odwrotność transponowanej 3x3 modelu) - patrz shared/normal_matrix.slang.
-    output.worldNormal = normalize(mul(normalMatrix(model), input.normal));
+    output.worldNormal = normalize(mul(normalMatrix(push.model), input.normal));
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);
     output.matColor = material().baseColorFactor;
