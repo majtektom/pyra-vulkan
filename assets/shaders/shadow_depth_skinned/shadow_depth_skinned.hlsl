@@ -3,7 +3,7 @@
 #include "shared/shadow_push.hlsl"   // blok push constants (układ jak w push_constants.h)
 
 // Bufor macierzy transformacji kości (Set 1 / space1)
-cbuffer BoneBuffer : register(b0, space1)
+[[vk::binding(0, 1)]] cbuffer BoneBuffer
 {
     column_major float4x4 boneMatrices[MAX_BONES];
 };

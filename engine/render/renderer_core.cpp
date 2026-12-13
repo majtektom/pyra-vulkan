@@ -34,6 +34,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createDefaultTextures();
         createIblResources();   // mapa otoczenia (binding 4) musi być w setach, zanim cokolwiek zostanie narysowane
         createLightClusterResources();
+        createRayTracingResources();   // przed G-Bufferem - obrazy RT powstają razem z nim
 
         defaultDiffuseIndex_ = getTextureIndex("default");
         defaultNormalIndex_ = getTextureIndex("default_normal");
@@ -156,6 +157,11 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "klastry świateł");
             recordLightClusters(cmd);
         }
+        {
+            // BVH sceny dla przebiegów RT (budowa idzie na GPU w czasie cieni i G-Buffera).
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "RT: BVH sceny");
+            recordRayTracingScene(cmd, scene);
+        }
         instancesUsed_ = 0;   // bufor instancji tej klatki - od początku (GPU skończyło już poprzednie użycie slotu)
         if (shadowsEnabled()) {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "cienie");
@@ -178,10 +184,24 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
             recordGBufferPass(cmd, scene, imageIndex);
         }
         Profiler::get().lap("render.gbuffer (nagrywanie)");
-        {
+        if (!rtLightingActive()) {   // oświetlenie RT zastępuje GTAO (deferred go wtedy nie czyta)
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "GTAO");
             recordAmbientOcclusion(cmd, view);
         }
+        if (rtShadowsActive()) {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "RT: cienie");
+            recordRayTracedShadows(cmd);
+        }
+        if (rtLightingActive()) {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "RT: oświetlenie");
+            recordRayTracedLighting(cmd);
+        }
+        if (rtReflectionsActive()) {
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "RT: odbicia");
+            recordRayTracedReflections(cmd);
+        }
+        // Reprojekcja historii (oświetlenie i odbicia RT) w następnej klatce: widok-rzut tej klatki.
+        if (rtAnyActive()) rtPrevViewProj_ = multiply(view.projection, view.view);
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "oświetlenie");
             recordLightingPass(cmd, scene, view, imageIndex);
@@ -266,6 +286,7 @@ void Renderer::RendererImpl::cleanup() {
     destroySceneColorResources();
     destroyIblResources();
     destroyLightClusterResources();
+    destroyRayTracingResources();
     destroyTonemapPipeline();
     destroyBloomResources();
     destroyHdrTargets();
@@ -746,7 +767,15 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     }
 
     uploadLights(ubo, view);
+    // Śledzenie promieni: które wyniki RT czyta deferred (rt_lighting.hlsl) i gdzie leżą w tablicy bindless.
+    ubo.rtFlags = (rtLightingActive() ? 1u : 0u) | (rtShadowsActive() ? 2u : 0u) | (rtReflectionsActive() ? 4u : 0u);
+    ubo.rtReflectionTextureIndex = rtReflectionsActive() ? ensureBindlessIndex("rt_reflections") : 0u;
+    ubo.rtShadowTextureIndex = rtShadowsActive() ? ensureBindlessIndex("rt_shadows") : 0u;
+    ubo.rtLightingTextureIndex = rtLightingActive() ? ensureBindlessIndex("rt_lighting") : 0u;
+    ubo.rtLightingTexelX = rtGiWidth_ ? 1.0f / static_cast<float>(rtGiWidth_) : 0.0f;
+    ubo.rtLightingTexelY = rtGiHeight_ ? 1.0f / static_cast<float>(rtGiHeight_) : 0.0f;
     uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
+    frameUbo_ = ubo;
 
     // Obszary cieni tej klatki - w następnej ekstrakcja odrzuci nimi komórki obiektów, które nie mogą rzucić
     // cienia w kadr (ShadowCullVolumes).

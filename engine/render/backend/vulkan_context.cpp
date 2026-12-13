@@ -247,6 +247,8 @@ void VulkanContext::createSurface(SDL_Window* window) {
     allocInfo.device = device_;
     allocInfo.instance = instance_;
     allocInfo.vulkanApiVersion = VK_API_VERSION_1_4;
+    // Adresy buforów w pamięci GPU (vkGetBufferDeviceAddress) - wierzchołki dla struktur przyspieszających RT.
+    if (rayQueryEnabled_) allocInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     const VkResult allocatorResult = vmaCreateAllocator(&allocInfo, &allocator_);
     if (allocatorResult != VK_SUCCESS) {
         allocator_ = VK_NULL_HANDLE;
@@ -376,8 +378,11 @@ void VulkanContext::pickPhysicalDevice() {
             }
         }
         if (why.empty()) {
+            VkPhysicalDeviceVulkan11Features f11{};
+            f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
             VkPhysicalDeviceVulkan12Features f12{};
             f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            f12.pNext = &f11;
             VkPhysicalDeviceVulkan13Features f13{};
             f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
             f13.pNext = &f12;
@@ -405,6 +410,11 @@ void VulkanContext::pickPhysicalDevice() {
                 !f12.descriptorBindingUpdateUnusedWhilePending || !f12.shaderSampledImageArrayNonUniformIndexing) {
                 why = "brak wymaganych funkcji (dynamic rendering / bindless / timeline semaphore)";
             }
+            // Liczby 16-bitowe w shaderach: Slang zamienia f16tof32 (parametry materiału spakowane jako half) na typ
+            // half - SPIR-V z możliwościami Float16 i Int16.
+            if (!f12.shaderFloat16 || !f2.features.shaderInt16) why = "brak liczb 16-bitowych w shaderach (shaderFloat16/shaderInt16)";
+            if (!f11.shaderDrawParameters) why = "brak shaderDrawParameters (SV_InstanceID w Slangu)";
+            if (!f13.shaderDemoteToHelperInvocation) why = "brak shaderDemoteToHelperInvocation (discard w Slangu)";
         }
         if (!why.empty()) {
             rejected += std::string(" ") + props.deviceName + " (" + why + ");";
@@ -500,6 +510,10 @@ void VulkanContext::createLogicalDevice() {
     // Różne mieszanie celów jednego potoku - podgląd overdrawu (cel 1 G-Buffera dodaje, reszta nadpisuje).
     independentBlendSupported_ = supported.independentBlend == VK_TRUE;
     features.independentBlend = supported.independentBlend;
+    // Liczby 16-bitowe w shaderach (wymagane przy wyborze karty - f16tof32 w Slangu używa typu half).
+    features.shaderInt16 = VK_TRUE;
+    // Liczby 64-bitowe - adresy buforów w shaderach RT (odczyt wierzchołków trafionego trójkąta po adresie).
+    features.shaderInt64 = supported.shaderInt64;
     if (!supported.fillModeNonSolid) {
         LOG_WARN("[VulkanContext] karta nie obsługuje fillModeNonSolid - tryb siatki (wireframe) niedostępny");
     }
@@ -516,6 +530,62 @@ void VulkanContext::createLogicalDevice() {
     features12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     features12.runtimeDescriptorArray = VK_TRUE;
     features12.timelineSemaphore = VK_TRUE;
+    features12.shaderFloat16 = VK_TRUE;   // typ half w shaderach (sprawdzone przy wyborze karty)
+
+    // Śledzenie promieni (opcjonalne): struktury przyspieszające (BVH trójkątów sceny budowane przez sterownik) i
+    // zapytania o promień z dowolnego shadera (ray query - bez osobnego potoku RT). Potrzebne też adresy buforów
+    // (budowa BVH czyta wierzchołki po adresie). ENGINE_RAYTRACING=0 - bez RT (porównanie, starsza karta).
+    bool rtExtensions = false;
+    {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count);
+        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
+        auto has = [&](const char* name) {
+            return std::any_of(available.begin(), available.end(),
+                               [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+        };
+        rtExtensions = has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+                       has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    }
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedAs{};
+    supportedAs.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    VkPhysicalDeviceRayQueryFeaturesKHR supportedRq{};
+    supportedRq.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    supportedRq.pNext = &supportedAs;
+    VkPhysicalDeviceVulkan12Features supported12{};
+    supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    supported12.pNext = &supportedRq;
+    if (rtExtensions) {
+        VkPhysicalDeviceFeatures2 rtQuery{};
+        rtQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        rtQuery.pNext = &supported12;
+        vkGetPhysicalDeviceFeatures2(physicalDevice_, &rtQuery);
+    }
+    const char* rtEnv = std::getenv("ENGINE_RAYTRACING");
+    rayQueryEnabled_ = rtExtensions && supportedAs.accelerationStructure && supportedRq.rayQuery &&
+                       supported12.bufferDeviceAddress && supported.shaderInt64 && !(rtEnv && rtEnv[0] == '0');
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{};
+    asFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    asFeatures.accelerationStructure = VK_TRUE;
+    VkPhysicalDeviceRayQueryFeaturesKHR rqFeatures{};
+    rqFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    rqFeatures.pNext = &asFeatures;
+    rqFeatures.rayQuery = VK_TRUE;
+    if (rayQueryEnabled_) {
+        features12.pNext = &rqFeatures;
+        features12.bufferDeviceAddress = VK_TRUE;
+        // Wyrównanie bufora roboczego budowy (scratch) - VulkanBuffer z tym wyrównaniem (renderer_raytracing.cpp).
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{};
+        asProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &asProps;
+        vkGetPhysicalDeviceProperties2(physicalDevice_, &p2);
+        accelerationScratchAlignment_ = std::max<VkDeviceSize>(asProps.minAccelerationStructureScratchOffsetAlignment, 16);
+    }
+    LOG_INFO("[VulkanContext] Śledzenie promieni (ray query): {}", rayQueryEnabled_ ? "tak" :
+             rtExtensions ? "wyłączone" : "brak w karcie");
 
     // Funkcjonalności z wersji Vulkan 1.3 – dynamiczny rendering.
     // Dynamic Rendering eliminuje potrzebę tworzenia skomplikowanych i powolnych obiektów VkRenderPass i VkFramebuffer.
@@ -525,6 +595,14 @@ void VulkanContext::createLogicalDevice() {
     features13.pNext = &features12;
     features13.dynamicRendering = VK_TRUE;
     features13.synchronization2 = VK_TRUE;   // vkCmdPipelineBarrier2 (vk::imageBarriers) - bariery z etapami przy każdym obrazie
+    // discard w shaderze Slang to "demote" (piksel przestaje zapisywać, ale dalej liczy pochodne dla sąsiadów) - rdzeń 1.3.
+    features13.shaderDemoteToHelperInvocation = VK_TRUE;
+    // Slang czyta SV_InstanceID przez parametry rysowania (BaseInstance) - funkcja rdzenia 1.1, sprawdzona przy wyborze karty.
+    VkPhysicalDeviceVulkan11Features features11{};
+    features11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+    features11.pNext = features13.pNext;
+    features11.shaderDrawParameters = VK_TRUE;
+    features13.pNext = &features11;
 
     // Funkcje z rdzenia Vulkan 1.4. Wymagane (sprawdzone przy wyborze karty): push descriptors - deskryptory podawane
     // wprost przy rysowaniu, hostImageCopy - kopiowanie pikseli z CPU prosto do obrazu. Pozostałe włączamy, gdy są.
@@ -639,6 +717,11 @@ void VulkanContext::createLogicalDevice() {
     }
     if (fragmentShadingRateEnabled_) deviceExtensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     if (robustEnabled) deviceExtensions.push_back(robustExtension);
+    if (rayQueryEnabled_) {
+        deviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+        deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    }
     createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
     createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 

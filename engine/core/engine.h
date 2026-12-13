@@ -132,6 +132,8 @@ public:
     void configureScene(Scene& scene);
 
     void setFrameRateLimit(int fps);
+    // Bieżący limit klatek na sekundę (0 = bez limitu) - np. panel F6 zapamiętuje go przed wyłączeniem.
+    [[nodiscard]] int frameRateLimit() const { return frameRateLimit_; }
     void setPresentMode(PresentMode mode);
     PresentMode presentMode() const;
 

@@ -258,8 +258,8 @@ engine.reloadShader("gbuffer");
 ```
 
 Hot reload monitoruje `assets/shaders/` przez `inotify`, kompiluje zmieniony
-`.hlsl` przez `dxc` lub `glslangValidator` i unieważnia potoki materiałów.
-Wymaga katalogu `bin/assets/shaders/` i kompilatora w `PATH`.
+`.hlsl` przez `slangc` (ten sam co build) i unieważnia potoki materiałów.
+Wymaga katalogu `bin/assets/shaders/`.
 Nie używaj w wersji wydanej graczom — to narzędzie deweloperskie.
 
 ---

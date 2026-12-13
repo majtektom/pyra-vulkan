@@ -1,7 +1,7 @@
 #include "gbuffer/gbuffer_common.hlsl"
 
 // Bufor macierzy kości w przestrzeni 1 (Set 1 / space1)
-cbuffer BoneBuffer : register(b0, space1)
+[[vk::binding(0, 1)]] cbuffer BoneBuffer
 {
     column_major float4x4 boneMatrices[MAX_BONES];
 };

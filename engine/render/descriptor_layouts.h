@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 #include <vulkan/vulkan.h>
 
 namespace engine3d {
@@ -46,5 +47,7 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 [[nodiscard]] VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device);
 // Set z jednym buforem do zapisu w compute (push descriptor) - listy świateł klastrów.
 [[nodiscard]] VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device);
+// Push descriptors dla compute: binding i ma typ types[i] (przebiegi śledzenia promieni).
+[[nodiscard]] VkDescriptorSetLayout createComputePushSetLayout(VkDevice device, const std::vector<VkDescriptorType>& types);
 
 }  // namespace engine3d

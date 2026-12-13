@@ -116,22 +116,25 @@ Dodatkowo:
 * C++20 (GCC 13+), CMake 3.20+
 * Vulkan **1.4** (nagłówki + loader; funkcje rdzenia 1.4 są używane wprost)
 * SDL3, SDL3_ttf, SDL3_image
-* `glslangValidator` **lub** `dxc` (kompilacja HLSL → SPIR-V)
+* Slang (`slangc`, kompilacja shaderów → SPIR-V) — `tools/install_slang.sh` pobiera wydanie do
+  `third_party/slang-<wersja>/` (pakiety `slang`/`slang-devel` w Fedorze to inna biblioteka, S-Lang)
 * `nlohmann/json.hpp` (nagłówek)
 * opcjonalnie libktx (KTX-Software) dla tekstur `.ktx2` — bez niej działają BMP/TGA/DDS i PNG/JPG
 
 Fedora:
 
 ```bash
-sudo dnf install gcc-c++ cmake vulkan-loader-devel glslang SDL3-devel \
+sudo dnf install gcc-c++ cmake vulkan-loader-devel SDL3-devel \
     SDL3_ttf-devel SDL3_image-devel json-devel
+tools/install_slang.sh
 ```
 
 Ubuntu 25.04+:
 
 ```bash
-sudo apt install g++ cmake pkg-config libvulkan-dev glslang-tools \
+sudo apt install g++ cmake pkg-config curl libvulkan-dev \
     libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev nlohmann-json3-dev
+tools/install_slang.sh
 ```
 
 ## Budowanie i uruchamianie

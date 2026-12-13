@@ -248,10 +248,11 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     vkCmdDrawIndexed(cmd, packet.indexCount, 1, 0, 0, 0);
 }
 
-// Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO) - przed zmianą rozmiaru okna i przy zamknięciu.
+// Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO i RT) - przed zmianą rozmiaru okna i przy zamknięciu.
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
     destroyAoResources();
+    destroyRayTracingImages();
     for (int f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
             gbufferImages_[a][f].reset();
@@ -296,6 +297,7 @@ void Renderer::RendererImpl::createGBufferResources() {
     createGBufferSkinnedPipeline();
     createDeferredPipeline();
     createAoResources();
+    createRayTracingImages();
 }
 
 // Wspólne ustawienia potoków G-Buffera: 4 cele koloru (formaty z gbufferAttachmentFormat) bez mieszania,

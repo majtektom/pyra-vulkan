@@ -50,11 +50,15 @@ bin/assets/shaders/<bundle>/*.spv
 
 ### Shadery
 
-`cmake/ShaderBundles.cmake` kompiluje HLSL do SPIR-V:
-
-* `dxc` — jeśli jest w `PATH` (preferowany),
-* `glslangValidator` — fallback,
-* `slangc` — dla plików `.slang`.
+`cmake/ShaderBundles.cmake` kompiluje wszystkie shadery jednym kompilatorem - **Slang** (`slangc`):
+nowe piszemy w `.slang`, starsze `.hlsl` Slang czyta jako HLSL. `tools/install_slang.sh` pobiera
+wydanie do `third_party/slang-<wersja>/` (CMake szuka tam, potem w `PATH`). Flagi: `-profile spirv_1_6`,
+`-fvk-use-entrypoint-name` (punkt wejścia = nazwa funkcji), `-matrix-layout-column-major`,
+`-warnings-disable 39001,41012` (tekstura + sampler pod jednym bindingiem to celowo jeden deskryptor
+"combined image sampler"; dopisywanie możliwości SPIR-V do profilu). Zamiast `register(t0, space0)`
+piszemy `[[vk::binding(0, 0)]]`. Slang zamienia `f16tof32` na typ half i `discard` na demote, a
+`SV_InstanceID` czyta przez parametry rysowania - stąd wymagane funkcje karty `shaderFloat16`,
+`shaderInt16`, `shaderDemoteToHelperInvocation`, `shaderDrawParameters` (`VulkanContext`).
 
 `add_shader_bundle(nazwa plik=źródło@entry ...)` tworzy target
 `<nazwa>_shaders` i katalog `bin/assets/shaders/<nazwa>/`.

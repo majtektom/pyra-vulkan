@@ -13,3 +13,6 @@ cache/
 
 # Wyniki pomiarów ENGINE_BENCHMARK
 bench/
+
+# Kompilator shaderów Slang - pobiera go tools/install_slang.sh
+/third_party/slang-*/

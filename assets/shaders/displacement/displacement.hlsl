@@ -62,7 +62,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
 // Podział trójkąta (raz na trójkąt): każda krawędź osobno z displacementEdgeTess, wnętrze jak najgęstsza krawędź;
 // trójkąt poza kadrem - 0 (odrzucony).
 // Krawędź k leży naprzeciw wierzchołka k.
-PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_PrimitiveID)
+PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip)
 {
     const float2 tess = materialTessellation();
     const float2 disp = materialDisplacement();
@@ -87,7 +87,7 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_Pri
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
 // Punkt kontrolny bez zmian (shader kadłuba wymagany przez potok teselacji).
-ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID, uint patchId : SV_PrimitiveID)
+ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID)
 {
     return ip[i];
 }

@@ -12,7 +12,8 @@ public:
     VulkanBuffer(std::shared_ptr<VulkanContext> context, 
                  VkDeviceSize size, 
                  VkBufferUsageFlags usage, 
-                 VkMemoryPropertyFlags properties);
+                 VkMemoryPropertyFlags properties,
+                 VkDeviceSize minAlignment = 0);   // > 0 - początek bufora wyrównany (scratch budowy BVH RT)
     ~VulkanBuffer();
 
     VulkanBuffer(const VulkanBuffer&) = delete;
@@ -26,6 +27,9 @@ public:
     VkBuffer handle() const { return buffer_; }
     VkDeviceSize size() const { return size_; }
     VkBufferUsageFlags usage() const { return usage_; }
+    // Adres bufora w pamięci GPU (wymaga VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) - budowa struktur RT i
+    // wskaźniki w shaderach (buffer_reference w GLSL).
+    VkDeviceAddress deviceAddress() const;
     // Pamięć widoczna dla CPU (można map/upload). Bufor DEVICE_LOCAL wypełnia się kopią z bufora pośredniego.
     bool hostVisible() const { return hostVisible_; }
     void* map();

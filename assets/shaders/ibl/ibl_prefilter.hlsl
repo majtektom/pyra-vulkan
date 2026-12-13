@@ -30,9 +30,8 @@ cbuffer IblPrefilterPush
 [[vk::binding(0, 0)]] TextureCube<float4> sourceCube;
 [[vk::binding(0, 0)]] SamplerState sourceSampler;
 // Format zapisu musi zgadzać się z obrazem (R16G16B16A16_SFLOAT - jak scena HDR); bez atrybutu kompilator deklaruje
-// Rgba32f, a zapis do obrazu innego formatu daje w Vulkanie niezdefiniowane wartości. Dwa atrybuty, bo każdy
-// kompilator rozumie inny: spv::format_rgba16f - glslangValidator, vk::image_format - dxc.
-[[vk::binding(1, 0)]] [[spv::format_rgba16f]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> target;
+// Rgba32f, a zapis do obrazu innego formatu daje w Vulkanie niezdefiniowane wartości (atrybut rozumie slangc).
+[[vk::binding(1, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> target;
 
 static const float kPi = 3.14159265;
 

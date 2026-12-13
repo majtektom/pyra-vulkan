@@ -79,8 +79,9 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     s.ao = occlusionEmissive.r;
     // GTAO (ao/gtao.hlsl): zasłonięcie światła otoczenia przez sąsiednią geometrię - tylko tu, bo potrzebuje
     // G-Buffera całej sceny (obiekty przezroczyste i woda go nie mają). Obraz AO ma połowę rozdzielczości,
-    // UV przycięte do środków skrajnych tekseli (sampler powtarza teksturę).
-    if (aoEnabled != 0u)
+    // UV przycięte do środków skrajnych tekseli (sampler powtarza teksturę). Oświetlenie RT zastępuje GTAO - promienie
+    // same widzą, co zasłania niebo (także poza ekranem).
+    if (aoEnabled != 0u && (rtFlags & kRtLightingValid) == 0u)
     {
         const float2 half = float2(aoTexelX, aoTexelY) * 0.5;
         const float ao = textures[aoTextureIndex].SampleLevel(globalSampler, clamp(input.uv, half, 1.0 - half), 0).r;
@@ -91,6 +92,8 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     // Pozycja świata z głębokości i promienia przez środek piksela (ten sam punkt, który zapisał packGBuffer).
     s.worldPos = gbufferWorldPosition((floor(input.position.xy) + 0.5) * float2(screenTexelX, screenTexelY), depthClearcoat.x);
     decodeClearcoat(depthClearcoat.y, s.clearcoat, s.clearcoatRoughness);
+    // Cienie i światło otoczenia ze śledzenia promieni (gdy włączone w panelu F6) - shared/rt_lighting.hlsl.
+    readRayTracing(s, uint2(input.position.xy), input.uv);
 
     // KROK 2: OŚWIETLENIE (wszystkie światła, cienie, otoczenie) I ATMOSFERA (mgła, mgła wojny) - wspólne funkcje.
     float3 color = applyAtmosphere(shadeSurface(s, shadowMapArray, shadowSampler), s.worldPos);

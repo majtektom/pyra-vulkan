@@ -15,6 +15,7 @@
 #include "shared/fog_of_war.hlsl"
 #include "shared/sh9.hlsl"
 #include "shared/light_clusters.hlsl"
+#include "shared/rt_lighting.hlsl"     // cienie i światło otoczenia ze śledzenia promieni (deferred)
 
 // Ile światła otoczenia odbija powierzchnia (całka BRDF po półkuli) dla danego F0, chropowatości i kąta patrzenia -
 // druga połowa metody "split sum" (pierwsza to rozmyta mapa otoczenia). Dokładnie to tabela 2D liczona z góry;
@@ -56,12 +57,16 @@ float3 environmentSpecular(SurfaceData s, float3 V, float NdotV, float3 F0)
         R = reflect(-V, normalize(lerp(bent, s.normal, a)));
     }
     const float smoothness = saturate(1.0 - s.roughness);
+    // Metal (także chropowaty) odbija zawsze - nie ma koloru rozproszonego, bez odbić byłby czarny w cieniu.
+    const float weight = lerp(1.0 - smoothstep(0.35, 0.7, s.roughness), 1.0, s.metallic);
+    // Odbicia RT (rt_lighting.hlsl): prawdziwe otoczenie zamiast nieba - posadzka odbija ściany i bryły. Zasłonięcie
+    // jest już w promieniu, więc bez mnożenia przez ao.
+    const float rtWeight = rtReflectionWeight(s);
+    const float3 rtEnv = rtWeight > 0.0 ? rtReflectionColor(s) : float3(0.0, 0.0, 0.0);
     if (iblEnabled != 0u)
     {
-        // Metal (także chropowaty) odbija zawsze - nie ma koloru rozproszonego, bez odbić byłby czarny w cieniu.
-        const float weight = lerp(1.0 - smoothstep(0.35, 0.7, s.roughness), 1.0, s.metallic);
-        const float3 env = environmentMap.SampleLevel(environmentSampler, R, s.roughness * iblMaxLod).rgb;
-        return env * iblIntensity * envBrdfApprox(F0, s.roughness, NdotV) * weight * s.ao;
+        const float3 env = environmentMap.SampleLevel(environmentSampler, R, s.roughness * iblMaxLod).rgb * iblIntensity;
+        return lerp(env * s.ao, rtEnv, rtWeight) * envBrdfApprox(F0, s.roughness, NdotV) * weight;
     }
     float3 Fenv = FresnelSchlick(NdotV, F0);
     const float gloss = smoothness * smoothness * (1.0 - smoothstep(0.30, 0.62, s.roughness));
@@ -81,7 +86,7 @@ float3 environmentSpecular(SurfaceData s, float3 V, float NdotV, float3 F0)
         const float lobe = pow(cosR, exponent) * gloss;
         result += radiance * Fenv * lobe * 1.5 * s.ao;
     }
-    return result;
+    return lerp(result, rtEnv * envBrdfApprox(F0, s.roughness, NdotV) * weight, rtWeight);
 }
 
 // Opalizacja: kolor odbicia od cienkiej przezroczystej warstwy (bańka mydlana, olej na wodzie). Fala odbita od
@@ -207,10 +212,7 @@ float3 surfaceDebugColor(SurfaceData s, Texture2DArray<float> shadowMap, Sampler
     if (debugView == kDebugClearcoat) return debugScalar(s.clearcoat);
     if (debugView == kDebugSunShadow)
     {
-        float shadow = 1.0;
-        if (shadowsEnabled != 0u && directionalLightCount > 0u)
-            shadow = sampleShadowPcf(shadowMap, shadowCmp, sceneLights[0], s.worldPos, s.normal);
-        return debugScalar(shadow);
+        return debugScalar(sunShadow(s, shadowMap, shadowCmp, s.normal));
     }
     if (debugView == kDebugOverdraw) return float3(0.0, 0.0, 0.0);   // licznik ma tylko G-Buffer (deferred.hlsl)
     if (debugView == kDebugCascades)
@@ -223,6 +225,15 @@ float3 surfaceDebugColor(SurfaceData s, Texture2DArray<float> shadowMap, Sampler
     // we właściwych kierunkach).
     const float3 V = normalize(cameraPos.xyz - s.worldPos);
     return environmentMap.SampleLevel(environmentSampler, reflect(-V, s.normal), 0.0).rgb;
+}
+
+// Cień słońca (światło 0) w punkcie powierzchni: bit maski RT albo mapa cieni; 1 - bez słońca / bez cieni.
+float sunShadow(SurfaceData s, Texture2DArray<float> shadowMap, SamplerComparisonState shadowCmp, float3 N)
+{
+    if (directionalLightCount == 0u) return 1.0;
+    if (rtShadowsValid(s)) return rtShadowBit(s, 0u);   // słońce jest pierwsze na każdej liście świateł
+    if (shadowsEnabled == 0u) return 1.0;
+    return sampleShadowPcf(shadowMap, shadowCmp, sceneLights[0], s.worldPos, N);
 }
 
 // shadowMap / shadowCmp: tablica map cieni (deferred ma ją w set 1, forward - globalShadowMap z set 0).
@@ -247,11 +258,10 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
     {
         // Bez oświetlenia: sama tekstura; cień tylko przyciemnia, z siłą zależną od siły słońca (noc - bez cieni).
         float3 color = s.albedo;
-        if (shadowsEnabled != 0u && directionalLightCount > 0u)
+        if ((shadowsEnabled != 0u || rtShadowsValid(s)) && directionalLightCount > 0u)
         {
-            const LightData sun = sceneLights[0];
-            float shadow = sampleShadowPcf(shadowMap, shadowCmp, sun, s.worldPos, N);
-            float strength = saturate(sun.color.w * 0.5);
+            const float shadow = sunShadow(s, shadowMap, shadowCmp, N);
+            const float strength = saturate(sceneLights[0].color.w * 0.5);
             color *= lerp(1.0, lerp(0.35, 1.0, shadow), strength);
         }
         return color;
@@ -280,8 +290,14 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
 
     float3 Lo = float3(0.0, 0.0, 0.0);
     float3 coatLo = float3(0.0, 0.0, 0.0);
-    // Światła działające w tym punkcie: kierunkowe + lista klastra (shared/light_clusters.hlsl).
-    const LightRange range = lightsAt(s.worldPos);
+    // Światła działające w tym punkcie: kierunkowe + lista klastra (shared/light_clusters.hlsl). Z cieniami RT - lista
+    // klastra, który wybrał przebieg promieni (bity maski odpowiadają jej kolejnym pozycjom).
+    const bool rtShadows = rtShadowsValid(s);
+    LightRange range;
+    if (rtShadows)
+        range = lightsInCluster(s.rtCluster);
+    else
+        range = lightsAt(s.worldPos);
     for (uint k = 0; k < range.total; k++)
     {
         const LightData light = sceneLights[lightIndexIn(range, k)];
@@ -294,7 +310,11 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
         // Wyjątek: rozpraszanie podpowierzchniowe - światło przechodzi przez materiał na stronę w cieniu.
         const float NdotL = dot(N, L);
         if (NdotL <= 0.0 && subsurface <= 0.0) continue;
-        float shadow = (shadowsEnabled != 0u) ? sampleShadowPcf(shadowMap, shadowCmp, light, s.worldPos, N) : 1.0;
+        float shadow = 1.0;
+        if (rtShadows)
+            shadow = rtShadowBit(s, k);
+        else if (shadowsEnabled != 0u)
+            shadow = sampleShadowPcf(shadowMap, shadowCmp, light, s.worldPos, N);
         if (NdotL > 0.0)
         {
             if (s.anisotropy > 0.0)
@@ -326,8 +346,13 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
                   * ((wrap - saturate(NdotL)) * softShadow + backLight * 0.8);
         }
     }
-    // Światło otoczenia (niebo w harmonikach sferycznych albo dwie barwy góra/dół - ambientLight).
-    const float3 skyAmbient = ambientLight(N);
+    // Światło otoczenia (niebo w harmonikach sferycznych albo dwie barwy góra/dół - ambientLight). Z oświetleniem RT -
+    // światło zebrane promieniami: niebo tam, gdzie je widać, i odbite od okolicznych powierzchni (zastępuje też GTAO).
+    float3 skyAmbient;
+    if (rtLightingValid(s))
+        skyAmbient = s.rtIrradiance;
+    else
+        skyAmbient = ambientLight(N);
     float3 ambient = s.albedo * skyAmbient * s.ao;
     // Meszek w świetle otoczenia: rozjaśnione krawędzie (patrzymy wzdłuż włókien) - przybliżenie bez całki.
     if (hasSheen)
@@ -343,6 +368,7 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
         coatSurface.roughness = coatRoughness;
         coatSurface.metallic = 0.0;   // lakier to przezroczysta warstwa niemetaliczna (F0 = 0.04)
         coatSurface.anisotropy = 0.0; // lakier jest gładki we wszystkich kierunkach (rysy są pod nim)
+        coatSurface.rtFlags &= ~kRtReflectionsValid;   // odbicie RT liczone dla chropowatości podłoża, nie lakieru
         coatEnv = environmentSpecular(coatSurface, V, NdotV, coatF0) * coat;
     }
     const float3 underCoat = (ambient + Lo + envSpecular) * (1.0 - coatFresnel);

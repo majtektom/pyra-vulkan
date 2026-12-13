@@ -19,6 +19,7 @@ class GuiStaticText;
  *
  * Ptaszki włączają i wyłączają w trakcie gry: światła w klastrach (i mapę cieplną klastrów), GTAO, odbicia nieba
  * (IBL), światło otoczenia z nieba (SH), FXAA, bloom, zgrubne cieniowanie nieba (VRS), cienie i tryb siatki.
+ * Listy "Oświetlenie" i "Cienie" przełączają między rasteryzacją a śledzeniem promieni (karta z ray query).
  * Lista "Podgląd" pokazuje zamiast obrazu dane renderera (RenderDebugView): albedo, normalne, głębię, chropowatość,
  * metaliczność, AO, emisję, lakier, samo światło, cień słońca, kaskady cieni, odbicia IBL, mapę jasności HDR.
  * Pod nimi FPS, czas klatki GPU i najdroższe przebiegi z overdrawem i liczbą trójkątów - jak "[profil GPU]"
@@ -60,6 +61,12 @@ private:
     GuiCheckBox* vrs_ = nullptr;
     GuiCheckBox* shadows_ = nullptr;
     GuiCheckBox* wireframe_ = nullptr;
+    GuiCheckBox* vsync_ = nullptr;        // VSync (FIFO) albo bez czekania na monitor (Immediate)
+    GuiCheckBox* fpsLimit_ = nullptr;     // limit FPS gry; wyłączenie zapamiętuje go w savedFpsLimit_
+    int savedFpsLimit_ = 0;
+    GuiComboBox* lighting_ = nullptr;     // oświetlenie: klasyczne / RT (Renderer::setRayTracedLighting)
+    GuiComboBox* shadowMode_ = nullptr;   // cienie: mapy cieni / RT (Renderer::setRayTracedShadows)
+    GuiComboBox* reflections_ = nullptr;  // odbicia: mapa nieba / RT (Renderer::setRayTracedReflections)
     GuiComboBox* view_ = nullptr;   // podgląd danych (Renderer::setDebugView)
     // Wiersze raportu GPU w trzech kolumnach (czas, nazwa przebiegu, overdraw i trójkąty) - czcionka jest
     // proporcjonalna, więc wyrównanie spacjami w jednym napisie by się rozjeżdżało.

@@ -39,7 +39,8 @@ echo "== Budowanie w kontenerze $IMAGE =="
 podman run --rm -v "$ROOT":/src:Z -w /src "$IMAGE" bash -euc "
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq g++ cmake make pkg-config libvulkan-dev glslang-tools libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev nlohmann-json3-dev >/dev/null
+    apt-get install -y -qq g++ cmake make pkg-config curl ca-certificates libvulkan-dev libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev nlohmann-json3-dev >/dev/null
+    tools/install_slang.sh   # kompilator shaderów slangc do third_party/ (pomija, gdy już jest)
     cmake -S /src -B /src/$BUILD_DIR -DCMAKE_BUILD_TYPE=Release -DENGINE3D_PORTABLE=ON -DENGINE3D_LTO=ON -DENGINE3D_OUTPUT_DIR=/src/$OUT_BIN
     cmake --build /src/$BUILD_DIR -j\$(nproc) --target $EXAMPLE
     echo '== Zależności binarki =='

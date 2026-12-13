@@ -63,7 +63,7 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
     const std::string vertShaderFile = noTess ? shaderName + "_no_tess" : shaderName;
     const std::string vertEntryPoint = noTess ? "vertexMainNoTess" : materialData.vertexEntryPoint;
 
-    // Binarne pliki SPIR-V skompilowane przy budowaniu (glslangValidator); moduły żyją do końca funkcji.
+    // Binarne pliki SPIR-V skompilowane przy budowaniu (slangc); moduły żyją do końca funkcji.
     const vk::ShaderModule vert(device, shaderDir + vertShaderFile + ".vert.spv");
     const vk::ShaderModule frag(device, shaderDir + shaderName + ".frag.spv");
     std::optional<vk::ShaderModule> tesc, tese;

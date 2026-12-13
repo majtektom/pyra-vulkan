@@ -91,6 +91,8 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
             LOG_ERROR("nie udało się zainicjalizować renderera");
             return false;
         }
+        // Śledzenie promieni trzyma BVH zbudowane z buforów siatek - zwolniony bufor = BVH do usunięcia.
+        meshManager->setBufferRetiredCallback([r = renderer.get()](VkBuffer buffer) { r->forgetRayTracingBuffer(buffer); });
 
         materialSystem->setFormats(renderer->colorFormat(), renderer->depthFormat());
         // ENGINE_DEBUG_VIEW=<overdraw> przeczytał renderer - potoki materiałów muszą liczyć fragmenty od startu.
@@ -215,6 +217,7 @@ void Engine::cleanup() {
     // Zwolnienie zasobów mapy przed zniszczeniem renderera i kontekstu Vulkan
     clearMapFeatures();
 
+    if (meshManager) meshManager->setBufferRetiredCallback({});   // renderer znika przed MeshManagerem
     if (renderer) {
         renderer->cleanup();
         renderer.reset();

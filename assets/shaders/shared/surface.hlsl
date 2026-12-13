@@ -26,6 +26,12 @@ struct SurfaceData
     float iridescenceThickness; // grubość cienkiej warstwy w nm
     float anisotropy;           // metal szczotkowany 0..1 (0 - zwykły, okrągły odblask)
     float3 anisotropyDirection; // kierunek rozciągnięcia odblasku w świecie (styczny do powierzchni, znormalizowany)
+    // Tylko deferred - wyniki śledzenia promieni dla tego piksela (shared/rt_lighting.hlsl, readRayTracing):
+    uint rtFlags;               // bit 0 - rtIrradiance ważne, bit 1 - rtShadowMask/rtCluster ważne, bit 2 - rtReflection
+    uint2 rtShadowMask;         // cienie RT: bit k = k-te światło listy klastra widzi punkt
+    uint rtCluster;             // klaster, z którego wzięto listę świateł do maski
+    float3 rtIrradiance;        // oświetlenie RT: światło otoczenia zebrane promieniami (zamiast ambientLight x GTAO)
+    float4 rtReflection;        // odbicia RT: rgb * waga, a - waga (0 - tylko mapa nieba); zamiast IBL w environmentSpecular
 };
 
 // Powierzchnia z wartościami domyślnymi: biała, matowa, bez efektów dodatkowych. Shader zaczyna od niej i nadpisuje
@@ -50,6 +56,11 @@ SurfaceData surfaceDefaults()
     s.iridescenceThickness = 400.0;
     s.anisotropy = 0.0;
     s.anisotropyDirection = float3(1.0, 0.0, 0.0);
+    s.rtFlags = 0u;
+    s.rtShadowMask = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
+    s.rtCluster = 0u;
+    s.rtIrradiance = float3(0.0, 0.0, 0.0);
+    s.rtReflection = float4(0.0, 0.0, 0.0, 0.0);
     return s;
 }
 

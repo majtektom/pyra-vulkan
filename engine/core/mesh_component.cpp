@@ -73,6 +73,7 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
 
     RenderPacket packet;
     packet.vertexBuffer = gpuMesh->vertexBuffer ? gpuMesh->vertexBuffer->handle() : VK_NULL_HANDLE;
+    packet.vertexCount = gpuMesh->vertexBuffer ? static_cast<uint32_t>(gpuMesh->vertexBuffer->size() / sizeof(Vertex)) : 0u;
     packet.indexBuffer = gpuMesh->indexBuffer ? gpuMesh->indexBuffer->handle() : VK_NULL_HANDLE;
     packet.indexCount = gpuMesh->indexCount;
 

@@ -13,7 +13,8 @@ namespace engine3d {
 VulkanBuffer::VulkanBuffer(std::shared_ptr<VulkanContext> context, 
                            VkDeviceSize size, 
                            VkBufferUsageFlags usage, 
-                           VkMemoryPropertyFlags properties)
+                           VkMemoryPropertyFlags properties,
+                           VkDeviceSize minAlignment)
     : context_(context), size_(size), usage_(usage),
       hostVisible_((properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
     
@@ -41,11 +42,18 @@ VulkanBuffer::VulkanBuffer(std::shared_ptr<VulkanContext> context,
         allocInfo.flags = 0;
     }
 
-    VkResult res = vmaCreateBuffer(context_->allocator(), &bufferInfo, &allocInfo, &buffer_, &allocation_, nullptr);
+    // Wyrównanie ponad wymagania samego bufora (bufor roboczy budowy BVH - minAccelerationStructureScratchOffsetAlignment).
+    auto create = [&]() {
+        return minAlignment > 0
+                   ? vmaCreateBufferWithAlignment(context_->allocator(), &bufferInfo, &allocInfo, minAlignment, &buffer_,
+                                                  &allocation_, nullptr)
+                   : vmaCreateBuffer(context_->allocator(), &bufferInfo, &allocInfo, &buffer_, &allocation_, nullptr);
+    };
+    VkResult res = create();
     if (res != VK_SUCCESS) {
         LOG_WARN("[VulkanBuffer] nie udało się utworzyć bufora - ponowna próba bez flagi MAPPED");
         allocInfo.flags = 0;
-        res = vmaCreateBuffer(context_->allocator(), &bufferInfo, &allocInfo, &buffer_, &allocation_, nullptr);
+        res = create();
     }
     if (res != VK_SUCCESS) {
         LOG_ERROR("[VulkanBuffer] nie udało się utworzyć bufora VMA o rozmiarze {} B", size);
@@ -73,6 +81,14 @@ std::unique_ptr<VulkanBuffer> VulkanBuffer::createDeviceLocal(
                       VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
     vk::endOneTimeCommands(context->device(), context->commandPool(), context->graphicsQueue(), cmd);
     return buffer;
+}
+
+// Adres bufora w pamięci karty - liczba, którą GPU traktuje jak wskaźnik (wierzchołki dla budowy BVH, buffer_reference).
+VkDeviceAddress VulkanBuffer::deviceAddress() const {
+    VkBufferDeviceAddressInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    info.buffer = buffer_;
+    return vkGetBufferDeviceAddress(context_->device(), &info);
 }
 
 // Wskaźnik CPU do pamięci bufora: zmapowany na stałe przy tworzeniu albo mapowany teraz (wtedy trzeba unmap).

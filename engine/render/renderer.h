@@ -258,6 +258,22 @@ public:
     // ENGINE_FXAA=0|1 wygrywa z grą.
     void setAntialiasing(bool enabled);
     [[nodiscard]] bool antialiasing() const;
+    // Śledzenie promieni (ray query, karta z VK_KHR_ray_query - rayTracingSupported()). Oświetlenie RT: światło
+    // otoczenia zebrane promieniami (niebo + jedno odbicie od okolicznych powierzchni) zamiast nieba x GTAO.
+    // Cienie RT: promień do każdego światła zamiast map cieni (wszystkie światła, ostre na każdą odległość). Dotyczy
+    // sceny nieprzezroczystej (deferred); szkło i woda zostają przy mapach cieni. ENGINE_RT_GI=0|1, ENGINE_RT_SHADOWS=0|1
+    // - stan od startu, ENGINE_RAYTRACING=0 - bez RT w ogóle.
+    [[nodiscard]] bool rayTracingSupported() const;
+    void setRayTracedLighting(bool enabled);
+    [[nodiscard]] bool rayTracedLighting() const;
+    void setRayTracedShadows(bool enabled);
+    [[nodiscard]] bool rayTracedShadows() const;
+    // Odbicia RT: gładkie i średnio chropowate powierzchnie (do chropowatości 0,7) odbijają prawdziwe otoczenie
+    // zamiast mapy nieba (IBL) - posadzka pokazuje ściany i bryły. ENGINE_RT_REFLECTIONS=0|1 - stan od startu.
+    void setRayTracedReflections(bool enabled);
+    [[nodiscard]] bool rayTracedReflections() const;
+    // Bufor siatki zwolniony przez MeshManager - zbudowane z niego BVH idą do usunięcia (woła Engine).
+    void forgetRayTracingBuffer(VkBuffer buffer);
     // Światła w klastrach: piksel liczy tylko światła lokalne, które do niego sięgają (do 256 świateł w scenie,
     // do 63 w jednym klastrze). setLightClustersEnabled(false) - każdy piksel liczy wszystkie (porównanie);
     // setLightClusterDebug - mapa cieplna liczby świateł w klastrze. ENGINE_LIGHT_CLUSTERS=0, ENGINE_LIGHT_CLUSTERS_DEBUG=1.

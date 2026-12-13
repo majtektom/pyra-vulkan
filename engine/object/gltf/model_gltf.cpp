@@ -817,7 +817,7 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
             }
             const size_t skinSize = skinData.size() * sizeof(SkinVertex);
             primitives_[i].skinVertexBuffer = std::make_unique<VulkanBuffer>(
-                renderer->context(), skinSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                renderer->context(), skinSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             primitives_[i].skinVertexBuffer->upload(skinData.data(), skinSize);
         }

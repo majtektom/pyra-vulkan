@@ -78,7 +78,7 @@ VertexOutput vertexMainNoTess(VertexInput input)
 }
 
 // Na ile kawałków podzielić trójkąt (raz na trójkąt): współczynnik każdej krawędzi z terrainEdgeTess.
-HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : SV_PrimitiveID)
+HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip)
 {
     HS_CONSTANT_DATA_OUTPUT output;
     // Podział każdej krawędzi zależy tylko od niej samej (długość na ekranie z odległości jej środka) - sąsiednie węzły o różnym
@@ -107,7 +107,7 @@ HS_CONSTANT_DATA_OUTPUT ConstantsHS(InputPatch<HS_INPUT, 3> ip, uint PatchID : S
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
 // Punkt kontrolny bez zmian (shader kadłuba wymagany przez potok teselacji).
-HS_OUTPUT hullMain(InputPatch<HS_INPUT, 3> ip, uint i : SV_OutputControlPointID, uint PatchID : SV_PrimitiveID)
+HS_OUTPUT hullMain(InputPatch<HS_INPUT, 3> ip, uint i : SV_OutputControlPointID)
 {
     HS_OUTPUT output;
     output.position = ip[i].position;

@@ -47,7 +47,7 @@ ControlPoint vertexMain(VertexInput input)
 }
 
 // Podział krawędzi identyczny jak na ekranie (terrainEdgeTess) - inaczej cień nie pasowałby do terenu.
-PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_PrimitiveID)
+PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip)
 {
     PatchConstants o;
     // Ta sama funkcja co na ekranie (shared/terrain_height.hlsl) - cień z dokładnie tej geometrii, którą widać.
@@ -64,7 +64,7 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_Pri
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
 // Punkt kontrolny bez zmian.
-ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID, uint patchId : SV_PrimitiveID)
+ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID)
 {
     ControlPoint o;
     o.position = ip[i].position;

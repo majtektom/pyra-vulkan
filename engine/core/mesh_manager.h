@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 #include <chrono>
+#include <functional>
 #include "core/asset_registry.h"
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_resources.h"
@@ -69,6 +70,10 @@ public:
     // Zwraca uchwyt mesha po nazwie, jesli mesh byl zarejestrowany.
     std::optional<MeshHandle> handle(const std::string& name) const;
 
+    // Wywoływane, gdy bufor siatki przestaje do niej należeć (nadpisanie, updateMesh, usunięcie). Renderer RT
+    // zapomina wtedy BVH zbudowane z tego bufora - ten sam VkBuffer może wrócić z innymi danymi (pula, nowa siatka).
+    void setBufferRetiredCallback(std::function<void(VkBuffer)> callback) { onBufferRetired_ = std::move(callback); }
+
 private:
     // Bufor można ponownie wykorzystać lub zniszczyć dopiero po zakończeniu ostatniego zgłoszenia.
     struct RetiredBuffer {
@@ -114,6 +119,9 @@ private:
     MeshUploadStats uploadStats_{};
     std::unordered_map<std::string, std::shared_ptr<GpuMesh>> meshes_;
     AssetRegistry* assetRegistry_ = nullptr;
+    std::function<void(VkBuffer)> onBufferRetired_;
+    // Dodatkowe użycia buforów siatek przy włączonym RT: adres w pamięci GPU i wejście budowy BVH (rtUsage()).
+    VkBufferUsageFlags rtUsage_ = 0;
 };
 
 } // namespace engine3d

@@ -25,8 +25,8 @@ struct FragmentInput
 };
 
 // Zasoby tekstury i samplera powiązane w Vulkanie
-Texture2D fontAtlasSampler : register(t0, space0);         // Atlas czcionki (zawiera maskę glifów)
-SamplerState fontAtlasSamplerState : register(s0, space0); // Stan samplera (filtracja liniowa)
+[[vk::binding(0, 0)]] Texture2D fontAtlasSampler;         // Atlas czcionki (zawiera maskę glifów)
+[[vk::binding(0, 0)]] SamplerState fontAtlasSamplerState; // Stan samplera (filtracja liniowa)
 
 /**
  * @brief Shader wierzchołków (Vertex Shader).

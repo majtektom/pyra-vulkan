@@ -70,6 +70,8 @@ add_library(engine3d SHARED
     render/renderer_impostor_bake.cpp
     render/renderer_occlusion.cpp
     render/renderer_ao.cpp
+    render/renderer_raytracing.cpp
+    render/renderer_rt_passes.cpp
     render/renderer_ibl.cpp
     render/renderer_lights.cpp
     render/renderer_fog_of_war.cpp
@@ -90,6 +92,7 @@ add_library(engine3d SHARED
     render/backend/vulkan_context.cpp
     render/backend/vulkan_image.cpp
     render/backend/vulkan_resources.cpp
+    render/backend/ray_tracing.cpp
     render/backend/vulkan_swapchain.cpp
     object/model_3ds.cpp
     object/model_md2.cpp
@@ -303,6 +306,20 @@ add_shader_bundle(
     gtao_blur.comp.hlsl=ao/gtao.hlsl@mainBlur
 )
 
+# Śledzenie promieni (ray query, renderer_raytracing.cpp / renderer_rt_passes.cpp): cienie i oświetlenie RT.
+add_shader_bundle(
+    rt
+    rt_shadows.comp.slang=rt/rt_shadows.slang@mainShadows
+    rt_skin.comp.slang=rt/rt_skin.slang@mainSkin
+    rt_gi_trace.comp.slang=rt/rt_gi.slang@mainTrace
+    rt_gi_shade.comp.slang=rt/rt_gi_denoise.slang@mainShade
+    rt_gi_temporal.comp.slang=rt/rt_gi_denoise.slang@mainTemporal
+    rt_gi_filter.comp.slang=rt/rt_gi_denoise.slang@mainFilter
+    rt_reflect.comp.slang=rt/rt_reflect.slang@mainReflect
+    rt_reflect_temporal.comp.slang=rt/rt_reflect_denoise.slang@mainReflectTemporal
+    rt_reflect_filter.comp.slang=rt/rt_reflect_denoise.slang@mainReflectFilter
+)
+
 add_shader_bundle(
     ibl
     ibl_prefilter.comp.hlsl=ibl/ibl_prefilter.hlsl@mainPrefilter
@@ -328,6 +345,8 @@ add_shader_bundle(
 
 target_compile_definitions(engine3d PUBLIC ENGINE3D_HAS_TTF=${ENGINE3D_HAS_TTF})
 target_compile_definitions(engine3d PRIVATE ENGINE3D_HAS_KTX=${ENGINE3D_HAS_KTX})
+# Przeładowanie shaderów na żywo (shader_hot_reload.cpp) kompiluje tym samym slangc co build.
+target_compile_definitions(engine3d PRIVATE ENGINE3D_SLANGC="${SLANGC_EXECUTABLE}")
 target_link_libraries(engine3d PRIVATE PkgConfig::SDL3_TTF PkgConfig::SDL3_IMAGE)
 target_link_libraries(engine3d PUBLIC engine3d_physics engine3d_profiling engine3d_threading)
 if(ENGINE3D_HAS_KTX)

@@ -541,6 +541,7 @@ void Terrain::collectRenderPackets(
 
         RenderPacket packet;
         packet.vertexBuffer = gpuMesh->vertexBuffer ? gpuMesh->vertexBuffer->handle() : VK_NULL_HANDLE;
+        packet.vertexCount = gpuMesh->vertexBuffer ? static_cast<uint32_t>(gpuMesh->vertexBuffer->size() / sizeof(Vertex)) : 0u;
         packet.indexBuffer = gpuIndexMesh->indexBuffer ? gpuIndexMesh->indexBuffer->handle() : VK_NULL_HANDLE;
         packet.indexCount = gpuIndexMesh->indexCount;
         packet.transform = worldTransform;

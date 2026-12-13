@@ -70,8 +70,12 @@ R -> R : resolveTerrainSurfaces()
 R -> R : updateUniformBuffer()
 R -> R : begin command buffer
 R -> F : preRender()
+R -> G : recordLightClusters
+R -> G : recordRayTracingScene (BVH sceny, gdy RT włączone)
 R -> G : recordShadowPass (opcjonalnie)
 R -> G : recordGBufferPass
+R -> G : recordAmbientOcclusion (GTAO; nie przy oświetleniu RT)
+R -> G : recordRayTracedShadows / recordRayTracedLighting (opcjonalnie)
 R -> G : recordLightingPass (deferred + forward opaque)
 R -> G : copySceneColor (jeśli feature potrzebuje)
 R -> G : recordTransparentPass (ocean, przezroczyste, sprite, mgła wolumetryczna)
@@ -603,6 +607,83 @@ sRGB odpowiadała liczbie (chropowatość 0,5 = szarość 50%). Numer w UBO: `de
 
 Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 (liczba świateł, rozmiar G-Buffera, rozdzielczość cieni), potem na `update`.
+
+---
+
+## 12a. Śledzenie promieni (RT): cienie i oświetlenie
+
+Karta z `VK_KHR_ray_query` + `VK_KHR_acceleration_structure` (i `shaderInt64`) może liczyć część
+oświetlenia promieniami. Przełączniki: panel F6 (listy "Oświetlenie" i "Cienie"),
+`Renderer::setRayTracedLighting` / `setRayTracedShadows`, od startu `ENGINE_RT_GI=1`, `ENGINE_RT_SHADOWS=1`;
+`ENGINE_RAYTRACING=0` wyłącza RT całkiem. `Renderer::rayTracingSupported()` mówi, czy karta to umie.
+
+**Ray query** to zapytanie "co leży na drodze promienia" zadane z dowolnego shadera (tu compute), bez osobnego
+potoku RT z tablicą shaderów. Pyta strukturę przyspieszającą sceny:
+
+* **BLAS** (bottom level) - drzewo BVH trójkątów jednej siatki, budowane raz na siatkę (`rtBlas_`, klucz: bufory
+  wierzchołków i indeksów + liczba indeksów). Bufor wycofany przez `MeshManager` (nadpisanie, `updateMesh`,
+  usunięcie) kasuje swoje BLAS (`forgetRayTracingBuffer`) - siatki animowane na CPU (MD2) dostają nowy BLAS.
+* **Postać z kośćmi** - bufor siatki ma pozę spoczynkową, więc compute `rt/rt_skin.slang` liczy wierzchołki w bieżącej
+  pozie (ten sam wzór co `gbuffer_skinned.hlsl`) do bufora na klatkę w locie, a BLAS jest co klatkę tylko
+  dopasowywany (refit, `ALLOW_UPDATE`); co 30 dopasowań budowany od nowa (`kRtSkinRebuildInterval`).
+  100 postaci w 08_game: 2,56 ms (budowa co klatkę) -> 0,72 ms.
+* **TLAS** (top level) - lista obiektów klatki: BLAS + macierz + numer opisu obiektu (`RtInstanceData`: adresy
+  wierzchołków i indeksów, rekord materiału, flagi). Te same paczki co cienie (`gatherShadowPackets`).
+
+Pliki: `renderer_raytracing.cpp` (BVH), `renderer_rt_passes.cpp` (przebiegi), shadery `assets/shaders/rt/*.slang`,
+odczyt w deferred `shared/rt_lighting.hlsl`.
+
+**Cienie RT** (`rt/rt_shadows.slang`, pełna rozdzielczość): z każdego piksela G-Buffera jeden promień do każdego
+światła z listy jego klastra (kierunkowe + lokalne, do 64). Wynik - maska bitów "światło k widzi piksel" w obrazie
+RGBA32F (3 x 24 bity + numer klastra). Deferred bierze listę świateł z TEGO SAMEGO klastra (`lightsInCluster`),
+więc bity odpowiadają kolejnym światłom pętli w `shadeSurface`. Cień ma każde światło (nie tylko 4 z atlasu),
+ostry na każdą odległość, bez kaskad i trądziku. Promień do światła lokalnego kończy się `kPointShadowNear`
+przed nim (klosz lampy nie zasłania własnego światła - jak w mapie cieni). Światło schowane w bryle (pod autem)
+jest teraz zasłonięte - mapy cieni tego nie widziały. Obiekty forward (szkło, woda) zostają przy mapach cieni.
+Przy cieniach RT `assignShadowSlots` nie daje światłom lokalnym ćwiartek atlasu - atlasu się nie rysuje (praca
+na darmo), więc obiekty forward dostają od świateł lokalnych światło bez cienia. Kaskady słońca rysujemy dalej:
+czyta je mgła wolumetryczna (promienie słońca) i obiekty forward.
+
+**Oświetlenie RT** (globalne oświetlenie, jedno odbicie; połowa rozdzielczości):
+Trafiona powierzchnia oświetlona jest słońcem (drugi promień) i jednym światłem lokalnym: `localLightAt`
+(`rt_gi.slang`) przechodzi listę świateł i losuje jedno z szansą proporcjonalną do jego wkładu bez cienia
+(ważone losowanie rezerwuarem), puszcza do niego promień cienia i dzieli wynik przez szansę wyboru - średnia
+w czasie daje sumę wszystkich świateł. Świecące materiały (emisja) oświetlają otoczenie tą samą drogą.
+
+1. `rt_gi.slang` `mainTrace` - jeden promień na piksel w losowym kierunku (rozkład cosinusowy). Pudło - niebo;
+   trafienie - barwa powierzchni (materiał x kolor wierzchołków x tekstura z mipa 4; teren - pierwsza warstwa),
+   jej normalna, świecenie i drugi promień: czy słońce ją widzi.
+2. `rt_gi_denoise.slang` `mainShade` - światło z kierunku promienia: niebo `ambientLight(kierunek)` albo
+   `barwa x (słońce x cos / pi + niebo x 0,5) + świecenie`.
+3. `mainTemporal` - średnia w czasie (reprojekcja macierzą poprzedniej klatki; inna głębokość/normalna = od nowa,
+   do 32 klatek).
+4. `mainFilter` x 4 - rozmycie à-trous (odstępy 1, 2, 4, 8) z wagami głębokości i normalnej.
+
+Kierunki promieni idą z ciągu R2 (niskiej rozbieżności) z przesunięciem na piksel: kolejne klatki pokrywają
+półsferę równomiernie, więc średnia w czasie zbiega się szybciej niż przy losowaniu (białym szumie).
+
+**Odbicia RT** (`rt/rt_reflect.slang` + `rt_reflect_denoise.slang`, połowa rozdzielczości): bez RT gładka powierzchnia
+odbija mapę nieba (IBL) - posadzka w pokoju pokazuje niebo zamiast ścian. Z każdego piksela o chropowatości do 0,7
+leci promień w kierunku odbicia, rozrzucony wg rozkładu mikrościanek GGX (przy chropowatości 0 - dokładne lustro).
+Trafiona powierzchnia jest cieniowana jak w oświetleniu RT (słońce z promieniem cienia, jedno światło lokalne, niebo,
+świecenie - wspólne funkcje w `rt_common.slang`), pudło daje mapę nieba. Odbicie przesuwa się po powierzchni razem
+z kamerą, więc średnia w czasie jest krótka (lustro 4 klatki, chropowate do 24) i przycinana do zakresu bieżących
+wartości sąsiadów (bez smug). Rozmycie 2 x 5 x 5 rośnie z chropowatością. Wynik "przemnożony przez wagę" (waga
+gaśnie między chropowatością 0,6 a 0,7) - deferred dzieli przez nią po filtrowaniu dwuliniowym i miesza z IBL
+w `environmentSpecular`. Lakier (clearcoat) zostaje przy IBL - promień liczony jest dla chropowatości podłoża.
+
+Wynik zastępuje w `shadeSurface` światło otoczenia `ambientLight(N) x GTAO` (`s.rtIrradiance`) - GTAO nie jest
+wtedy liczone (promienie widzą też to, co poza ekranem).
+
+**Teren w BVH**: BVH ma siatkę CPU terenu, a ekran - teren teselowany z mapy wysokości (siatka CPU jest wtedy
+o poziom rzadsza i jej duże trójkąty wystają nad powierzchnię - zbocze zacieniało samo siebie). Teren jest w TLAS
+jako "nie pełny" i o trafieniu decyduje shader (`acceptCandidate`): teselowany - punkt musi leżeć pod prawdziwą
+powierzchnią (`terrainHeightAt`, ta sama funkcja co ekran i mapy cieni), bez teselacji - pomijane są trafienia bliżej
+niż `1 + 0,01 x odległość` od piksela. Liście (siatki dwustronne) - test alfy tekstury, jak w G-Bufferze.
+
+Koszt (RTX 3060 Ti, 1440 x 900): 08_game, widok z lasem i 100 postaciami - BVH 0,72 ms, cienie RT 0,33 ms,
+oświetlenie RT 0,72 ms (klatka GPU 3,1 -> 4,8 ms; mapy cieni dalej liczone dla obiektów forward);
+15_lights_materials (122 światła) - BVH 0,11 ms, cienie RT 0,45 ms, oświetlenie RT 0,53 ms.
 
 ---
 

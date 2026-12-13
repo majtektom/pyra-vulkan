@@ -532,6 +532,9 @@ void Renderer::RendererImpl::updateVisibleDepthRange(const RenderScene& scene, c
  * Miejsca są stałe między klatkami: światło, które traci miejsce, wygasza cień przez kShadowFadeSeconds i dopiero
  * wtedy oddaje ćwiartkę następnemu, który swój cień rozjaśnia (siła w lightViewProj[1][0][0] - dla świateł
  * lokalnych ta macierz jest wolna; shader: localShadowStrength). Pozostałe światła świecą bez cienia (position.w = -1).
+ * Przy cieniach RT (rtShadowsActive) światła lokalne nie dostają ćwiartek atlasu: ich cień liczy promień do światła,
+ * więc rysowanie atlasu byłoby pracą na darmo (08_game: ok. 0,7 ms GPU). Kaskady słońca zostają - czyta je mgła
+ * wolumetryczna. Bez atlasu obiekty przezroczyste (forward) dostają od świateł lokalnych światło bez cienia.
  */
 void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
     shadowCasters_.clear();
@@ -576,6 +579,12 @@ void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
         for (const auto& slot : localShadowSlots_)
             if (slot.used && slot.id == storedLightIds_[i]) score -= range * kShadowKeepBonus;
         candidates.push_back({i, storedLightPriority_[i], score});
+    }
+
+    // Cienie RT: atlas niepotrzebny - od razu zwalniamy ćwiartki (bez wygaszania - promienie dają cień od tej klatki).
+    if (rtShadowsActive()) {
+        for (auto& slot : localShadowSlots_) slot = {};
+        return;
     }
 
     // Chciane: activeLocalShadowSlots_ najważniejszych (priorytet, potem odległość) - częściowe sortowanie.

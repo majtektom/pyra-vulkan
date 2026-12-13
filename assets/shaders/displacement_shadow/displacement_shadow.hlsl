@@ -58,7 +58,7 @@ ControlPoint vertexMain(VertexInput input)
 // galerii. Różnicę kształtu między obrazem a cieniem (łagodniejsze zbocza) przykrywa przesunięcie głębokości cieni.
 static const float kShadowCoarsen = 2.0;
 
-PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_PrimitiveID)
+PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip)
 {
     float2 tess = materialTessellation();
     tess.x *= kShadowCoarsen;
@@ -84,7 +84,7 @@ PatchConstants ConstantsHS(InputPatch<ControlPoint, 3> ip, uint patchId : SV_Pri
 [outputcontrolpoints(3)]
 [patchconstantfunc("ConstantsHS")]
 // Punkt kontrolny bez zmian.
-ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID, uint patchId : SV_PrimitiveID)
+ControlPoint hullMain(InputPatch<ControlPoint, 3> ip, uint i : SV_OutputControlPointID)
 {
     return ip[i];
 }

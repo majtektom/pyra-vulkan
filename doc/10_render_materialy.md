@@ -375,8 +375,7 @@ zakończeniu klatek, które mogły ich używać — bez `vkDeviceWaitIdle`.
 ## 4. Shadery HLSL i SPIR-V
 
 Shadery są w `assets/shaders/<bundle>/`, kompilowane do
-`bin/assets/shaders/<bundle>/*.spv` przez `dxc`, gdy jest w `PATH`, a w
-przeciwnym razie przez `glslangValidator` (build projektu).
+`bin/assets/shaders/<bundle>/*.spv` przez `slangc` (Slang; `.hlsl` czyta jako HLSL, nowe pliki `.slang`).
 
 | Bundle | Wejścia |
 |---|---|
@@ -441,8 +440,7 @@ engine.enableShaderHotReload(true);
 `ShaderHotReload`:
 
 1. `inotify` obserwuje `assets/shaders/`,
-2. po zapisie `.hlsl` woła najpierw `glslangValidator`, a gdy się nie powiedzie —
-   `dxc` (fallback),
+2. po zapisie `.hlsl` woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`),
 3. wynik zapisuje do `bin/assets/shaders/<bundle>/`,
 4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`.
 

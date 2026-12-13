@@ -21,6 +21,7 @@
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
+#include "render/backend/ray_tracing.h"
 #include "render/descriptor_layouts.h"
 #include "render/hiz_occlusion.h"
 #include "render/material_compiler.h"
@@ -131,7 +132,8 @@ struct GlobalUBO {
     float directionalShadowSplits[4];
     uint32_t directionalShadowCascadeCount;
     uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
-    float _shadowPadding[2];
+    uint32_t rtReflectionTextureIndex;   // odbicia RT w bindless (= globals.hlsl)
+    float _shadowPadding;
     float fogColor[4];
     float fogStart;
     float fogEnd;
@@ -165,8 +167,40 @@ struct GlobalUBO {
     uint32_t lightClusterDebug;        // mapa cieplna liczby świateł w klastrze
     float clusterFar;                  // daleka płaszczyzna kamery - koniec ostatniego plasterka
     uint32_t debugView;                // RenderDebugView - podgląd danych zamiast obrazu (panel F6)
-    uint32_t clusterPadding1;
+    uint32_t rtFlags;                  // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT (rt_lighting.hlsl)
+    uint32_t rtShadowTextureIndex;     // maska cieni RT w bindless (rt/rt_shadows.slang)
+    uint32_t rtLightingTextureIndex;   // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
+    float rtLightingTexelX;            // 1 / rozmiar obrazu oświetlenia RT
+    float rtLightingTexelY;
 };
+
+// Parametry przebiegów śledzenia promieni (RtPushData w rt/rt_push_common.slang) - jeden blok dla promieni cieni,
+// promieni oświetlenia i kroków odszumiania. Kamera, światła i klastry są w UBO klatki (shared/globals.hlsl).
+struct RtPush {
+    float prevViewProj[16];   // widok-rzut poprzedniej klatki (reprojekcja historii oświetlenia)
+    uint32_t outWidth, outHeight;    // rozmiar obrazu wyjścia przebiegu
+    uint32_t fullWidth, fullHeight;  // rozmiar ekranu (G-Buffera)
+    uint32_t frame;           // numer klatki - ziarno liczb losowych kierunków promieni
+    uint32_t filterStep;      // rozmycie à-trous: odstęp próbek
+    uint32_t historyValid;    // 0 - bez historii (pierwsza klatka, nowy rozmiar)
+    uint32_t pad0;            // odbicia RT: 1 - ostatni przebieg rozmycia (wynik przemnożony przez wagę)
+    float maxHistory;         // najwięcej klatek w średniej
+    float hitSkyScale;        // ile światła nieba dostaje trafiona powierzchnia
+    float rayLength;          // zasięg promieni
+    float pad1;
+};
+static_assert(sizeof(RtPush) == 112, "układ jak RtPushData w rt/rt_push_common.slang");
+
+// Opis obiektu TLAS dla shaderów RT (RtInstance w rt/rt_common.slang).
+struct RtInstanceData {
+    uint64_t vertexAddress;
+    uint64_t indexAddress;
+    uint32_t materialIndex;
+    uint32_t flags;           // bit 0 - test alfy, bit 1 - teren
+    uint32_t pad0;
+    uint32_t pad1;
+};
+static_assert(sizeof(RtInstanceData) == 32, "układ jak RtInstance w rt/rt_common.slang");
 
 struct TextureResources {
     VulkanImage image;
@@ -330,6 +364,47 @@ public:
         if (radius > 0.0f && !std::getenv("ENGINE_AO_RADIUS")) aoRadius_ = radius;
         if (strength > 0.0f && !std::getenv("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
     }
+
+    // Śledzenie promieni (renderer_raytracing.cpp - BVH sceny, renderer_rt_passes.cpp - przebiegi; shadery rt/).
+    // Cienie RT zastępują w deferred mapy cieni, oświetlenie RT - światło otoczenia (ambientLight x GTAO).
+    void createRayTracingResources();
+    void destroyRayTracingResources();
+    void createRayTracingImages();    // zależne od rozmiaru ekranu - razem z G-Bufferem
+    void destroyRayTracingImages();
+    // BVH sceny tej klatki (BLAS nowych siatek, skinning postaci, TLAS) - przed przebiegami RT.
+    void recordRayTracingScene(VkCommandBuffer cmd, const RenderScene& scene);
+    // Po G-Bufferze: maska cieni RT i oświetlenie RT (promienie + światło + czas + rozmycie).
+    void recordRayTracedShadows(VkCommandBuffer cmd);
+    void recordRayTracedLighting(VkCommandBuffer cmd);
+    // Odbicia RT: promień w kierunku odbicia -> średnia w czasie -> rozmycie (zamiast mapy nieba w deferred).
+    void recordRayTracedReflections(VkCommandBuffer cmd);
+    // Bufor siatki wycofany przez MeshManager - zapominamy zbudowane z niego BVH.
+    void forgetRayTracingBuffer(VkBuffer buffer);
+    // Wycofane struktury i bufory RT, których GPU już nie używa - niszczymy.
+    void collectRetiredRayTracing();
+    [[nodiscard]] bool rayTracingAvailable() const { return rtPipelinesReady_; }
+    // Włączenie oświetlenia RT zaczyna średnią w czasie od nowa (historia sprzed wyłączenia pokazuje inną scenę).
+    void setRayTracedLighting(bool enabled) {
+        if (enabled && !rtLightingEnabled_) rtGiHistoryValid_ = false;
+        rtLightingEnabled_ = enabled;
+    }
+    [[nodiscard]] bool rayTracedLighting() const { return rtLightingEnabled_; }
+    // Włączenie odbić RT też zaczyna ich średnią w czasie od nowa.
+    void setRayTracedReflections(bool enabled) {
+        if (enabled && !rtReflectionsEnabled_) rtReflectHistoryValid_ = false;
+        rtReflectionsEnabled_ = enabled;
+    }
+    [[nodiscard]] bool rayTracedReflections() const { return rtReflectionsEnabled_; }
+    void setRayTracedShadows(bool enabled) { rtShadowsEnabled_ = enabled; }
+    [[nodiscard]] bool rayTracedShadows() const { return rtShadowsEnabled_; }
+    // Cienie RT działają też bez oświetlenia (tryb "sama tekstura + cień" - lightingEnabled == 0 w shadeSurface).
+    [[nodiscard]] bool rtShadowsActive() const { return rtShadowsEnabled_ && rtPipelinesReady_; }
+    [[nodiscard]] bool rtLightingActive() const { return rtLightingEnabled_ && rtPipelinesReady_ && lightingEnabled_; }
+    [[nodiscard]] bool rtReflectionsActive() const { return rtReflectionsEnabled_ && rtPipelinesReady_ && lightingEnabled_; }
+    // Czy w tej klatce biegnie jakikolwiek przebieg RT (wtedy trzeba zbudować BVH sceny).
+    [[nodiscard]] bool rtAnyActive() const { return rtShadowsActive() || rtLightingActive() || rtReflectionsActive(); }
+    void fillRtPush(RtPush& push, uint32_t outWidth, uint32_t outHeight) const;
+    void prepareRayTracingImages(VkCommandBuffer cmd);
 
     // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
     // 6 ścian sześcianu, compute rozmywa je dla kolejnych chropowatości (poziomy mip) - environmentSpecular czyta wynik
@@ -1064,6 +1139,119 @@ private:
     bool aoEnabled_ = true;
     float aoRadius_ = 3.0f;      // jednostki świata
     float aoStrength_ = 1.5f;    // wykładnik (więcej = ciemniej)
+
+    // --- Śledzenie promieni (renderer_raytracing.cpp, renderer_rt_passes.cpp) ---
+    vk::RayTracingFunctions rtFn_;
+    bool rtPipelinesReady_ = false;     // karta ma RT i shadery się wczytały
+    bool rtShadowsEnabled_ = false;     // Renderer::setRayTracedShadows / ENGINE_RT_SHADOWS
+    bool rtLightingEnabled_ = false;    // Renderer::setRayTracedLighting / ENGINE_RT_GI
+    bool rtReflectionsEnabled_ = false; // Renderer::setRayTracedReflections / ENGINE_RT_REFLECTIONS
+    bool rtSceneBuilt_ = false;         // TLAS tej klatki gotowy (przebiegi RT mogą biec)
+    uint64_t rtFrameCounter_ = 0;
+    // BLAS siatki: klucz = bufory wierzchołków i indeksów + liczba indeksów (ta sama siatka w wielu obiektach).
+    struct RtBlasKey {
+        VkBuffer vertexBuffer;
+        VkBuffer indexBuffer;
+        uint32_t indexCount;
+        bool operator==(const RtBlasKey&) const = default;
+    };
+    struct RtBlasKeyHash {
+        size_t operator()(const RtBlasKey& k) const {
+            return std::hash<uint64_t>()(reinterpret_cast<uint64_t>(k.vertexBuffer) * 0x9E3779B97F4A7C15ull ^
+                                         reinterpret_cast<uint64_t>(k.indexBuffer) ^ k.indexCount);
+        }
+    };
+    struct RtBlas {
+        vk::AccelerationStructure accel;
+        VkDeviceAddress vertexAddress = 0;
+        VkDeviceAddress indexAddress = 0;
+    };
+    std::unordered_map<RtBlasKey, RtBlas, RtBlasKeyHash> rtBlas_;
+    // Postać animowana kośćmi: wierzchołki w bieżącej pozie (rt/rt_skin.slang) i BVH z nich - osobne na klatkę w locie.
+    struct RtSkinKey {
+        VkBuffer vertexBuffer;
+        VkBuffer boneBuffer;
+        VkDeviceSize boneOffset;
+        bool operator==(const RtSkinKey&) const = default;
+    };
+    struct RtSkinKeyHash {
+        size_t operator()(const RtSkinKey& k) const {
+            return std::hash<uint64_t>()(reinterpret_cast<uint64_t>(k.vertexBuffer) * 0x9E3779B97F4A7C15ull ^
+                                         reinterpret_cast<uint64_t>(k.boneBuffer) ^ k.boneOffset);
+        }
+    };
+    // BVH postaci jest co klatkę tylko dopasowywane do nowej pozy (refit - szybkie, drzewo zostaje), a co
+    // kRtSkinRebuildInterval aktualizacji budowane od nowa (po wielu dopasowaniach drzewo traci jakość).
+    struct RtSkinned {
+        std::unique_ptr<VulkanBuffer> vertices[kMaxFrames];
+        vk::AccelerationStructure accel[kMaxFrames];
+        uint32_t builtVertexCount[kMaxFrames] = {};   // 0 - jeszcze nie zbudowane (pierwsza budowa pełna)
+        uint32_t updatesSinceBuild[kMaxFrames] = {};
+        uint64_t lastUsedFrame = 0;
+    };
+    static constexpr uint32_t kRtSkinRebuildInterval = 30;
+    std::unordered_map<RtSkinKey, RtSkinned, RtSkinKeyHash> rtSkinned_;
+    // Wycofane: struktura / bufor czeka, aż GPU skończy klatki, które mogły go używać (wartość timeline).
+    struct RtRetired {
+        uint64_t timelineValue = 0;
+        vk::AccelerationStructure accel;
+        std::unique_ptr<VulkanBuffer> buffer;
+    };
+    std::vector<RtRetired> rtRetired_;
+    // Na klatkę w locie: TLAS, bufor instancji TLAS, opisy obiektów (RtInstance) i bufor roboczy budowy.
+    vk::AccelerationStructure rtTlas_[kMaxFrames];
+    std::unique_ptr<VulkanBuffer> rtTlasInstances_[kMaxFrames];
+    std::unique_ptr<VulkanBuffer> rtInstanceData_[kMaxFrames];
+    std::unique_ptr<VulkanBuffer> rtScratch_[kMaxFrames];
+    uint32_t rtInstanceCount_ = 0;
+    std::vector<const RenderPacket*> rtPackets_;
+    // Potoki i układy.
+    VkDescriptorSetLayout rtTraceSetLayout_ = VK_NULL_HANDLE;   // TLAS, obiekty, G-Buffer, obrazy wyjścia
+    VkDescriptorSetLayout rtSkinSetLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout rtGiSetLayout_ = VK_NULL_HANDLE;      // kroki HLSL oświetlenia RT
+    VkPipelineLayout rtTraceLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout rtSkinLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout rtGiLayout_ = VK_NULL_HANDLE;
+    VkPipeline rtShadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtGiTracePipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtSkinPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtGiShadePipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtGiTemporalPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtGiFilterPipeline_ = VK_NULL_HANDLE;
+    VkPipeline rtReflectPipeline_ = VK_NULL_HANDLE;           // rt_reflect.slang (układ rtTraceLayout_)
+    VkPipeline rtReflectTemporalPipeline_ = VK_NULL_HANDLE;   // rt_reflect_denoise.slang (układ rtGiLayout_)
+    VkPipeline rtReflectFilterPipeline_ = VK_NULL_HANDLE;
+    VulkanSampler rtPointSampler_;    // G-Buffer w przebiegach GLSL (texelFetch)
+    VulkanSampler rtLinearSampler_;   // wynik GI w deferred (połowa rozdzielczości)
+    // Obrazy (rozmiar ekranu): maska cieni (pełna rozdzielczość) i GI (połowa): trafienia, światło, historia, rozmycie.
+    VulkanImage rtShadowImage_;
+    VkImageView rtShadowView_ = VK_NULL_HANDLE;
+    VulkanImage rtHitImages_[3];        // barwa+słońce, normalna+odległość, świecenie
+    VkImageView rtHitViews_[3] = {};
+    VulkanImage rtGeometryImages_[2];   // normalna + głębokość piksela GI (bieżąca / poprzednia klatka)
+    VkImageView rtGeometryViews_[2] = {};
+    VulkanImage rtRadianceImage_;       // światło z promieni tej klatki
+    VkImageView rtRadianceView_ = VK_NULL_HANDLE;
+    VulkanImage rtHistoryImages_[2];    // średnia w czasie (a - liczba klatek), na zmianę bieżąca / poprzednia
+    VkImageView rtHistoryViews_[2] = {};
+    VulkanImage rtFilterImages_[3];     // rozmycie à-trous: dwa pośrednie + wynik czytany w deferred
+    VkImageView rtFilterViews_[3] = {};
+    // Odbicia RT (ten sam rozmiar co GI): promienie tej klatki, geometria i historia na zmianę, dwa obrazy rozmycia
+    // (ostatni - wynik "przemnożony przez wagę" czytany w deferred).
+    VulkanImage rtReflectRawImage_;
+    VkImageView rtReflectRawView_ = VK_NULL_HANDLE;
+    VulkanImage rtReflectGeometryImages_[2];
+    VkImageView rtReflectGeometryViews_[2] = {};
+    VulkanImage rtReflectHistoryImages_[2];
+    VkImageView rtReflectHistoryViews_[2] = {};
+    VulkanImage rtReflectFilterImages_[2];
+    VkImageView rtReflectFilterViews_[2] = {};
+    bool rtReflectHistoryValid_ = false;
+    uint32_t rtGiWidth_ = 0, rtGiHeight_ = 0;
+    bool rtImagesFresh_ = true;         // obrazy właśnie utworzone (UNDEFINED, bez historii)
+    bool rtGiHistoryValid_ = false;     // historia GI z poprzedniej klatki jest użyteczna
+    Matrix4 rtPrevViewProj_{};
+    GlobalUBO frameUbo_{};              // kopia UBO tej klatki (kamera, klastry) - push constants przebiegów RT
 
     // Kafle głębokości klatki zapisane w slocie (bufor czytany przez CPU) i kamera, z którą je narysowano.
     struct OcclusionSlot {

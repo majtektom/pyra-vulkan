@@ -62,8 +62,24 @@ LightRange lightsAt(float3 worldPos)
         r.total = lightCount;
         return r;
     }
+    return lightsInCluster(clusterIndexAt(worldPos));
+}
+
+// Światła działające w danym klastrze (numer z clusterIndexAt). Cienie RT (rt/rt_shadows.slang) zapisują numer
+// klastra, z którego wzięły listę, a oświetlenie deferred bierze tę samą listę - bity maski cieni odpowiadają wtedy
+// dokładnie tym samym światłom, także na granicy klastrów.
+LightRange lightsInCluster(uint cluster)
+{
+    LightRange r;
+    if (lightClustersEnabled == 0u)
+    {
+        r.directional = lightCount;
+        r.clusterBase = 0u;
+        r.total = lightCount;
+        return r;
+    }
     r.directional = directionalLightCount;
-    r.clusterBase = clusterIndexAt(worldPos) * kClusterStride;
+    r.clusterBase = min(cluster, kClusterCount - 1u) * kClusterStride;
     r.total = directionalLightCount + lightClusters[r.clusterBase];
     return r;
 }

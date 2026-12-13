@@ -82,6 +82,11 @@ public:
     // (VK_EXT_hdr_metadata) - włączone, gdy sterownik je ma.
     bool hdrColorSpacesEnabled() const { return hdrColorSpacesEnabled_; }
     bool hdrMetadataEnabled() const { return hdrMetadataEnabled_; }
+    // Śledzenie promieni z shaderów (VK_KHR_acceleration_structure + VK_KHR_ray_query, adresy buforów) - oświetlenie
+    // i cienie RT (renderer_raytracing.cpp). Wyłączone na kartach bez RT i przez ENGINE_RAYTRACING=0.
+    bool rayQueryEnabled() const { return rayQueryEnabled_; }
+    // Wymagane wyrównanie bufora roboczego budowy struktury przyspieszającej (scratch) [B].
+    VkDeviceSize accelerationScratchAlignment() const { return accelerationScratchAlignment_; }
 
 private:
     // Wewnętrzne kroki inicjalizacji Vulkana:
@@ -120,6 +125,8 @@ private:
     bool hdrColorSpacesEnabled_ = false;
     bool debugUtilsAvailable_ = false;   // VK_EXT_debug_utils włączone w instancji (etykiety, nazwy obiektów)
     bool hdrMetadataEnabled_ = false;
+    bool rayQueryEnabled_ = false;
+    VkDeviceSize accelerationScratchAlignment_ = 256;
     std::string appName_;                                  // nazwa pliku pamięci potoków
     vk::PipelineCacheFile pipelineCache_;
     uint32_t instanceApiVersion_ = VK_API_VERSION_1_4;   // co obsługuje loader (vkEnumerateInstanceVersion)

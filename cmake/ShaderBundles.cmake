@@ -1,8 +1,26 @@
-# Pliki dołączane przez #include w shaderach HLSL (wspólne funkcje: cienie, światła, PBR, G-Buffer).
-# CMake nie analizuje #include w shaderach, więc ich zmiana musi jawnie przebudować shadery HLSL.
-file(GLOB SHADER_HLSL_INCLUDES CONFIGURE_DEPENDS
+# Kompilacja shaderów: wszystkie przez Slang (slangc, ProjectSettings.cmake) do SPIR-V.
+#
+# Wpis w add_shader_bundle: <wyjście>.<etap>.<język>=<plik źródłowy>@<funkcja wejścia>, np.
+#   gtao.comp.hlsl=ao/gtao.hlsl@mainAo  ->  bin/assets/shaders/ao/gtao.comp.spv z funkcji mainAo
+#   rt_shadows.comp.slang=rt/rt_shadows.slang@main
+# Etap: vert, frag, comp, tesc (hull), tese (domain). Język: .slang albo .hlsl - Slang czyta też składnię HLSL,
+# więc starsze shadery kompilują się bez przepisywania; nowe piszemy w .slang (moduły, interfejsy, ray query).
+#
+# Flagi slangc:
+#   -fvk-use-entrypoint-name     - punkt wejścia w SPIR-V ma nazwę funkcji (silnik podaje "mainAo", "fragmentMain"),
+#   -matrix-layout-column-major  - macierze kolumnowe jak w C++ (Matrix4) i w dotychczasowych shaderach,
+#   -profile spirv_1_6           - SPIR-V 1.6 (Vulkan 1.3+); potrzebne możliwości (ray query, half, adresy buforów)
+#                                  slangc dopisuje sam - ostrzeżenie o tym (41012) wyłączamy,
+#   -warnings-disable 39001      - tekstura i sampler pod jednym numerem (binding) to celowo jeden deskryptor
+#                                  "combined image sampler" (np. textures[] + globalSampler w globals.hlsl).
+
+# Pliki dołączane (#include / import) - CMake nie analizuje ich w shaderach, więc ich zmiana musi jawnie
+# przebudować wszystkie shadery.
+file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.hlsl"
-    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.hlsl")
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.slang"
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.hlsl"
+    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.slang")
 
 function(add_shader_bundle bundle_name)
     set(bundle_output_dir ${SHADER_BINARY_ROOT}/${bundle_name})
@@ -37,94 +55,35 @@ function(add_shader_bundle bundle_name)
         endif()
         get_filename_component(shader_language_extension ${compiled_shader_name} LAST_EXT)
         get_filename_component(shader_name_without_language ${compiled_shader_name} NAME_WLE)
-
-        if(shader_language_extension STREQUAL ".vert" OR shader_language_extension STREQUAL ".frag" OR shader_language_extension STREQUAL ".comp" OR shader_language_extension STREQUAL ".tesc" OR shader_language_extension STREQUAL ".tese")
-            set(shader_stage_extension ${shader_language_extension})
-            set(shader_source_language glsl)
-            set(output_stem ${compiled_shader_name})
-        elseif(shader_language_extension STREQUAL ".hlsl" OR shader_language_extension STREQUAL ".slang")
-            get_filename_component(shader_stage_extension ${shader_name_without_language} LAST_EXT)
-            set(shader_source_language ${shader_language_extension})
-            set(output_stem ${shader_name_without_language})
-        else()
-            message(FATAL_ERROR "Unsupported shader language extension: ${compiled_shader_name}")
+        if(NOT (shader_language_extension STREQUAL ".hlsl" OR shader_language_extension STREQUAL ".slang"))
+            message(FATAL_ERROR "Shader ${compiled_shader_name}: oczekiwano .slang albo .hlsl (kompilator: slangc)")
         endif()
+        get_filename_component(shader_stage_extension ${shader_name_without_language} LAST_EXT)
 
         if(shader_stage_extension STREQUAL ".vert")
-            set(shader_stage vert)
             set(slang_stage vertex)
-            set(hlsl_profile vs_6_0)
         elseif(shader_stage_extension STREQUAL ".frag")
-            set(shader_stage frag)
             set(slang_stage fragment)
-            set(hlsl_profile ps_6_0)
         elseif(shader_stage_extension STREQUAL ".comp")
-            set(shader_stage comp)
             set(slang_stage compute)
-            set(hlsl_profile cs_6_0)
         elseif(shader_stage_extension STREQUAL ".tesc")
-            set(shader_stage tesc)
-            set(slang_stage tesscontrol)
-            set(hlsl_profile hs_6_0)
+            set(slang_stage hull)
         elseif(shader_stage_extension STREQUAL ".tese")
-            set(shader_stage tese)
-            set(slang_stage tesseval)
-            set(hlsl_profile ds_6_0)
+            set(slang_stage domain)
         else()
-            message(FATAL_ERROR "Unsupported shader stage extension: ${compiled_shader_name}")
+            message(FATAL_ERROR "Nieznany etap shadera: ${compiled_shader_name}")
         endif()
 
-        set(output_file ${bundle_output_dir}/${output_stem}.spv)
-
-        if(shader_source_language STREQUAL "glsl")
-            if(GLSL_SHADER_COMPILER_MODE STREQUAL "glslc")
-                add_custom_command(
-                    OUTPUT ${output_file}
-                    COMMAND ${GLSL_SHADER_COMPILER} ${input_file} -o ${output_file}
-                    DEPENDS ${input_file}
-                    VERBATIM
-                )
-            else()
-                add_custom_command(
-                    OUTPUT ${output_file}
-                    COMMAND ${GLSL_SHADER_COMPILER} -V ${input_file} -S ${shader_stage} -o ${output_file}
-                    DEPENDS ${input_file}
-                    VERBATIM
-                )
-            endif()
-        elseif(shader_source_language STREQUAL ".hlsl")
-            if(DXC_EXECUTABLE)
-                add_custom_command(
-                    OUTPUT ${output_file}
-                    COMMAND ${DXC_EXECUTABLE} -spirv -T ${hlsl_profile} -E ${shader_entry_point} -I ${SHADER_SOURCE_ROOT} -Fo ${output_file} ${input_file}
-                    DEPENDS ${input_file} ${SHADER_HLSL_INCLUDES}
-                    VERBATIM
-                )
-            elseif(GLSLANG_VALIDATOR_EXECUTABLE)
-                add_custom_command(
-                    OUTPUT ${output_file}
-                    COMMAND ${GLSLANG_VALIDATOR_EXECUTABLE} -V -D -I${SHADER_SOURCE_ROOT} ${input_file} -S ${shader_stage} -e ${shader_entry_point} -o ${output_file}
-                    DEPENDS ${input_file} ${SHADER_HLSL_INCLUDES}
-                    VERBATIM
-                )
-            else()
-                message(FATAL_ERROR "HLSL shader ${compiled_shader_name} requires dxc or glslangValidator in PATH")
-            endif()
-        elseif(shader_source_language STREQUAL ".slang")
-            if(NOT SLANGC_EXECUTABLE)
-                message(FATAL_ERROR "Slang shader ${compiled_shader_name} requires slangc in PATH")
-            endif()
-
-            add_custom_command(
-                OUTPUT ${output_file}
-                COMMAND ${SLANGC_EXECUTABLE} ${input_file} -entry ${shader_entry_point} -stage ${slang_stage} -target spirv -o ${output_file}
-                DEPENDS ${input_file}
-                VERBATIM
-            )
-        else()
-            message(FATAL_ERROR "Unhandled shader source language for ${compiled_shader_name}")
-        endif()
-
+        set(output_file ${bundle_output_dir}/${shader_name_without_language}.spv)
+        add_custom_command(
+            OUTPUT ${output_file}
+            COMMAND ${SLANGC_EXECUTABLE} ${input_file} -entry ${shader_entry_point} -stage ${slang_stage}
+                    -target spirv -profile spirv_1_6 -I ${SHADER_SOURCE_ROOT}
+                    -fvk-use-entrypoint-name -matrix-layout-column-major -warnings-disable 39001,41012
+                    -o ${output_file}
+            DEPENDS ${input_file} ${SHADER_INCLUDES}
+            VERBATIM
+        )
         list(APPEND bundle_outputs ${output_file})
     endforeach()
 

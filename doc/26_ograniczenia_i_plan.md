@@ -178,11 +178,9 @@ Warto je włączyć ręcznie przy większych zmianach (patrz
 
 ### Kompilacja shaderów
 
-Domyślnie używany jest `glslangValidator` (o ile nie ma `dxc`). Część atrybutów
-`[[vk::...]]` może nie być obsługiwana. `dxc` jest opcjonalny.
-
-**Obejście:** zainstaluj `dxc` przy nietypowych bindingach; nie polegaj na
-`[[vk::...]]` w shaderach przenośnych.
+Jedynym kompilatorem jest Slang (`slangc` z `tools/install_slang.sh`). Starsze shadery są w składni HLSL
+(`.hlsl`), nowe (śledzenie promieni) w `.slang`. Format obrazu zapisywanego z compute podajemy atrybutem
+`[[vk::image_format("rgba16f")]]` - bez niego Slang też deklaruje `Rgba32f`.
 
 ---
 

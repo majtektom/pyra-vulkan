@@ -42,9 +42,26 @@ VkBufferMemoryBarrier2 makeTransferBarrier(VkBuffer buffer, VkDeviceSize size,
 
 }  // namespace
 
+// Menedżer siatek: zapamiętuje kontekst, sprawdza kolejkę transferową i flagi buforów potrzebne śledzeniu promieni.
 MeshManager::MeshManager(std::shared_ptr<VulkanContext> context) : context_(std::move(context)) {
     uploadStats_.dedicatedTransferQueue = context_->hasDedicatedTransferQueue();
+    // Z włączonym śledzeniem promieni siatki są też wejściem budowy BVH (czytanej po adresie bufora) i danymi
+    // czytanymi w shaderach compute RT (wierzchołki trafionego trójkąta, skinning).
+    if (context_->rayQueryEnabled()) {
+        rtUsage_ = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                   VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
 }
+
+namespace {
+// Etapy i dostępy, które czytają świeżo skopiowaną siatkę: rysowanie, a z RT także budowa BVH i compute.
+VkPipelineStageFlags2 meshReadStages(bool rt, VkPipelineStageFlags2 draw) {
+    return rt ? draw | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : draw;
+}
+VkAccessFlags2 meshReadAccess(bool rt, VkAccessFlags2 draw) {
+    return rt ? draw | VK_ACCESS_2_SHADER_READ_BIT : draw;
+}
+}  // namespace
 
 // Przed zniszczeniem czekamy, aż obie kolejki (grafika i transfer) skończą pracę, i zwalniamy bufory uploadów.
 MeshManager::~MeshManager() {
@@ -54,7 +71,7 @@ MeshManager::~MeshManager() {
 }
 
 std::unique_ptr<VulkanBuffer> MeshManager::createStaticBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage) {
-    auto buffer = std::make_unique<VulkanBuffer>(context_, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    auto buffer = std::make_unique<VulkanBuffer>(context_, size, usage | rtUsage_ | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     PendingCopy copy;
     copy.staging = std::make_unique<VulkanBuffer>(context_, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -114,9 +131,10 @@ void MeshManager::flushUploads() {
         dependency.pBufferMemoryBarriers = releases.data();
         vkCmdPipelineBarrier2(batch.transferCmd, &dependency);
     } else {
+        const bool rt = rtUsage_ != 0;
         vk::memoryBarrier(batch.transferCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                          VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
-                          VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
+                          meshReadStages(rt, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT),
+                          meshReadAccess(rt, VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT));
     }
     if (vkEndCommandBuffer(batch.transferCmd) != VK_SUCCESS)
         throw std::runtime_error("nie udało się zakończyć transferowego bufora poleceń");
@@ -137,7 +155,7 @@ void MeshManager::flushUploads() {
                 ? VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT : VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT;
             acquires.push_back(makeTransferBarrier(acquire.buffer, acquire.size,
                 VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
-                dstStage, acquire.destinationAccess,
+                meshReadStages(rtUsage_ != 0, dstStage), meshReadAccess(rtUsage_ != 0, acquire.destinationAccess),
                 context_->transferFamily(), context_->graphicsFamily()));
         }
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -229,6 +247,7 @@ std::unique_ptr<VulkanBuffer> MeshManager::acquireBuffer(VkDeviceSize size, VkBu
 
 void MeshManager::retire(std::unique_ptr<VulkanBuffer> buffer) {
     if (!buffer) return;
+    if (onBufferRetired_) onBufferRetired_(buffer->handle());
     // Siatka zastąpiona/usunięta, zanim jej dane poszły do GPU - kopia jest już zbędna.
     pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
                                   [&](const PendingCopy& c) { return c.dst == buffer->handle(); }),
@@ -286,7 +305,7 @@ void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) 
     // bufora, a obecny wraca do puli po potwierdzeniu zakończenia przez timeline.
     VkDeviceSize vSize = sizeof(Vertex) * meshData.vertices.size();
     if (vSize > 0) {
-        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | rtUsage_;
         const VkDeviceSize capacity = gpuMesh->vertexBuffer ? std::max(vSize, gpuMesh->vertexBuffer->size()) : vSize;
         auto next = acquireBuffer(capacity, usage);
         next->upload(meshData.vertices.data(), vSize);
@@ -296,7 +315,7 @@ void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) 
 
     if (!meshData.indices.empty()) {
         VkDeviceSize iSize = sizeof(uint32_t) * meshData.indices.size();
-        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | rtUsage_;
         const VkDeviceSize capacity = gpuMesh->indexBuffer ? std::max(iSize, gpuMesh->indexBuffer->size()) : iSize;
         auto next = acquireBuffer(capacity, usage);
         next->upload(meshData.indices.data(), iSize);

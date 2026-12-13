@@ -16,7 +16,7 @@ namespace engine3d {
  * 
  * Gdy plik `.hlsl` zostanie zmodyfikowany i zapisany przez programistę w trakcie działania silnika:
  * 1. Wykrywany jest event modyfikacji pliku.
- * 2. Silnik automatycznie rekompiluje shader przy użyciu kompilatora `dxc` lub `glslangValidator` do formatu SPIR-V.
+ * 2. Silnik automatycznie rekompiluje shader kompilatorem `slangc` (jak przy budowaniu) do formatu SPIR-V.
  * 3. Wywoływany jest callback `onChanged`, informujący system materiałów o konieczności usunięcia 
  *    starych i utworzenia nowych potoków graficznych (Vulkan Pipelines) z nowym kodem shaderów.
  *

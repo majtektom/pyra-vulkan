@@ -3,16 +3,17 @@
 Edukacyjny silnik 3D w **C++20** na **Vulkan 1.4** i **SDL3**.
 
 Silnik pokazuje od środka, jak działa nowoczesny renderer (deferred PBR, cienie,
-bindless, teren LOD, animacje szkieletowe) i jak złożyć z niego grę: scenę ECS,
+bindless, teren LOD, animacje szkieletowe, opcjonalnie cienie i oświetlenie ze śledzenia promieni) i jak złożyć z niego grę: scenę ECS,
 kamerę, GUI, dźwięk, nawigację i zapis stanu.
 
 ## Szybki start
 
 Wymagania: GCC 13+, CMake 3.20+, Vulkan 1.4, SDL3 + SDL3_ttf + SDL3_image,
-`glslangValidator`, `nlohmann/json.hpp`. Obsługa tekstur `.ktx2` jest opcjonalna
+kompilator shaderów Slang (`tools/install_slang.sh` pobiera go do `third_party/`), `nlohmann/json.hpp`. Obsługa tekstur `.ktx2` jest opcjonalna
 i wymaga libktx (KTX-Software); bez niego silnik używa BMP/TGA/DDS oraz PNG/JPG.
 
 ```bash
+tools/install_slang.sh            # raz: slangc do third_party/slang-<wersja>/
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j11
 ./bin/10_settlers_example

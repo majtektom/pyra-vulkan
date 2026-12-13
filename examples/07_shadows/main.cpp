@@ -1,15 +1,27 @@
 /**
  * 07_shadows - trzy rodzaje świateł z cieniami: kierunkowe (słońce), punktowe i reflektor.
  *
+ * Scena (room_scene.cpp) to pokój z otwartym przodem: biała ściana z oknem z kratą, czerwona i zielona ściana
+ * boczna (prawa ze szczelinami), sufit ze świetlikiem, podłoga w szachownicę, a w środku kolumny z łukiem, kręte
+ * schody, parawan z kratą, wazon, torus z kulą, wieża, kula i stożek. Słońce wpada tylko przez otwory, żarówka
+ * krąży wokół wieży, a reflektor spod sufitu omiata podłogę.
  * Światła to encje z komponentem LightComponent (scene->createDirectionalLight / createPointLight /
  * createSpotLight). Każde ma marker - małą siatkę w miejscu światła, która sama nie rzuca cienia.
  * Światła poruszają się, więc cienie przeszkód przesuwają się po podłodze.
- * Sterowanie: WASD + mysz, L - oświetlenie, K - cienie, 1/2/3 - poszczególne światła, Esc - wyjście.
+ * Cienie i światło otoczenia mogą też pochodzić ze śledzenia promieni (karta z ray query): R - cienie RT zamiast
+ * map cieni (promień z każdego piksela do światła), G - oświetlenie RT (światło nieba i odbite od podłogi i przeszkód
+ * zamiast stałego otoczenia).
+ * Odbicia RT (T): posadzka, metal i złoto odbijają pokój zamiast mapy nieba.
+ * Sterowanie: WASD + mysz, L - oświetlenie, K - cienie, R - cienie RT, G - oświetlenie RT, T - odbicia RT,
+ * P - pauza ruchu świateł,
+ * 1/2/3 - poszczególne światła, F6 - panel renderera (czasy GPU, VSync, limit FPS), Esc - wyjście.
  */
 #include <SDL3/SDL.h>
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <memory>
 #include <string>
 
 #include "camera/camera_component.h"
@@ -17,130 +29,26 @@
 #include "core/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
+#include "core/mesh_builder.h"
 #include "core/mesh_component.h"
+#include "core/mesh_manager.h"
+#include "feature/gui/gui.h"
+#include "feature/gui/render_debug_window.h"
 #include "render/renderer.h"
+#include "room_scene.h"
 #include "scene/scene.h"
 
 using namespace engine3d;
 
 namespace {
 
-/**
- * @brief Proceduralnie tworzy siatkę prostopadłościanu (Box Mesh).
- * 
- * Generuje wierzchołki, normalne (potrzebne do wyliczenia kąta padania światła),
- * współrzędne UV (dla teksturowania) oraz indeksy trójkątów (indiced rendering).
- */
-MeshData makeBox(float w, float h, float d) {
-    float x = w/2, y = h/2, z = d/2;
-    MeshData m;
-    m.vertices = {
-        // Każda ściana kostki musi mieć osobne wierzchołki ze względu na unikalne wektory normalne (z-facing, x-facing itp.)
-        // Ściana przód
-        {{{-x,-y, z}}, {{0,0,1}}, {{1,1,1}}, {{0,0}}}, {{{ x,-y, z}}, {{0,0,1}}, {{1,1,1}}, {{1,0}}},
-        {{{ x, y, z}}, {{0,0,1}}, {{1,1,1}}, {{1,1}}}, {{{-x, y, z}}, {{0,0,1}}, {{1,1,1}}, {{0,1}}},
-        // Ściana tył
-        {{{ x,-y,-z}}, {{0,0,-1}}, {{1,1,1}}, {{0,0}}}, {{{-x,-y,-z}}, {{0,0,-1}}, {{1,1,1}}, {{1,0}}},
-        {{{-x, y,-z}}, {{0,0,-1}}, {{1,1,1}}, {{1,1}}}, {{{ x, y,-z}}, {{0,0,-1}}, {{1,1,1}}, {{0,1}}},
-        // Ściana góra
-        {{{-x, y, z}}, {{0,1,0}}, {{1,1,1}}, {{0,0}}}, {{{ x, y, z}}, {{0,1,0}}, {{1,1,1}}, {{1,0}}},
-        {{{ x, y,-z}}, {{0,1,0}}, {{1,1,1}}, {{1,1}}}, {{{-x, y,-z}}, {{0,1,0}}, {{1,1,1}}, {{0,1}}},
-        // Ściana dół
-        {{{-x,-y,-z}}, {{0,-1,0}}, {{1,1,1}}, {{0,0}}}, {{{ x,-y,-z}}, {{0,-1,0}}, {{1,1,1}}, {{1,0}}},
-        {{{ x,-y, z}}, {{0,-1,0}}, {{1,1,1}}, {{1,1}}}, {{{-x,-y, z}}, {{0,-1,0}}, {{1,1,1}}, {{0,1}}},
-        // Ściana prawa
-        {{{ x,-y, z}}, {{1,0,0}}, {{1,1,1}}, {{0,0}}}, {{{ x,-y,-z}}, {{1,0,0}}, {{1,1,1}}, {{1,0}}},
-        {{{ x, y,-z}}, {{1,0,0}}, {{1,1,1}}, {{1,1}}}, {{{ x, y, z}}, {{1,0,0}}, {{1,1,1}}, {{0,1}}},
-        // Ściana lewa
-        {{{-x,-y,-z}}, {{-1,0,0}}, {{1,1,1}}, {{0,0}}}, {{{-x,-y, z}}, {{-1,0,0}}, {{1,1,1}}, {{1,0}}},
-        {{{-x, y, z}}, {{-1,0,0}}, {{1,1,1}}, {{1,1}}}, {{{-x, y,-z}}, {{-1,0,0}}, {{1,1,1}}, {{0,1}}},
-    };
-    // Zbudowanie indeksów trójkątów dla 6 ścian (2 trójkąty / 6 indeksów na ścianę)
-    for (int i = 0; i < 6; i++) {
-        uint32_t base = i * 4;
-        m.indices.insert(m.indices.end(), {base, base+1, base+2, base, base+2, base+3});
-    }
-    return m;
-}
-
-/**
- * @brief Tworzy prostopadłościan z nadanym kolorem wierzchołków.
- */
-MeshData makeColoredBox(float w, float h, float d, float r, float g, float b) {
-    MeshData m = makeBox(w, h, d);
-    for (auto& v : m.vertices) v.color = {r, g, b};
-    return m;
-}
-
-/**
- * @brief Proceduralnie generuje siatkę kuli (Sphere Mesh).
- * 
- * Wykorzystuje sferyczny układ współrzędnych do wyliczenia rozłożenia wierzchołków
- * na siatce geograficznej (południki i równoleżniki).
- */
-MeshData makeSphere(int segments, float radius, float r, float g, float b) {
-    MeshData m;
-    int rings = segments / 2;
-    for (int i = 0; i <= rings; i++) {
-        float phi = PI * float(i) / float(rings);
-        float sinPhi = std::sin(phi);
-        float cosPhi = std::cos(phi);
-        
-        for (int j = 0; j <= segments; j++) {
-            float theta = 2.0f * PI * float(j) / float(segments);
-            float sinTheta = std::sin(theta);
-            float cosTheta = std::cos(theta);
-            
-            // Pozycja X, Y, Z na kuli
-            float x = cosTheta * sinPhi * radius;
-            float y = cosPhi * radius;
-            float z = sinTheta * sinPhi * radius;
-            
-            // Wektor normalny dla kuli to po prostu znormalizowana pozycja (kierunek od środka kuli)
-            m.vertices.push_back({{x, y, z}, {x/radius, y/radius, z/radius}, {r, g, b}, {0, 0}});
-        }
-    }
-    // Generowanie indeksów łączących punkty w trójkąty
-    for (int i = 0; i < rings; i++) {
-        for (int j = 0; j < segments; j++) {
-            uint32_t a = i * (segments + 1) + j;
-            uint32_t b = a + segments + 1;
-            m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
-        }
-    }
-    return m;
-}
-
-// Siatki sceny: podłoga, przeszkody i markery świateł (kolory > 1 świecą jaśniej niż oświetlona powierzchnia).
-void loadMeshes(MeshManager* meshes) {
-    meshes->loadMesh("floor", makeColoredBox(16, 0.2f, 16, 0.3f, 0.3f, 0.35f));
-    meshes->loadMesh("box1", makeColoredBox(2.0f, 3.0f, 2.0f, 0.6f, 0.5f, 0.3f));
-    meshes->loadMesh("box2", makeColoredBox(1.5f, 4.0f, 1.5f, 0.5f, 0.4f, 0.6f));
-    meshes->loadMesh("box3", makeColoredBox(1.0f, 1.5f, 1.0f, 0.4f, 0.6f, 0.5f));
-    meshes->loadMesh("box4", makeColoredBox(2.5f, 2.0f, 1.0f, 0.7f, 0.4f, 0.3f));
-    meshes->loadMesh("box5", makeColoredBox(1.0f, 2.5f, 2.5f, 0.3f, 0.6f, 0.4f));
-    meshes->loadMesh("box6", makeColoredBox(0.8f, 5.0f, 0.8f, 0.55f, 0.55f, 0.6f));
-    meshes->loadMesh("marker_dir", makeColoredBox(0.4f, 0.4f, 0.4f, 2.0f, 0.15f, 0.15f));
-    meshes->loadMesh("marker_point", makeSphere(16, 0.25f, 0.15f, 2.0f, 1.8f));
-    meshes->loadMesh("marker_spot", makeColoredBox(0.35f, 0.35f, 0.35f, 0.2f, 1.5f, 2.0f));
-}
-
-// Podłoga i przeszkody rzucające cienie (MeshComponent ma domyślnie castShadows = true).
-void createObstacles(Scene* scene, MaterialHandle material) {
-    Entity* floor = scene->createEntity("floor");
-    floor->addComponent<MeshComponent>("floor")->materialHandle = material;
-    floor->transform().position = {0, -0.1f, 0};
-
-    struct Obstacle { const char* mesh; Vec3 position; };
-    const Obstacle obstacles[] = {
-        {"box1", {-4, 1.5f, 2}},  {"box2", {3, 2.0f, -3}},  {"box3", {0, 0.75f, 4}},  {"box4", {-5, 1.0f, -4}},
-        {"box5", {5, 1.25f, -2}}, {"box3", {-3, 0.75f, -5}}, {"box4", {4, 1.0f, 5}},   {"box6", {0, 2.5f, 0}},
-    };
-    for (const Obstacle& o : obstacles) {
-        Entity* e = scene->createEntity(o.mesh);
-        e->addComponent<MeshComponent>(o.mesh)->materialHandle = material;
-        e->transform().position = o.position;
-    }
+// Markery świateł (kolory > 1 świecą jaśniej niż oświetlona powierzchnia) - siatki pokoju tworzy room_scene.cpp.
+void loadMarkerMeshes(MeshManager* meshes) {
+    meshes->loadMesh("marker_dir", MeshBuilder::makeBox({0.6f, 0.6f, 0.6f}, {2.5f, 2.0f, 1.0f}));
+    MeshBuilder point;
+    point.uvSphere({0, 0, 0}, 0.15f, 12, 24, {2.5f, 1.4f, 0.5f});
+    meshes->loadMesh("marker_point", point.build());
+    meshes->loadMesh("marker_spot", MeshBuilder::makeBox({0.3f, 0.3f, 0.3f}, {1.2f, 1.6f, 2.5f}));
 }
 
 // Marker światła: siatka w miejscu światła, która nie rzuca cienia (inaczej zasłaniałaby własne światło).
@@ -155,47 +63,69 @@ struct SceneLights {
     Entity* point = nullptr;
     Entity* spot = nullptr;
     std::array<bool, 3> enabled{true, true, true};   // klawisze 1, 2, 3
+    bool paused = false;                             // P - zatrzymanie ruchu świateł (wygodne do oglądania cieni)
 };
 
 // Trzy rodzaje świateł z cieniami: kierunkowe (słońce), punktowe (żarówka) i stożkowe (latarka) - każde z kolorowym znacznikiem.
 SceneLights createLights(Scene* scene, MaterialHandle material) {
     SceneLights lights;
-    // Kierunkowe (słońce): bez pozycji, wszystkie promienie równoległe; kierunek, kolor (czerwony), natężenie.
-    lights.sun = scene->createDirectionalLight("marker_dir", Vec3{0.0f, -1.0f, 0.0f}, Vec3{0.95f, 0.3f, 0.25f}, 1.6f);
+    // Kierunkowe (słońce): bez pozycji, wszystkie promienie równoległe; kierunek, kolor (ciepły), natężenie.
+    // Do pokoju wpada tylko przez okno, szczeliny i świetlik - reszta wnętrza jest w cieniu ścian i sufitu.
+    lights.sun = scene->createDirectionalLight("sun", Vec3{0.0f, 1.0f, 0.0f}, Vec3{1.0f, 0.82f, 0.6f}, 3.5f);
     addMarker(lights.sun, "marker_dir", material);
 
     // Punktowe (żarówka): świeci we wszystkie strony, słabnie z odległością; pozycja, kolor, natężenie, zasięg.
-    lights.point = scene->createPointLight("marker_point", Vec3{1.0f, 2.0f, 0.0f}, Vec3{0.2f, 0.9f, 1.0f}, 2.5f, 6.0f);
+    lights.point = scene->createPointLight("bulb", Vec3{0.0f, 2.0f, 0.0f}, Vec3{1.0f, 0.55f, 0.2f}, 5.0f, 4.5f);
     addMarker(lights.point, "marker_point", material);
 
-    // Reflektor (latarka): stożek światła; w kącie wewnętrznym (20 st.) pełna jasność, do zewnętrznego (35 st.)
-    // płynnie gaśnie. Pozycja, kierunek, kolor, natężenie, zasięg, kąty.
-    lights.spot = scene->createSpotLight("marker_spot", Vec3{0.0f, 7.0f, 6.0f}, Vec3{0.0f, -1.0f, 0.0f},
-                                         Vec3{0.8f, 0.85f, 1.0f}, 2.0f, 10.0f, 20.0f, 35.0f);
+    // Reflektor (latarka) pod sufitem nad wejściem: stożek światła; w kącie wewnętrznym (16 st.) pełna jasność,
+    // do zewnętrznego (28 st.) płynnie gaśnie. Pozycja, kierunek, kolor, natężenie, zasięg, kąty. Biały i mocny:
+    // omiata ściany, a oświetlona czerwona/zielona ściana przy oświetleniu RT (G) barwi światłem podłogę i bryły.
+    lights.spot = scene->createSpotLight("searchlight", Vec3{0.0f, 5.6f, -4.5f}, Vec3{0.0f, -1.0f, 0.0f},
+                                         Vec3{1.0f, 0.95f, 0.88f}, 12.0f, 7.0f, 16.0f, 28.0f);
     addMarker(lights.spot, "marker_spot", material);
     return lights;
 }
 
-// Ruch świateł: słońce krąży nad sceną, światło punktowe podskakuje, reflektor krąży i celuje w środek.
+// Ruch świateł: słońce obiega pokój (i zmienia wysokość), więc jego plamy wędrują przez okno, szczeliny i świetlik;
+// żarówka krąży wokół wieży na środku i podskakuje, a reflektor spod sufitu obraca się od czerwonej ściany przez
+// tylną do zielonej i z powrotem (zatrzymując się dłużej przy bocznych - tam odbicie barwi pokój najmocniej).
 void animateLights(SceneLights& lights, float time) {
-    const Vec3 sun{std::cos(time * 0.6f) * 10.0f, 9.0f, std::sin(time * 0.6f) * 10.0f};
+    using shadows07::kPointOrbitCenter;
+    using shadows07::kPointOrbitRadius;
+    const float sunAngle = time * 0.25f;
+    const Vec3 sun{std::cos(sunAngle) * 14.0f, 9.0f + std::sin(time * 0.17f) * 3.0f, std::sin(sunAngle) * 14.0f};
     lights.sun->transform().position = sun;
     lights.sun->setActive(lights.enabled[0]);
-    if (lights.enabled[0]) lights.sun->getComponent<LightComponent>()->direction = normalize(sun);
+    if (lights.enabled[0]) lights.sun->getComponent<LightComponent>()->direction = normalize(sun);   // kierunek DO słońca
 
-    lights.point->transform().position = {1.0f, 2.0f + std::abs(std::sin(time * 0.8f)) * 4.0f, 0.0f};
+    const float bulbAngle = -time * 0.5f;
+    lights.point->transform().position = {kPointOrbitCenter.x + std::cos(bulbAngle) * kPointOrbitRadius,
+                                          1.9f + std::sin(time * 0.9f) * 0.7f,
+                                          kPointOrbitCenter.z + std::sin(bulbAngle) * kPointOrbitRadius};
     lights.point->setActive(lights.enabled[1]);
 
-    const Vec3 spot{std::cos(-time * 0.45f) * 6.0f, 7.0f, std::sin(-time * 0.45f) * 6.0f};
-    lights.spot->transform().position = spot;
+    // Obrót wokół osi pionowej: -100..100 stopni od kierunku +z (sinus zwalnia na końcach ruchu, czyli przy ścianach).
+    const float yaw = std::sin(time * 0.3f) * 100.0f * PI / 180.0f;
     lights.spot->setActive(lights.enabled[2]);
-    if (lights.enabled[2]) lights.spot->getComponent<LightComponent>()->direction = normalize(spot * -1.0f);
+    if (lights.enabled[2]) {
+        lights.spot->getComponent<LightComponent>()->direction = normalize(Vec3{-std::sin(yaw), -0.3f, std::cos(yaw)});
+    }
 }
 
-// L - oświetlenie, K - cienie, 1/2/3 - włączenie poszczególnych świateł.
+// L - oświetlenie, K - cienie, R - cienie RT, G - oświetlenie RT, T - odbicia RT, P - pauza ruchu świateł,
+// 1/2/3 - poszczególne światła.
+// Bez śledzenia promieni w karcie R, G i T nic nie zmieniają (HUD pokazuje "brak RT w karcie").
 void handleToggleKeys(Engine& e, SceneLights& lights) {
     if (e.keyPressed(SDL_SCANCODE_L)) e.setLightingEnabled(!e.isLightingEnabled());
     if (e.keyPressed(SDL_SCANCODE_K)) e.setShadowsEnabled(!e.shadowsEnabled());
+    if (e.keyPressed(SDL_SCANCODE_P)) lights.paused = !lights.paused;
+    Renderer* r = e.getRenderer();
+    if (r->rayTracingSupported()) {
+        if (e.keyPressed(SDL_SCANCODE_R)) r->setRayTracedShadows(!r->rayTracedShadows());
+        if (e.keyPressed(SDL_SCANCODE_G)) r->setRayTracedLighting(!r->rayTracedLighting());
+        if (e.keyPressed(SDL_SCANCODE_T)) r->setRayTracedReflections(!r->rayTracedReflections());
+    }
     const int keys[3] = {SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3};
     for (int i = 0; i < 3; ++i) {
         if (e.keyPressed(keys[i])) lights.enabled[i] = !lights.enabled[i];
@@ -205,7 +135,7 @@ void handleToggleKeys(Engine& e, SceneLights& lights) {
 // Napisy: FPS i stan każdego światła (kolor: włączone/wyłączone).
 void drawHud(Engine& e, const SceneLights& lights) {
     using Color = std::array<float, 4>;
-    const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.35f, 0.35f, 0.35f, 1.0f};
+    const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.6f, 0.6f, 0.6f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
 
@@ -218,30 +148,55 @@ void drawHud(Engine& e, const SceneLights& lights) {
     const bool shadows = e.shadowsEnabled();
     line(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), lit ? green : red);
     line(std::string("Cienie     [K]: ") + (shadows ? "WŁĄCZONE" : "WYŁĄCZONE"), shadows ? green : red);
+    const Renderer* r = e.getRenderer();
+    if (r->rayTracingSupported()) {
+        const bool rtShadows = r->rayTracedShadows();
+        const bool rtLighting = r->rayTracedLighting();
+        line(std::string("Cienie      [R]: ") + (rtShadows ? "RT (promienie)" : "mapy cieni"), rtShadows ? green : grey);
+        line(std::string("Otoczenie [G]: ") + (rtLighting ? "RT (promienie)" : "klasyczne"), rtLighting ? green : grey);
+        const bool rtReflections = r->rayTracedReflections();
+        line(std::string("Odbicia    [T]: ") + (rtReflections ? "RT (promienie)" : "mapa nieba"), rtReflections ? green : grey);
+    } else {
+        line("Cienie/oświetlenie/odbicia RT [R/G/T]: brak RT w karcie", grey);
+    }
+    line("Panel renderera, czasy GPU, VSync [F6]", grey);
     y += 4.0f;
 
     int active = 0;
     for (bool on : lights.enabled) active += on ? 1 : 0;
-    line("ŚWIATŁA: " + std::to_string(active) + " aktywne (max 4)", {0.8f, 0.8f, 1.0f, 1.0f});
+    line("ŚWIATŁA: " + std::to_string(active) + " aktywne" + (lights.paused ? "  (pauza [P])" : "  (ruch, [P] - pauza)"),
+         {0.8f, 0.8f, 1.0f, 1.0f});
 
-    const char* names[3] = {"Kierunkowe (czerwony)", "Punktowe   (turkusowy)", "Reflektor  (niebieski)"};
-    const Color colors[3] = {{1.0f, 0.5f, 0.4f, 1.0f}, {0.4f, 1.0f, 0.5f, 1.0f}, {0.4f, 0.6f, 1.0f, 1.0f}};
+    const char* names[3] = {"Kierunkowe (słońce)", "Punktowe   (żarówka)", "Reflektor  (biały)"};
+    const Color colors[3] = {{1.0f, 0.85f, 0.5f, 1.0f}, {1.0f, 0.6f, 0.25f, 1.0f}, {0.85f, 0.9f, 1.0f, 1.0f}};
     for (int i = 0; i < 3; ++i) {
         line("  [" + std::to_string(i + 1) + "] " + names[i] + (lights.enabled[i] ? "  ON" : " OFF"),
              lights.enabled[i] ? colors[i] : grey);
     }
 }
 
+// GUI tylko dla panelu debugowania renderera (F6): napisy przez tekst silnika, kursor GUI pojawia się dopiero
+// przy otwartym panelu (przełącza go RenderDebugWindow) - inaczej mysz obraca kamerę.
+std::shared_ptr<GuiMgr> createGui(Engine& engine) {
+    auto gui = std::make_shared<GuiMgr>();
+    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
+                                 float z) { engine.setTextLabel(text, "ui", x, y, scale, color, z); });
+    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->enableCursor(false);
+    engine.getRenderer()->addFeature(gui);
+    return gui;
+}
+
 } // namespace
 
-// Pokaz świateł i cieni: kierunkowe, punktowe i stożkowe nad prostą sceną.
+// Pokaz świateł i cieni: kierunkowe, punktowe i stożkowe w pokoju z oknami i bryłami o różnych kształtach.
 int main() {
     Engine engine;
     if (!engine.initialize("engine3d: directional + point + spot lights", 1280, 800)) return 1;
     Scene* scene = engine.getSceneManager()->activeScene();
     if (!scene) return 1;
 
-    engine.getRenderer()->setClearColor(0.02f, 0.02f, 0.05f, 1.0f);
+    engine.getRenderer()->setClearColor(0.30f, 0.42f, 0.62f, 1.0f);   // niebo widoczne przez okno i świetlik
     engine.getRenderer()->setShadowsEnabled(true);
     engine.configureDirectionalShadow(30.0f);   // zasięg cieni słońca: 30 jednostek
     engine.setLightingEnabled(true);
@@ -250,28 +205,49 @@ int main() {
     engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
-    loadMeshes(engine.getMeshManager());
-    Material sceneMaterial;
-    sceneMaterial.name = "scene_default";
-    const MaterialHandle material = engine.getMaterialManager()->add(sceneMaterial);
-    createObstacles(scene, material);
+    loadMarkerMeshes(engine.getMeshManager());
+    shadows07::loadRoomMeshes(engine.getMeshManager());
+    Material markerMaterial;   // markery świateł (kolor > 1 w wierzchołkach - świecą bez emisji w materiale)
+    markerMaterial.name = "light_markers";
+    const MaterialHandle material = engine.getMaterialManager()->add(markerMaterial);
+    shadows07::createRoom(scene, shadows07::createRoomMaterials(engine.getMaterialManager()));
     SceneLights lights = createLights(scene, material);
 
     auto* camera = scene->createEntity("camera")->addComponent<CameraComponent>();
-    camera->getOwner()->transform().position = {0, 8, -15};
+    camera->getOwner()->transform().position = {0, 3.3f, -15};
     camera->fieldOfViewDegrees = 55;
     camera->farPlane = 1200;
     scene->setActiveCamera(camera);
-    engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, {0, 1, 0});
+    engine.getCameraController()->setPositionAndTarget(camera->getOwner()->transform().position, {0, 2.5f, 2});
 
+    // F6 - panel debugowania renderera: wybór oświetlenia/cieni (klasyczne albo RT), VSync i limit FPS, czasy GPU
+    // każdego przebiegu - tu najłatwiej porównać koszt RT. SHADOWS_RENDER_DEBUG=1 otwiera go od startu.
+    auto gui = createGui(engine);
+    RenderDebugWindow renderDebug(*gui, engine);
+    if (const char* v = std::getenv("SHADOWS_RENDER_DEBUG"); v && v[0] == '1') renderDebug.toggle();
+
+    // Do zrzutów i porównań: SHADOWS_LIGHTS=101 - które światła włączone (1/2/3), SHADOWS_TIME=<s> - stała chwila
+    // animacji (światła stoją w tym miejscu, jak po pauzie P).
+    if (const char* v = std::getenv("SHADOWS_LIGHTS")) {
+        for (int i = 0; i < 3 && v[i]; ++i) lights.enabled[i] = v[i] == '1';
+    }
     float time = 0.0f;
+    if (const char* v = std::getenv("SHADOWS_TIME")) {
+        time = static_cast<float>(std::atof(v));
+        lights.paused = true;
+    }
     engine.onUpdate = [&](float dt, Engine& e) {
         if (e.keyPressed(SDL_SCANCODE_ESCAPE)) e.requestQuit();
         handleToggleKeys(e, lights);
-        FlyCamera::update(e, dt, e.getCameraController()->moveSpeed);
-        time += dt;
+        if (e.keyPressed(SDL_SCANCODE_F6)) renderDebug.toggle();
+        renderDebug.update(dt);
+        FlyCamera::update(e, dt, e.getCameraController()->moveSpeed, !renderDebug.visible());
+        if (!lights.paused) time += dt;
         animateLights(lights, time);
-        drawHud(e, lights);
+        gui->update(e.input(), *e.getPlatform(), static_cast<float>(e.getRenderer()->width()),
+                    static_cast<float>(e.getRenderer()->height()));
+        gui->renderGui();
+        if (!renderDebug.visible()) drawHud(e, lights);
     };
 
     engine.run();

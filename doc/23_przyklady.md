@@ -36,7 +36,7 @@ package "Silnik" {
 | `04_particles` | system cząsteczek, pliki `.particle` | robisz efekty |
 | `05_gui_demo` | wszystkie widgety, paski, okna, ustawienia | robisz interfejs |
 | `06_terrain` | teren LOD, splatting, ocean, skydome, mgła | robisz świat |
-| `07_shadows` | światła kierunkowe/punktowe/reflektor, cienie | robisz oświetlenie |
+| `07_shadows` | światła kierunkowe/punktowe/reflektor, cienie w pokoju z oknami i złożonymi bryłami, cienie i oświetlenie RT | robisz oświetlenie |
 | `08_game` | pełna gra: menu, mapy, ECS, GUI, dźwięk | łączysz wszystko |
 | `09_vegetation` | roślinność, wiatr, teren | robisz lasy/trawę |
 | `10_settlers` | RTS: ekonomia, AI, transport, mgła wojny | robisz grę strategiczną |
@@ -138,9 +138,26 @@ Pokazuje:
 
 ### 07 — światła
 
-Trzy typy świateł + markery (małe siatki w miejscu świateł). Klawisze
-przełączają światła i cienie. Uczy, jak `LightSystem` zbiera światła i jak
-renderer przydziela im mapy cieni.
+Trzy typy świateł + markery (małe siatki w miejscu świateł) w pokoju
+z otwartym przodem (`room_scene.cpp`): biała ściana z oknem z kratą, czerwona
+i zielona ściana boczna (zielona ze szczelinami), sufit ze świetlikiem i podłoga
+w szachownicę. W środku bryły z `MeshBuilder`: kolumny z tokarki (`lathe`) i łuk
+z klińców, kręte schody (kliny jako graniastosłupy - pomocnik `prism`), parawan
+z kratą, wazon, torus (też `lathe` - profilem jest okrąg), wieża, kula i stożek.
+Materiały (`createRoomMaterials`): lśniąca posadzka, metal, złoto, lakier i dwa
+świecące - neonówka i lampa-kula; przy oświetleniu RT świecące bryły oświetlają
+otoczenie, a biały reflektor omiatający ściany barwi pokój światłem odbitym
+od czerwonej i zielonej ściany. `T` włącza odbicia RT - lśniąca posadzka, metalowa
+kula i złoty torus odbijają pokój (okno, neonówkę, ściany) zamiast mapy nieba.
+Słońce wpada tylko przez otwory, żarówka krąży wokół wieży, reflektor spod sufitu
+omiata podłogę; `P` zatrzymuje ruch świateł. `F6` otwiera panel renderera
+(`SHADOWS_RENDER_DEBUG=1` - od startu): wybór oświetlenia i cieni, czasy GPU
+przebiegów, ptaszki "VSync" i "Limit FPS" do pomiaru bez czekania na monitor. Klawisze przełączają światła i cienie. Uczy, jak `LightSystem` zbiera światła i jak
+renderer przydziela im mapy cieni. Na karcie ze śledzeniem promieni `R` zamienia
+mapy cieni na cienie RT, a `G` stałe światło otoczenia na oświetlenie RT
+(`Renderer::setRayTracedShadows` / `setRayTracedLighting`, doc/09 rozdz. 12a) -
+widać różnicę ostrości cieni, przyciemnienie u podstaw brył i barwne światło
+odbite od czerwonej i zielonej ściany.
 
 ### 08 — gra
 

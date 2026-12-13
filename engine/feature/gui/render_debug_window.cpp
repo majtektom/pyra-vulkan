@@ -20,9 +20,10 @@ constexpr int kReportLines = 14;      // FPS + klatka + 12 przebiegów
 constexpr float kRefreshSeconds = 0.5f;
 }
 
-// Okno 620 x 580: dwie kolumny ptaszków (każdy od razu zmienia renderer), lista podglądów, pod nią raport GPU.
+// Okno 620 x 722: dwie kolumny ptaszków (każdy od razu zmienia renderer), wybór oświetlenia, cieni i odbić (klasyczne / RT),
+// lista podglądów, pod nią raport GPU.
 RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), engine_(engine) {
-    window_ = gui_.addWindow("Renderer (debug)", 20, 180, 620, 580);
+    window_ = gui_.addWindow("Renderer (debug)", 20, 100, 620, 722);
     GuiWindow* w = window_;
     Renderer* r = engine_.getRenderer();
     int y = 26;
@@ -45,12 +46,57 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     shadows_ = check("rdbg_shadows", "Cienie", 0, [this](bool on) { engine_.setShadowsEnabled(on); });
     // Przez Engine, nie Renderer: siatkę muszą przełączyć też potoki materiałów (teren, roślinność - MaterialCompiler).
     wireframe_ = check("rdbg_wire", "Siatka", 1, [this](bool on) { engine_.setWireframeEnabled(on); });
+    // Pomiar "ile karta wyciągnie": bez VSync (Immediate) i bez limitu FPS klatki idą najszybciej, jak się da.
+    // Z VSync karta czeka na monitor i obniża zegary, więc czasy GPU są zawyżone (ENGINE_NOVSYNC=1 wygrywa z ptaszkiem).
+    vsync_ = check("rdbg_vsync", "VSync", 0, [this](bool on) {
+        engine_.setPresentMode(on ? PresentMode::Fifo : PresentMode::Immediate);
+        vsync_->setChecked(engine_.presentMode() != PresentMode::Immediate);
+    });
+    fpsLimit_ = check("rdbg_fps_limit", "Limit FPS", 1, [this](bool on) {
+        if (!on) {
+            if (engine_.frameRateLimit() > 0) savedFpsLimit_ = engine_.frameRateLimit();
+            engine_.setFrameRateLimit(0);
+        } else {
+            engine_.setFrameRateLimit(savedFpsLimit_);
+        }
+        fpsLimit_->setChecked(engine_.frameRateLimit() > 0);
+    });
+
+    // Oświetlenie i cienie: klasyczne (rasteryzacja) albo ze śledzenia promieni. Lista z podpisem; karta bez RT -
+    // wybór RT wraca do klasycznego (rayTracingSupported() = false).
+    y += 16;
+    auto combo = [&](const char* name, const char* text, std::initializer_list<const char*> items) {
+        auto* caption = new GuiStaticText(w, std::string(name) + "_label", 12, y + 9);
+        caption->setText(text);
+        auto* c = new GuiComboBox(w, name, 150, y, 300);
+        for (const char* item : items) c->addItem(item);
+        y += 36;
+        return c;
+    };
+    const bool rtSupported = r->rayTracingSupported();
+    lighting_ = combo("rdbg_lighting", "Oświetlenie:",
+                      {"klasyczne (niebo x GTAO)", rtSupported ? "RT (globalne, promienie)" : "RT - brak w karcie"});
+    lighting_->setOnSelect([this, r](const std::string&) {
+        r->setRayTracedLighting(lighting_->selectedIdx() == 1 && r->rayTracingSupported());
+        lighting_->setSelected(r->rayTracedLighting() ? 1 : 0);
+    });
+    shadowMode_ = combo("rdbg_shadow_mode", "Cienie:",
+                        {"mapy cieni", rtSupported ? "RT (promień do światła)" : "RT - brak w karcie"});
+    shadowMode_->setOnSelect([this, r](const std::string&) {
+        r->setRayTracedShadows(shadowMode_->selectedIdx() == 1 && r->rayTracingSupported());
+        shadowMode_->setSelected(r->rayTracedShadows() ? 1 : 0);
+    });
+    reflections_ = combo("rdbg_reflections", "Odbicia:",
+                         {"mapa nieba (IBL)", rtSupported ? "RT (promień odbicia)" : "RT - brak w karcie"});
+    reflections_->setOnSelect([this, r](const std::string&) {
+        r->setRayTracedReflections(reflections_->selectedIdx() == 1 && r->rayTracingSupported());
+        reflections_->setSelected(r->rayTracedReflections() ? 1 : 0);
+    });
 
     // Podgląd danych: lista wszystkich RenderDebugView, wybór od razu przełącza obraz.
-    y += 16;
     auto* label = new GuiStaticText(w, "rdbg_view_label", 12, y + 9);
     label->setText("Podgląd:");
-    view_ = new GuiComboBox(w, "rdbg_view", 110, y, 300);
+    view_ = new GuiComboBox(w, "rdbg_view", 150, y, 300);
     for (uint32_t i = 0; i < static_cast<uint32_t>(RenderDebugView::Count); ++i) {
         view_->addItem(renderDebugViewName(static_cast<RenderDebugView>(i)));
     }
@@ -86,7 +132,14 @@ void RenderDebugWindow::sync() {
     vrs_->setChecked(vk::coarseShadingActive());
     shadows_->setChecked(r->shadowsEnabled());
     wireframe_->setChecked(engine_.isWireframeEnabled());
+    vsync_->setChecked(engine_.presentMode() != PresentMode::Immediate);
+    if (engine_.frameRateLimit() > 0) savedFpsLimit_ = engine_.frameRateLimit();
+    fpsLimit_->setChecked(engine_.frameRateLimit() > 0);
+    fpsLimit_->setText(savedFpsLimit_ > 0 ? "Limit FPS (" + std::to_string(savedFpsLimit_) + ")" : "Limit FPS (brak)");
     view_->setSelected(static_cast<int>(r->debugView()));
+    lighting_->setSelected(r->rayTracedLighting() && r->rayTracingSupported() ? 1 : 0);
+    shadowMode_->setSelected(r->rayTracedShadows() && r->rayTracingSupported() ? 1 : 0);
+    reflections_->setSelected(r->rayTracedReflections() && r->rayTracingSupported() ? 1 : 0);
 }
 
 // Pokazanie okna włącza pomiar GPU (raz, potem zostaje) - bez niego raport byłby pusty - i kursor GUI

@@ -5,13 +5,13 @@
 // Wspólne dane wszystkich shaderów (set 0): bufor jednolity klatki, tablica tekstur bindless i jej sampler.
 //
 // JEDNO miejsce deklaracji - każdy shader dołącza ten plik zamiast kopiować cbuffer. Nowe pole UBO:
-// dopisać na końcu tutaj ORAZ w struct GlobalUBO w engine/render/renderer_core.cpp (ta sama kolejność).
+// dopisać na końcu tutaj ORAZ w struct GlobalUBO w engine/render/renderer_impl.h (ta sama kolejność).
 // Pola skalarne (float, uint) układają się w HLSL i C++ tak samo; float4/float4x4 wyrównane do 16 bajtów.
 // =====================================================================================
 
 #include "shared/light_types.hlsl"
 
-cbuffer GlobalUniformBufferObject : register(b0, space0)
+[[vk::binding(0, 0)]] cbuffer GlobalUniformBufferObject
 {
     column_major float4x4 view;          // świat -> kamera
     column_major float4x4 proj;          // kamera -> ekran (rzutowanie)
@@ -28,7 +28,8 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     float4 directionalShadowSplits;      // granice kaskad cieni słońca
     uint directionalShadowCascadeCount;
     uint shadowFilterQuality;            // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
-    float2 shadowPadding;
+    uint rtReflectionTextureIndex;       // odbicia RT w bindless (połowa rozdzielczości jak oświetlenie RT, rt/rt_reflect.slang)
+    float shadowPadding;
     float4 fogColor;                     // mgła odległości
     float fogStart;
     float fogEnd;
@@ -62,7 +63,11 @@ cbuffer GlobalUniformBufferObject : register(b0, space0)
     uint lightClusterDebug;              // 1 - mapa cieplna liczby świateł w klastrze (ENGINE_LIGHT_CLUSTERS_DEBUG)
     float clusterFar;                    // daleka płaszczyzna kamery - ostatni plasterek klastrów sięga aż do niej
     uint debugView;                      // podgląd zamiast obrazu (RenderDebugView w renderer.h, shared/debug_view.hlsl)
-    uint clusterPadding1;
+    uint rtFlags;                        // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT, bit 2 - odbicia RT (shared/rt_lighting.hlsl)
+    uint rtShadowTextureIndex;           // maska cieni RT w bindless (rt/rt_shadows.slang)
+    uint rtLightingTextureIndex;         // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
+    float rtLightingTexelX;              // 1 / szerokość i 1 / wysokość obrazu oświetlenia RT (i odbić RT - ten sam rozmiar)
+    float rtLightingTexelY;
 };
 
 // Numery podglądów danych (debugView w UBO) = RenderDebugView w engine/render/renderer.h. 1..kDebugLastSurfaceView
@@ -84,8 +89,8 @@ static const uint kDebugOverdraw = 13u;          // ile razy shader G-Buffera po
 static const uint kDebugLastSurfaceView = 13u;
 
 // Tablica wszystkich tekstur (bindless) - indeksy przychodzą w push constants / UBO.
-SamplerState globalSampler : register(s1, space0);
-Texture2D textures[] : register(t1, space0);
+[[vk::binding(1, 0)]] SamplerState globalSampler;
+[[vk::binding(1, 0)]] Texture2D textures[];
 
 // Tablica map cieni (kaskady słońca + atlas świateł lokalnych) - dla shaderów forward (przezroczyste, woda).
 // Przebieg deferred ma tę samą mapę we własnym zestawie (set 1) i przekazuje ją do shadeSurface().

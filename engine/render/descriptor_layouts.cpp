@@ -46,7 +46,8 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[5].binding = 5;
     bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[5].descriptorCount = 1;
-    bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+    // Compute - śledzenie promieni czyta materiał trafionego obiektu (rt/rt_common.glsl).
+    bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT |
                              VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
     // Binding 6: światła sceny (StructuredBuffer<LightData> sceneLights w globals.hlsl) - osobny bufor na klatkę.
@@ -201,6 +202,28 @@ VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device) {
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się utworzyć układu deskryptorów bufora do zapisu");
+    }
+    return layout;
+}
+
+// Układ push descriptors dla compute: binding i = types[i] (po jednym deskryptorze) - przebiegi z wieloma obrazami
+// i buforami (śledzenie promieni), żeby nie pisać osobnej funkcji dla każdego zestawu.
+VkDescriptorSetLayout createComputePushSetLayout(VkDevice device, const std::vector<VkDescriptorType>& types) {
+    std::vector<VkDescriptorSetLayoutBinding> bindings(types.size());
+    for (uint32_t i = 0; i < types.size(); ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = types[i];
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    layoutInfo.pBindings = bindings.data();
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się utworzyć układu push descriptors compute");
     }
     return layout;
 }

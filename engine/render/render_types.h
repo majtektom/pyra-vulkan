@@ -153,6 +153,7 @@ struct RenderPacket {
     VkBuffer instanceBuffer = VK_NULL_HANDLE;
     uint32_t instanceCount = 0;
     uint32_t indexCount;
+    uint32_t vertexCount = 0;   // wierzchołków w buforze (budowa BVH śledzenia promieni; 0 - nieznana, bez RT)
     Matrix4 transform;
     std::shared_ptr<MaterialInstance> material;
     MaterialHandle materialHandle{};

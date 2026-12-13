@@ -131,19 +131,13 @@ set(CMAKE_INSTALL_RPATH "$ORIGIN")
 set(SHADER_SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
 set(SHADER_BINARY_ROOT ${PROJECT_SHADER_OUTPUT_DIR})
 
-find_program(GLSLC_EXECUTABLE NAMES glslc)
-find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator)
-find_program(SLANGC_EXECUTABLE NAMES slangc)
-find_program(DXC_EXECUTABLE NAMES dxc)
-
-if(GLSLC_EXECUTABLE)
-    set(GLSL_SHADER_COMPILER ${GLSLC_EXECUTABLE})
-    set(GLSL_SHADER_COMPILER_MODE glslc)
-elseif(GLSLANG_VALIDATOR_EXECUTABLE)
-    set(GLSL_SHADER_COMPILER ${GLSLANG_VALIDATOR_EXECUTABLE})
-    set(GLSL_SHADER_COMPILER_MODE glslangValidator)
-else()
-    message(FATAL_ERROR "Neither glslc nor glslangValidator was found in PATH")
+# Shadery kompiluje wyłącznie Slang (slangc): pliki *.slang oraz starsze *.hlsl (Slang czyta składnię HLSL).
+# Najpierw kopia z tools/install_slang.sh (third_party/slang-<wersja>/), potem PATH (np. Vulkan SDK).
+file(GLOB _slang_bin_dirs "${CMAKE_CURRENT_SOURCE_DIR}/third_party/slang-*/bin")
+find_program(SLANGC_EXECUTABLE NAMES slangc HINTS ${_slang_bin_dirs})
+if(NOT SLANGC_EXECUTABLE)
+    message(FATAL_ERROR "Brak kompilatora shaderów slangc - uruchom tools/install_slang.sh (pobiera go do third_party/)")
 endif()
+message(STATUS "Kompilator shaderów: ${SLANGC_EXECUTABLE}")
 
 include(${CMAKE_CURRENT_LIST_DIR}/ShaderBundles.cmake)

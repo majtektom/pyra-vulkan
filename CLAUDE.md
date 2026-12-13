@@ -10,10 +10,16 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 ./bin/10_settlers_example         # uruchamiać z katalogu głównego repo (ścieżki assets/ są względne)
 ```
 
-- Binarki trafiają do `bin/`, shadery HLSL kompiluje **glslangValidator** (dxc jest opcjonalny; CMake wybiera dxc, gdy jest w `PATH`) do `bin/assets/shaders/`.
+- Binarki trafiają do `bin/`, shadery kompiluje **Slang** (`slangc`; `tools/install_slang.sh` pobiera go do
+  `third_party/slang-<wersja>/` - pakiety `slang`/`slang-devel` Fedory to inna biblioteka) do `bin/assets/shaders/`.
+  Nowe shadery piszemy w `.slang` (wpis `nazwa.comp.slang=katalog/plik.slang@funkcja`), starsze `.hlsl` Slang czyta jako
+  HLSL. Bindingi tylko `[[vk::binding(n, set)]]` (nie `register`); tekstura + sampler pod jednym bindingiem = jeden
+  combined image sampler (ostrzeżenie 39001 wyłączone). Skille Slanga: `slang-port-hlsl`, `slang-port-hlsl-templates`,
+  `slang-numeric-generics` (`.agents/skills/`). Slang wymaga funkcji karty `shaderFloat16`/`shaderInt16` (f16tof32),
+  `shaderDemoteToHelperInvocation` (discard), `shaderDrawParameters` (SV_InstanceID) - sprawdza je wybór karty.
 - Tekstury: BMP/TGA/DDS przez `TextureAssetLoader`, `.ktx2` przez opcjonalny libktx (KTX::ktx, biblioteka systemowa albo
   `third_party/KTX-Software-*`), PNG/JPG przez SDL3_image (`platform/image_loader`). Bez libktx `.ktx2` zgłasza błąd z podpowiedzią.
-- `cmake/ShaderBundles.cmake` śledzi też `shared/*.hlsl` i `*_common.hlsl` — zmiana include przebudowuje shadery.
+- `cmake/ShaderBundles.cmake` śledzi też `shared/*.hlsl|slang` i `*_common.hlsl|slang` — zmiana include przebudowuje shadery.
 - Nowy przykład: katalog w `examples/NN_nazwa/` + `add_subdirectory` w `examples/CMakeLists.txt`,
   `target_link_libraries(... PRIVATE engine3d)`. Nowy plik .cpp przykładu trzeba dopisać do jego `CMakeLists.txt`.
 - Optymalizacje całego programu (opcje CMake, domyślnie wyłączone - przebudowa po zmianie pliku 4 s -> 13 s):
@@ -66,6 +72,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO (materiał x GTAO; podgląd panelu F6). Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
+- Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/09 rozdz. 12a): `renderer_raytracing.cpp` buduje
+  BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS co klatkę z paczek cieni),
+  `renderer_rt_passes.cpp` - cienie RT (`rt/rt_shadows.slang`: maska bitów świateł listy klastra, deferred bierze listę
+  przez `lightsInCluster`; przy cieniach RT światła lokalne nie dostają atlasu map cieni - `assignShadowSlots`, kaskady słońca zostają dla mgły) i oświetlenie RT (`rt/rt_gi.slang` promienie + `rt_gi_denoise.slang` światło/czas/à-trous,
+  zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`. Odczyt w deferred: `shared/rt_lighting.hlsl` -> pola `rt*` w `SurfaceData`.
+  Panel F6: listy "Oświetlenie"/"Cienie"/"Odbicia"; `ENGINE_RT_GI=1`, `ENGINE_RT_SHADOWS=1`, `ENGINE_RT_REFLECTIONS=1`, `ENGINE_RAYTRACING=0`. Bufory siatek
+  mają przy RT adres GPU (`MeshManager::rtUsage_`), wycofany bufor kasuje BLAS (`setBufferRetiredCallback`). Teren w BVH
+  to rzadsza siatka CPU - o trafieniu terenu decyduje `acceptCandidate` (`rt_common.slang`, `terrainHeightAt`).
 - Etykiety Vulkan (RenderDoc/Nsight): sekcje profilera GPU (`gpuProfiler_->scope`) są też etykietami; własne -
   `vk::DebugLabel`, nazwy obiektów `VulkanImage::setName`/`VulkanBuffer::setName`/`vk::setObjectName`
   (`render/backend/debug_utils.h`, bez zależności od biblioteki Vulkana - linkują go testy). `ENGINE_DEBUG_LABELS=0` wyłącza.
@@ -94,7 +108,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `fog_volume.hlsl` i `fog_composite.hlsl` razem). `VK_KHR_robustness2`: `ENGINE_ROBUSTNESS=0|1|2` (domyślnie 1 -
   obrazy i puste deskryptory, 2 - też bufory).
 - Panel debugowania renderera `RenderDebugWindow` (`feature/gui/render_debug_window.h`): F6 w 08_game
-  (`GAME08_RENDER_DEBUG=1`), 03_flyaround (`FLY_RENDER_DEBUG=1`) i 15_lights_materials (`LM_RENDER_DEBUG=1`) - ptaszki efektów i czasy GPU na ekranie.
+  (`GAME08_RENDER_DEBUG=1`), 03_flyaround (`FLY_RENDER_DEBUG=1`), 07_shadows (`SHADOWS_RENDER_DEBUG=1`) i 15_lights_materials (`LM_RENDER_DEBUG=1`) - ptaszki efektów i czasy GPU na ekranie; ptaszki "VSync" i "Limit FPS" (`Engine::frameRateLimit`) - pomiar bez czekania na monitor.
   Nowy przełącznik efektu renderera = setter + getter w `Renderer` i ptaszek w panelu. Lista "Podgląd" =
   `Renderer::setDebugView(RenderDebugView)` (`ENGINE_DEBUG_VIEW=<numer>`): albedo, normalne, głębia, chropowatość,
   metaliczność, AO, emisja, lakier, samo światło, cień słońca, kaskady, odbicia IBL (liczy `shadeSurface` - deferred
@@ -230,9 +244,9 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   15_lights_materials (`material_gallery.cpp`, `LM_VIEW=2`; kamera `LM_CAMERA=x,y,z,celX,celY,celZ`).
 - Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
   idą wtedy potokiem `gbufferDoubleSidedPipeline_`, a `shadeGBuffer` odwraca normalną tylnej strony (`SV_IsFrontFace`).
-- Obraz zapisywany z compute (`RWTexture*`): glslang bez atrybutu deklaruje format `Rgba32f` - obraz innego formatu
-  (np. R16G16B16A16) dostaje niezdefiniowane wartości. Dopisać `[[spv::format_rgba16f]]` (glslang) i
-  `[[vk::image_format("rgba16f")]]` (dxc), sprawdzić `spirv-dis ... | grep TypeImage`. Wpisy walidacji w logu mają
+- Obraz zapisywany z compute (`RWTexture*`): bez atrybutu kompilator deklaruje format `Rgba32f` - obraz innego formatu
+  (np. R16G16B16A16) dostaje niezdefiniowane wartości. Dopisać `[[vk::image_format("rgba16f")]]`,
+  sprawdzić `spirv-dis ... | grep TypeImage`. Wpisy walidacji w logu mają
   znacznik `[VALIDATION]` - szukać bez rozróżniania wielkości liter (`grep -ci '\[validation\]'`).
 - Pozycja myszy SDL to (0,0) przed pierwszym ruchem — przewijanie krawędzią ekranu dopiero po ruchu myszy.
 - Kółko myszy: używać `InputSnapshot::mouseWheelF` (float), nie wersji int.
@@ -400,7 +414,7 @@ Ciała: Zorza, Modra (dom), Perła, Rdza (`kTarget`), Żar (`kInner`, bliżej gw
 Misje: `MissionKind`/`Goal` (`newGame`, `goalReached`, `missionTarget_`). Misja L1 (`MissionKind::Lagrange`): punkt `sim/lagrange.h`, planista `planner_lagrange.cpp` (`toLagrange`, `holdL1`, `aimAtL1`), autopilot `AutoTask::Lagrange`, cele `ReachL1`/`HoldL1` (`updateL1Hold`). Baza na każdym ciele (płaski plac na równiku, na Modrej wyrzutnia):
 `PlanetTerrain::baseDir`, `FlightSim::baseDistance`, ocena lądowania `sim/landing_score.h`; autopilot celuje w bazę (`Autopilot::aimAtBase`). Kursor systemowy GUI: `InputSnapshot::mouseDeltaX` jest wtedy zawsze 0 - gra liczy ruch myszy z `mouseX/Y`.
 Pułapki: ciała połączone przegubem nie zderzają się (zaczepy wyrzutni trzyma osobne ciało `anchor_`, nie platforma); blok push
-constants w HLSL to `[[vk::push_constant]] cbuffer`, nie zmienna struct (glslang); swapchain jest sRGB - kolory HUD liniowe
+constants w HLSL to `[[vk::push_constant]] cbuffer` (w `.slang`: `[[vk::push_constant]] ConstantBuffer<T>`); swapchain jest sRGB - kolory HUD liniowe
 (ciemne = bardzo małe wartości); mgła odległości wyłączona (`setFogEnabled(false)` po `applyAll`), bo zastępuje ją atmosfera;
 kosmos wymaga `Renderer::setSunHorizonEnabled(false)`, inaczej światło z dołu (y < 0) nie rzuca cieni;
 `LightComponent::direction` światła kierunkowego to kierunek DO słońca.

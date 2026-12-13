@@ -212,7 +212,7 @@ float3 shadowMapPreview(int2 pixel)
 // Piksel ekranu: scena (ekspozycja, krzywa, FXAA), nałożenie GUI, kodowanie dla ekranu (outputMode).
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
-    const int3 pixel = int3(input.position.xy, 0);
+    const int3 pixel = int3(int2(input.position.xy), 0);
     float3 color;
     if (debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
         color = shadowMapPreview(pixel.xy);

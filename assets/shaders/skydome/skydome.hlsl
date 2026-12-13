@@ -417,7 +417,7 @@ float4 fragmentClouds(FragmentInput input) : SV_Target0
  * @brief Compute: wypełnia tablicę nieba (jeden wątek = jeden teksel), raz na klatkę przed rysowaniem
  * (SkydomeRenderer::preRender). Te same push constants co niebo - ta sama kamera, słońce i powietrze.
  */
-[[vk::binding(0, 1)]] [[spv::format_rgba16f]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyLutTarget;
+[[vk::binding(0, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyLutTarget;
 
 [numthreads(8, 8, 1)]
 void mainSkyLut(uint3 id : SV_DispatchThreadID)

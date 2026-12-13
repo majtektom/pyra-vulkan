@@ -1,3 +1,6 @@
+#ifndef ENGINE3D_SLANGC
+#define ENGINE3D_SLANGC "slangc"   // CMake podaje pełną ścieżkę (third_party/slang-*)
+#endif
 #include "core/logger.h"
 #include <cstdio>
 #include <cstdlib>
@@ -115,25 +118,15 @@ void ShaderHotReload::recompile(const std::string& shaderName) {
     std::string outDir = outputDir_ + "/" + shaderName;
     mkdir(outDir.c_str(), 0755); // Upewniamy się, że katalog docelowy na binary istnieje.
 
-    // Funkcja lambda kompilująca shader za pomocą zewnętrznych programów systemowych:
+    // Funkcja lambda kompilująca shader tym samym kompilatorem i flagami co build (slangc, cmake/ShaderBundles.cmake).
+    // Ścieżkę do slangc podaje CMake (ENGINE3D_SLANGC); include względem katalogu źródeł shaderów.
     auto compile = [&](const std::string& stage, const std::string& entry, const std::string& out) -> bool {
-        std::string glslangStage = stage;
-        if (stage == "hull") glslangStage = "tesc";
-        else if (stage == "domain") glslangStage = "tese";
-
-        // Podejście 1: glslangValidator - tym samym kompilatorem, którego używa build projektu.
-        std::string cmd = "glslangValidator -V -D -e " + entry + " -S " + glslangStage +
-                          " \"" + src + "\" -o \"" + out + "\" 2>&1";
-        if (system(cmd.c_str()) == 0) return true;
-
-        std::string dxcStage = stage;
-        if (stage == "vert") dxcStage = "vs_6_0";
-        else if (stage == "frag") dxcStage = "ps_6_0";
-        else if (stage == "hull") dxcStage = "hs_6_0";
-        else if (stage == "domain") dxcStage = "ds_6_0";
-
-        // Podejście 2 (fallback): dxc, gdy jest zainstalowany.
-        cmd = "dxc -spirv -T " + dxcStage + " -E " + entry + " \"" + src + "\" -Fo \"" + out + "\" 2>&1";
+        std::string slangStage = stage;
+        if (stage == "vert") slangStage = "vertex";
+        else if (stage == "frag") slangStage = "fragment";
+        const std::string cmd = std::string("\"") + ENGINE3D_SLANGC + "\" \"" + src + "\" -entry " + entry +
+                                " -stage " + slangStage + " -target spirv -profile spirv_1_6 -I \"" + shaderDir_ +
+                                "\" -fvk-use-entrypoint-name -matrix-layout-column-major -warnings-disable 39001,41012 -o \"" + out + "\" 2>&1";
         return system(cmd.c_str()) == 0;
     };
 
