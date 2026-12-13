@@ -6,10 +6,14 @@
 //
 // Wyjście (RGBA32F, liczby całkowite zapisane dokładnie w float): x - bity 0..23 maski, y - 24..47, z - 48..63,
 // w - numer klastra użyty przez ten przebieg (deferred bierze listę świateł z tego samego klastra - bez ryzyka,
-// że zaokrąglenie na granicy klastrów da inną listę niż tu). Odczyt: rtShadowBit (shared/rt_lighting.hlsl).
+// że zaokrąglenie na granicy klastrów da inną listę niż tu). Odczyt: rtShadowBit (shared/rt_lighting.slang).
 // =====================================================================================
 
-#include "rt/rt_common.slang"
+import rt.rt_common;
+import shared.light_types;
+import shared.light_clusters;
+import shared.globals;
+import rt.rt_push_common;
 
 [[vk::binding(4, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> shadowMask;
 
@@ -55,7 +59,7 @@ void mainShadows(uint3 id : SV_DispatchThreadID)
             if (dist >= light.params.z * kLightReachFactor) continue;   // poza zasięgiem - i tak nie świeci
             dir = toLight / max(dist, 1e-4);
             // Bez samej lampy: klosz, żarówka czy płomień otaczają światło i byłyby w BVH przeszkodą. Jak mapa cieni,
-            // która zaczyna się kPointShadowNear od światła (light_types.hlsl).
+            // która zaczyna się kPointShadowNear od światła (light_types.slang).
             tMax = max(dist - kPointShadowNear, 0.0);
         }
         // Światło z tyłu powierzchni jej nie oświetla (shadeSurface i tak pominie) - bez promienia.

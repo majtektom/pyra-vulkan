@@ -106,7 +106,7 @@ private:
         uint32_t pad = 0;                                    // Dopełnienie do 16 bajtów (wyrównanie macierzy w bloku).
         Matrix4 captureViewProj{};                           // kierunek -> ściana sześcianu (bez przesunięcia kamery)
     };
-    static_assert(sizeof(PushConstants) == 96, "układ = blok SkyboxPushConstants w skybox.hlsl");
+    static_assert(sizeof(PushConstants) == 96, "układ = blok SkyboxPushConstants w skybox.slang");
  
     float exposure_ = 0.7f;
     TextureHandle textureFb_{};

@@ -1,4 +1,4 @@
-// renderer_ao.cpp - GTAO: zasłonięcie światła otoczenia liczone z G-Buffera (opis metody: assets/shaders/ao/gtao.hlsl).
+// renderer_ao.cpp - GTAO: zasłonięcie światła otoczenia liczone z G-Buffera (opis metody: assets/shaders/ao/gtao.slang).
 //
 // Kolejność w klatce: G-Buffer -> [GTAO: mainAo (połowa rozdzielczości) -> mainBlur] -> deferred. Wynik trafia do
 // tablicy bindless pod nazwą "gtao" (osobny obraz na klatkę w locie), deferred czyta go w shadeSurface i mnoży
@@ -9,7 +9,7 @@ namespace engine3d {
 
 namespace {
 
-// Blok push constants z gtao.hlsl (AoPush).
+// Blok push constants z gtao.slang (AoPush).
 struct AoPush {
     float view[16];
     float projX = 0.0f, projY = 0.0f;

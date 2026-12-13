@@ -296,7 +296,7 @@ VkPipeline createComputePipeline(VkDevice device, VkPipelineLayout layout, const
     info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     info.stage.module = comp;
-    info.stage.pName = entry;   // nazwa funkcji z pliku .hlsl (add_shader_bundle: plik@funkcja)
+    info.stage.pName = entry;   // nazwa funkcji z pliku .slang (add_shader_bundle: plik@funkcja)
     info.layout = layout;
     VkPipeline pipeline = VK_NULL_HANDLE;
     if (vkCreateComputePipelines(device, pipelineCache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {

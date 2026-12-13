@@ -12,7 +12,10 @@
 // uśrednianie w czasie i rozmycie (szum jednego promienia).
 // =====================================================================================
 
-#include "rt/rt_common.slang"
+import rt.rt_common;
+import shared.material_data;
+import shared.globals;
+import rt.rt_push_common;
 
 [[vk::binding(4, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hitAlbedo;    // rgb - kolor trafionej powierzchni, a - słońce ją widzi (0/1)
 [[vk::binding(5, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hitNormal;    // xyz - jej normalna (pudło: kierunek promienia), w - odległość (< 0 - pudło)

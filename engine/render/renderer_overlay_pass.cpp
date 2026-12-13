@@ -45,7 +45,7 @@ void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const Re
 
 // Część 3: nakładki (GUI, tekst) na osobnej warstwie uiImages_ z własnym, wyczyszczonym buforem głębokości.
 // Warstwa zaczyna od przezroczystej czerni (0,0,0,0); mieszanie Alpha zostawia w niej kolor przemnożony przez alfę
-// i pokrycie, a przebieg końcowy (tonemap.hlsl) nakłada ją na scenę. Dzięki temu GUI nie przechodzi przez krzywą
+// i pokrycie, a przebieg końcowy (tonemap.slang) nakłada ją na scenę. Dzięki temu GUI nie przechodzi przez krzywą
 // tonemapowania i ma na ekranie HDR jasność bieli papieru. Zwraca false, gdy nie ma żadnej aktywnej nakładki.
 bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex) {
     if (!hasActiveFeature(IRenderFeature::Stage::Overlay)) return false;

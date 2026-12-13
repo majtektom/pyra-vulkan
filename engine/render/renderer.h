@@ -45,13 +45,13 @@ struct ImpostorBakeResult;
  * po ekstrakcji paczek). RenderExtractionSystem odrzuca nimi całe komórki obiektów poza kadrem.
  * valid = false (pierwsza klatka, zmiana sceny): nie wiadomo - wszystko może rzucać cień.
  */
-// Tonemapowanie (renderer_tonemap.cpp, assets/shaders/post/tonemap.hlsl): jak jasność sceny HDR zamienić na
+// Tonemapowanie (renderer_tonemap.cpp, assets/shaders/post/tonemap.slang): jak jasność sceny HDR zamienić na
 // kolor ekranu 0..1. None - samo obcięcie (wygląd jak przed wprowadzeniem HDR), Aces - filmowa krzywa ACES,
 // AgX - neutralniejsza krzywa z Blendera (jasne kolory blakną w stronę bieli).
 enum class ToneMapping : uint32_t { None = 0, Aces = 1, AgX = 2 };
 
 // Podgląd danych renderera zamiast obrazu (panel F6, Renderer::setDebugView, ENGINE_DEBUG_VIEW=<numer>).
-// Numery = stałe kDebug* w assets/shaders/shared/globals.hlsl. Widoki powierzchni (Albedo..Reflections) liczy
+// Numery = stałe kDebug* w assets/shaders/shared/globals.slang. Widoki powierzchni (Albedo..Reflections) liczy
 // shadeSurface - deferred i obiekty forward (szkło, woda) tak samo; Overdraw - G-Buffer i deferred (wymaga przebudowy
 // potoków - zmieniać przez Engine::setRenderDebugView); ShadowMap i HdrLuminance - przebieg końcowy.
 // W podglądzie tonemapowanie jest wyłączone (krzywa, ekspozycja, bloom i FXAA zmieniałyby wartości).

@@ -63,10 +63,10 @@ constexpr int kMaxFrames = Renderer::kMaxFrames;
 constexpr int kMaxDescriptorSets = 64;
 
 // Najwięcej świateł w klatce (kierunkowe + lokalne). Leżą w buforze sceneLights (binding 6 setu klatki), a światła
-// lokalne liczy się tylko w klastrach, do których sięgają (renderer_lights.cpp, shared/light_clusters.hlsl).
+// lokalne liczy się tylko w klastrach, do których sięgają (renderer_lights.cpp, shared/light_clusters.slang).
 constexpr int kMaxLights = 256;
 // Klastry widoku: 16 x 9 prostokątów ekranu x 24 plasterki głębokości, na klaster 64 liczby (liczba + 63 numery
-// świateł) - te same stałe w shared/light_clusters.hlsl.
+// świateł) - te same stałe w shared/light_clusters.slang.
 constexpr uint32_t kLightClusterCount = 16 * 9 * 24;
 constexpr uint32_t kLightClusterStride = 64;
 constexpr int kShadowCascades = 4;
@@ -84,12 +84,12 @@ constexpr float kShadowFadeSeconds = 0.3f;
 constexpr float kShadowKeepBonus = 0.25f;
 constexpr uint32_t kLocalShadowLayer = kShadowCascades;
 // Światło punktowe ma kostkę cieni: 6 widoków po 90 stopni w kafelkach 3x2 swojej ćwiartki atlasu
-// (shader: shared/shadow_pcf.hlsl, ta sama bliska płaszczyzna kPointShadowNear w light_types.hlsl).
+// (shader: shared/shadow_pcf.slang, ta sama bliska płaszczyzna kPointShadowNear w light_types.slang).
 constexpr uint32_t kPointShadowFaces = 6;
 constexpr float kPointShadowNear = 0.5f;
-// Światło lokalne sięga do range * kLightReachFactor (range = połowa jasności; shader light_eval.hlsl wygasza
+// Światło lokalne sięga do range * kLightReachFactor (range = połowa jasności; shader light_eval.slang wygasza
 // je do zera na tej odległości). Na tyle samo sięgają mapy cieni - inaczej cienie urywałyby się wcześniej
-// niż światło (= kLightReachFactor w light_types.hlsl).
+// niż światło (= kLightReachFactor w light_types.slang).
 constexpr float kLightReachFactor = 2.5f;
 constexpr uint32_t kShadowLayerCount = kShadowCascades + 1;
 
@@ -132,7 +132,7 @@ struct GlobalUBO {
     float directionalShadowSplits[4];
     uint32_t directionalShadowCascadeCount;
     uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
-    uint32_t rtReflectionTextureIndex;   // odbicia RT w bindless (= globals.hlsl)
+    uint32_t rtReflectionTextureIndex;   // odbicia RT w bindless (= globals.slang)
     float _shadowPadding;
     float fogColor[4];
     float fogStart;
@@ -167,7 +167,7 @@ struct GlobalUBO {
     uint32_t lightClusterDebug;        // mapa cieplna liczby świateł w klastrze
     float clusterFar;                  // daleka płaszczyzna kamery - koniec ostatniego plasterka
     uint32_t debugView;                // RenderDebugView - podgląd danych zamiast obrazu (panel F6)
-    uint32_t rtFlags;                  // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT (rt_lighting.hlsl)
+    uint32_t rtFlags;                  // śledzenie promieni: bit 0 - oświetlenie RT, bit 1 - cienie RT (rt_lighting.slang)
     uint32_t rtShadowTextureIndex;     // maska cieni RT w bindless (rt/rt_shadows.slang)
     uint32_t rtLightingTextureIndex;   // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
     float rtLightingTexelX;            // 1 / rozmiar obrazu oświetlenia RT
@@ -175,7 +175,7 @@ struct GlobalUBO {
 };
 
 // Parametry przebiegów śledzenia promieni (RtPushData w rt/rt_push_common.slang) - jeden blok dla promieni cieni,
-// promieni oświetlenia i kroków odszumiania. Kamera, światła i klastry są w UBO klatki (shared/globals.hlsl).
+// promieni oświetlenia i kroków odszumiania. Kamera, światła i klastry są w UBO klatki (shared/globals.slang).
 struct RtPush {
     float prevViewProj[16];   // widok-rzut poprzedniej klatki (reprojekcja historii oświetlenia)
     uint32_t outWidth, outHeight;    // rozmiar obrazu wyjścia przebiegu
@@ -351,8 +351,8 @@ public:
     [[nodiscard]] int latestDepthTilesSlot() const;
     bool depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const;
 
-    // GTAO (renderer_ao.cpp, ao/gtao.hlsl): po G-Bufferze zasłonięcie światła otoczenia w połowie rozdzielczości
-    // + rozmycie; deferred mnoży przez nie światło otoczenia (surface_lighting.hlsl). ENGINE_AO=0 - wyłączone.
+    // GTAO (renderer_ao.cpp, ao/gtao.slang): po G-Bufferze zasłonięcie światła otoczenia w połowie rozdzielczości
+    // + rozmycie; deferred mnoży przez nie światło otoczenia (surface_lighting.slang). ENGINE_AO=0 - wyłączone.
     void createAoResources();
     void destroyAoResources();
     void recordAmbientOcclusion(VkCommandBuffer cmd, const RenderView& view);
@@ -406,10 +406,10 @@ public:
     void fillRtPush(RtPush& push, uint32_t outWidth, uint32_t outHeight) const;
     void prepareRayTracingImages(VkCommandBuffer cmd);
 
-    // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.hlsl): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
+    // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.slang): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
     // 6 ścian sześcianu, compute rozmywa je dla kolejnych chropowatości (poziomy mip) - environmentSpecular czyta wynik
     // z bindingu 4 setu klatki. ENGINE_IBL=0 - wyłączone, ENGINE_IBL_INTERVAL=<klatki>, ENGINE_IBL_INTENSITY=<x>.
-    // Światła w klastrach (renderer_lights.cpp, lighting/light_cluster_build.hlsl): bufor świateł klatki (binding 6)
+    // Światła w klastrach (renderer_lights.cpp, lighting/light_cluster_build.slang): bufor świateł klatki (binding 6)
     // i listy świateł na klaster (binding 7), liczone compute na początku klatki. ENGINE_LIGHT_CLUSTERS=0 - każdy
     // piksel liczy wszystkie światła (porównanie), ENGINE_LIGHT_CLUSTERS_DEBUG=1 - mapa cieplna klastrów.
     void createLightClusterResources();
@@ -575,7 +575,7 @@ public:
     // Mgła wojny: tekstura widoczności R8 kFogOfWarSize^2, osobna na każdą klatkę w locie (na początku klatki, po jej
     // timeline, CPU kopiuje dane prosto do jej obrazu - hostImageCopy; bez wyścigu z klatką, która jeszcze czyta
     // poprzednią wersję). Shadery czytają ją z tablicy bindless
-    // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/surface_lighting.hlsl, applyAtmosphere().
+    // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/surface_lighting.slang, applyAtmosphere().
     // ---------------------------------------------------------------------------------
     static constexpr uint32_t kFowSize = Renderer::kFogOfWarSize;
     VulkanImage fowImage_[kMaxFrames];
@@ -852,7 +852,7 @@ private:
     static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kUiColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
     static constexpr VkFormat kBloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    // Push constants przebiegu końcowego - ten sam układ co cbuffer TonemapPush w post/tonemap.hlsl.
+    // Push constants przebiegu końcowego - ten sam układ co cbuffer TonemapPush w post/tonemap.slang.
     struct TonemapPush {
         float exposure;
         uint32_t mode;            // ToneMapping
@@ -862,13 +862,13 @@ private:
         float peakNits;
         uint32_t debugView;       // 1 - mapa jasności HDR, 2 - mapy cieni (RenderDebugView)
         float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
-        uint32_t antialiasing;    // 1 - FXAA (shared/fxaa.hlsl)
+        uint32_t antialiasing;    // 1 - FXAA (shared/fxaa.slang)
         uint32_t shadowCascades;  // podgląd map cieni: kaskady słońca w użyciu
         uint32_t shadowLocalLayer; // podgląd map cieni: warstwa atlasu świateł lokalnych
         uint32_t pad;
     };
-    static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.hlsl");
-    // Push constants przebiegu bloom (post/bloom.hlsl): próg jasności, rozmycie i ekspozycja.
+    static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.slang");
+    // Push constants przebiegu bloom (post/bloom.slang): próg jasności, rozmycie i ekspozycja.
     struct BloomPush {
         float invSizeX;   // 1 / szerokość obrazu bloom
         float invSizeY;   // 1 / wysokość obrazu bloom
@@ -879,7 +879,7 @@ private:
         float exposure;   // ekspozycja sceny (próg na tych samych wartościach co tonemapowanie)
         float pad;
     };
-    static_assert(sizeof(BloomPush) == 32, "BloomPush musi odpowiadać blokowi w bloom.hlsl");
+    static_assert(sizeof(BloomPush) == 32, "BloomPush musi odpowiadać blokowi w bloom.slang");
     void createHdrTargets();          // zależne od rozdzielczości - przy starcie i zmianie okna
     void destroyHdrTargets();
     void createTonemapResources();    // raz przy starcie: układ, ustawienia z ENGINE_*, potok
@@ -933,14 +933,14 @@ private:
 
     std::vector<std::unique_ptr<VulkanBuffer>> uniformBuffers_;
 
-    // Instancing: macierze obiektów rysowanych jednym poleceniem (binding 3 setu 0, shared/instancing.hlsl).
+    // Instancing: macierze obiektów rysowanych jednym poleceniem (binding 3 setu 0, shared/instancing.slang).
     // Osobny bufor na każdą klatkę w locie (jak UBO) - zapis CPU nie nadpisze danych czytanych przez GPU.
     // Bufor wypełniamy od początku w każdej klatce (cienie, potem G-Buffer); gdy się zapełni, kolejne paczki
     // rysujemy po staremu, pojedynczo.
     static constexpr uint32_t kMaxInstancesPerFrame = 65536;
     std::vector<std::unique_ptr<VulkanBuffer>> instanceBuffers_;
     uint32_t instancesUsed_ = 0;
-    // Bufor materiałów (binding 5 setu 0, shared/material_data.hlsl): rekord GpuMaterialData na każdy RÓŻNY materiał
+    // Bufor materiałów (binding 5 setu 0, shared/material_data.slang): rekord GpuMaterialData na każdy RÓŻNY materiał
     // klatki, numer rekordu idzie w push constants (ObjectPushConstants::materialIndex). Osobny bufor na klatkę w locie.
     // Mapa skrót -> numer rekordu żyje między klatkami (bez alokacji), czyszczona na początku każdej.
     static constexpr uint32_t kMaxMaterialsPerFrame = 8192;

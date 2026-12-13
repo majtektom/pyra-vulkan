@@ -7,7 +7,7 @@ namespace engine3d {
 
 namespace {
 
-// Blok push constants shadera impostor_bake.hlsl (ten sam układ).
+// Blok push constants shadera impostor_bake.slang (ten sam układ).
 struct BakePush {
     float origin[4];
     float right[4];
@@ -17,7 +17,7 @@ struct BakePush {
     float alphaCutoff;
     float pad[3];
 };
-static_assert(sizeof(BakePush) == 96, "BakePush musi odpowiadać blokowi w impostor_bake.hlsl");
+static_assert(sizeof(BakePush) == 96, "BakePush musi odpowiadać blokowi w impostor_bake.slang");
 
 constexpr VkFormat kBakeColorFormat = VK_FORMAT_R8G8B8A8_UNORM;   // jak tekstury z pamięci (loadTextureFromRgba8)
 constexpr VkFormat kBakeDepthFormat = VK_FORMAT_D32_SFLOAT;

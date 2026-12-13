@@ -29,7 +29,7 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[2].descriptorCount = 1;
     bindings[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
-    // Binding 3: macierze instancji (StructuredBuffer w globals.hlsl, shared/instancing.hlsl) - osobny bufor na klatkę.
+    // Binding 3: macierze instancji (StructuredBuffer w globals.slang, shared/instancing.slang) - osobny bufor na klatkę.
     bindings[3].binding = 3;
     bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[3].descriptorCount = 1;
@@ -41,7 +41,7 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[4].descriptorCount = 1;
     bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
-    // Binding 5: rekordy materiałów klatki (StructuredBuffer w shared/material_data.hlsl, GpuMaterialData) - shader
+    // Binding 5: rekordy materiałów klatki (StructuredBuffer w shared/material_data.slang, GpuMaterialData) - shader
     // wybiera rekord numerem z push constants (materialIndex). Osobny bufor na klatkę, jak instancje.
     bindings[5].binding = 5;
     bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -50,8 +50,8 @@ VkDescriptorSetLayout createFrameDescriptorSetLayout(VkDevice device, uint32_t b
     bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT |
                              VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
-    // Binding 6: światła sceny (StructuredBuffer<LightData> sceneLights w globals.hlsl) - osobny bufor na klatkę.
-    // Binding 7: listy świateł klastrów (shared/light_clusters.hlsl) - zapisuje je compute na początku klatki.
+    // Binding 6: światła sceny (StructuredBuffer<LightData> sceneLights w globals.slang) - osobny bufor na klatkę.
+    // Binding 7: listy świateł klastrów (shared/light_clusters.slang) - zapisuje je compute na początku klatki.
     for (uint32_t b = 6; b <= 7; ++b) {
         bindings[b].binding = b;
         bindings[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -187,7 +187,7 @@ VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device) {
 }
 
 // Jeden bufor do zapisu w compute (RWStructuredBuffer, binding 0), podawany przez push descriptor - np. listy
-// świateł klastrów (lighting/light_cluster_build.hlsl).
+// świateł klastrów (lighting/light_cluster_build.slang).
 VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device) {
     VkDescriptorSetLayoutBinding binding{};
     binding.binding = 0;

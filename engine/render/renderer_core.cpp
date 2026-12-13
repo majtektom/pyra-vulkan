@@ -581,7 +581,7 @@ void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
             img.pixels[i * 4 + 3] = 255;
         }
     } else if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) {
-        // HDR10: PQ -> nity -> względem bieli papieru, barwy BT.2020 -> sRGB/BT.709 (odwrotna macierz z tonemap.hlsl).
+        // HDR10: PQ -> nity -> względem bieli papieru, barwy BT.2020 -> sRGB/BT.709 (odwrotna macierz z tonemap.slang).
         const bool redLow = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;   // A2B10G10R10: czerwony w najniższych bitach
         const float m[3][3] = {{1.6605f, -0.5876f, -0.0728f}, {-0.1246f, 1.1329f, -0.0083f}, {-0.0182f, -0.1006f, 1.1187f}};
         const float scale = 10000.0f / paperWhite;
@@ -621,7 +621,7 @@ GpuInstanceData* Renderer::RendererImpl::allocateInstances(uint32_t count, uint3
     return mapped + base;
 }
 
-// Wypełnia UBO klatki (GlobalUBO, w shaderach `globals.hlsl`): kamera, macierze kaskad cieni, światła, mgła, niebo,
+// Wypełnia UBO klatki (GlobalUBO, w shaderach `globals.slang`): kamera, macierze kaskad cieni, światła, mgła, niebo,
 // ustawienia AO. Zapis do bufora slotu tej klatki - GPU skończyło go czytać (czekaliśmy na timeline).
 void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     GlobalUBO ubo{};
@@ -732,7 +732,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
             for (uint32_t cascade = 0; cascade < activeShadowCascades_; ++cascade) {
                 const float splitFar = depthToT(dirShadowSplitDepths_[cascade]);
                 l.lightViewProj[cascade] = buildDirectionalCascadeMatrix(frustumCorners, shadowDir, previousSplit, splitFar);
-                // Odbiorcy tej kaskady (shadow_pcf.hlsl): kaskada 0 - od kamery (bliżej niż start też jej używa),
+                // Odbiorcy tej kaskady (shadow_pcf.slang): kaskada 0 - od kamery (bliżej niż start też jej używa),
                 // dalsze - od 90% poprzedniej (tam shader miesza obie).
                 float receiverNear = 0.0f;
                 if (cascade > 0) {
@@ -767,7 +767,7 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     }
 
     uploadLights(ubo, view);
-    // Śledzenie promieni: które wyniki RT czyta deferred (rt_lighting.hlsl) i gdzie leżą w tablicy bindless.
+    // Śledzenie promieni: które wyniki RT czyta deferred (rt_lighting.slang) i gdzie leżą w tablicy bindless.
     ubo.rtFlags = (rtLightingActive() ? 1u : 0u) | (rtShadowsActive() ? 2u : 0u) | (rtReflectionsActive() ? 4u : 0u);
     ubo.rtReflectionTextureIndex = rtReflectionsActive() ? ensureBindlessIndex("rt_reflections") : 0u;
     ubo.rtShadowTextureIndex = rtShadowsActive() ? ensureBindlessIndex("rt_shadows") : 0u;

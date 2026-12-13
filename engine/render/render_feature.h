@@ -12,7 +12,7 @@ class Renderer;
 // Jedna ściana sześciennej mapy otoczenia (IBL, renderer_ibl.cpp), do której niebo rysuje się zamiast na ekran.
 // face - numer ściany w kolejności Vulkana (+X, -X, +Y, -Y, +Z, -Z); viewProj - macierz samego obrotu i rzutu 90 stopni
 // (kierunek -> ściana, bez przesunięcia kamery); cameraPosition - skąd patrzymy (wysokość nad ziemią dla atmosfery).
-// Kierunek piksela (st w -1..1) liczy cubeFaceDirection z assets/shaders/shared/cube_map.hlsl.
+// Kierunek piksela (st w -1..1) liczy cubeFaceDirection z assets/shaders/shared/cube_map.slang.
 struct EnvironmentFace {
     uint32_t face = 0;
     Matrix4 viewProj{};

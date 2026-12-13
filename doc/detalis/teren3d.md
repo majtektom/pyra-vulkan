@@ -253,7 +253,7 @@ TerrainComponent::collectRenderPackets()
   → Wszystkie pakiety terenu mają forwardOpaquePass = true (renderowane w OpaquePass)
 ```
 
-### Shader terrain (assets/shaders/terrain/terrain.hlsl)
+### Shader terrain (assets/shaders/terrain/terrain.slang)
 
 Shader terenu występuje w dwóch wariantach wybieranych automatycznie przez `MaterialCompiler`:
 

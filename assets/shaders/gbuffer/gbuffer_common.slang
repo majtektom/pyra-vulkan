@@ -1,0 +1,77 @@
+static const uint kMaxBones = 64u;   // najwięcej kości szkieletu (= kMaxBones w rt/rt_skin.slang i renderer)
+
+import shared.light_types;
+
+import shared.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
+
+import shared.object_push;   // push constants obiektu + rekord materiału (push_constants.h)
+import shared.normal_matrix;   // normalMatrix - macierz normalnych (poprawna też przy nierównej skali)
+
+
+struct VertexOutput
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float3 color : COLOR;
+    [[vk::location(1)]] float2 texCoord : TEXCOORD0;
+    [[vk::location(2)]] float3 worldNormal : TEXCOORD3;
+    [[vk::location(3)]] float3 worldPos : TEXCOORD4;
+    // Przejście poziomów LOD (shared/lod_fade.slang) - stałe dla całego obiektu, więc bez interpolacji.
+    [[vk::location(4)]] nointerpolation float lodFade : LODFADE;
+};
+
+import shared.gbuffer_output;   // GBufferOutput i packGBuffer (wspólne z terenem)
+
+import shared.material_sampling;   // triplanar, emisja materiału
+import shared.material_data;
+import shared.surface;
+
+/**
+ * @brief Funkcja pomocnicza cieniująca i zapisująca dane w strukturze G-Buffera.
+ * @param frontFace SV_IsFrontFace - czy widzimy przednią stronę trójkąta. Materiał dwustronny (Material::cullMode = Disabled)
+ *        rysuje też tylną stronę - wtedy normalną odwracamy, żeby tylna strona była oświetlona jak przednia (spadochron od spodu,
+ *        liście, kartka). Przy zwykłym materiale tylne ściany są odrzucane, więc tu zawsze przychodzi przednia.
+ */
+GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
+{
+    // 1. Odczyt koloru podstawowego i splattingu warstw terenu (jeśli włączony)
+    const MaterialData mat = material();   // rekord materiału z bufora materiałów (shared/material_data.slang)
+    const float3 geomNormal = normalize(input.worldNormal);
+    // Paralaksa: UV przesunięte tak, jakby powierzchnia miała relief z mapy wysokości (wszystkie tekstury materiału).
+    const float2 uv = parallaxUv(input.texCoord, input.worldPos, frontFace ? geomNormal : -geomNormal);
+    float4 baseColor = sampleMaterialTexture(mat.baseColorTextureSet, uv, input.worldPos, geomNormal)
+                       * float4(input.color, 1.0) * mat.baseColorFactor;
+
+    if (terrainLayerCount() > 0)
+    {
+        float invWorldSize = (mat.layerWorldSize > 0.0001) ? (1.0 / mat.layerWorldSize) : 0.0;
+        float2 maskUv = (input.worldPos.xz - model[3].xz) * invWorldSize;
+
+        uint n = min(terrainLayerCount(), 12u);
+        float4 result = textures[layerBaseTextureSet(0u)].Sample(globalSampler, input.texCoord);
+        for (uint i = 1; i < n; ++i)
+        {
+            float4 layerColor = textures[layerBaseTextureSet(i)].Sample(globalSampler, input.texCoord);
+            float maskVal = saturate(textures[layerMaskTextureSet(i)].Sample(globalSampler, maskUv).r);
+            result = lerp(result, layerColor, maskVal);
+        }
+        baseColor = result * float4(input.color, 1.0) * mat.baseColorFactor;
+    }
+
+    if (baseColor.a < mat.alphaMaskCutoff)
+        discard;
+
+    // 2. Powierzchnia: normalna (z mapą normalnych) i parametry PBR - zapis wspólną funkcją packGBuffer.
+    SurfaceData surf = surfaceDefaults();
+    surf.albedo = baseColor.rgb;
+    surf.alpha = 1.0;
+    float3 metallicRoughness = sampleMaterialTexture(mat.physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
+    surf.metallic = metallicRoughness.x * mat.metallicFactor;
+    surf.roughness = metallicRoughness.y * mat.roughnessFactor;
+    surf.ao = sampleMaterialTexture(mat.occlusionTextureSet, uv, input.worldPos, geomNormal).r;
+    surf.emissive = materialEmission(sampleMaterialTexture(mat.emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
+    const float3 faceNormal = frontFace ? geomNormal : -geomNormal;
+    surf.normal = materialNormal(faceNormal, input.worldPos, input.texCoord, uv);
+    surf.worldPos = input.worldPos;
+    applyMaterialLayers(surf);   // G-Buffer zapisuje z nich lakier
+    return packGBuffer(surf);
+}

@@ -1,7 +1,7 @@
 // =====================================================================================
 // Odbicia RT, krok 1 z 3: promienie odbicia (krok 2-3 - uśrednianie i rozmycie: rt/rt_reflect_denoise.slang).
 //
-// Bez RT powierzchnia odbija mapę nieba (IBL, environmentSpecular w surface_lighting.hlsl) - gładka posadzka w pokoju
+// Bez RT powierzchnia odbija mapę nieba (IBL, environmentSpecular w surface_lighting.slang) - gładka posadzka w pokoju
 // pokazuje wtedy niebo zamiast ścian. Tu z każdego piksela (połowa rozdzielczości) leci promień w kierunku odbicia:
 //   * gładka powierzchnia (lustro) - dokładnie odbity kierunek,
 //   * chropowata - kierunek rozrzucony wokół odbicia wg rozkładu mikrościanek GGX (ten sam model co odblaski świateł);
@@ -11,8 +11,12 @@
 // Powierzchnie bardzo chropowate (> kMaxTracedRoughness) zostają przy IBL - ich odbicie to i tak rozmyta plama.
 // =====================================================================================
 
-#include "rt/rt_common.slang"
-#include "shared/surface_lighting.hlsl"   // ambientLight - światło nieba (te same harmoniki co deferred)
+import rt.rt_common;
+import shared.material_data;
+import shared.surface_lighting;   // ambientLight - światło nieba (te same harmoniki co deferred)
+import shared.light_types;
+import shared.globals;
+import rt.rt_push_common;
 
 [[vk::binding(4, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> reflectionOut;  // rgb - światło z kierunku odbicia, a - chropowatość (< 0 - bez promienia)
 [[vk::binding(5, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> pixelGeometry;  // xyz - normalna piksela, w - głębokość (0 - tło)

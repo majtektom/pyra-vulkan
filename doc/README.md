@@ -1,7 +1,7 @@
 # Dokumentacja silnika engine3d (pyra-vulkan)
 
 `engine3d` to edukacyjny silnik 3D w C++20 oparty na **Vulkanie 1.4** i **SDL3**.
-Repo zawiera bibliotekę `libengine3d.so`, komplet shaderów HLSL, zestaw przykładów
+Repo zawiera bibliotekę `libengine3d.so`, komplet shaderów Slang, zestaw przykładów
 (01–13): m.in. grę strategiczną `10_settlers`, RPG akcji `11_rpg`, plac zabaw fizyki `12_physics`
 i grę kosmiczną `13_space`.
 

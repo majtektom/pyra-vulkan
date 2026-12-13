@@ -220,7 +220,7 @@ void createGalleryMeshes(MeshManager* meshes) {
 
     // Rzadka kula do przemieszczenia: szczegóły dodaje teselacja na GPU, a każdy trójkąt siatki bazowej kosztuje
     // w każdej kaskadzie cieni (48 x 96 dawało 9216 trójkątów na kulę i +0,4 ms cieni). Gładki obrys mimo
-    // 32 segmentów - teselacja Phonga (shared/displacement.hlsl).
+    // 32 segmentów - teselacja Phonga (shared/displacement.slang).
     meshes->loadMesh("gallery_sphere_coarse", MeshBuilder().uvSphere({}, kSphereRadius, 16, 32, {1, 1, 1}).build());
 
     // Płyty z kratą (wspólne wierzchołki - przemieszczenie nie rozrywa siatki): mur i płyta bruku.
@@ -255,7 +255,7 @@ void createBackdrop(GalleryContext& ctx, const Vec3& origin) {
 // Rząd 0 (najbliżej): szkło i przezroczystość.
 void addGlassRow(GalleryContext& ctx, const Vec3& origin) {
     // Szkło: materiał przezroczysty (blendMode) z transmission > 0 - shader czyta kopię sceny za kulą
-    // (shared/glass.hlsl), załamuje ją wg ior i rozmywa wg roughnessFactor.
+    // (shared/glass.slang), załamuje ją wg ior i rozmywa wg roughnessFactor.
     auto glass = [](const char* name, float roughness, float ior, float strength, Rgba tint, float transmission = 1.0f) {
         Material m;
         m.name = name;

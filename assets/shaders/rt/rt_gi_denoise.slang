@@ -10,12 +10,15 @@
 // mainFilter   - rozmycie à-trous ("z dziurami"): 5 x 5 próbek co `step` pikseli (1, 2, 4, 8 - cztery przebiegi
 //                dają zasięg ~60 pikseli przy 100 odczytach), z wagą podobieństwa głębokości i normalnej - światło nie
 //                przelewa się przez krawędzie obiektów.
-// Wynik (połowa rozdzielczości) czyta deferred jako światło otoczenia zamiast ambientLight x GTAO (rt_lighting.hlsl).
+// Wynik (połowa rozdzielczości) czyta deferred jako światło otoczenia zamiast ambientLight x GTAO (rt_lighting.slang).
 // =====================================================================================
 
-#include "shared/surface_lighting.hlsl"   // ambientLight, sceneLights, PI
-#include "shared/gbuffer_output.hlsl"     // gbufferWorldPosition
-#include "rt/rt_push_common.slang"        // parametry przebiegu (rt.*)
+import shared.surface_lighting;   // ambientLight, sceneLights, PI
+import shared.gbuffer_output;     // gbufferWorldPosition
+import rt.rt_push_common;        // parametry przebiegu (rt.*)
+import shared.light_types;
+import shared.pbr;
+import shared.globals;
 
 // mainShade: wynik promieni (rt_gi.slang) -> światło z kierunku promienia.
 [[vk::binding(0, 1)]] Texture2D<float4> hitAlbedoIn;

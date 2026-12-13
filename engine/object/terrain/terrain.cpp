@@ -522,7 +522,7 @@ void Terrain::collectRenderPackets(
         const int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
             needLeftStitch, needRightStitch, needBottomStitch, needTopStitch);
 
-        // Teselacja: podział krawędzi liczy shader z jej długości na ekranie (terrainEdgeTess w shared/terrain_height.hlsl)
+        // Teselacja: podział krawędzi liczy shader z jej długości na ekranie (terrainEdgeTess w shared/terrain_height.slang)
         // - nie ze współczynnika węzła, bo sąsiedzi o różnym LOD dzieliliby wspólną krawędź inaczej i powstawały szczeliny.
         // Poziom teselacji = jak drobne kawałki: 48 / poziom pikseli (domyślny poziom 4 - 12 px), nigdy drobniej niż teksel.
         const float tessFactor = tessellationActive ? std::max(1.0f, tessellationLevel) : 1.0f;
@@ -563,7 +563,7 @@ void Terrain::collectRenderPackets(
             packet.renderPriority = materialInstance->getRenderPriority();
             packet.metallicFactor = materialInstance->getMetallicFactor();
             packet.roughnessFactor = materialInstance->getRoughnessFactor();
-            packet.shaderParams = materialInstance->getShaderParams();   // emisja, lakier (terrain.hlsl)
+            packet.shaderParams = materialInstance->getShaderParams();   // emisja, lakier (terrain.slang)
         }
 
         packet.skinVertexBuffer = VK_NULL_HANDLE;

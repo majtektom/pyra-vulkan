@@ -19,7 +19,7 @@ import sys
 SKIP_DIRS = {"third_party", "build", "bin", ".git"}
 # Biblioteki zewnętrzne wklejone do drzewa - nie nasz kod, nie opisujemy.
 SKIP_FILES = {"vk_mem_alloc.h", "tiny_gltf.h", "stb_vorbis.c", "stb_vorbis.h", "json.hpp", "stb_image.h", "stb_image_write.h"}
-EXTS = (".cpp", ".h", ".inl", ".hlsl")
+EXTS = (".cpp", ".h", ".inl", ".slang")
 KEYWORDS = {"alignas", "register", "if", "for", "while", "switch", "return", "catch", "sizeof", "else", "do", "case", "static_assert", "defined"}
 # typ ... nazwa( - nazwa może mieć kwalifikację Klasa::nazwa, operator, destruktor.
 DEF_RE = re.compile(r"^(\s{0,4})([\w:<>,*&\[\]\s~]+?\s+[*&]*)?(~?[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)*|operator\S+)\s*\(")

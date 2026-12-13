@@ -144,11 +144,11 @@ i obejrzenie go. Wyniki raportuj uczciwie (także niestabilne/nieodtworzone bł�
 
 ## 8a. Shadery - gdzie co dopisać
 
-- Wspólne pliki w `assets/shaders/shared/`: `globals.hlsl` (UBO, tekstury), `surface.hlsl` (opis powierzchni),
-  `gbuffer_output.hlsl`, `surface_lighting.hlsl` (oświetlenie, cienie, mgła, mgła wojny). Shader obiektu tylko
+- Wspólne pliki w `assets/shaders/shared/`: `globals.slang` (UBO, tekstury), `surface.slang` (opis powierzchni),
+  `gbuffer_output.slang`, `surface_lighting.slang` (oświetlenie, cienie, mgła, mgła wojny). Shader obiektu tylko
   wypełnia `SurfaceData`; nieprzezroczysty zwraca `packGBuffer(s)` (oświetla go deferred), przezroczysty
   `shadeSurfaceForward(s)`.
-- Nowy efekt świetlny / atmosferyczny = zmiana w `surface_lighting.hlsl`, nie w każdym shaderze.
+- Nowy efekt świetlny / atmosferyczny = zmiana w `surface_lighting.slang`, nie w każdym shaderze.
 - Nowy własny shader nieprzezroczysty piszący G-Buffer: dopisać nazwę w `MaterialCompiler::writesGBuffer`.
 
 ## 9a. Wydajność - najpierw zmierz

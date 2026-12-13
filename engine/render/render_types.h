@@ -54,7 +54,7 @@ struct MaterialParamValues {
 // nowe parametry można dopisywać kolejnymi słowami (wolne: 15..23) albo powiększyć tablicę.
 inline constexpr size_t kMaterialPackWords = 24;
 
-// Układ słów (uint4[6] pack w shared/material_data.hlsl), w każdym dwie liczby half:
+// Układ słów (uint4[6] pack w shared/material_data.slang), w każdym dwie liczby half:
 //   [0] emisja r,g  [1] emisja b, mapa emisji r  [2] skala UV  [3] przesunięcie UV
 //   [4] przesuwanie UV  [5] przepuszczalność, IOR  [6] siła załamania, triplanar  [7] rozszczepienie, rozpraszanie
 //   [8] meszek r,g  [9] meszek b, chropowatość meszku  [10] opalizacja, grubość warstwy  [11] mapa emisji g,b
@@ -116,7 +116,7 @@ public:
 //   0 - albedo + metaliczność: RGBA8 sRGB (barwa w 8 bitach jak tekstury, sRGB - bez pasów w ciemnych barwach),
 //   1 - normalna + chropowatość, 2 - AO + świecenie (> 1 - bloom): RGBA16F,
 //   3 - głębokość w układzie kamery + lakier: R32G32F. Pozycję świata odtwarza się z głębokości i promienia piksela
-//       (gbufferWorldPosition w shared/gbuffer_output.hlsl). Musi być pełny float - pozycja w 16 bitach przy
+//       (gbufferWorldPosition w shared/gbuffer_output.slang). Musi być pełny float - pozycja w 16 bitach przy
 //       współrzędnych ~300 dawała shadow acne; dawniej osobna tekstura RGBA32F (16 B) z całą pozycją.
 constexpr int kGBufferAttachmentCount = 4;
 // Format celu G-Buffera o numerze attachment (0..3) - wspólny dla tworzenia obrazów i potoków zapisujących G-Buffer.
@@ -185,7 +185,7 @@ struct RenderPacket {
     VkDeviceSize boneRange = 0;
     float distanceToCamera = 0.0f;
     // Płynne przejście poziomów szczegółów (MeshComponent::lods): 0 - bez ditheringu; t > 0 - rysowany ułamek t
-    // pikseli (poziom, który się pojawia); -t - dopełnienie (poziom, który znika). shared/lod_fade.hlsl.
+    // pikseli (poziom, który się pojawia); -t - dopełnienie (poziom, który znika). shared/lod_fade.slang.
     float lodFade = 0.0f;
     // Rekord materiału w buforze materiałów klatki (push_constants.h: GpuMaterialData). materialHash - skrót pól
     // materiału (materialBatchHash, liczony w prepareRenderPacket), materialIndex - numer rekordu, ustala go

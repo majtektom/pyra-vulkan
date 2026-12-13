@@ -11,7 +11,7 @@ namespace engine3d {
 
 // HDR (High Dynamic Range) wewnątrz renderera: oświetlenie daje jasności większe niż 1 (słońce odbite w wodzie,
 // ogień, jasne niebo). Scena rysuje więc do obrazu 16-bitowego zmiennoprzecinkowego (zakres do 65504), a dopiero
-// przebieg końcowy (tonemap.hlsl) zamienia go na obraz ekranu:
+// przebieg końcowy (tonemap.slang) zamienia go na obraz ekranu:
 //  - ekran SDR: krzywa tonemapowania ściska jasność do 0..1,
 //  - ekran HDR (setHdrOutput, telewizor/monitor HDR): jasne miejsca zostają jaśniejsze od bieli - do jasności
 //    szczytowej ekranu; swapchain ma wtedy przestrzeń barw scRGB albo HDR10 (vulkan_swapchain.cpp).

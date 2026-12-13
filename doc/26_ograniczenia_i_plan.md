@@ -66,7 +66,7 @@ nie jest obecnym ograniczeniem zgodnego urządzenia 1.4.
 [Wymagania wersji Vulkan według Khronos](https://docs.vulkan.org/guide/latest/versions.html).
 
 Nowe parametry materiału nie są już ograniczone rozmiarem push constants -
-dopisuje się je do rekordu w buforze (C++ i `shared/material_data.hlsl`).
+dopisuje się je do rekordu w buforze (C++ i `shared/material_data.slang`).
 Limit bufora: 8192 różne materiały w klatce (`kMaxMaterialsPerFrame`).
 
 ### Skydome na horyzoncie
@@ -178,8 +178,8 @@ Warto je włączyć ręcznie przy większych zmianach (patrz
 
 ### Kompilacja shaderów
 
-Jedynym kompilatorem jest Slang (`slangc` z `tools/install_slang.sh`). Starsze shadery są w składni HLSL
-(`.hlsl`), nowe (śledzenie promieni) w `.slang`. Format obrazu zapisywanego z compute podajemy atrybutem
+Jedynym kompilatorem i językiem jest Slang (`slangc` z `tools/install_slang.sh`) - wszystkie shadery to pliki
+`.slang` kompilowane w trybie natywnym. Na liście do zrobienia: moduły (`import` zamiast `#include`). Format obrazu zapisywanego z compute podajemy atrybutem
 `[[vk::image_format("rgba16f")]]` - bez niego Slang też deklaruje `Rgba32f`.
 
 ---

@@ -58,7 +58,7 @@ public:
      *
      * Takie materiały (nieprzezroczyste) rysowane są w przebiegu G-Buffer, a oświetlenie, cienie, mgłę i mgłę wojny
      * liczy dla nich przebieg deferred - jedno miejsce dla całej sceny. Shader musi zwracać GBufferOutput
-     * (shared/gbuffer_output.hlsl). Nowy taki shader = dopisać jego nazwę tutaj.
+     * (shared/gbuffer_output.slang). Nowy taki shader = dopisać jego nazwę tutaj.
      */
     static bool writesGBuffer(const std::string& shaderProgram) {
         return shaderProgram == "terrain" || shaderProgram == "displacement";
@@ -74,7 +74,7 @@ public:
     void setWireframe(bool enabled);
     bool isWireframe() const { return wireframe_; }
     // Podgląd overdrawu: potoki piszące G-Buffer (teren) dodają cel 1 zamiast go nadpisać - licznik fragmentów
-    // (shared/gbuffer_output.hlsl). Zmiana unieważnia potoki, jak tryb siatki.
+    // (shared/gbuffer_output.slang). Zmiana unieważnia potoki, jak tryb siatki.
     void setOverdrawCount(bool enabled);
     void invalidateAllPipelines();
     // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy klatki, które mogły ich używać.

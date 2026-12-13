@@ -88,15 +88,15 @@ struct Material {
 
 Pola emisji, UV, trójplanarne i szkła idą do shadera przez `MaterialShaderParams`
 (`render_types.h`) i rekord materiału w buforze materiałów klatki (`GpuMaterialData::pack`,
-w HLSL `materialEmissiveFactor`, `materialUvTransform`, `materialOptics` z `shared/material_data.hlsl`);
-shadery czytają tekstury funkcjami z `shared/material_sampling.hlsl`.
+w HLSL `materialEmissiveFactor`, `materialUvTransform`, `materialOptics` z `shared/material_data.slang`);
+shadery czytają tekstury funkcjami z `shared/material_sampling.slang`.
 
 ### Szkło (załamanie i szkło matowe)
 
 Zwykłe mieszanie alfa tylko nakłada kolor szkła na tło — nie umie przesunąć ani rozmyć
 obrazu za nim. Materiał z `transmission > 0` (i `blendMode = Alpha`) robi to inaczej:
 renderer kopiuje kolor sceny po oświetleniu (przed przezroczystymi), a shader
-(`shared/glass.hlsl`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
+(`shared/glass.slang`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
 (`refract`, prawo Snella), uśrednia 16 próbek z koła o promieniu rosnącym
 z `roughnessFactor` (szkło matowe), dodaje odbicie wg Fresnela i barwi wynik kolorem
 materiału. Wszystkie rodzaje obok siebie: galeria w `15_lights_materials`.
@@ -120,7 +120,7 @@ różnica IOR kanałów R i B).
 G-Buffer ma cztery tekstury i nie ma w nich miejsca na kolejne parametry. Obiekt
 nieprzezroczysty z `sheenColor`, `subsurface`, `iridescence` albo `anisotropy` nie zapisuje więc
 G-Buffera - rysuje go `OpaquePass` po oświetleniu deferred, pełnym shaderem
-`default.hlsl` (to samo `shadeSurface`, ale z wszystkimi polami `SurfaceData`).
+`default.slang` (to samo `shadeSurface`, ale z wszystkimi polami `SurfaceData`).
 Koszt: obiekt nie dostaje GTAO i jest cieniowany od razu (bez "raz na piksel").
 
 * **meszek (sheen)** — rozkład "Charlie": włókna świecą przy krawędziach (aksamit),
@@ -130,7 +130,7 @@ Koszt: obiekt nie dostaje GTAO i jest cieniowany od razu (bez "raz na piksel").
   i grubości warstwy (bańka mydlana 450 nm, tytan anodowany ~300 nm),
 * **anizotropia (metal szczotkowany)** — rysy po szczotkowaniu rozpraszają światło
   w poprzek siebie, więc odblask rozciąga się w pasek prostopadły do rys. GGX z dwiema
-  chropowatościami (`pbrDirectLightAnisotropic` w `pbr.hlsl`, wzory z glTF
+  chropowatościami (`pbrDirectLightAnisotropic` w `pbr.slang`, wzory z glTF
   `KHR_materials_anisotropy`): wzdłuż kierunku anizotropii chropowatość rośnie do 1
   z kwadratem siły, w poprzek zostaje zwykła. Kierunek to oś u tekstury (z pochodnych
   ekranowych - `applyMaterialAnisotropy`) obrócona o `anisotropyRotation`, więc o rysach
@@ -145,8 +145,8 @@ kierunku), `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor` - s
 w 03) i `KHR_materials_iridescence` (`iridescenceFactor`, grubość =
 `iridescenceThicknessMaximum`); tekstury tych rozszerzeń nie są czytane.
 Parametry warstw przenosi do `SurfaceData` jedna funkcja `applyMaterialLayers`
-(`material_sampling.hlsl`) - wołają ją default, G-Buffer, roślinność i teren, więc
-np. `subsurface` działa też na liściach (`vegetation.hlsl`), a lakier na terenie.
+(`material_sampling.slang`) - wołają ją default, G-Buffer, roślinność i teren, więc
+np. `subsurface` działa też na liściach (`vegetation.slang`), a lakier na terenie.
 Teren bierze z materiału emisję i lakier, ale nie transformację UV (jego UV to maski
 warstw; powtarzanie tekstur warstw ustala `layerWorldSize`).
 
@@ -156,20 +156,20 @@ Karoseria samochodu to farba (często metaliczna, dość matowa) pod cienką, g�
 lakieru. `clearcoat > 0` dodaje w `shadeSurface` drugi odblask: z chropowatością lakieru,
 bezbarwny, F0 = 4%. Część światła odbita przez lakier nie dociera do farby (mnożnik
 `1 - Fresnel`). Materiały z G-Buffera przekazują lakier w drugim kanale celu 3 (obok głębokości;
-`encodeClearcoat` w `gbuffer_output.hlsl`). Z glTF: `KHR_materials_clearcoat` (ToyCar).
+`encodeClearcoat` w `gbuffer_output.slang`). Z glTF: `KHR_materials_clearcoat` (ToyCar).
 
 ### Odbicia otoczenia (IBL)
 
 Lustro odbija otoczenie w jednym kierunku, chropowata powierzchnia - rozmytą plamę wielu
 kierunków naraz. `renderer_ibl.cpp` co 30 klatek rysuje niebo (`SkydomeRenderer` albo
 `SkyboxRenderer` - feature z `drawsEnvironment() == true`) do 6 ścian sześcianu 128 x 128,
-a compute `ibl/ibl_prefilter.hlsl` rozmywa je z góry dla 6 chropowatości: poziom mip 0 =
+a compute `ibl/ibl_prefilter.slang` rozmywa je z góry dla 6 chropowatości: poziom mip 0 =
 lustro, ostatni = chropowatość 1 (próbki losowane wg rozkładu GGX - tego samego, którego używa
 światło bezpośrednie). Pod horyzontem wstawia jasność ziemi, bo niebo nie ma terenu.
-`environmentSpecular` w `surface_lighting.hlsl` czyta jedną próbkę: kierunek odbicia, poziom
+`environmentSpecular` w `surface_lighting.slang` czyta jedną próbkę: kierunek odbicia, poziom
 `roughness * iblMaxLod`, razy `envBrdfApprox` (ile światła odbija powierzchnia pod danym kątem -
 metoda "split sum"). Metal odbija zawsze, matowy niemetal prawie wcale. Mapa leży w bindingu 4
-setu klatki (`environmentMap` w `globals.hlsl`), więc deferred, forward, szkło i ocean widzą ją
+setu klatki (`environmentMap` w `globals.slang`), więc deferred, forward, szkło i ocean widzą ją
 bez zmian w potokach. Podgląd: `ENGINE_IBL_DEBUG=1` (każda powierzchnia jak lustro).
 Nie odbijają się obiekty sceny - tylko niebo i "ziemia" jednolitego koloru.
 
@@ -178,7 +178,7 @@ Nie odbijają się obiekty sceny - tylko niebo i "ziemia" jednolitego koloru.
 Mapa normalnych zmienia tylko oświetlenie - patrząc z ukosa widać, że cegły są "namalowane"
 na płaskiej ścianie. Paralaksa przesuwa też UV: `Material::heightMapHandle` (mapa wysokości,
 kanał R, biel = wierzch reliefu) i `parallaxDepth` (głębokość dna w jednostkach świata).
-`parallaxUv` (`material_sampling.hlsl`) idzie promieniem wzroku w głąb reliefu warstwami
+`parallaxUv` (`material_sampling.slang`) idzie promieniem wzroku w głąb reliefu warstwami
 (8 przy patrzeniu na wprost, do 32 z ukosa), aż zejdzie poniżej mapy wysokości, a ostatni
 odcinek dzieli liniowo. Wszystkie tekstury materiału (kolor, normalne, ORM, emisja) czytamy
 w tym nowym UV - wierzch cegły zasłania zaprawę za nią. Kierunek przesunięcia w UV daje
@@ -207,7 +207,7 @@ wybiera program shadera `displacement` z etapami teselacji:
    wzdłuż normalnej o `(wysokość - displacementMidLevel) * displacementHeight`.
 
 Piksele zapisuje ten sam `shadeGBuffer` co zwykłe siatki. Cienie rysuje potok `displacement_shadow`
-z tą samą funkcją przemieszczenia (dwa razy rzadszy podział). Wspólny kod: `shared/displacement.hlsl`.
+z tą samą funkcją przemieszczenia (dwa razy rzadszy podział). Wspólny kod: `shared/displacement.slang`.
 
 Co to daje w porównaniu z paralaksą: zmienia się obrys bryły (brzeg kuli z cegieł jest ząbkowany
 cegłami), relief rzuca cienie na siebie i na sąsiadów, a głębokość jest prawdziwa, więc inne obiekty
@@ -251,8 +251,8 @@ Tylko nieprzezroczyste materiały z G-Buffera (bez meszku, anizotropii itp.). Be
 * **emissive** — światło emitowane przez powierzchnię,
 * **normal map** — drobne nierówności bez geometrii.
 
-Wzór na oświecenie jest w `assets/shaders/shared/pbr.hlsl` (Cook–Torrance).
-Nie duplikuj go w shaderach — `surface_lighting.hlsl` woła go raz dla całej sceny.
+Wzór na oświecenie jest w `assets/shaders/shared/pbr.slang` (Cook–Torrance).
+Nie duplikuj go w shaderach — `surface_lighting.slang` woła go raz dla całej sceny.
 
 ### Blending i głębokość
 
@@ -372,10 +372,10 @@ zakończeniu klatek, które mogły ich używać — bez `vkDeviceWaitIdle`.
 
 ---
 
-## 4. Shadery HLSL i SPIR-V
+## 4. Shadery Slang i SPIR-V
 
 Shadery są w `assets/shaders/<bundle>/`, kompilowane do
-`bin/assets/shaders/<bundle>/*.spv` przez `slangc` (Slang; `.hlsl` czyta jako HLSL, nowe pliki `.slang`).
+`bin/assets/shaders/<bundle>/*.spv` przez `slangc` (wszystkie w natywnym Slangu, pliki `.slang`).
 
 | Bundle | Wejścia |
 |---|---|
@@ -395,23 +395,23 @@ Shadery są w `assets/shaders/<bundle>/`, kompilowane do
 
 | Plik | Rola |
 |---|---|
-| `globals.hlsl` | UBO klatki, tablica bindless, mapa cieni |
-| `object_push.hlsl` | push constants obiektu (macierz, `materialIndex`) |
-| `material_data.hlsl` | bufor materiałów, `material()`, `material*()` |
-| `shadow_push.hlsl` | push constants cieni |
-| `surface.hlsl` | `SurfaceData`, `perturbNormal` |
-| `pbr.hlsl` | Cook–Torrance |
-| `light_types.hlsl`, `light_eval.hlsl` | światła |
-| `shadow_pcf.hlsl` | PCF cieni |
-| `surface_lighting.hlsl` | `shadeSurface`, `applyAtmosphere` |
-| `gbuffer_output.hlsl` | `packGBuffer` |
-| `terrain_height.hlsl` | wspólna wysokość terenu (ekran + cień) |
-| `fog_of_war.hlsl` | widoczność mgły wojny |
+| `globals.slang` | UBO klatki, tablica bindless, mapa cieni |
+| `object_push.slang` | push constants obiektu (macierz, `materialIndex`) |
+| `material_data.slang` | bufor materiałów, `material()`, `material*()` |
+| `shadow_push.slang` | push constants cieni |
+| `surface.slang` | `SurfaceData`, `perturbNormal` |
+| `pbr.slang` | Cook–Torrance |
+| `light_types.slang`, `light_eval.slang` | światła |
+| `shadow_pcf.slang` | PCF cieni |
+| `surface_lighting.slang` | `shadeSurface`, `applyAtmosphere` |
+| `gbuffer_output.slang` | `packGBuffer` |
+| `terrain_height.slang` | wspólna wysokość terenu (ekran + cień) |
+| `fog_of_war.slang` | widoczność mgły wojny |
 
-**Zasada:** nowe pole UBO → `globals.hlsl` **i** `GlobalUBO` w
+**Zasada:** nowe pole UBO → `globals.slang` **i** `GlobalUBO` w
 `renderer_impl.h`. Nowe pole materiału → `GpuMaterialData` + `makeGpuMaterial` +
 `materialBatchHash` (`push_constants.h`) **i** `MaterialData` w
-`shared/material_data.hlsl`. `static_assert` pilnuje rozmiaru 240 B.
+`shared/material_data.slang`. `static_assert` pilnuje rozmiaru 240 B.
 
 ### Bufor materiałów (dlaczego nie push constants)
 
@@ -440,7 +440,7 @@ engine.enableShaderHotReload(true);
 `ShaderHotReload`:
 
 1. `inotify` obserwuje `assets/shaders/`,
-2. po zapisie `.hlsl` woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`),
+2. po zapisie `.slang` woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`),
 3. wynik zapisuje do `bin/assets/shaders/<bundle>/`,
 4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`.
 
@@ -478,14 +478,14 @@ Wady:
 
 ## 7. Przykład: własny shader
 
-1. Dodaj `assets/shaders/moj/moj.hlsl` z `vertexMain` i `fragmentMain`.
+1. Dodaj `assets/shaders/moj/moj.slang` z `vertexMain` i `fragmentMain`.
 2. W `engine/CMakeLists.txt`:
 
 ```cmake
 add_shader_bundle(
     moj
-    moj.vert.hlsl=moj.hlsl@vertexMain
-    moj.frag.hlsl=moj.hlsl@fragmentMain
+    moj.vert.slang=moj.slang@vertexMain
+    moj.frag.slang=moj.slang@fragmentMain
 )
 ```
 
@@ -494,8 +494,8 @@ add_shader_bundle(
 5. Jeśli shader zapisuje G-Buffer, dopisz nazwę do
    `MaterialCompiler::writesGBuffer`.
 
-Shader dostaje przez include `globals.hlsl` UBO i bindless, a push constants
-obiektu i rekord materiału przez `shared/object_push.hlsl` (`material().pole`).
+Shader dostaje przez include `globals.slang` UBO i bindless, a push constants
+obiektu i rekord materiału przez `shared/object_push.slang` (`material().pole`).
 
 ---
 
@@ -509,6 +509,6 @@ obiektu i rekord materiału przez `shared/object_push.hlsl` (`material().pole`).
   deferred albo nie zapisze nic sensownego.
 * **Kopiowanie bloku push constants do shadera** — używaj include, inaczej
   układ się rozjedzie.
-* **Hot reload przy zmianie include** — CMake śledzi `shared/*.hlsl` przy
+* **Hot reload przy zmianie include** — CMake śledzi `shared/*.slang` przy
   budowaniu, ale hot reload kompiluje tylko zmieniony plik; po zmianie include
   przebuduj projekt.

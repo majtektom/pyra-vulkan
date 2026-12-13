@@ -156,154 +156,154 @@ add_library(engine3d SHARED
 
 add_shader_bundle(
     default
-    default.vert.hlsl=default.hlsl@vertexMain
-    default.frag.hlsl=default.hlsl@fragmentMain
+    default.vert.slang=default.slang@vertexMain
+    default.frag.slang=default.slang@fragmentMain
 )
 add_shader_bundle(
     text_overlay
-    text.vert.hlsl=text.hlsl@vertexMain
-    text.frag.hlsl=text.hlsl@fragmentMain
+    text.vert.slang=text.slang@vertexMain
+    text.frag.slang=text.slang@fragmentMain
 )
 add_shader_bundle(
     grid
-    grid.vert.hlsl=grid.hlsl@vertexMain
-    grid.frag.hlsl=grid.hlsl@fragmentMain
+    grid.vert.slang=grid.slang@vertexMain
+    grid.frag.slang=grid.slang@fragmentMain
 )
 add_shader_bundle(
     skybox
-    skybox.vert.hlsl=skybox.hlsl@vertexMain
-    skybox.frag.hlsl=skybox.hlsl@fragmentMain
+    skybox.vert.slang=skybox.slang@vertexMain
+    skybox.frag.slang=skybox.slang@fragmentMain
 )
 # "skinned" shader removed — skinning goes through gbuffer_skinned in deferred pipeline
 
 add_shader_bundle(
     terrain
-    terrain.vert.hlsl=terrain.hlsl@vertexMain
-    terrain.frag.hlsl=terrain.hlsl@fragmentMain
-    terrain.tesc.hlsl=terrain.hlsl@hullMain
-    terrain.tese.hlsl=terrain.hlsl@domainMain
-    terrain_no_tess.vert.hlsl=terrain.hlsl@vertexMainNoTess
+    terrain.vert.slang=terrain.slang@vertexMain
+    terrain.frag.slang=terrain.slang@fragmentMain
+    terrain.tesc.slang=terrain.slang@hullMain
+    terrain.tese.slang=terrain.slang@domainMain
+    terrain_no_tess.vert.slang=terrain.slang@vertexMainNoTess
 )
 
 add_shader_bundle(
     displacement
-    displacement.vert.hlsl=displacement.hlsl@vertexMain
-    displacement.frag.hlsl=displacement.hlsl@fragmentMain
-    displacement.tesc.hlsl=displacement.hlsl@hullMain
-    displacement.tese.hlsl=displacement.hlsl@domainMain
-    displacement_no_tess.vert.hlsl=displacement.hlsl@vertexMainNoTess
+    displacement.vert.slang=displacement.slang@vertexMain
+    displacement.frag.slang=displacement.slang@fragmentMain
+    displacement.tesc.slang=displacement.slang@hullMain
+    displacement.tese.slang=displacement.slang@domainMain
+    displacement_no_tess.vert.slang=displacement.slang@vertexMainNoTess
 )
 
 add_shader_bundle(
     displacement_shadow
-    displacement_shadow.vert.hlsl=displacement_shadow.hlsl@vertexMain
-    displacement_shadow.tesc.hlsl=displacement_shadow.hlsl@hullMain
-    displacement_shadow.tese.hlsl=displacement_shadow.hlsl@domainMain
-    displacement_shadow.frag.hlsl=displacement_shadow.hlsl@fragmentMain
+    displacement_shadow.vert.slang=displacement_shadow.slang@vertexMain
+    displacement_shadow.tesc.slang=displacement_shadow.slang@hullMain
+    displacement_shadow.tese.slang=displacement_shadow.slang@domainMain
+    displacement_shadow.frag.slang=displacement_shadow.slang@fragmentMain
 )
 
 add_shader_bundle(
     impostor_bake
-    impostor_bake.vert.hlsl=impostor_bake.hlsl@vertexMain
-    impostor_bake.frag.hlsl=impostor_bake.hlsl@fragmentMain
+    impostor_bake.vert.slang=impostor_bake.slang@vertexMain
+    impostor_bake.frag.slang=impostor_bake.slang@fragmentMain
 )
 
 add_shader_bundle(
     particle
-    particle.vert.hlsl=particle.hlsl@vertexMain
-    particle.frag.hlsl=particle.hlsl@fragmentMain
+    particle.vert.slang=particle.slang@vertexMain
+    particle.frag.slang=particle.slang@fragmentMain
 )
 
 add_shader_bundle(
     sprite
-    sprite.vert.hlsl=sprite.hlsl@vertexMain
-    sprite.frag.hlsl=sprite.hlsl@fragmentMain
+    sprite.vert.slang=sprite.slang@vertexMain
+    sprite.frag.slang=sprite.slang@fragmentMain
 )
 
 add_shader_bundle(
     skydome
-    skydome.vert.hlsl=skydome.hlsl@vertexMain
-    skydome.frag.hlsl=skydome.hlsl@fragmentMain
-    skydome_clouds.frag.hlsl=skydome.hlsl@fragmentClouds
-    skydome_lut.comp.hlsl=skydome.hlsl@mainSkyLut
+    skydome.vert.slang=skydome.slang@vertexMain
+    skydome.frag.slang=skydome.slang@fragmentMain
+    skydome_clouds.frag.slang=skydome.slang@fragmentClouds
+    skydome_lut.comp.slang=skydome.slang@mainSkyLut
 )
 
 add_shader_bundle(
     ocean
-    ocean.vert.hlsl=ocean.hlsl@vertexMain
-    ocean.frag.hlsl=ocean.hlsl@fragmentMain
+    ocean.vert.slang=ocean.slang@vertexMain
+    ocean.frag.slang=ocean.slang@fragmentMain
 )
 
 add_shader_bundle(
     shadow_depth
-    shadow_depth.vert.hlsl=shadow_depth.hlsl@vertexMain
-    shadow_depth.frag.hlsl=shadow_depth.hlsl@fragmentMain
+    shadow_depth.vert.slang=shadow_depth.slang@vertexMain
+    shadow_depth.frag.slang=shadow_depth.slang@fragmentMain
 )
 
 add_shader_bundle(
     terrain_shadow
-    terrain_shadow.vert.hlsl=terrain_shadow.hlsl@vertexMain
-    terrain_shadow.tesc.hlsl=terrain_shadow.hlsl@hullMain
-    terrain_shadow.tese.hlsl=terrain_shadow.hlsl@domainMain
-    terrain_shadow.frag.hlsl=terrain_shadow.hlsl@fragmentMain
+    terrain_shadow.vert.slang=terrain_shadow.slang@vertexMain
+    terrain_shadow.tesc.slang=terrain_shadow.slang@hullMain
+    terrain_shadow.tese.slang=terrain_shadow.slang@domainMain
+    terrain_shadow.frag.slang=terrain_shadow.slang@fragmentMain
 )
 
 add_shader_bundle(
     shadow_depth_skinned
-    shadow_depth_skinned.vert.hlsl=shadow_depth_skinned.hlsl@vertexMain
-    shadow_depth_skinned.frag.hlsl=shadow_depth_skinned.hlsl@fragmentMain
+    shadow_depth_skinned.vert.slang=shadow_depth_skinned.slang@vertexMain
+    shadow_depth_skinned.frag.slang=shadow_depth_skinned.slang@fragmentMain
 )
 
 add_shader_bundle(
     gbuffer
-    gbuffer.vert.hlsl=gbuffer.hlsl@vertexMain
-    gbuffer.frag.hlsl=gbuffer.hlsl@fragmentMain
+    gbuffer.vert.slang=gbuffer.slang@vertexMain
+    gbuffer.frag.slang=gbuffer.slang@fragmentMain
 )
 
 add_shader_bundle(
     gbuffer_skinned
-    gbuffer_skinned.vert.hlsl=gbuffer/gbuffer_skinned.hlsl@vertexMain
-    gbuffer_skinned.frag.hlsl=gbuffer/gbuffer_skinned.hlsl@fragmentMain
+    gbuffer_skinned.vert.slang=gbuffer/gbuffer_skinned.slang@vertexMain
+    gbuffer_skinned.frag.slang=gbuffer/gbuffer_skinned.slang@fragmentMain
 )
 
 add_shader_bundle(
     deferred
-    deferred.vert.hlsl=deferred.hlsl@vertexMain
-    deferred.frag.hlsl=deferred.hlsl@fragmentMain
+    deferred.vert.slang=deferred.slang@vertexMain
+    deferred.frag.slang=deferred.slang@fragmentMain
 )
 
 add_shader_bundle(
     post
-    tonemap.vert.hlsl=tonemap.hlsl@vertexMain
-    tonemap.frag.hlsl=tonemap.hlsl@fragmentMain
-    bloom_prefilter.frag.hlsl=bloom.hlsl@prefilterMain
-    bloom_blur.frag.hlsl=bloom.hlsl@blurMain
+    tonemap.vert.slang=tonemap.slang@vertexMain
+    tonemap.frag.slang=tonemap.slang@fragmentMain
+    bloom_prefilter.frag.slang=bloom.slang@prefilterMain
+    bloom_blur.frag.slang=bloom.slang@blurMain
 )
 
 add_shader_bundle(
     vegetation
-    vegetation.vert.hlsl=vegetation.hlsl@vertexMain
-    vegetation.frag.hlsl=vegetation.hlsl@fragmentMain
+    vegetation.vert.slang=vegetation.slang@vertexMain
+    vegetation.frag.slang=vegetation.slang@fragmentMain
 )
 
 add_shader_bundle(
     space
-    space_sky.vert.hlsl=space_sky.hlsl@vertexMain
-    space_sky.frag.hlsl=space_sky.hlsl@fragmentMain
-    atmosphere.vert.hlsl=atmosphere.hlsl@vertexMain
-    atmosphere.frag.hlsl=atmosphere.hlsl@fragmentMain
+    space_sky.vert.slang=space_sky.slang@vertexMain
+    space_sky.frag.slang=space_sky.slang@fragmentMain
+    atmosphere.vert.slang=atmosphere.slang@vertexMain
+    atmosphere.frag.slang=atmosphere.slang@fragmentMain
 )
 
 add_shader_bundle(
     shape_overlay
-    shape_overlay.vert.hlsl=shape_overlay.hlsl@vertexMain
-    shape_overlay.frag.hlsl=shape_overlay.hlsl@fragmentMain
+    shape_overlay.vert.slang=shape_overlay.slang@vertexMain
+    shape_overlay.frag.slang=shape_overlay.slang@fragmentMain
 )
 
 add_shader_bundle(
     ao
-    gtao.comp.hlsl=ao/gtao.hlsl@mainAo
-    gtao_blur.comp.hlsl=ao/gtao.hlsl@mainBlur
+    gtao.comp.slang=ao/gtao.slang@mainAo
+    gtao_blur.comp.slang=ao/gtao.slang@mainBlur
 )
 
 # Śledzenie promieni (ray query, renderer_raytracing.cpp / renderer_rt_passes.cpp): cienie i oświetlenie RT.
@@ -322,25 +322,25 @@ add_shader_bundle(
 
 add_shader_bundle(
     ibl
-    ibl_prefilter.comp.hlsl=ibl/ibl_prefilter.hlsl@mainPrefilter
-    ibl_sh.comp.hlsl=ibl/ibl_prefilter.hlsl@mainSh
+    ibl_prefilter.comp.slang=ibl/ibl_prefilter.slang@mainPrefilter
+    ibl_sh.comp.slang=ibl/ibl_prefilter.slang@mainSh
 )
 
 add_shader_bundle(
     lighting
-    light_cluster_build.comp.hlsl=lighting/light_cluster_build.hlsl@mainClusters
+    light_cluster_build.comp.slang=lighting/light_cluster_build.slang@mainClusters
 )
 
 add_shader_bundle(
     occlusion
-    depth_tiles.comp.hlsl=occlusion/depth_tiles.hlsl@main
+    depth_tiles.comp.slang=occlusion/depth_tiles.slang@main
 )
 
 add_shader_bundle(
     fog
-    fog_volume.comp.hlsl=fog/fog_volume.hlsl@main
-    fog_composite.vert.hlsl=fog/fog_composite.hlsl@vertexMain
-    fog_composite.frag.hlsl=fog/fog_composite.hlsl@fragmentMain
+    fog_volume.comp.slang=fog/fog_volume.slang@main
+    fog_composite.vert.slang=fog/fog_composite.slang@vertexMain
+    fog_composite.frag.slang=fog/fog_composite.slang@fragmentMain
 )
 
 target_compile_definitions(engine3d PUBLIC ENGINE3D_HAS_TTF=${ENGINE3D_HAS_TTF})

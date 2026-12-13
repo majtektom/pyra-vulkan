@@ -108,7 +108,7 @@ void GuiRenderer::addImageUV(int id, float x, float y, float w, float h, float u
     v.color[0] = tint[0];
     v.color[1] = tint[1];
     v.color[2] = tint[2];
-    // znacznik dla shadera (text.hlsl): >= 1.5 = obrazek; (alfa - 1) to przezroczystość tekstury
+    // znacznik dla shadera (text.slang): >= 1.5 = obrazek; (alfa - 1) to przezroczystość tekstury
     v.color[3] = 1.0f + std::clamp(tint[3], 0.0f, 1.0f);
     auto put = [&](float px, float py, float u, float t) {
         v.pos[0] = px; v.pos[1] = py; v.pos[2] = z;

@@ -115,9 +115,9 @@ Legenda:
 | `BaseMaterialInstance` | Konkretna instancja materiału | Trzyma `Material` i pyta `MaterialCompiler` o potok | `render/base_material_instance.h` |
 | `MaterialSystem` | Cache instancji materiałów | `getOrCreateMaterialInstance`, unieważnianie potoków przy hot reload | `render/material_system.h` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline`; tworzy potoki przez builder | `render/material_compiler.h` |
-| GTAO (`renderer_ao.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.hlsl` |
-| HDR i tonemapowanie (`renderer_tonemap.cpp`) | Scena liczona w R16G16B16A16_SFLOAT (jasność > 1), na końcu krzywa zamienia ją na kolor ekranu 0..1 | `Renderer::setToneMapping(None/Aces/AgX)`; nakładki GUI rysują do osobnej warstwy (`overlayColorFormat`) | `render/renderer_tonemap.cpp`, `post/tonemap.hlsl` |
-| Wyjście HDR (scRGB, HDR10, PQ, biel papieru) | Obraz dla ekranu HDR: scRGB = liniowy FP16 (1,0 = 80 nitów, biel pulpitu = 203), HDR10 = 10 bitów, barwy BT.2020 i krzywa PQ (jasność bezwzględna). Biel papieru = jasność zwykłej bieli i GUI w nitach, szczyt = najjaśniejsze, co pokaże ekran | `Renderer::setHdrOutput`, `setHdrLuminance`, `ENGINE_HDR=1` | `render/backend/vulkan_swapchain.cpp`, `post/tonemap.hlsl` |
+| GTAO (`renderer_ao.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.slang` |
+| HDR i tonemapowanie (`renderer_tonemap.cpp`) | Scena liczona w R16G16B16A16_SFLOAT (jasność > 1), na końcu krzywa zamienia ją na kolor ekranu 0..1 | `Renderer::setToneMapping(None/Aces/AgX)`; nakładki GUI rysują do osobnej warstwy (`overlayColorFormat`) | `render/renderer_tonemap.cpp`, `post/tonemap.slang` |
+| Wyjście HDR (scRGB, HDR10, PQ, biel papieru) | Obraz dla ekranu HDR: scRGB = liniowy FP16 (1,0 = 80 nitów, biel pulpitu = 203), HDR10 = 10 bitów, barwy BT.2020 i krzywa PQ (jasność bezwzględna). Biel papieru = jasność zwykłej bieli i GUI w nitach, szczyt = najjaśniejsze, co pokaże ekran | `Renderer::setHdrOutput`, `setHdrLuminance`, `ENGINE_HDR=1` | `render/backend/vulkan_swapchain.cpp`, `post/tonemap.slang` |
 | `PipelineKey` (wewnętrzna) | Klucz cache potoku | Shader + blend + depth test/write + cull + colorWrite | `render/material_compiler.h` |
 
 ### Czym jest `GraphicsPipelineBuilder`?
@@ -196,8 +196,8 @@ klasy, które je realizują.
 | `SkinVertex` | Dane kości wierzchołka | `joints[4]` + `weights[4]`; drugi bufor wierzchołków | `core/types.h` |
 
 > Układ bajtów `*PushConstants` musi odpowiadać blokowi w HLSL
-> (`shared/object_push.hlsl`, `shared/shadow_push.hlsl`), a `GpuMaterialData` -
-> strukturze `MaterialData` w `shared/material_data.hlsl`. `static_assert`
+> (`shared/object_push.slang`, `shared/shadow_push.slang`), a `GpuMaterialData` -
+> strukturze `MaterialData` w `shared/material_data.slang`. `static_assert`
 > pilnuje rozmiaru.
 
 ---

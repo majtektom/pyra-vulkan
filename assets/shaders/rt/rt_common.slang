@@ -1,5 +1,3 @@
-#ifndef RT_COMMON_SLANG
-#define RT_COMMON_SLANG
 // =====================================================================================
 // ŚLEDZENIE PROMIENI (ray query) - wspólne dla przebiegów compute RT: rt_shadows.slang, rt_gi.slang i rt_reflect.slang.
 //
@@ -9,16 +7,21 @@
 // listy świateł klastrów, rekord materiału - więc RT widzi dokładnie te same światła i barwy co rasteryzacja.
 // =====================================================================================
 
-#include "shared/globals.hlsl"          // UBO klatki, tekstury bindless, sceneLights
-#include "shared/light_clusters.hlsl"   // lightsInCluster / clusterIndexAt - te same listy świateł co deferred
-#include "shared/gbuffer_output.hlsl"   // gbufferWorldPosition
-#include "shared/terrain_height.hlsl"    // terrainHeightAt - prawdziwa powierzchnia terenu teselowanego
-#include "shared/light_eval.hlsl"        // unpackDirectLight - te same wzory zasięgu i stożka co deferred
+import shared.globals;          // UBO klatki, tekstury bindless, sceneLights
+import shared.light_clusters;   // lightsInCluster / clusterIndexAt - te same listy świateł co deferred
+import shared.gbuffer_output;   // gbufferWorldPosition
+import shared.terrain_height;    // terrainHeightAt - prawdziwa powierzchnia terenu teselowanego
+import shared.light_eval;        // unpackDirectLight - te same wzory zasięgu i stożka co deferred
 
-// Rekord materiału trafionego obiektu: material_data.hlsl czyta materials[materialIndex] - tu materialIndex
+import shared.material_data;
+
+// Rekord materiału trafionego obiektu: material_data.slang czyta materials[currentMaterialIndex()] - tu numer
 // to zmienna ustawiana przed odczytem (useMaterial), a nie pole push constants rysowanego obiektu.
-static uint materialIndex = 0u;
-#include "shared/material_data.hlsl"
+static uint hitMaterialIndex = 0u;
+export uint currentMaterialIndex()
+{
+    return hitMaterialIndex;
+}
 
 static const float PI_RT = 3.14159265;
 
@@ -40,7 +43,8 @@ struct RtInstance
 [[vk::binding(2, 1)]] Texture2D<float4> gbufferNormalIn;   // normalna (rgb, 0..1) + chropowatość
 [[vk::binding(3, 1)]] Texture2D<float2> gbufferDepthIn;    // x - głębokość w układzie kamery (0 - tło)
 
-#include "rt/rt_push_common.slang"   // parametry przebiegu (rt.*)
+import rt.rt_push_common;   // parametry przebiegu (rt.*)
+import shared.light_types;
 
 static const uint kVertexFloats = 11u;   // sizeof(Vertex) / 4
 static const uint kFlagAlphaTest = 1u;
@@ -92,7 +96,7 @@ float2 materialUvAt(float2 uv)
 bool acceptCandidate(uint instanceId, uint primitive, float2 bary, float t, float3 objectPos, float terrainSkip)
 {
     const RtInstance inst = rtInstances[instanceId];
-    materialIndex = inst.materialIndex;
+    hitMaterialIndex = inst.materialIndex;
     if ((inst.flags & kFlagTerrain) != 0u)
     {
         if (terrainHeightmapEnabled())
@@ -172,7 +176,7 @@ float random01(inout uint seed)
 // którego tu nie powtarzamy).
 float3 hitAlbedoOf(RtInstance inst, HitVertex h)
 {
-    materialIndex = inst.materialIndex;
+    hitMaterialIndex = inst.materialIndex;
     const MaterialData m = material();
     uint tex = m.baseColorTextureSet;
     if ((inst.flags & kFlagTerrain) != 0u && terrainLayerCount() > 0u)
@@ -223,5 +227,3 @@ float3 localLightAt(float3 hitPos, float3 hitN, float t, inout uint seed)
     const float visible = traceVisibility(hitPos + hitN * rayBias(t), chosenL, max(chosenDist - kPointShadowNear, 0.0), 0.0);
     return chosenLight * (visible * weightSum / chosenWeight);
 }
-
-#endif

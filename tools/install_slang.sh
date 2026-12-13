@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kompilator shaderów Slang (slangc) - jedyny kompilator shaderów silnika (assets/shaders: *.slang i starsze *.hlsl,
+# Kompilator shaderów Slang (slangc) - jedyny kompilator shaderów silnika (assets/shaders: *.slang i starsze *.slang,
 # które Slang czyta jako HLSL). Pobiera wydanie z GitHuba do third_party/slang-<wersja>/ (tak jak KTX-Software);
 # CMake (cmake/ProjectSettings.cmake) szuka slangc najpierw tam, potem w PATH.
 #

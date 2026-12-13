@@ -1,7 +1,7 @@
 #pragma once
 /**
  * sky_atmosphere.h - model atmosfery planety na CPU: ten sam rachunek rozpraszania co w shaderach
- * (assets/shaders/shared/atmosphere_scatter.hlsl), żeby oświetlenie sceny pasowało do narysowanego nieba.
+ * (assets/shaders/shared/atmosphere_scatter.slang), żeby oświetlenie sceny pasowało do narysowanego nieba.
  *
  *   SkyAtmosphere air;                                     // domyślnie powietrze jak na Modrej z 13_space
  *   Vec3 sun = skySunTransmittance(air, 0.0f, sunDir.y);  // barwa słońca przy ziemi (czerwieni się przy horyzoncie)

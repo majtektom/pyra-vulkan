@@ -1,6 +1,3 @@
-#ifndef RT_PUSH_COMMON_SLANG
-#define RT_PUSH_COMMON_SLANG
-
 // Parametry przebiegów RT (RtPush w renderer_impl.h) - jeden blok dla wszystkich kroków: promienie (rt_common.slang)
 // i odszumianie oświetlenia (rt_gi_denoise.slang). Osobny plik, bo odszumianie nie potrzebuje TLAS ani G-Buffera.
 struct RtPushData
@@ -20,5 +17,3 @@ struct RtPushData
     float pad1;
 };
 [[vk::push_constant]] ConstantBuffer<RtPushData> rt;
-
-#endif

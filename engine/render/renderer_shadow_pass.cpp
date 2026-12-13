@@ -360,7 +360,7 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
         return;
     }
 
-    // Materiał z przemieszczeniem: ta sama teselacja i ten sam relief co na ekranie (displacement_shadow.hlsl).
+    // Materiał z przemieszczeniem: ta sama teselacja i ten sam relief co na ekranie (displacement_shadow.slang).
     if (draw.kind == ShadowDrawKind::Displaced) {
         bound.bindGlobalSet(cmd, displacementShadowPipelineLayout_, globalSet);
         bound.bindPipeline(cmd, sun ? displacementShadowSunPipeline_ : displacementShadowPipeline_);
@@ -422,7 +422,7 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
 }
 
 // Ściana kostki cieni światła punktowego: widok z pozycji światła wzdłuż osi (+X, -X, +Y, -Y, +Z, -Z),
-// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (shadow_pcf.hlsl).
+// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (shadow_pcf.slang).
 Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range) {
     static const Vec3 forward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     static const Vec3 up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
@@ -440,7 +440,7 @@ void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlo
         y = static_cast<float>(atlasSlot / 2) * size;
     }
     if (cubeFace >= 0) {
-        // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w shared/shadow_pcf.hlsl).
+        // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w shared/shadow_pcf.slang).
         size /= 3.0f;
         x += static_cast<float>(cubeFace % 3) * size;
         y += static_cast<float>(cubeFace / 3) * size;
@@ -780,7 +780,7 @@ void Renderer::RendererImpl::createTerrainShadowPipeline() {
 
 /**
  * Potok map cieni dla materiałów z przemieszczeniem (shader displacement_shadow): ta sama teselacja i ten sam relief
- * z mapy wysokości co obraz (shared/displacement.hlsl). Tylko gdy GPU obsługuje teselację.
+ * z mapy wysokości co obraz (shared/displacement.slang). Tylko gdy GPU obsługuje teselację.
  */
 void Renderer::RendererImpl::createDisplacementShadowPipeline() {
     if (!vulkanContext_->isTessellationSupported()) return;

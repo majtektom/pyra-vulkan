@@ -14,7 +14,7 @@ namespace engine3d {
  * Klasa monitoruje katalog z plikami źródłowymi shaderów HLSL (`shaderDir`) na dysku 
  * przy użyciu mechanizmu jądra Linux **inotify**.
  * 
- * Gdy plik `.hlsl` zostanie zmodyfikowany i zapisany przez programistę w trakcie działania silnika:
+ * Gdy plik `.slang` zostanie zmodyfikowany i zapisany przez programistę w trakcie działania silnika:
  * 1. Wykrywany jest event modyfikacji pliku.
  * 2. Silnik automatycznie rekompiluje shader kompilatorem `slangc` (jak przy budowaniu) do formatu SPIR-V.
  * 3. Wywoływany jest callback `onChanged`, informujący system materiałów o konieczności usunięcia 

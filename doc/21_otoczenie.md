@@ -80,7 +80,7 @@ skydome->setTime(czasGry);
 
 **Koszt na GPU.** Kolor nieba (rozpraszanie w atmosferze, 24 kroki wzdłuż promienia) zależy tylko od kierunku
 patrzenia względem słońca, więc `preRender` liczy go raz na klatkę compute do małej tablicy 256 x 128
-(`mainSkyLut` w `skydome.hlsl`, sky-view LUT) - piksel nieba tylko ją odczytuje (`skyColor`). Obraz trafia do tablicy
+(`mainSkyLut` w `skydome.slang`, sky-view LUT) - piksel nieba tylko ją odczytuje (`skyColor`). Obraz trafia do tablicy
 bindless przez `Renderer::bindFeatureImage`. `ENGINE_SKY_LUT=0` - liczenie wprost (porównania). Najdroższe są chmury
 (szum na trzech przekrojach cumulusów + próbka w stronę słońca do cienia własnego): szum komórkowy liczy się tylko
 tam, gdzie może zmienić wynik, próbka cienia bierze zniekształcenie dziedziny z punktu piksela, a gwiazdy i plamy
@@ -93,11 +93,11 @@ pod horyzont - prześwitywało czarne tło). Pod horyzontem widać przygaszony d
 `SkydomeConfig::domeScale` nie ma już znaczenia.
 
 Kolor nieba nie pochodzi z tabeli pór dnia, tylko z **fizyki rozpraszania światła w atmosferze** - tego
-samego rachunku, którym 13_space rysuje atmosferę planet (`shared/atmosphere_scatter.hlsl`). Kamera stoi
+samego rachunku, którym 13_space rysuje atmosferę planet (`shared/atmosphere_scatter.slang`). Kamera stoi
 na planecie otoczonej powietrzem, a kolor piksela to światło słońca rozproszone po drodze: Rayleigh daje
 błękit (niebieski rozprasza się ok. 6x silniej niż czerwony), Mie - jasną poświatę wokół słońca. Świt,
 czerwony zachód i ciemnienie po zmierzchu wynikają same z położenia słońca. Gdy niebo ciemnieje,
-prześwitują przez nie gwiazdy i droga mleczna z nieba kosmosu (`shared/night_sky.hlsl`).
+prześwitują przez nie gwiazdy i droga mleczna z nieba kosmosu (`shared/night_sky.slang`).
 
 **Chmury** leżą na warstwach na stałej wysokości nad poziomem 0 (`cloudHeight`) - kamera może się do nich
 zbliżyć, wlecieć między nie albo wznieść ponad nie. Niebo jest tłem sceny, więc chmury między kamerą a
@@ -194,7 +194,7 @@ engine.getRenderer()->addFeature(ocean);
 ocean->setTime(czasGry);
 ```
 
-Shader `ocean.hlsl`:
+Shader `ocean.slang`:
 
 * fale (suma sinusów),
 * odbicia i załamanie z `sceneColor` + głębi,
@@ -257,7 +257,7 @@ Cechy:
 * `generate` i `generatePaired` korzystają ze wspólnych `slopeDegrees()` i
   `placeEntity()` (filtr nachylenia i tworzenie encji w jednym miejscu),
 * dwa warianty (`generatePaired`) dla mieszanych lasów,
-* wiatr: `setWindTime`, `setWindStrength` (shader `vegetation.hlsl`),
+* wiatr: `setWindTime`, `setWindStrength` (shader `vegetation.slang`),
 * gotowe siatki: `createGrassBladeMesh`, `createBushMesh`.
 
 Renderowanie: materiał `vegetation` (alpha, dwustronny, bez zapisu głębi),

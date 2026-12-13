@@ -2,7 +2,7 @@
 /**
  * hiz_occlusion.h - "czy ten obiekt na pewno jest zasłonięty?" z głębokości narysowanej klatkę (kilka klatek) temu.
  *
- * Po G-Bufferze compute shader (assets/shaders/occlusion/depth_tiles.hlsl) dzieli ekran na kafle 16 x 16 pikseli
+ * Po G-Bufferze compute shader (assets/shaders/occlusion/depth_tiles.slang) dzieli ekran na kafle 16 x 16 pikseli
  * i zapisuje dla każdego najbliższą i najdalszą głębokość. CPU czyta te liczby z ukończonej klatki i przed
  * rysowaniem G-Buffera sprawdza każdą paczkę: jeśli najbliższy punkt jej pudełka jest dalej niż NAJDALSZY piksel
  * w każdym kaflu, który pudełko zakrywa, to wszystko, co tam narysowano, leży przed obiektem - obiektu nie widać
@@ -27,7 +27,7 @@ namespace engine3d {
 
 // Głębokość kafli jednej klatki i parametry kamery, z którą ją narysowano.
 struct HiZFrame {
-    static constexpr uint32_t kTilePixels = 16;   // bok kafla (= rozmiar grupy wątków w depth_tiles.hlsl)
+    static constexpr uint32_t kTilePixels = 16;   // bok kafla (= rozmiar grupy wątków w depth_tiles.slang)
 
     const float* tiles = nullptr;   // na kafel 2 liczby: najdalsza i najbliższa głębokość (0 = blisko, 1 = daleko)
     uint32_t tilesX = 0, tilesY = 0;

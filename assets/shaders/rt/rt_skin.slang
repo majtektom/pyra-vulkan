@@ -1,12 +1,12 @@
 // =====================================================================================
 // Skinning dla śledzenia promieni: postać animowana kośćmi (glTF) jest wyginana dopiero w shaderze wierzchołków
-// G-Buffera (gbuffer_skinned.hlsl) - bufor siatki trzyma pozę spoczynkową. BVH potrzebuje wierzchołków w bieżącej
+// G-Buffera (gbuffer_skinned.slang) - bufor siatki trzyma pozę spoczynkową. BVH potrzebuje wierzchołków w bieżącej
 // pozie, więc ten przebieg liczy je tym samym wzorem (4 kości z wagami, macierze z tego samego UBO kości) i zapisuje
 // do osobnego bufora (układ struct Vertex), z którego renderer_raytracing.cpp buduje BVH postaci co klatkę.
 // Wierzchołki zostają w układzie modelu - macierz encji dokłada instancja TLAS.
 // =====================================================================================
 
-static const uint kMaxBones = 64u;        // = MAX_BONES w gbuffer/gbuffer_common.hlsl
+static const uint kMaxBones = 64u;        // = kMaxBones w gbuffer/gbuffer_common.slang
 static const uint kVertexFloats = 11u;    // struct Vertex: pozycja, normalna, kolor, UV
 
 struct SkinVertex                         // core/types.h

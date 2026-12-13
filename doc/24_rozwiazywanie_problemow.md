@@ -86,7 +86,7 @@ stop
 |---|---|
 | brak cieni | `setShadowsEnabled(true)`, światło kierunkowe, `configureDirectionalShadow` |
 | cienie tylko blisko | zwiększ `halfSize` lub `startDistance`/`splitLambda` |
-| „cienie znikąd” na terenie | teselacja/wysokość w shaderze cienia inna niż na ekranie → wspólny `terrain_height.hlsl` |
+| „cienie znikąd” na terenie | teselacja/wysokość w shaderze cienia inna niż na ekranie → wspólny `terrain_height.slang` |
 | paski/acne | głębokość w G-Bufferze (cel 3) musi być 32-bitowa, pozycja odtwarzana względem kamery (`gbufferWorldPosition`); bias/normal-offset |
 | migotanie krawędzi | stabilizacja do siatki tekseli; nie kwantyzuj kierunku słońca |
 | cienie lokalne obcięte | `depthClamp` tylko dla kaskad słońca; lokalne bez |
@@ -97,7 +97,7 @@ kamery. Osadnicy robią to co klatkę.
 ### Ciemne plamy przy obiektach (GTAO)
 
 Ciemne "obwódki" u podstawy budynków, drzew i w zagłębieniach to **GTAO** - zasłonięcie światła otoczenia
-liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.hlsl`, opis w [09](09_render_potoki.md) i
+liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.slang`, opis w [09](09_render_potoki.md) i
 [29](29_algorytmy_silnika.md)). Przyciemnia tylko światło otoczenia, nie słońce i nie cienie.
 
 | Objaw | Przyczyna / naprawa |
@@ -121,7 +121,7 @@ liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.hlsl`, opis w [09](0
 * **Raycast nie trafia** — promień z `screenPointToRay`, `maxDistance` za mały,
   albo kamera nie ma `autoAspect` aktualnego.
 * **Wysokość w shaderze inna niż `getHeight`** — shader używa
-  `terrain_height.hlsl`; musi być ta sama funkcja.
+  `terrain_height.slang`; musi być ta sama funkcja.
 
 ---
 

@@ -4,9 +4,9 @@ Silnik ma **trzy niezależne efekty**, które często myli się ze sobą:
 
 | Efekt | Plik | Zastosowanie |
 |---|---|---|
-| mgła odległościowa | `shared/surface_lighting.hlsl` (`applyAtmosphere`) | atmosfera, głębia sceny |
+| mgła odległościowa | `shared/surface_lighting.slang` (`applyAtmosphere`) | atmosfera, głębia sceny |
 | mgła wolumetryczna | `feature/fog/volumetric_fog_renderer.*` | promienie słońca, mgła w dolinach |
-| mgła wojny | `renderer_fog_of_war.cpp`, `shared/fog_of_war.hlsl` | ukrywanie nieodkrytego terenu w RTS |
+| mgła wojny | `renderer_fog_of_war.cpp`, `shared/fog_of_war.slang` | ukrywanie nieodkrytego terenu w RTS |
 
 Można ich używać razem — działają w różnych miejscach potoku.
 
@@ -25,7 +25,7 @@ engine.setFogEnd(3500.0f);
 
 W shaderze:
 
-```hlsl
+```slang
 float dist = distance(cameraPos.xyz, worldPos);
 float fogFactor = saturate((fogEnd - dist) / (fogEnd - fogStart));
 color = lerp(fogColor.rgb, color, fogFactor);
@@ -95,12 +95,12 @@ engine.getRenderer()->addFeature(fog);
 
 Compute mgły biegnie **po przebiegu cieni** (`IRenderFeature::afterShadows`), bo
 każdy froxel sprawdza mapę cieni słońca: kaskada wg odległości wzdłuż osi widoku
-(jak `shadow_pcf.hlsl`), jedna próbka porównująca, punkt przesunięty wewnątrz
+(jak `shadow_pcf.slang`), jedna próbka porównująca, punkt przesunięty wewnątrz
 plasterka szumem (bez schodków co plasterek). Rozproszone światło =
 `0,15` (niebo, zawsze) `+ 0,85 * max(0, V·L) * oświetlenie` - mgła w cieniu gór i
 drzew dostaje tylko światło nieba, oświetlona także słońce. Patrząc pod słońce
 widać jasne smugi między cieniami ("god rays"), dolina w cieniu wzgórza ma
-ciemniejszą mgłę. Zestaw 0 compute to dane klatki (`globals.hlsl`: UBO ze
+ciemniejszą mgłę. Zestaw 0 compute to dane klatki (`globals.slang`: UBO ze
 światłami i kaskadami, `globalShadowMap`), zestaw 1 - wolumen i lokalne wolumeny
 (push descriptors). Koszt 08_game: +0,025 ms GPU. `setSunShadows(false)` albo
 `ENGINE_FOG_SHADOWS=0` - jak dawniej (porównania). Rozdzielczość froxeli
@@ -111,7 +111,7 @@ gęstszej siatki albo marszu promieni w pełnej rozdzielczości.
 
 Plaster `z` (z 64) leży w odległości `t^2 * fogRadius`, gdzie `t = (z + 0,5) / 64` - przy zasięgu 1500
 pierwszy plaster ma 0,4 m, na 20 m plaster ma ok. 5 m, na 1000 m ok. 38 m (dawniej wszędzie 23 m).
-`fog_composite.hlsl` liczy odwrotnie: `t = sqrt(odległość / fogRadius)`. Zmiana rozkładu = oba pliki naraz.
+`fog_composite.slang` liczy odwrotnie: `t = sqrt(odległość / fogRadius)`. Zmiana rozkładu = oba pliki naraz.
 
 ### Lampy w mgle
 
@@ -216,7 +216,7 @@ Liczniki obserwatorów, aktualizacja przyrostowa, prostokąt zmian i ograniczeni
 
 ### Shader
 
-`shared/fog_of_war.hlsl`:
+`shared/fog_of_war.slang`:
 
 * `fogOfWarUv(worldPos, origin, size)`,
 * `fogOfWarVisibility(tex, sampler, uv)` — zwraca 0 poza zakresem UV [0,1],
@@ -224,7 +224,7 @@ Liczniki obserwatorów, aktualizacja przyrostowa, prostokąt zmian i ograniczeni
 * `applyFogOfWar(color, vis, exploredBrightness)` — mieszanie koloru.
 
 Ważne: sampler bindless powtarza teksturę — bez sprawdzenia zakresu UV odkryte
-miejsca pojawiałyby się drugi raz poza mapą. `fogOfWar.hlsl` pilnuje zakresu.
+miejsca pojawiałyby się drugi raz poza mapą. `fogOfWar.slang` pilnuje zakresu.
 
 ---
 
@@ -248,7 +248,7 @@ i mgła wojny działają spójnie na wszystkich powierzchniach.
 * **Mylenie `fogDensity` z mgłą odległościową** — prosta mgła używa `start/end`;
   gęstość mgły wolumetrycznej ustawia `VolumetricFogRenderer::setFogDensity`
   (w mapie `volumetricDensity`), a nie `Engine::setFogDensity`.
-* **Mgła wojny bez `fogOfWar.hlsl`** — ręczne liczenie UV bez clampowania daje
+* **Mgła wojny bez `fogOfWar.slang`** — ręczne liczenie UV bez clampowania daje
   „drugą mapę” poza obszarem.
 * **Aktualizacja fow co klatkę** — niepotrzebne kopie; rób to przy zmianie.
 * **Mgła wolumetryczna bez słońca** — efekt będzie płaski; ustaw `sunDirection`.

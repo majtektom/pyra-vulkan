@@ -98,7 +98,7 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
 
 // Obraz 3D froxeli: w każdej komórce rozproszone światło (RGB) i przepuszczalność (A) zsumowane od kamery do niej.
 void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
-    // Musi odpowiadać formatowi storage image w fog_volume.hlsl (RWTexture3D<float4> -> Rgba32f).
+    // Musi odpowiadać formatowi storage image w fog_volume.slang (RWTexture3D<float4> -> Rgba32f).
     const VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
     volumeImage_ = VulkanImage::create3D(renderer_->context(), kFroxelX, kFroxelY, kFroxelZ, 1, format,
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -298,7 +298,7 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
         float fogRadius;
         float localLights[4];   // x - siła poświaty świateł lokalnych (fogLocalLights w shaderze)
     } push{};
-    static_assert(sizeof(FogPush) == 144, "układ = FogPushConstants w fog_volume.hlsl");
+    static_assert(sizeof(FogPush) == 144, "układ = FogPushConstants w fog_volume.slang");
 
     push.invViewProj = inverse(multiply(view.projection, view.view));
     std::memcpy(push.cameraPos, &view.cameraPosition, sizeof(Vec3));

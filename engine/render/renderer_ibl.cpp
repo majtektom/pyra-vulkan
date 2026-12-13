@@ -3,11 +3,11 @@
 // Co kilka klatek (iblInterval_, domyślnie 30):
 //   1. Przechwycenie: niebo (feature z drawsEnvironment - SkydomeRenderer, SkyboxRenderer) rysuje się 6 razy, raz na
 //      ścianę sześcianu 128 x 128, do obrazu iblCaptureImage_ (6 warstw). Potem mipmapy blitami - źródło dla rozmycia.
-//   2. Filtrowanie (compute, ibl/ibl_prefilter.hlsl): każdy poziom mip mapy otoczenia iblEnvImage_ to niebo rozmyte dla
+//   2. Filtrowanie (compute, ibl/ibl_prefilter.slang): każdy poziom mip mapy otoczenia iblEnvImage_ to niebo rozmyte dla
 //      innej chropowatości (0 - lustro, ostatni - 1). Pod horyzontem wstawiamy jasność ziemi (niebo nie ma terenu).
-//   3. Światło otoczenia (compute mainSh): to samo niebo streszczone do 9 harmonik sferycznych (shared/sh9.hlsl) -
+//   3. Światło otoczenia (compute mainSh): to samo niebo streszczone do 9 harmonik sferycznych (shared/sh9.slang) -
 //      z nich shadeSurface liczy światło rozproszone dla kierunku normalnej (ENGINE_AMBIENT_SH=0 - stare dwie barwy).
-//   4. Oświetlenie (environmentSpecular w surface_lighting.hlsl) czyta jedną próbkę: kierunek odbicia, poziom mip =
+//   4. Oświetlenie (environmentSpecular w surface_lighting.slang) czyta jedną próbkę: kierunek odbicia, poziom mip =
 //      chropowatość * ostatni poziom - razy envBrdfApprox (ile odbija powierzchnia pod tym kątem).
 // Mapa leży w bindingu 4 setu klatki (TextureCube) - deferred, forward i woda widzą ją bez zmian w swoich potokach.
 #include "render/renderer_impl.h"
@@ -16,7 +16,7 @@ namespace engine3d {
 
 namespace {
 
-// Blok push constants z ibl/ibl_prefilter.hlsl (IblPrefilterPush).
+// Blok push constants z ibl/ibl_prefilter.slang (IblPrefilterPush).
 struct IblPrefilterPush {
     float roughness = 0.0f;
     uint32_t faceSize = 0;
@@ -27,7 +27,7 @@ struct IblPrefilterPush {
 static_assert(sizeof(IblPrefilterPush) == 32);
 
 // Osie ściany sześcianu w kolejności Vulkana: M - kierunek środka ściany, S i T - kierunki osi s (w prawo) i t (w dół
-// obrazu). Ta sama tabela co cubeFaceDirection w assets/shaders/shared/cube_map.hlsl: kierunek = M + s * S + t * T.
+// obrazu). Ta sama tabela co cubeFaceDirection w assets/shaders/shared/cube_map.slang: kierunek = M + s * S + t * T.
 struct CubeFaceAxes {
     Vec3 m, s, t;
 };

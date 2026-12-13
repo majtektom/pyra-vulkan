@@ -55,7 +55,7 @@ void MeshComponent::collectRenderPackets(std::vector<RenderPacket>& packets, Mes
         emitPacket(packets, meshManager, lod.from, 0.0f, castShadows);
         return;
     }
-    // Strefa przejścia: oba poziomy, dopełniające się wzory ditheringu (shared/lod_fade.hlsl). Cień rzuca tylko
+    // Strefa przejścia: oba poziomy, dopełniające się wzory ditheringu (shared/lod_fade.slang). Cień rzuca tylko
     // jeden z nich (przełączenie w połowie) - dithering w mapie cieni dałby migoczący, dziurawy cień.
     emitPacket(packets, meshManager, lod.from, -lod.fade, castShadows && lod.fade < 0.5f);
     emitPacket(packets, meshManager, lod.from + 1, lod.fade, castShadows && lod.fade >= 0.5f);

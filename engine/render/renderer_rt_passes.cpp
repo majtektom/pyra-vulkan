@@ -160,7 +160,7 @@ void Renderer::RendererImpl::prepareRayTracingImages(VkCommandBuffer cmd) {
     rtReflectHistoryValid_ = false;
 }
 
-// Maska cieni RT (pełna rozdzielczość) - deferred czyta ją zamiast map cieni (rt_lighting.hlsl).
+// Maska cieni RT (pełna rozdzielczość) - deferred czyta ją zamiast map cieni (rt_lighting.slang).
 void Renderer::RendererImpl::recordRayTracedShadows(VkCommandBuffer cmd) {
     if (!rtShadowsActive() || !rtSceneBuilt_ || !rtShadowView_) return;
     const int f = currentFrame_;

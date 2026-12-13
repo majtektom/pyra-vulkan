@@ -224,7 +224,7 @@ Layout tworzy `createFrameDescriptorSetLayout` z
 [`descriptor_layouts.h`](../engine/render/descriptor_layouts.h); tej samej
 funkcji używa `MaterialCompiler`, więc nie ma dwóch kopii układu. Kopia setu
 istnieje dla każdego slotu klatki. HLSL deklaruje `Texture2D textures[]` i sampler
-w [`globals.hlsl`](../assets/shaders/shared/globals.hlsl).
+w [`globals.slang`](../assets/shaders/shared/globals.slang).
 
 Flagi bindingu tekstur wyjaśniają zasady aktualizacji:
 
@@ -263,7 +263,7 @@ mechanizmów. Wszystkie występują w tym rendererze równocześnie.
 Układ C++ i HLSL musi zgadzać się bajt w bajt: kolejność pól, wyrównanie,
 rozmiar i interpretacja macierzy. `ObjectPushConstants` ma 80 B (macierz i numer
 rekordu materiału); parametry materiału czyta shader z bufora materiałów
-(`GpuMaterialData`, `StructuredBuffer` w `shared/material_data.hlsl`).
+(`GpuMaterialData`, `StructuredBuffer` w `shared/material_data.slang`).
 `static_assert` sprawdza rozmiar C++, a nie całą zgodność ze shaderem - offsety
 pól można obejrzeć w `spirv-dis` (`OpMemberDecorate %MaterialData ... Offset`).
 Vulkan 1.4 gwarantuje co najmniej 256 B push constants, więc silnik nie sprawdza

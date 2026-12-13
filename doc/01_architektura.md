@@ -17,7 +17,7 @@ magii frameworka. Cztery zasady przewodnie:
    komponentów. Systemy (`ISceneSystem`) przetwarzają całe grupy encji.
 3. **Jedno źródło prawdy.** Oświetlenie i powierzchnia są opisane raz, w
    `assets/shaders/shared/` — nie kopiuje się ich do shaderów. Układ push
-   constants jest jeden (`render/push_constants.h` + odpowiedni `.hlsl`).
+   constants jest jeden (`render/push_constants.h` + odpowiedni `.slang`).
 4. **Klatka jako przepływ danych.** Wejście → aktualizacja → ekstrakcja →
    renderowanie → prezentacja. Każdy etap ma własne struktury danych.
 
@@ -257,6 +257,6 @@ Kolejność lektury dla nowej osoby:
 4. `engine/render/renderer.h` + `renderer_core.cpp` — wejście renderera.
 5. `engine/render/renderer_impl.h` — komplet stanu i podział przebiegów.
 6. `engine/core/mesh_manager.*`, `engine/render/material_*` — zasoby GPU.
-7. `assets/shaders/shared/*.hlsl` — wspólna matematyka oświetlenia.
+7. `assets/shaders/shared/*.slang` — wspólna matematyka oświetlenia.
 
 Dopiero potem przykłady (`examples/`), zaczynając od `01`, `03`, `07`, `10`.

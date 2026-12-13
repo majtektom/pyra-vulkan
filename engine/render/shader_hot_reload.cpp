@@ -15,7 +15,7 @@
 
 namespace engine3d {
 
-// Śledzenie zmian plików shaderów (inotify, Linux): po zapisie pliku .hlsl gra kompiluje go i przeładowuje potoki bez restartu.
+// Śledzenie zmian plików shaderów (inotify, Linux): po zapisie pliku .slang gra kompiluje go i przeładowuje potoki bez restartu.
 ShaderHotReload::ShaderHotReload(const std::string& shaderDir, const std::string& outputDir)
     : shaderDir_(shaderDir), outputDir_(outputDir) {
     // Inicjalizacja inotify w trybie nieblokującym (IN_NONBLOCK).
@@ -96,8 +96,8 @@ void ShaderHotReload::check() {
                 continue;
             }
 
-            // Interesują nas wyłącznie pliki z kodem HLSL (*.hlsl).
-            if (name.size() > 5 && name.substr(name.size() - 5) == ".hlsl") {
+            // Interesują nas wyłącznie pliki z kodem shaderów (*.slang).
+            if (name.size() > 6 && name.substr(name.size() - 6) == ".slang") {
                 recompile(shaderName);
                 if (onChanged_) {
                     onChanged_(shaderName); // Powiadamiamy system o konieczności rekompilacji potoków.
@@ -109,7 +109,7 @@ void ShaderHotReload::check() {
 }
 
 void ShaderHotReload::recompile(const std::string& shaderName) {
-    std::string src = shaderDir_ + "/" + shaderName + "/" + shaderName + ".hlsl";
+    std::string src = shaderDir_ + "/" + shaderName + "/" + shaderName + ".slang";
     std::string outVert = outputDir_ + "/" + shaderName + "/" + shaderName + ".vert.spv";
     std::string outFrag = outputDir_ + "/" + shaderName + "/" + shaderName + ".frag.spv";
     std::string outTesc = outputDir_ + "/" + shaderName + "/" + shaderName + ".tesc.spv";

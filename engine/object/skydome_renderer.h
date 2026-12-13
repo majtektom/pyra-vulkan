@@ -15,7 +15,7 @@
 
 namespace engine3d {
 
-// Układ = blok SkydomePushConstants w assets/shaders/skydome/skydome.hlsl.
+// Układ = blok SkydomePushConstants w assets/shaders/skydome/skydome.slang.
 struct SkydomePushConstants {
     float cameraPosition[4];   // w - ekspozycja
     float time;
@@ -39,20 +39,20 @@ struct SkydomePushConstants {
     uint32_t capturePad[2];
 };
 // 144 B - ponad dawne minimum Vulkana (128 B); Vulkan 1.4, który silnik wymaga, gwarantuje 256 B.
-static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.hlsl");
+static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.slang");
 
 class Renderer;
 
 class SkydomeCloudsPass;
 
 // Tablica nieba (sky-view LUT): kolor nieba dla kierunków względem słońca, liczony raz na klatkę compute zamiast
-// dla każdego piksela. Rozmiar = kSkyLutWidth/kSkyLutHeight w skydome.hlsl.
+// dla każdego piksela. Rozmiar = kSkyLutWidth/kSkyLutHeight w skydome.slang.
 inline constexpr uint32_t kSkyLutWidth = 256;
 inline constexpr uint32_t kSkyLutHeight = 128;
 inline constexpr uint32_t kSkyLutMissing = 0xFFFFFFFFu;
 
 /**
- * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (assets/shaders/skydome/skydome.hlsl). Mimo nazwy nie ma
+ * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (assets/shaders/skydome/skydome.slang). Mimo nazwy nie ma
  * siatki kopuły - niebo to kierunki patrzenia (trójkąt na cały ekran), a chmury leżą na zakrzywionych warstwach.
  * Dwa przebiegi: niebo jako tło sceny (przed obiektami) i - dodawany automatycznie - SkydomeCloudsPass, który po scenie
  * dorysowuje chmury bliższe niż teren (widziane z góry albo przed szczytem wysokiej góry).

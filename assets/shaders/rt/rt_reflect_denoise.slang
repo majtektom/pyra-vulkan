@@ -11,12 +11,12 @@
 //                       z chropowatością (lustro - bez rozmycia). Ostatni przebieg zapisuje wynik "przemnożony przez
 //                       wagę" (rgb * w, w) - deferred czyta go filtrowaniem dwuliniowym i dzieli przez w, więc piksele
 //                       bez odbicia RT (tło, matowe) nie przyciemniają sąsiadów.
-// Wynik (połowa rozdzielczości) czyta deferred zamiast mapy nieba w environmentSpecular (rt_lighting.hlsl).
+// Wynik (połowa rozdzielczości) czyta deferred zamiast mapy nieba w environmentSpecular (rt_lighting.slang).
 // =====================================================================================
 
-#include "shared/globals.hlsl"
-#include "shared/gbuffer_output.hlsl"     // gbufferWorldPosition
-#include "rt/rt_push_common.slang"        // parametry przebiegu (rt.*)
+import shared.globals;
+import shared.gbuffer_output;     // gbufferWorldPosition
+import rt.rt_push_common;        // parametry przebiegu (rt.*)
 
 [[vk::binding(0, 1)]] Texture2D<float4> rawIn;            // promienie tej klatki: rgb - światło, a - chropowatość (< 0 - brak)
 [[vk::binding(4, 1)]] Texture2D<float4> geometryIn;       // bieżąca klatka: normalna + głębokość (rt_reflect.slang)

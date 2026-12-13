@@ -126,7 +126,7 @@ między przebiegami. Dopisanie samej nazwy funkcji do spisu nie domyka takiej zm
 Dokumentacja w `doc/` opisuje mechanizmy; drugi poziom nauki to **komentarze w kodzie**. Zasada: nad każdą
 funkcją 1-3 zdania "co robi i po co", a trudniejsze fragmenty (wzory, kolejność kroków, synchronizacja,
 pułapki) mają komentarz w środku funkcji - np. `PhysicsWorld::step`, `RendererImpl::render`,
-`buildDirectionalCascadeMatrix`, `Ephemeris::chunk`, shadery `ao/gtao.hlsl` i `fog/fog_volume.hlsl`.
+`buildDirectionalCascadeMatrix`, `Ephemeris::chunk`, shadery `ao/gtao.slang` i `fog/fog_volume.slang`.
 
 Pokrycie mierzy `tools/doc_audit.py` (heurystyka bez parsera C++: definicja funkcji ma nad sobą komentarz
 `//` albo `*/`; funkcje do 3 linii i oczywiste gettery są pomijane):

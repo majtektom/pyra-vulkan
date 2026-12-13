@@ -93,11 +93,11 @@ Dlaczego tak:
 3. **Kopia sceny po deferred, przed oceanem** — ocean czyta kolor i głębię.
 4. **Tonemapowanie po scenie, przed nakładką** — oświetlenie, niebo, ocean i przezroczyste rysują do
    obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Po scenie
-   `recordBloomPass` (`renderer_bloom.cpp`, `post/bloom.hlsl`) robi poświatę jasnych miejsc (próg +
+   `recordBloomPass` (`renderer_bloom.cpp`, `post/bloom.slang`) robi poświatę jasnych miejsc (próg +
    rozmycia H/V w połowie rozdzielczości), a `recordTonemapPass` (`renderer_tonemap.cpp`,
-   `post/tonemap.hlsl`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
+   `post/tonemap.slang`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
-   W tym samym przebiegu jest wygładzanie krawędzi FXAA (`shared/fxaa.hlsl`, `Renderer::setAntialiasing`,
+   W tym samym przebiegu jest wygładzanie krawędzi FXAA (`shared/fxaa.slang`, `Renderer::setAntialiasing`,
    domyślnie włączone, `ENGINE_FXAA=0|1`): krawędź szukana jest w jasności sceny HDR (ściśniętej do 0..1),
    a piksel miesza się z sąsiadem po drugiej stronie krawędzi już PO krzywej - jasne miejsca nie dominują
    średniej. Przed nałożeniem GUI, więc napisy zostają ostre. Koszt ok. 0,065 ms (1440 x 900).
@@ -109,13 +109,13 @@ Dlaczego tak:
 6. **Kodowanie dla ekranu na końcu** — `Renderer::setHdrOutput(true)` tworzy swapchain HDR
    (`OutputColorSpace`): scRGB (liniowy FP16, 1,0 = 80 nitów; sterownik opisuje biel jako 203 nity) albo HDR10 (barwy BT.2020, krzywa PQ
    w nitach). Na ekranie HDR scena do bieli papieru wygląda jak w SDR, a jaśniejsze miejsca
-   (`hdrShoulder` w `tonemap.hlsl`) dochodzą łagodnie do jasności szczytowej ekranu
+   (`hdrShoulder` w `tonemap.slang`) dochodzą łagodnie do jasności szczytowej ekranu
    (biel papieru 260 nitów, a na ekranie z zapasem < 1.5x wraca 203; szczyt = 203 nity x zapas jasności
    ekranu z SDL3, czyli z ustawień HDR w KDE; okno na
    ekranie SDR ma zapas 1 i wygląda dokładnie jak w SDR; na stałe: `setHdrLuminance`, `ENGINE_HDR_PEAK`).
    Podgląd, które piksele są jaśniejsze od bieli: `ENGINE_HDR_DEBUG=1` (zielony 1-2x, żółty 2-4x,
    pomarańczowy 4-8x, czerwony > 8x). Obraz HDR "widać" dzięki bloomowi (poświata słońca, emisji i odbić)
-   oraz odbiciom otoczenia w `surface_lighting.hlsl` (niebo i plama słońca na lakierze/metalu) - bez nich
+   oraz odbiciom otoczenia w `surface_lighting.slang` (niebo i plama słońca na lakierze/metalu) - bez nich
    jasne piksele są małe i ostre. Jeśli system nie ma włączonego HDR, sterownik
    nie zgłasza tych przestrzeni barw i obraz zostaje SDR (`hdrOutputActive() == false`).
 
@@ -240,9 +240,9 @@ wierzchołków i indeksów), tym samym potokiem i identycznymi push constants
 materiału poza macierzą (`gbufferBatchEnd`) idą jednym `vkCmdDrawIndexed` z
 liczbą instancji = długość serii (`drawGBufferInstanced`). Macierze trafiają do
 bufora instancji klatki (`instanceBuffers_`, binding 3 setu 0 - `StructuredBuffer`
-w `shared/globals.hlsl`), a push constants dostają `instanceBase` i
+w `shared/globals.slang`), a push constants dostają `instanceBase` i
 `useInstances = 1`. Vertex shader bierze macierz przez `objectModel(SV_InstanceID)`
-(`shared/instancing.hlsl`) - pojedyncza paczka ma `useInstances = 0` i macierz z
+(`shared/instancing.slang`) - pojedyncza paczka ma `useInstances = 0` i macierz z
 push constants jak dawniej. Rysujemy zawsze z `firstInstance = 0`, więc
 `SV_InstanceID` liczy się od zera niezależnie od kompilatora shaderów. Te same
 serie robią mapy cieni (`drawShadowCasterList`: ta sama siatka i tekstura
@@ -270,7 +270,7 @@ Pełnoekranowy trójkąt (bez bufora wierzchołków — pozycje z `SV_VertexID`)
 Mapa cieni jest w **secie 1** (push descriptors). Forward opaque (jeśli jest)
 rysuje się w tym samym przebiegu.
 
-**GTAO** (`renderer_ao.cpp`, `ao/gtao.hlsl`) - zasłonięcie światła otoczenia
+**GTAO** (`renderer_ao.cpp`, `ao/gtao.slang`) - zasłonięcie światła otoczenia
 liczone z bufora głębokości między G-Bufferem a deferred: dwa przebiegi compute
 w połowie rozdzielczości - `mainAo` (2 kierunki x 6 kroków w promieniu `radius`
 jednostek świata, szum Bayera 4x4 obraca kierunki co piksel, kąty horyzontu
@@ -291,8 +291,8 @@ a światła w klastrach (niżej) - na tym, że piksel liczy tylko światła, kt�
 ### Światła w klastrach
 
 Kod: [`renderer_lights.cpp`](../engine/render/renderer_lights.cpp),
-[`light_cluster_build.hlsl`](../assets/shaders/lighting/light_cluster_build.hlsl),
-[`light_clusters.hlsl`](../assets/shaders/shared/light_clusters.hlsl).
+[`light_cluster_build.slang`](../assets/shaders/lighting/light_cluster_build.slang),
+[`light_clusters.slang`](../assets/shaders/shared/light_clusters.slang).
 
 * Światła (do `kMaxLights = 256`) leżą w buforze `sceneLights` (binding 6 setu 0), kierunkowe na początku
   (`directionalLightCount` w UBO) - te liczy każdy piksel.
@@ -334,7 +334,7 @@ Brak oceanu = brak kopii = oszczędność ~8 MB na klatkę przy 1080p.
 
 Test zasłonięcia (`ENGINE_OCCLUSION=0` wyłącza, `renderer_occlusion.cpp` +
 `hiz_occlusion.h`): zaraz po przejściu głębi do odczytu compute shader
-`occlusion/depth_tiles.hlsl` zapisuje najdalszą i najbliższą głębokość w kaflach
+`occlusion/depth_tiles.slang` zapisuje najdalszą i najbliższą głębokość w kaflach
 16×16 px do bufora hosta slotu klatki. Dane najnowszej UKOŃCZONEJ klatki (wg
 timeline) służą dwóm testom:
 
@@ -471,7 +471,7 @@ Przejście między poziomami jest płynne: w strefie wokół granicy
 (`lodFadeFraction`, 15% odległości) `collectRenderPackets` wysyła obie siatki -
 znikającą z `lodFade = -t`, pojawiającą się z `lodFade = t` (t = postęp 0..1,
 zaokrąglony do 1/32, żeby paczki dalej łączyły się instancingiem). Shader
-G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/lod_fade.hlsl`): ten sam
+G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/lod_fade.slang`): ten sam
 szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nich.
 Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
 przeskok.
@@ -498,8 +498,8 @@ Cienie materiałów dwustronnych (liście, impostory) mają próg alfy jak G-Buf
 
 Push constants obiektu: `push_constants.h` (`ObjectPushConstants`, 80 B: macierz,
 `materialIndex`, instancing, `lodFade`). Układ **musi** się zgadzać z
-`assets/shaders/shared/object_push.hlsl`; rekord materiału (`GpuMaterialData`) -
-z `MaterialData` w `shared/material_data.hlsl`. `static_assert` pilnuje rozmiaru.
+`assets/shaders/shared/object_push.slang`; rekord materiału (`GpuMaterialData`) -
+z `MaterialData` w `shared/material_data.slang`. `static_assert` pilnuje rozmiaru.
 
 ---
 
@@ -598,12 +598,12 @@ Overdraw: w tym trybie `packGBuffer` wpisuje 1 do celu normalnej, a potoki pisz�
 i materiały terenu w `MaterialCompiler`) są przebudowane z mieszaniem dodającym na tym celu (`independentBlend`) -
 po przebiegu cel trzyma liczbę fragmentów, które przeszły test głębokości (early-Z zostaje - shader nie pisze do
 pamięci). Dlatego zmiana idzie przez `Engine::setRenderDebugView`, nie wprost do renderera. Mapy cieni rysuje
-przebieg końcowy (`shadowMapPreview` w `post/tonemap.hlsl`, mapa podpięta z samplerem bez porównania).
+przebieg końcowy (`shadowMapPreview` w `post/tonemap.slang`, mapa podpięta z samplerem bez porównania).
 
-Widoki 1-12 liczy `shadeSurface` (`surfaceDebugColor` w `shared/surface_lighting.hlsl`) - ten sam kod dla G-Buffera
+Widoki 1-12 liczy `shadeSurface` (`surfaceDebugColor` w `shared/surface_lighting.slang`) - ten sam kod dla G-Buffera
 w deferred i dla obiektów forward (szkło, woda), bez mgły (`applyAtmosphere`, `fog_composite`). Wartości trafiają na
 ekran bez tonemapowania, ekspozycji, bloomu i FXAA; szarości są podniesione do potęgi 2,2, żeby jasność na ekranie
-sRGB odpowiadała liczbie (chropowatość 0,5 = szarość 50%). Numer w UBO: `debugView` (`globals.hlsl`).
+sRGB odpowiadała liczbie (chropowatość 0,5 = szarość 50%). Numer w UBO: `debugView` (`globals.slang`).
 
 Gdy klatka jest wolna, patrz najpierw na `render.cienie` i `render.deferred`
 (liczba świateł, rozmiar G-Buffera, rozdzielczość cieni), potem na `update`.
@@ -624,14 +624,14 @@ potoku RT z tablicą shaderów. Pyta strukturę przyspieszającą sceny:
   wierzchołków i indeksów + liczba indeksów). Bufor wycofany przez `MeshManager` (nadpisanie, `updateMesh`,
   usunięcie) kasuje swoje BLAS (`forgetRayTracingBuffer`) - siatki animowane na CPU (MD2) dostają nowy BLAS.
 * **Postać z kośćmi** - bufor siatki ma pozę spoczynkową, więc compute `rt/rt_skin.slang` liczy wierzchołki w bieżącej
-  pozie (ten sam wzór co `gbuffer_skinned.hlsl`) do bufora na klatkę w locie, a BLAS jest co klatkę tylko
+  pozie (ten sam wzór co `gbuffer_skinned.slang`) do bufora na klatkę w locie, a BLAS jest co klatkę tylko
   dopasowywany (refit, `ALLOW_UPDATE`); co 30 dopasowań budowany od nowa (`kRtSkinRebuildInterval`).
   100 postaci w 08_game: 2,56 ms (budowa co klatkę) -> 0,72 ms.
 * **TLAS** (top level) - lista obiektów klatki: BLAS + macierz + numer opisu obiektu (`RtInstanceData`: adresy
   wierzchołków i indeksów, rekord materiału, flagi). Te same paczki co cienie (`gatherShadowPackets`).
 
 Pliki: `renderer_raytracing.cpp` (BVH), `renderer_rt_passes.cpp` (przebiegi), shadery `assets/shaders/rt/*.slang`,
-odczyt w deferred `shared/rt_lighting.hlsl`.
+odczyt w deferred `shared/rt_lighting.slang`.
 
 **Cienie RT** (`rt/rt_shadows.slang`, pełna rozdzielczość): z każdego piksela G-Buffera jeden promień do każdego
 światła z listy jego klastra (kierunkowe + lokalne, do 64). Wynik - maska bitów "światło k widzi piksel" w obrazie
@@ -696,8 +696,8 @@ oświetlenie RT 0,72 ms (klatka GPU 3,1 -> 4,8 ms; mapy cieni dalej liczone dla 
 * **`depthClamp` tylko dla kaskad słońca** — w perspektywie psuje obcinanie.
 * **Głębokość w G-Bufferze (cel 3) musi być 32-bitowa** — pozycja z 16 bitów daje shadow acne.
 * **Cienie terenu muszą używać tej samej teselacji i wysokości** co ekran
-  (`shared/terrain_height.hlsl`), inaczej pojawią się „cienie znikąd”.
+  (`shared/terrain_height.slang`), inaczej pojawią się „cienie znikąd”.
 * **Nie kopiuj oświetlenia do shaderów** — wszystko idzie przez
-  `shared/surface_lighting.hlsl`.
+  `shared/surface_lighting.slang`.
 * **Zmiana formatu załącznika** wymaga zmiany `gbufferAttachmentFormat`,
   potoku G-Buffera i shaderów — trzymaj to w jednym miejscu.

@@ -38,7 +38,7 @@ package "Dane" {
 package "Renderowanie" {
   [ParticleInstanceData] as ID
   [MeshManager\nbufor instancji] as MM
-  [Renderer\nparticle.hlsl] as R
+  [Renderer\nparticle.slang] as R
 }
 PS --> PE
 PE --> RA
@@ -142,7 +142,7 @@ tekstur cząstek), a bufor instancji — `MeshManager::loadInstanceBuffer`.
 
 ## 4. Renderowanie
 
-Shader `particle.hlsl`:
+Shader `particle.slang`:
 
 * pozycja w świecie + `size`,
 * billboard z `camRight`/`camUp` z UBO,

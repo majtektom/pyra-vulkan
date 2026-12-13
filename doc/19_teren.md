@@ -4,7 +4,7 @@ Dlaczego potrzebne są LOD i zszywanie oraz jak powstaje T-junction i wachlarz
 trójkątów: [29_algorytmy_silnika.md](29_algorytmy_silnika.md).
 
 Pliki: `engine/object/terrain/*`, `engine/platform/image_loader.*`,
-`assets/shaders/terrain/*`, `assets/shaders/shared/terrain_height.hlsl`,
+`assets/shaders/terrain/*`, `assets/shaders/shared/terrain_height.slang`,
 `assets/teren/*/terrain.json`.
 
 Teren to heightfield (mapa wysokości) podzielony **drzewem czwórkowym**.
@@ -184,17 +184,17 @@ Węzły poza kadrem, ale blisko kamery, trafiają do `shadowNodes_` — rzucają
 
 ### Teselacja
 
-Shader `terrain.hlsl` ma:
+Shader `terrain.slang` ma:
 
 * `vertexMain` + hull/domain (teselacja),
 * `vertexMainNoTess` (wariant bez teselacji).
 
 Teselacja wygładza siatkę blisko kamery; współczynnik zależy od LOD węzła.
-`terrain_shadow.hlsl` używa **tej samej** funkcji wysokości
-(`shared/terrain_height.hlsl`), więc cień odpowiada widocznej geometrii.
+`terrain_shadow.slang` używa **tej samej** funkcji wysokości
+(`shared/terrain_height.slang`), więc cień odpowiada widocznej geometrii.
 
 > Jeśli zmieniasz wysokość terenu w shaderze, zmień ją w
-> `shared/terrain_height.hlsl`, inaczej pojawią się „cienie znikąd”.
+> `shared/terrain_height.slang`, inaczej pojawią się „cienie znikąd”.
 
 ### Splatting
 
@@ -217,7 +217,7 @@ struct TerrainSurface {
 
 Shader:
 
-```hlsl
+```slang
 base = tekstura warstwy 0
 for i in 1..layerCount:
     base = lerp(base, warstwa[i], maska[i])

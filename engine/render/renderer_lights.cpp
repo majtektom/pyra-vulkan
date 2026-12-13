@@ -1,9 +1,9 @@
 // renderer_lights.cpp - światła w klastrach (clustered shading).
 //
 // Wszystkie światła klatki (do kMaxLights) trafiają do bufora sceneLights (binding 6 setu klatki), kierunkowe na
-// początku. Na początku nagrywania klatki compute lighting/light_cluster_build.hlsl dzieli widok na 16 x 9 x 24
+// początku. Na początku nagrywania klatki compute lighting/light_cluster_build.slang dzieli widok na 16 x 9 x 24
 // klastrów i dla każdego zapisuje numery świateł lokalnych, których kula zasięgu go dotyka (binding 7). Oświetlenie
-// (shadeSurface w surface_lighting.hlsl) liczy potem w punkcie tylko kierunkowe + listę jego klastra - koszt piksela
+// (shadeSurface w surface_lighting.slang) liczy potem w punkcie tylko kierunkowe + listę jego klastra - koszt piksela
 // zależy od liczby świateł w pobliżu, nie od liczby wszystkich świateł sceny.
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"

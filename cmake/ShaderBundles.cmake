@@ -1,10 +1,9 @@
 # Kompilacja shaderów: wszystkie przez Slang (slangc, ProjectSettings.cmake) do SPIR-V.
 #
 # Wpis w add_shader_bundle: <wyjście>.<etap>.<język>=<plik źródłowy>@<funkcja wejścia>, np.
-#   gtao.comp.hlsl=ao/gtao.hlsl@mainAo  ->  bin/assets/shaders/ao/gtao.comp.spv z funkcji mainAo
-#   rt_shadows.comp.slang=rt/rt_shadows.slang@main
-# Etap: vert, frag, comp, tesc (hull), tese (domain). Język: .slang albo .hlsl - Slang czyta też składnię HLSL,
-# więc starsze shadery kompilują się bez przepisywania; nowe piszemy w .slang (moduły, interfejsy, ray query).
+#   gtao.comp.slang=ao/gtao.slang@mainAo  ->  bin/assets/shaders/ao/gtao.comp.spv z funkcji mainAo
+# Etap: vert, frag, comp, tesc (hull), tese (domain). Wszystkie shadery są w natywnym Slangu (.slang) - rozszerzenie
+# .hlsl włączałoby w slangc tryb zgodności z HLSL (inne reguły, np. zasięg zmiennych pętli), więc go nie przyjmujemy.
 #
 # Flagi slangc:
 #   -fvk-use-entrypoint-name     - punkt wejścia w SPIR-V ma nazwę funkcji (silnik podaje "mainAo", "fragmentMain"),
@@ -12,14 +11,12 @@
 #   -profile spirv_1_6           - SPIR-V 1.6 (Vulkan 1.3+); potrzebne możliwości (ray query, half, adresy buforów)
 #                                  slangc dopisuje sam - ostrzeżenie o tym (41012) wyłączamy,
 #   -warnings-disable 39001      - tekstura i sampler pod jednym numerem (binding) to celowo jeden deskryptor
-#                                  "combined image sampler" (np. textures[] + globalSampler w globals.hlsl).
+#                                  "combined image sampler" (np. textures[] + globalSampler w globals.slang).
 
 # Pliki dołączane (#include / import) - CMake nie analizuje ich w shaderach, więc ich zmiana musi jawnie
 # przebudować wszystkie shadery.
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.slang"
-    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.hlsl"
     "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.slang")
 
 function(add_shader_bundle bundle_name)
@@ -55,8 +52,8 @@ function(add_shader_bundle bundle_name)
         endif()
         get_filename_component(shader_language_extension ${compiled_shader_name} LAST_EXT)
         get_filename_component(shader_name_without_language ${compiled_shader_name} NAME_WLE)
-        if(NOT (shader_language_extension STREQUAL ".hlsl" OR shader_language_extension STREQUAL ".slang"))
-            message(FATAL_ERROR "Shader ${compiled_shader_name}: oczekiwano .slang albo .hlsl (kompilator: slangc)")
+        if(NOT shader_language_extension STREQUAL ".slang")
+            message(FATAL_ERROR "Shader ${compiled_shader_name}: oczekiwano .slang (kompilator: slangc)")
         endif()
         get_filename_component(shader_stage_extension ${shader_name_without_language} LAST_EXT)
 

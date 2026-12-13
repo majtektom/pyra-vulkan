@@ -10,7 +10,7 @@ namespace engine3d {
 
 namespace {
 
-// Blok push constants z depth_tiles.hlsl.
+// Blok push constants z depth_tiles.slang.
 struct DepthTilesPush {
     uint32_t screenWidth = 0, screenHeight = 0;
     uint32_t tilesX = 0;
