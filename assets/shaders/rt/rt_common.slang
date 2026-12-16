@@ -140,6 +140,14 @@ float terrainSkipDistance(float viewDepth) { return 1.0 + viewDepth * 0.01; }
 // terrainSkip - patrz acceptCandidate (0 - promień z punktu na samej siatce BVH).
 float traceVisibility(float3 origin, float3 dir, float tMax, float terrainSkip)
 {
+    return traceOccluderDistance(origin, dir, tMax, terrainSkip) < 0.0 ? 1.0 : 0.0;
+}
+
+// Promień cienia z odległością przeszkody: -1 - nic go nie zasłania, inaczej odległość od początku promienia do
+// trafienia. Pierwsze znalezione trafienie kończy szukanie, więc to nie zawsze NAJBLIŻSZA przeszkoda - do szacowania
+// szerokości półcienia (rt_shadows.slang) to wystarcza.
+float traceOccluderDistance(float3 origin, float3 dir, float tMax, float terrainSkip)
+{
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
@@ -152,7 +160,8 @@ float traceVisibility(float3 origin, float3 dir, float tMax, float terrainSkip)
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && acceptCurrentCandidate(q, terrainSkip))
             q.CommitNonOpaqueTriangleHit();
     }
-    return q.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : 0.0;
+    if (q.CommittedStatus() == COMMITTED_NOTHING) return -1.0;
+    return q.CommittedRayT();
 }
 
 // Przesunięcie początku promienia od powierzchni: siatka w BVH (teren - rzadsza siatka CPU, bez teselacji) nie leży

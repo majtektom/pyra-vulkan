@@ -28,11 +28,16 @@ import shared.noise;   // pcgHash - przesunięcie punktu na tarczy światła
 [[vk::binding(4, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> shadowMask;
 // Miękkie cienie: półcień do 4 świateł piksela (mainShadowWindow; encodeSoft, 0 - pusty kanał).
 [[vk::binding(5, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> shadowWindow;
-// Ten sam półcień po rozmyciu 5 x 5 (mainShadowBlur) - czyta go deferred.
+// Ten sam półcień po rozmyciu (mainShadowBlur, promień 1-3 px wg szerokości półcienia) - czyta go deferred.
 [[vk::binding(6, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> shadowBlur;
 // Znacznik kafelka 8 x 8 (1/8 rozdzielczości): 1 - któryś piksel ma półcień. Rozmycie pomija kafelki bez półcienia
 // w okolicy, nie wczytując ich masek (przepustowość pamięci to tu główny koszt).
 [[vk::binding(7, 1)]] [[vk::image_format("r32f")]] RWTexture2D<float> shadowTiles;
+// Przeszkoda piksela (mainShadows): x - odległość od piksela do trafienia promienia cienia, y - numer światła listy + 1
+// (pierwsze zasłonięte światło; 0 - żadne). Z niej mainShadowWindow szacuje szerokość półcienia.
+[[vk::binding(8, 1)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> shadowOccluder;
+// Promień rozmycia półcienia piksela w pikselach (mainShadowWindow -> mainShadowBlur).
+[[vk::binding(9, 1)]] [[vk::image_format("r16f")]] RWTexture2D<float> shadowBlurRadius;
 
 // Najwięcej świateł z cieniem RT na piksel (bity maski); dalsze świecą bez cienia (tylko bez klastrów).
 static const uint kMaxLightsInMask = 84u;
@@ -74,8 +79,9 @@ float2 diskPoint(uint cell, uint hash)
 // Jeden promień z punktu origin (normalna N) do punktu disk (tarcza o promieniu 1) światła: 1 - widzi, 0 - zasłonięty
 // albo punkt tarczy jest już pod powierzchnią, 2 - bez promienia (światło z tyłu powierzchni albo poza zasięgiem -
 // i tak nie świeci, shadeSurface je pominie; liczy się jak oświetlone).
-uint lightRayVisibility(LightData light, float3 origin, float3 N, float2 disk, float terrainSkip)
+uint lightRayVisibility(LightData light, float3 origin, float3 N, float2 disk, float terrainSkip, out float hitT)
 {
+    hitT = -1.0;
     float3 dir;
     float tMax;
     const float size = lightSourceSize(light);
@@ -104,7 +110,8 @@ uint lightRayVisibility(LightData light, float3 origin, float3 N, float2 disk, f
     }
     // Promień do brzegu tarczy może już zejść pod powierzchnię - ten kawałek światła jest za nią (zasłonięty).
     if (dot(N, dir) <= 0.0) return 0u;
-    return traceVisibility(origin, dir, tMax, terrainSkip) < 0.5 ? 0u : 1u;
+    hitT = traceOccluderDistance(origin, dir, tMax, terrainSkip);
+    return hitT < 0.0 ? 1u : 0u;
 }
 
 // Przesunięcie w płaszczyźnie prostopadłej do kierunku dir: punkt tarczy (disk, promień 1) razy jej promień.
@@ -125,6 +132,7 @@ void mainShadows(uint3 id : SV_DispatchThreadID)
     if (depth <= 0.0)   // tło - nic do cieniowania
     {
         shadowMask[p] = float4(16777215.0, 16777215.0, 16777215.0, 4095.0 * 4096.0);
+        shadowOccluder[p] = float2(0.0, 0.0);
         return;
     }
     const float3 N = normalize(gbufferNormalIn.Load(int3(p, 0)).xyz * 2.0 - 1.0);
@@ -140,15 +148,19 @@ void mainShadows(uint3 id : SV_DispatchThreadID)
     rtAlphaThreshold = (float(kBayer4[((p.x + 2u) & 3u) + ((p.y + 1u) & 3u) * 4u]) + 0.5) / 16.0;
 
     uint3 bits = uint3(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);   // bity 0..31, 32..63, 64..95
+    float2 occluder = float2(0.0, 0.0);   // pierwsze zasłonięte światło: odległość przeszkody, numer + 1
     for (uint k = 0u; k < total; ++k)
     {
-        if (lightRayVisibility(sceneLights[lightIndexIn(range, k)], origin, N, disk, terrainSkip) == 0u)
+        float hitT;
+        if (lightRayVisibility(sceneLights[lightIndexIn(range, k)], origin, N, disk, terrainSkip, hitT) == 0u)
         {
             if (k < 32u) bits.x &= ~(1u << k);
             else if (k < 64u) bits.y &= ~(1u << (k - 32u));
             else bits.z &= ~(1u << (k - 64u));
+            if (occluder.y == 0.0 && hitT > 0.0) occluder = float2(hitT, float(k + 1u));
         }
     }
+    shadowOccluder[p] = occluder;
     // 84 bity w czterech liczbach po 24 bity (ostatnia dzielona z numerem klastra) - każda mieści się w mantysie float.
     const uint w0 = bits.x & 0xFFFFFFu;
     const uint w1 = (bits.x >> 24u) | ((bits.y & 0xFFFFu) << 8u);
@@ -205,9 +217,47 @@ groupshared uint tileHasPenumbra;   // czy któryś piksel grupy ma półcień (
 groupshared uint3 tileMask[kTile * kTile];
 groupshared uint tileCluster[kTile * kTile];
 groupshared float3 tilePos[kTile * kTile];
+groupshared float2 tileOccluder[kTile * kTile];   // shadowOccluder sąsiadów (szerokość półcienia)
 
 // Najwięcej świateł w półcieniu jednego piksela (kanały wyniku); dalsze dostają ostry bit piksela.
 static const uint kSoftLights = 4u;
+
+// Szerokość półcienia w pikselach ekranu dla przeszkody w odległości dOcc od punktu pos (normalna N, głębokość depth).
+// Podobne trójkąty: tarcza światła o promieniu R widziana z punktu zasłania się na odcinku 2R razy dOcc / (D - dOcc)
+// (D - odległość do światła); dla słońca D jest nieskończone, a R / D = tangens promienia kątowego. Na powierzchni
+// ukośnej do światła półcień się wydłuża (dzielenie przez cos kąta), a piksel ma w świecie 2 x głębokość / (proj[1][1]
+// x wysokość ekranu). Ten sam wzór co w PCSS (miękkie mapy cieni), tylko odległość przeszkody daje promień, nie mapa.
+float penumbraPixels(LightData light, float3 pos, float3 N, float dOcc, float depth)
+{
+    const float size = lightSourceSize(light) * rt.softShadows;
+    float3 L;
+    float world;
+    if (uint(light.direction.w) == 1u)
+    {
+        L = normalize(light.direction.xyz);
+        world = 2.0 * dOcc * size;
+    }
+    else
+    {
+        const float3 toLight = light.position.xyz - pos;
+        const float D = max(length(toLight), 1e-4);
+        L = toLight / D;
+        world = 2.0 * min(size, D * 0.5) * dOcc / max(D - dOcc, 0.05 * D);
+    }
+    world /= max(dot(N, L), 0.2);
+    const float pixel = 2.0 * depth / (abs(proj[1][1]) * float(rt.fullHeight));
+    return world / max(pixel, 1e-6);
+}
+
+// Promień rozmycia piksela półcienia: ok. 1/3 szerokości półcienia, od 1 px (cień przy styku zostaje ostry) do
+// kMaxBlurRadiusF (szeroki półcień - ziarno 16 poziomów okna rozmyte mocniej). Bez danych o przeszkodzie (żaden
+// sąsiad nie ma trafienia tego światła) - kDefaultBlurRadius.
+static const float kMaxBlurRadiusF = 3.0;   // = kBlurRadius (kafelek mainShadowBlur)
+static const float kDefaultBlurRadius = 3.0;
+float blurRadiusFor(LightData light, float3 pos, float3 N, float dOcc, float depth)
+{
+    return clamp(penumbraPixels(light, pos, N, dOcc, depth) * 0.33, 1.0, kMaxBlurRadiusF);
+}
 
 // Miękkie cienie, krok 2 (po mainShadows): dla świateł, których bity w oknie 4 x 4 piksela się różnią (półcień),
 // część okna, która je widzi. Okno = przesunięcia -2..1 w obu osiach, więc zawiera każdy kawałek tarczy światła raz
@@ -227,6 +277,7 @@ void mainShadowWindow(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, 
         uint cluster = 0xFFFFFFFFu;
         uint3 m = uint3(0u, 0u, 0u);
         float3 pos = float3(0.0, 0.0, 0.0);
+        float2 occluder = float2(0.0, 0.0);
         if (all(q >= 0) && q.x < int(rt.outWidth) && q.y < int(rt.outHeight))
         {
             const float d = gbufferDepthIn.Load(int3(q, 0)).x;
@@ -234,11 +285,13 @@ void mainShadowWindow(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, 
             {
                 m = loadMask(q, cluster);
                 pos = pixelWorldPosition(uint2(q), d);
+                occluder = shadowOccluder[q];
             }
         }
         tileMask[i] = m;
         tileCluster[i] = cluster;
         tilePos[i] = pos;
+        tileOccluder[i] = occluder;
     }
     if (thread == 0u) tileHasPenumbra = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -249,8 +302,10 @@ void mainShadowWindow(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, 
     float4 result = float4(0.0, 0.0, 0.0, 0.0);
     if (inside)
     {
-        result = softWindowAt(p, p - group.xy * 8u);
+        float radius;
+        result = softWindowAt(p, p - group.xy * 8u, radius);
         shadowWindow[p] = result;
+        shadowBlurRadius[p] = radius;
     }
     if (any(result != 0.0)) InterlockedOr(tileHasPenumbra, 1u);
     GroupMemoryBarrierWithGroupSync();
@@ -258,8 +313,10 @@ void mainShadowWindow(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, 
 }
 
 // Półcień piksela p (local - jego miejsce w grupie 8 x 8; w kafelku pamięci grupy local + 2) - patrz mainShadowWindow.
-float4 softWindowAt(uint2 p, uint2 local)
+// radius - promień rozmycia w mainShadowBlur (blurRadiusFor; 0 - piksel bez półcienia).
+float4 softWindowAt(uint2 p, uint2 local, out float radius)
 {
+    radius = 0.0;
     const float depth = gbufferDepthIn.Load(int3(p, 0)).x;
     const uint3 own = tileMask[(local.y + 2u) * kTile + local.x + 2u];
     const uint ownCluster = tileCluster[(local.y + 2u) * kTile + local.x + 2u];
@@ -344,11 +401,26 @@ float4 softWindowAt(uint2 p, uint2 local)
         uint count = 0u;
         uint usable = neighbors;
         if (k < directionalLightCount) usable |= otherNeighbors;
+        float occluderSum = 0.0;   // odległości przeszkód tego światła u sąsiadów (tylko pierwsze światło półcienia)
+        float occluderCount = 0.0;
         for (uint i = 0u; i < 16u; ++i)
         {
             if ((usable & (1u << i)) == 0u) continue;
-            lit += maskBit(tileMask[(local.y + (i >> 2u)) * kTile + local.x + (i & 3u)], k);
+            const uint t = (local.y + (i >> 2u)) * kTile + local.x + (i & 3u);
+            lit += maskBit(tileMask[t], k);
             count += 1u;
+            if (found == 0u && tileOccluder[t].y == float(k + 1u))
+            {
+                occluderSum += tileOccluder[t].x;
+                occluderCount += 1.0;
+            }
+        }
+        if (found == 0u)
+        {
+            radius = kDefaultBlurRadius;
+            if (occluderCount > 0.0)
+                radius = blurRadiusFor(sceneLights[lightIndexIn(lightsInCluster(ownCluster), k)], pos, N,
+                                       occluderSum / occluderCount, depth);
         }
         result[found] = encodeSoft(k, float(lit) / float(count));
         found += 1u;
@@ -356,23 +428,25 @@ float4 softWindowAt(uint2 p, uint2 local)
     return float4(result[0], result[1], result[2], result[3]);
 }
 
-// Miękkie cienie, krok 3: rozmycie półcienia 7 x 7 pikseli (wagi namiotowe 1 2 3 4 3 2 1). 16 kawałków tarczy z okna
-// 4 x 4 to tylko 16 poziomów i ziarno na szerokim półcieniu (cień daleko od rzucającego - wazon na ścianie); rozmycie
-// je wygładza. Grupa 8 x 8 wczytuje kafelek 14 x 14 (obwódka 3) do pamięci grupy raz, potem rozmywa rozdzielnie:
-// poziomo 14 wierszy x 8 kolumn do pamięci grupy, pionowo do wyniku (14 próbek na piksel zamiast 49). Kafelki bez
-// półcienia (znacznik kafelka z mainShadowWindow) nic nie wczytują i zapisują 0. Próby: 5 x 5 zostawiało drobne
-// ziarno na brzegu; 8 dodatkowych promieni na piksel półcienia wygładzało podobnie jak 7 x 7, ale kosztowało
-// 0,7-1,5 ms w 15 i 08 (las to półcień prawie wszędzie) wobec setnych części ms za szersze rozmycie.
+// Miękkie cienie, krok 3: rozmycie półcienia z promieniem piksela (shadowBlurRadius z mainShadowWindow: 1-3 px wg
+// szerokości półcienia; wagi namiotowe, np. promień 3: 1 2 3 4 3 2 1). 16 kawałków tarczy z okna 4 x 4 to tylko
+// 16 poziomów i ziarno na szerokim półcieniu (cień daleko od rzucającego); stałe rozmycie albo zostawiało ziarno
+// (5 x 5), albo rozmywało też cień przy styku (7 x 7). Grupa 8 x 8 wczytuje kafelek 14 x 14 (obwódka 3) do pamięci
+// grupy raz, potem rozmywa rozdzielnie: poziomo 14 wierszy x 8 kolumn do pamięci grupy (promień wpisu), pionowo do
+// wyniku (promień piksela). Kafelki bez półcienia (znacznik kafelka z mainShadowWindow) nic nie wczytują i zapisują 0.
+// Próby: promień do 5 px (kafelek 18 x 18) - obraz prawie ten sam, a rozmycie 2 razy droższe (+0,3 ms); 8 dodatkowych
+// promieni na piksel półcienia - podobnie gładko, ale 0,7-1,5 ms więcej w 15 i 08 (las to półcień prawie wszędzie).
 // Sąsiad liczy się, gdy leży na płaszczyźnie piksela i ma ten sam klaster (dla świateł kierunkowych - dowolny). Wartość sąsiada dla światła k: jego kanał
 // z tym światłem, a gdy sąsiad nie ma półcienia dla k - jego ostry bit (0 albo 1), więc półcień płynnie przechodzi
 // w pełny cień i pełne światło. Wynik czyta deferred (rtShadowValue).
-static const uint kBlurRadius = 3u;
+static const uint kBlurRadius = 3u;                     // największy promień (= kMaxBlurRadiusF)
 static const uint kBlurTile = 8u + 2u * kBlurRadius;   // 14
 groupshared float4 blurSoft[kBlurTile * kBlurTile];
 groupshared uint3 blurMask[kBlurTile * kBlurTile];
 groupshared uint blurCluster[kBlurTile * kBlurTile];
 groupshared float4 blurPlane[kBlurTile * kBlurTile];   // xyz - normalna, w - głębokość (0 - tło)
 groupshared float3 blurPos[kBlurTile * kBlurTile];
+groupshared float blurRadius[kBlurTile * kBlurTile];   // promień rozmycia wpisu (0 - bez półcienia)
 groupshared float4 blurRow[kBlurTile * 8u];            // po rozmyciu poziomym: wiersze kafelka x kolumny grupy
 
 // Wartość światła k u sąsiada: jego kanał z tym światłem (soft), inaczej ostry bit z maski.
@@ -394,10 +468,10 @@ bool samePlane(uint c, uint t)
     return abs(dot(blurPlane[c].xyz, blurPos[t] - blurPos[c])) <= tolerance;
 }
 
-// Rozmycie 1D wpisu c kafelka wzdłuż kroku stride (1 - poziomo, kBlurTile - pionowo) z wartości values: dla każdego
-// z kanałów c średnia ważona sąsiadów na tej samej powierzchni. values - blurSoft (poziomo) albo blurRow (pionowo -
-// wtedy indeksy wierszy tablicy rowIndex).
-float4 blurLine(uint c, float4 own, int stride, bool vertical, uint rowCenter)
+// Rozmycie 1D wpisu c kafelka wzdłuż kroku stride (1 - poziomo, kBlurTile - pionowo) z promieniem radius: dla każdego
+// z kanałów c średnia ważona sąsiadów na tej samej powierzchni (waga namiotowa radius + 1 - odległość). Wartości:
+// blurSoft (poziomo) albo blurRow (pionowo - wtedy wiersz wokół rowCenter).
+float4 blurLine(uint c, float4 own, int stride, bool vertical, uint rowCenter, float radius)
 {
     uint4 lights = uint4(0u, 0u, 0u, 0u);
     [unroll]
@@ -408,10 +482,11 @@ float4 blurLine(uint c, float4 own, int stride, bool vertical, uint rowCenter)
     [unroll]
     for (int o = -int(kBlurRadius); o <= int(kBlurRadius); ++o)
     {
+        const float w = radius + 1.0 - abs(float(o));   // namiot, np. promień 3: 1 2 3 4 3 2 1
+        if (w <= 0.0) continue;
         const uint t = uint(int(c) + o * stride);
         if (o != 0 && !samePlane(c, t)) continue;
         const bool sameCluster = blurCluster[t] == blurCluster[c];
-        const float w = float(kBlurRadius + 1u) - abs(float(o));   // namiot: 1 2 3 4 3 2 1 (promień 3)
         const float4 soft = vertical ? blurRow[uint(int(rowCenter) + o * 8)] : blurSoft[t];
         [unroll]
         for (uint ch = 0u; ch < 4u; ++ch)
@@ -449,6 +524,7 @@ void mainShadowBlur(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         float4 soft = float4(0.0, 0.0, 0.0, 0.0);
         float4 plane = float4(0.0, 1.0, 0.0, 0.0);
         float3 pos = float3(0.0, 0.0, 0.0);
+        float radius = 0.0;
         if (all(q >= 0) && q.x < int(rt.outWidth) && q.y < int(rt.outHeight))
         {
             const float d = gbufferDepthIn.Load(int3(q, 0)).x;
@@ -457,13 +533,17 @@ void mainShadowBlur(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
                 m = loadMask(q, cluster);
                 soft = shadowWindow[q];
                 pos = pixelWorldPosition(uint2(q), d);
-                if (any(soft != 0.0))   // normalna potrzebna tylko wpisom, które same się rozmywają
+                if (any(soft != 0.0))   // normalna i promień potrzebne tylko wpisom, które same się rozmywają
+                {
                     plane = float4(normalize(gbufferNormalIn.Load(int3(q, 0)).xyz * 2.0 - 1.0), d);
+                    radius = shadowBlurRadius[q];
+                }
                 else
                     plane.w = d;
             }
         }
         blurSoft[i] = soft;
+        blurRadius[i] = radius;
         blurMask[i] = m;
         blurCluster[i] = cluster;
         blurPlane[i] = plane;
@@ -476,7 +556,9 @@ void mainShadowBlur(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
     {
         const uint c = (i / 8u) * kBlurTile + (i % 8u) + kBlurRadius;
         const float4 own = blurSoft[c];
-        blurRow[i] = all(own == 0.0) ? own : blurLine(c, own, 1, false, 0u);
+        float4 row = own;
+        if (any(own != 0.0)) row = blurLine(c, own, 1, false, 0u, blurRadius[c]);
+        blurRow[i] = row;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -487,5 +569,7 @@ void mainShadowBlur(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
     const uint c = (local.y + kBlurRadius) * kBlurTile + local.x + kBlurRadius;
     const uint rowCenter = (local.y + kBlurRadius) * 8u + local.x;
     const float4 own = blurRow[rowCenter];
-    shadowBlur[p] = all(own == 0.0) ? own : blurLine(c, own, int(kBlurTile), true, rowCenter);
+    float4 result = own;
+    if (any(own != 0.0)) result = blurLine(c, own, int(kBlurTile), true, rowCenter, blurRadius[c]);
+    shadowBlur[p] = result;
 }

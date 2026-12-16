@@ -674,7 +674,9 @@ zostaje ostry). Zapis na GPU: słońce - tangens kąta w `params.x`, lokalne - p
 1. `mainShadows` - promień każdego piksela biegnie do innego kawałka tarczy: tarcza podzielona na 16 równych części
    (siatka 4 x 4 przeniesiona na koło mapowaniem koncentrycznym), piksel (x, y) bierze część wg macierzy Bayera
    z (x % 4, y % 4) i stałe przesunięcie w niej (próbkowanie przeplatane). Każde okno 4 x 4 pikseli zawiera więc
-   wszystkie 16 części raz. Maska bitów ma ten sam układ co przy cieniach ostrych.
+   wszystkie 16 części raz. Maska bitów ma ten sam układ co przy cieniach ostrych. Dodatkowo obraz `shadowOccluder`
+   (RG16F): odległość do przeszkody pierwszego zasłoniętego światła i jego numer (flaga "pierwsze trafienie kończy"
+   daje dowolne trafienie, nie najbliższe - do szacunku wystarcza).
 2. `mainShadowWindow` (osobny przebieg compute, sekcja profilera "RT: półcień") - maski kafelka 8 x 8 z obwódką
    (11 x 11) w pamięci grupy; okno 4 x 4 piksela (przesunięcia -2..1): jeśli wszyscy sąsiedzi z tego samego klastra
    mają te same bity - półcienia nie ma (większość ekranu), zapis 0. Sąsiad z innego klastra liczy się tylko dla
@@ -682,10 +684,15 @@ zostaje ostry). Zapis na GPU: słońce - tangens kąta w `params.x`, lokalne - p
    słońca miał "schodek" na każdej granicy klastra na ekranie (co 80 px i na granicach plastrów głębokości). Inaczej zostają sąsiedzi na płaszczyźnie piksela
    (cień tła nie rozlewa się na obiekt przed nim) i dla do 4 świateł z różnymi bitami zapis `encodeSoft` (część
    całkowita = numer światła + 1, ułamek = widoczność). Dalsze światła półcienia piksela dostają jego ostry bit.
-   Grupa zapisuje też znacznik kafelka "jest tu półcień" (obraz 1/8 rozdzielczości).
+   Grupa zapisuje też znacznik kafelka "jest tu półcień" (obraz 1/8 rozdzielczości) i promień rozmycia piksela:
+   szerokość półcienia jak w PCSS (miękkie mapy cieni) - podobne trójkąty, `2R x dOcc / (D - dOcc)` dla kuli
+   o promieniu R w odległości D (słońce: `2 x dOcc x tan(promień kątowy)`), podzielona przez cos kąta padania
+   i rozmiar piksela w świecie (`2 x głębokość / (proj[1][1] x wysokość ekranu)`); `dOcc` - średnia odległość
+   przeszkody tego światła u sąsiadów okna (`penumbraPixels`, `blurRadiusFor`). Promień = 1/3 szerokości, 1-3 px.
 3. `mainShadowBlur` ("RT: rozmycie półcienia") - 16 poziomów okna 4 x 4 to ziarno na szerokim półcieniu (cień daleko
-   od rzucającego - wazon na ścianie w 07 wyglądał na poszarpany), więc półcień jest rozmywany 7 x 7 (namiot
-   1 2 3 4 3 2 1): kafelek 14 x 14 do pamięci grupy, rozmycie poziome do pamięci grupy, pionowe do wyniku. Tylko
+   od rzucającego - wazon na ścianie w 07 wyglądał na poszarpany), więc półcień jest rozmywany namiotem o promieniu
+   piksela z kroku 2 (1 px przy styku - cień zostaje ostry, 3 px = 7 x 7 na szerokim półcieniu): kafelek 14 x 14 do
+   pamięci grupy, rozmycie poziome do pamięci grupy (promień wpisu), pionowe do wyniku (promień piksela). Tylko
    sąsiedzi na płaszczyźnie piksela i z tego samego klastra (dla świateł kierunkowych - z dowolnego); sąsiad bez półcienia dla danego światła daje swój ostry bit, więc półcień
    przechodzi płynnie w pełny cień. Grupy bez znacznika kafelka zapisują 0 bez wczytywania czegokolwiek.
 4. Deferred - `rtShadowValue` (`rt_lighting.slang`): numer światła w jednym z 4 kanałów - widoczność, inaczej bit piksela.
@@ -693,10 +700,12 @@ Wynik: gładki półcień z jednego promienia na piksel, bez historii - nic nie 
 miga (wzór próbek jest stały w czasie). Uśrednianie w samym deferred (16 masek sąsiadów) kosztowało tam 0,15-0,22 ms
 także poza półcieniem (większy shader oświetlenia), stąd przebiegi compute. Rozmycie - próby: 7 x 7 w jednym kroku
 0,25 ms (przepustowość pamięci grupy), dwa przebiegi 1D przez obraz podobnie (odczyty pamięci), rozdzielnie w pamięci
-grupy: 5 x 5 0,16 ms, ale na brzegu zostawało drobne ziarno; 7 x 7 kilka setnych ms więcej. Dodatkowe promienie
+grupy: 5 x 5 0,16 ms, ale na brzegu zostawało drobne ziarno; 7 x 7 kilka setnych ms więcej, ale rozmywało też cień
+przy styku - stąd promień wg szerokości półcienia (koszt jak stałe 7 x 7; promień do 5 px - kafelek 18 x 18 - dawał
+prawie ten sam obraz za +0,3 ms). Dodatkowe promienie
 pikseli półcienia (8 na światło, do innych kawałków tarczy) wygładzały brzeg podobnie jak 7 x 7, ale kosztowały
 +0,7 ms klatki w 15 i +1,5 ms w 08 - odrzucone. Koszt miękkich względem ostrych (cała klatka GPU, RTX 3060 Ti,
-1440 x 900 / 1280 x 800): 07 +0,31 ms, 15 (122 światła) +0,49 ms, 08 z lasem +0,53 ms (las to półcień prawie
+1440 x 900 / 1280 x 800): 07 +0,33 ms, 15 (122 światła) +0,44 ms, 08 z lasem +0,60 ms (las to półcień prawie
 wszędzie). Dalsza oszczędność możliwa: połączenie kroków 2 i 3 w jeden przebieg (maski wczytane raz). Zrzuty
 z 07 do porównań: `SHADOWS_CAM=x,y,z,celX,celY,celZ` + `SHADOWS_TIME=2` (światła zatrzymane) + `SHADOWS_RENDER_DEBUG=1`
 (panel wyłącza obracanie kamery myszą).

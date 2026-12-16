@@ -1254,6 +1254,10 @@ private:
     VkImageView rtShadowBlurView_ = VK_NULL_HANDLE;
     VulkanImage rtShadowTileImage_;                 // znaczniki kafelków 8 x 8 z półcieniem (mainShadowWindow)
     VkImageView rtShadowTileView_ = VK_NULL_HANDLE;
+    VulkanImage rtShadowOccluderImage_;             // odległość przeszkody + numer światła (mainShadows, RG16F)
+    VkImageView rtShadowOccluderView_ = VK_NULL_HANDLE;
+    VulkanImage rtShadowRadiusImage_;               // promień rozmycia półcienia piksela (mainShadowWindow, R16F)
+    VkImageView rtShadowRadiusView_ = VK_NULL_HANDLE;
     VulkanImage rtHitImages_[3];        // barwa+słońce, normalna+odległość, świecenie
     VkImageView rtHitViews_[3] = {};
     VulkanImage rtGeometryImages_[2];   // normalna + głębokość piksela GI (bieżąca / poprzednia klatka)

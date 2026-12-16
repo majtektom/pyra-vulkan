@@ -74,6 +74,10 @@ void Renderer::RendererImpl::createRayTracingImages() {
     make(rtShadowBlurImage_, rtShadowBlurView_, ext.width, ext.height, VK_FORMAT_R32G32B32A32_SFLOAT, "RT półcień: rozmycie");
     make(rtShadowTileImage_, rtShadowTileView_, (ext.width + 7) / 8, (ext.height + 7) / 8, VK_FORMAT_R32_SFLOAT,
          "RT półcień: kafelki");
+    make(rtShadowOccluderImage_, rtShadowOccluderView_, ext.width, ext.height, VK_FORMAT_R16G16_SFLOAT,
+         "RT cienie: przeszkoda");
+    make(rtShadowRadiusImage_, rtShadowRadiusView_, ext.width, ext.height, VK_FORMAT_R16_SFLOAT,
+         "RT półcień: promień rozmycia");
     rtGiWidth_ = std::max(1u, (ext.width + 1) / 2);
     rtGiHeight_ = std::max(1u, (ext.height + 1) / 2);
     const char* hitNames[3] = {"RT trafienia: barwa", "RT trafienia: normalna", "RT trafienia: świecenie"};
@@ -108,6 +112,10 @@ void Renderer::RendererImpl::destroyRayTracingImages() {
     rtShadowBlurView_ = VK_NULL_HANDLE;
     rtShadowTileImage_.reset();
     rtShadowTileView_ = VK_NULL_HANDLE;
+    rtShadowOccluderImage_.reset();
+    rtShadowOccluderView_ = VK_NULL_HANDLE;
+    rtShadowRadiusImage_.reset();
+    rtShadowRadiusView_ = VK_NULL_HANDLE;
     rtRadianceImage_.reset();
     rtRadianceView_ = VK_NULL_HANDLE;
     for (int i = 0; i < 3; ++i) {
@@ -163,6 +171,7 @@ void Renderer::RendererImpl::fillRtPush(RtPush& push, uint32_t outWidth, uint32_
 void Renderer::RendererImpl::prepareRayTracingImages(VkCommandBuffer cmd) {
     if (!rtImagesFresh_) return;
     VulkanImage* all[] = {&rtShadowImage_, &rtShadowWindowImage_, &rtShadowBlurImage_, &rtShadowTileImage_,
+                          &rtShadowOccluderImage_, &rtShadowRadiusImage_,
                           &rtHitImages_[0],
                           &rtHitImages_[1], &rtHitImages_[2], &rtGeometryImages_[0],
                           &rtGeometryImages_[1], &rtRadianceImage_, &rtHistoryImages_[0], &rtHistoryImages_[1],
@@ -199,20 +208,24 @@ void Renderer::RendererImpl::recordRayTracedShadows(VkCommandBuffer cmd) {
     const VkDescriptorImageInfo window{VK_NULL_HANDLE, rtShadowWindowView_, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorImageInfo blur{VK_NULL_HANDLE, rtShadowBlurView_, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorImageInfo tiles{VK_NULL_HANDLE, rtShadowTileView_, VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet writes[8] = {
+    const VkDescriptorImageInfo occluder{VK_NULL_HANDLE, rtShadowOccluderView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo radius{VK_NULL_HANDLE, rtShadowRadiusView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkWriteDescriptorSet writes[10] = {
         tlasDescriptor(0, &asInfo), bufferDescriptor(1, &instances),
         imageDescriptor(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
         imageDescriptor(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depth),
         imageDescriptor(4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out),
         imageDescriptor(5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &window),
         imageDescriptor(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &blur),
-        imageDescriptor(7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &tiles)};
+        imageDescriptor(7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &tiles),
+        imageDescriptor(8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &occluder),
+        imageDescriptor(9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &radius)};
 
     computeToCompute(cmd);   // maskę czytał deferred poprzedniej klatki
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtShadowPipeline_);
     VkDescriptorSet frameSet = descriptorSets_[f];
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 0, 1, &frameSet, 0, nullptr);
-    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 1, 8, writes);
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtTraceLayout_, 1, 10, writes);
     vkCmdPushConstants(cmd, rtTraceLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, (push.outWidth + 7) / 8, (push.outHeight + 7) / 8, 1);
     if (rtSoftShadows_) {
@@ -222,7 +235,7 @@ void Renderer::RendererImpl::recordRayTracedShadows(VkCommandBuffer cmd) {
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rtShadowWindowPipeline_);
         vkCmdDispatch(cmd, (push.outWidth + 7) / 8, (push.outHeight + 7) / 8, 1);
-        // Rozmycie półcienia 5 x 5 (wygładza 16 poziomów okna 4 x 4) - wynik czyta deferred.
+        // Rozmycie półcienia (promień 1-5 px wg szerokości półcienia; wygładza 16 poziomów okna 4 x 4) - wynik czyta deferred.
         auto blurTiming = gpuProfiler_->scope(cmd, currentFrame_, "RT: rozmycie półcienia");
         vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
