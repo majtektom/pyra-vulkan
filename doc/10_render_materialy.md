@@ -2,7 +2,7 @@
 
 Pliki: `engine/core/types.h` (`Material`), `engine/render/material_manager.*`,
 `material_system.*`, `material_compiler.*`, `base_material_instance.*`,
-`descriptor_layouts.*`, `packet_draw.*`, `shader_hot_reload.*`, `assets/shaders/`.
+`descriptor_layouts.*`, `packet_draw.*`, `shader_hot_reload.*`, `engine/shaders/`.
 
 Materiał opisuje **jak powierzchnia wygląda i jak reaguje na światło**.
 W silniku są dwie warstwy:
@@ -88,15 +88,15 @@ struct Material {
 
 Pola emisji, UV, trójplanarne i szkła idą do shadera przez `MaterialShaderParams`
 (`render_types.h`) i rekord materiału w buforze materiałów klatki (`GpuMaterialData::pack`,
-w HLSL `materialEmissiveFactor`, `materialUvTransform`, `materialOptics` z `shared/material_data.slang`);
-shadery czytają tekstury funkcjami z `shared/material_sampling.slang`.
+w HLSL `materialEmissiveFactor`, `materialUvTransform`, `materialOptics` z `shared/material/material_data.slang`);
+shadery czytają tekstury funkcjami z `shared/material/material_sampling.slang`.
 
 ### Szkło (załamanie i szkło matowe)
 
 Zwykłe mieszanie alfa tylko nakłada kolor szkła na tło — nie umie przesunąć ani rozmyć
 obrazu za nim. Materiał z `transmission > 0` (i `blendMode = Alpha`) robi to inaczej:
 renderer kopiuje kolor sceny po oświetleniu (przed przezroczystymi), a shader
-(`shared/glass.slang`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
+(`shared/material/glass.slang`) czyta tę kopię w miejscu, w które trafia promień po załamaniu
 (`refract`, prawo Snella), uśrednia 16 próbek z koła o promieniu rosnącym
 z `roughnessFactor` (szkło matowe), dodaje odbicie wg Fresnela i barwi wynik kolorem
 materiału. Wszystkie rodzaje obok siebie: galeria w `15_lights_materials`.
@@ -161,15 +161,16 @@ bezbarwny, F0 = 4%. Część światła odbita przez lakier nie dociera do farby 
 ### Odbicia otoczenia (IBL)
 
 Lustro odbija otoczenie w jednym kierunku, chropowata powierzchnia - rozmytą plamę wielu
-kierunków naraz. `renderer_ibl.cpp` co 30 klatek rysuje niebo (`SkydomeRenderer` albo
+kierunków naraz. Klasa `ImageBasedLighting` (`render/image_based_lighting.h`; renderer podaje jej niebo i światło
+sceny w `renderer_ibl.cpp` i wpisuje jej wyniki do deskryptorów) co 30 klatek rysuje niebo (`SkydomeRenderer` albo
 `SkyboxRenderer` - feature z `drawsEnvironment() == true`) do 6 ścian sześcianu 128 x 128,
 a compute `ibl/ibl_prefilter.slang` rozmywa je z góry dla 6 chropowatości: poziom mip 0 =
 lustro, ostatni = chropowatość 1 (próbki losowane wg rozkładu GGX - tego samego, którego używa
 światło bezpośrednie). Pod horyzontem wstawia jasność ziemi, bo niebo nie ma terenu.
-`environmentSpecular` w `surface_lighting.slang` czyta jedną próbkę: kierunek odbicia, poziom
+`environmentSpecular` w `environment_lighting.slang` czyta jedną próbkę: kierunek odbicia, poziom
 `roughness * iblMaxLod`, razy `envBrdfApprox` (ile światła odbija powierzchnia pod danym kątem -
 metoda "split sum"). Metal odbija zawsze, matowy niemetal prawie wcale. Mapa leży w bindingu 4
-setu klatki (`environmentMap` w `globals.slang`), więc deferred, forward, szkło i ocean widzą ją
+setu klatki (`environmentMap` w `shared/frame/environment_map.slang`), więc deferred, forward, szkło i ocean widzą ją
 bez zmian w potokach. Podgląd: `ENGINE_IBL_DEBUG=1` (każda powierzchnia jak lustro).
 Nie odbijają się obiekty sceny - tylko niebo i "ziemia" jednolitego koloru.
 
@@ -207,7 +208,7 @@ wybiera program shadera `displacement` z etapami teselacji:
    wzdłuż normalnej o `(wysokość - displacementMidLevel) * displacementHeight`.
 
 Piksele zapisuje ten sam `shadeGBuffer` co zwykłe siatki. Cienie rysuje potok `displacement_shadow`
-z tą samą funkcją przemieszczenia (dwa razy rzadszy podział). Wspólny kod: `shared/displacement.slang`.
+z tą samą funkcją przemieszczenia (dwa razy rzadszy podział). Wspólny kod: `shared/object/displacement.slang`.
 
 Co to daje w porównaniu z paralaksą: zmienia się obrys bryły (brzeg kuli z cegieł jest ząbkowany
 cegłami), relief rzuca cienie na siebie i na sąsiadów, a głębokość jest prawdziwa, więc inne obiekty
@@ -251,7 +252,7 @@ Tylko nieprzezroczyste materiały z G-Buffera (bez meszku, anizotropii itp.). Be
 * **emissive** — światło emitowane przez powierzchnię,
 * **normal map** — drobne nierówności bez geometrii.
 
-Wzór na oświecenie jest w `assets/shaders/shared/pbr.slang` (Cook–Torrance).
+Wzór na oświecenie jest w `engine/shaders/shared/lighting/pbr.slang` (Cook–Torrance).
 Nie duplikuj go w shaderach — `surface_lighting.slang` woła go raz dla całej sceny.
 
 ### Blending i głębokość
@@ -374,8 +375,8 @@ zakończeniu klatek, które mogły ich używać — bez `vkDeviceWaitIdle`.
 
 ## 4. Shadery Slang i SPIR-V
 
-Shadery są w `assets/shaders/<bundle>/`, kompilowane do
-`bin/assets/shaders/<bundle>/*.spv` przez `slangc` (wszystkie w natywnym Slangu, pliki `.slang`).
+Shadery są w `engine/shaders/<bundle>/`, kompilowane do
+`bin/shaders/<bundle>/*.spv` przez `slangc` (wszystkie w natywnym Slangu, pliki `.slang`).
 
 | Bundle | Wejścia |
 |---|---|
@@ -391,9 +392,11 @@ Shadery są w `assets/shaders/<bundle>/`, kompilowane do
 | `fog` | mgła wolumetryczna (compute + composite) |
 | `text_overlay` | tekst 2D |
 
-### Wspólne moduły (`assets/shaders/shared/`)
+### Wspólne moduły (`engine/shaders/shared/`)
 
-Pliki wspólne to moduły Slanga: shader pisze `import shared.globals;` (kropka = katalog), a nie `#include`.
+Pliki wspólne to moduły Slanga: shader pisze `import shared.frame.globals;` (kropka = katalog), a nie `#include`.
+Moduły leżą w podkatalogach wg przeznaczenia (`frame/`, `object/`, `material/`, `lighting/`, `shadows/`, `raytracing/`,
+`sky/`, `math/`, `post/`) - tabela w [`shared/README.md`](../engine/shaders/shared/README.md).
 Moduł kompiluje się raz na program i nie zależy od tego, co stoi przed nim w pliku; widać w nim tylko to, co
 sam zaimportuje (import nie przechodzi dalej). Gdy moduł potrzebuje danych, które zna dopiero shader
 rysujący - np. `material_data` numeru rekordu materiału z push constants - deklaruje funkcję bez treści
@@ -413,14 +416,21 @@ Tylko UBO klatki (`globals.slang`) jest blokiem `cbuffer` - jego pola czyta się
 
 | Plik | Rola |
 |---|---|
-| `globals.slang` | UBO klatki, tablica bindless, mapa cieni |
+| `globals.slang` | UBO klatki (`cbuffer`) |
+| `bindless.slang` | tablica tekstur `textures[]` + `globalSampler` |
+| `shadow_map.slang`, `environment_map.slang` | mapa cieni (forward), mapa otoczenia (IBL) |
+| `instance_data.slang` | `InstanceData` - bufor instancji |
+| `scene_lights.slang` | `sceneLights`, `lightClusters` |
+| `debug_views.slang` | numery podglądów `kDebug*` |
 | `object_push.slang` | push constants obiektu (macierz, `materialIndex`) |
 | `material_data.slang` | bufor materiałów, `material()`, `material*()` |
 | `shadow_push.slang` | push constants cieni |
 | `surface.slang` | `SurfaceData`, `perturbNormal` |
 | `pbr.slang` | Cook–Torrance |
 | `light_types.slang`, `light_eval.slang` | światła |
-| `shadow_pcf.slang` | PCF cieni |
+| `shadow_pcf.slang` | cień światła: wybór i mieszanie kaskad, zanikanie (`sampleShadowPcf`) |
+| `shadow_projection.slang` | normal offset, bias, rzut na mapę cieni i kafelek atlasu (`projectShadow`) |
+| `shadow_filter.slang` | filtr PCF 1/4/9 próbek (`filterShadow`) |
 | `surface_lighting.slang` | `shadeSurface`, `applyAtmosphere` |
 | `gbuffer_output.slang` | `packGBuffer` |
 | `terrain_height.slang` | wspólna wysokość terenu (ekran + cień) |
@@ -429,7 +439,7 @@ Tylko UBO klatki (`globals.slang`) jest blokiem `cbuffer` - jego pola czyta się
 **Zasada:** nowe pole UBO → `globals.slang` **i** `GlobalUBO` w
 `renderer_impl.h`. Nowe pole materiału → `GpuMaterialData` + `makeGpuMaterial` +
 `materialBatchHash` (`push_constants.h`) **i** `MaterialData` w
-`shared/material_data.slang`. `static_assert` pilnuje rozmiaru 240 B.
+`shared/material/material_data.slang`. `static_assert` pilnuje rozmiaru 240 B.
 
 ### Bufor materiałów (dlaczego nie push constants)
 
@@ -457,9 +467,9 @@ engine.enableShaderHotReload(true);
 
 `ShaderHotReload`:
 
-1. `inotify` obserwuje `assets/shaders/`,
+1. `inotify` obserwuje `engine/shaders/`,
 2. po zapisie `.slang` woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`),
-3. wynik zapisuje do `bin/assets/shaders/<bundle>/`,
+3. wynik zapisuje do `bin/shaders/<bundle>/`,
 4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`.
 
 To działa tylko lokalnie (dev). Nie kompiluj shaderów w czasie gry u gracza.
@@ -496,7 +506,7 @@ Wady:
 
 ## 7. Przykład: własny shader
 
-1. Dodaj `assets/shaders/moj/moj.slang` z `vertexMain` i `fragmentMain`.
+1. Dodaj `engine/shaders/moj/moj.slang` z `vertexMain` i `fragmentMain`.
 2. W `engine/CMakeLists.txt`:
 
 ```cmake
@@ -507,13 +517,13 @@ add_shader_bundle(
 )
 ```
 
-3. Zbuduj projekt — powstanie `bin/assets/shaders/moj/`.
+3. Zbuduj projekt — powstanie `bin/shaders/moj/`.
 4. Ustaw `material.shaderProgram = "moj"`.
 5. Jeśli shader zapisuje G-Buffer, dopisz nazwę do
    `MaterialCompiler::writesGBuffer`.
 
-Shader dostaje przez include `globals.slang` UBO i bindless, a push constants
-obiektu i rekord materiału przez `shared/object_push.slang` (`material().pole`).
+Shader dostaje przez import `shared.frame.globals` UBO, przez `shared.frame.bindless` tablicę tekstur, a push constants
+obiektu i rekord materiału przez `shared/object/object_push.slang` (`material().pole`).
 
 ---
 
@@ -526,10 +536,10 @@ obiektu i rekord materiału przez `shared/object_push.slang` (`material().pole`)
 * **Nowy shader zapominający o `packGBuffer`** — trafi do forward zamiast
   deferred albo nie zapisze nic sensownego.
 * **Kopiowanie bloku push constants do shadera** — importuj moduł
-  (`import shared.object_push;`), inaczej układ się rozjedzie.
+  (`import shared.object.object_push;`), inaczej układ się rozjedzie.
 * **`?:` z odczytem bufora w module** — gdy strony są wartościami funkcji,
   Slang liczy obie (select) i czyta bufor także wtedy, gdy warunek jest fałszywy;
   odczyt bufora tylko w `if`.
-* **Hot reload przy zmianie modułu** — CMake śledzi `shared/*.slang` przy
+* **Hot reload przy zmianie modułu** — CMake śledzi `shared/*/*.slang` przy
   budowaniu, ale hot reload kompiluje tylko zmieniony plik; po zmianie modułu
   przebuduj projekt.

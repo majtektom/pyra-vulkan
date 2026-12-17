@@ -1,9 +1,10 @@
-// renderer_ao.cpp - GTAO: zasłonięcie światła otoczenia liczone z G-Buffera (opis metody: assets/shaders/ao/gtao.slang).
+// renderer_ao.cpp - GTAO: zasłonięcie światła otoczenia liczone z G-Buffera (opis metody: engine/shaders/ao/gtao.slang).
 //
 // Kolejność w klatce: G-Buffer -> [GTAO: mainAo (połowa rozdzielczości) -> mainBlur] -> deferred. Wynik trafia do
 // tablicy bindless pod nazwą "gtao" (osobny obraz na klatkę w locie), deferred czyta go w shadeSurface i mnoży
 // przez niego tylko światło otoczenia - bezpośrednie światło słońca i lamp ma już własne cienie.
 #include "render/renderer_impl.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -21,24 +22,13 @@ struct AoPush {
 };
 static_assert(sizeof(AoPush) == 112);
 
-// Opis jednego obrazu dla push descriptors (binding + typ: obraz do próbkowania albo do zapisu z compute).
-VkWriteDescriptorSet imageWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info) {
-    VkWriteDescriptorSet w{};
-    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    w.dstBinding = binding;
-    w.descriptorType = type;
-    w.descriptorCount = 1;
-    w.pImageInfo = info;
-    return w;
-}
-
 } // namespace
 
 // Obrazy zależą od rozmiaru ekranu - tworzone razem z G-Bufferem (też po zmianie rozmiaru okna).
 void Renderer::RendererImpl::createAoResources() {
-    if (const char* v = std::getenv("ENGINE_AO")) aoEnabled_ = v[0] != '0';
-    if (const char* v = std::getenv("ENGINE_AO_RADIUS")) aoRadius_ = std::max(0.01f, static_cast<float>(std::atof(v)));
-    if (const char* v = std::getenv("ENGINE_AO_STRENGTH")) aoStrength_ = std::max(0.1f, static_cast<float>(std::atof(v)));
+    aoEnabled_ = env::flag("ENGINE_AO").value_or(aoEnabled_);
+    aoRadius_ = std::max(0.01f, env::number("ENGINE_AO_RADIUS").value_or(aoRadius_));
+    aoStrength_ = std::max(0.1f, env::number("ENGINE_AO_STRENGTH").value_or(aoStrength_));
     VkDevice device = vulkanContext_->device();
     const VkExtent2D ext = swapchain_->extent();
     aoWidth_ = std::max(1u, ext.width / 2);
@@ -55,8 +45,8 @@ void Renderer::RendererImpl::createAoResources() {
     aoSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_LINEAR));
     aoSetLayout_ = createAoSetLayout(device);
     aoLayout_ = vk::createPipelineLayout(device, {aoSetLayout_}, sizeof(AoPush), VK_SHADER_STAGE_COMPUTE_BIT, "gtao");
-    aoPipeline_ = vk::createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao.comp.spv", "mainAo");
-    aoBlurPipeline_ = vk::createComputePipeline(device, aoLayout_, "bin/assets/shaders/ao/gtao_blur.comp.spv", "mainBlur");
+    aoPipeline_ = vk::createComputePipeline(device, aoLayout_, shaderPath("ao/gtao.comp.spv"), "mainAo");
+    aoBlurPipeline_ = vk::createComputePipeline(device, aoLayout_, shaderPath("ao/gtao_blur.comp.spv"), "mainBlur");
 }
 
 // Niszczy obrazy GTAO (surowy i rozmyty, po jednym na klatkę), sampler i potoki compute.
@@ -69,10 +59,9 @@ void Renderer::RendererImpl::destroyAoResources() {
         aoImageReady_[f] = false;
     }
     aoSampler_.reset();
-    if (aoPipeline_) { vkDestroyPipeline(device, aoPipeline_, nullptr); aoPipeline_ = VK_NULL_HANDLE; }
-    if (aoBlurPipeline_) { vkDestroyPipeline(device, aoBlurPipeline_, nullptr); aoBlurPipeline_ = VK_NULL_HANDLE; }
-    if (aoLayout_) { vkDestroyPipelineLayout(device, aoLayout_, nullptr); aoLayout_ = VK_NULL_HANDLE; }
-    if (aoSetLayout_) { vkDestroyDescriptorSetLayout(device, aoSetLayout_, nullptr); aoSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, aoPipeline_, aoBlurPipeline_);
+    vk::destroyPipelineLayout(device, aoLayout_);
+    vk::destroyDescriptorSetLayout(device, aoSetLayout_);
 }
 
 // Po G-Bufferze (jego obrazy są już w SHADER_READ_ONLY, dostępne dla compute), przed oświetleniem deferred.
@@ -110,9 +99,9 @@ void Renderer::RendererImpl::recordAmbientOcclusion(VkCommandBuffer cmd, const R
     VkDescriptorImageInfo worldPos{VK_NULL_HANDLE, gbufferViews_[3][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo normal{VK_NULL_HANDLE, gbufferViews_[1][f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo raw{VK_NULL_HANDLE, aoRawView_[f], VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet aoWrites[3] = {imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &worldPos),
-                                              imageWrite(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
-                                              imageWrite(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &raw)};
+    const VkWriteDescriptorSet aoWrites[3] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &worldPos),
+                                              vk::imageWrite(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
+                                              vk::imageWrite(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &raw)};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, aoPipeline_);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, aoLayout_, 0, 3, aoWrites);
     vkCmdPushConstants(cmd, aoLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
@@ -126,8 +115,8 @@ void Renderer::RendererImpl::recordAmbientOcclusion(VkCommandBuffer cmd, const R
     // 2. Rozmycie 4 x 4 z wagą odległości -> obraz czytany w deferred.
     VkDescriptorImageInfo rawRead{VK_NULL_HANDLE, aoRawView_[f], VK_IMAGE_LAYOUT_GENERAL};
     VkDescriptorImageInfo out{VK_NULL_HANDLE, aoView_[f], VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet blurWrites[2] = {imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &rawRead),
-                                                imageWrite(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out)};
+    const VkWriteDescriptorSet blurWrites[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &rawRead),
+                                                vk::imageWrite(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out)};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, aoBlurPipeline_);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, aoLayout_, 0, 2, blurWrites);
     vkCmdPushConstants(cmd, aoLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);

@@ -2,6 +2,7 @@
 #include <limits>
 #include <cstdlib>
 #include "render/renderer_impl.h"
+#include "render/shader_path.h"
 
 #include <functional>
 
@@ -41,11 +42,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
             task.lightViewProj = &l.lightViewProj[cascade];
             // ENGINE_SHADOW_RECEIVER_CULL=0 - tylko kwadrat kaskady (porównania).
-            static const bool receiverCull = [] {
-                const char* v = std::getenv("ENGINE_SHADOW_RECEIVER_CULL");
-                return !(v && v[0] == '0');
-            }();
-            task.receivers = receiverCull ? &cascadeReceivers_[caster.lightIndex][cascade] : nullptr;
+            task.receivers = shadowReceiverCullEnabled() ? &cascadeReceivers_[caster.lightIndex][cascade] : nullptr;
             task.cullCenter = {};
             task.cullRadius = 0.0f;
             task.sun = true;
@@ -428,7 +425,7 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
 }
 
 // Ściana kostki cieni światła punktowego: widok z pozycji światła wzdłuż osi (+X, -X, +Y, -Y, +Z, -Z),
-// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (shadow_pcf.slang).
+// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (projectPointShadow w shared/shadows/shadow_projection.slang).
 Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range) {
     static const Vec3 forward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     static const Vec3 up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
@@ -446,7 +443,7 @@ void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlo
         y = static_cast<float>(atlasSlot / 2) * size;
     }
     if (cubeFace >= 0) {
-        // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w shared/shadow_pcf.slang).
+        // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w projectShadow, shared/shadows/shadow_projection.slang).
         size /= 3.0f;
         x += static_cast<float>(cubeFace % 3) * size;
         y += static_cast<float>(cubeFace / 3) * size;
@@ -757,7 +754,7 @@ void Renderer::RendererImpl::buildShadowPipelinePair(vk::GraphicsPipelineBuilder
 void Renderer::RendererImpl::createTerrainShadowPipeline() {
     if (!vulkanContext_->isTessellationSupported()) return;
     VkDevice device = vulkanContext_->device();
-    const std::string dir = "bin/assets/shaders/terrain_shadow/terrain_shadow.";
+    const std::string dir = shaderPath("terrain_shadow/terrain_shadow.");
     for (const char* ext : {"vert.spv", "tesc.spv", "tese.spv", "frag.spv"}) {
         if (!std::filesystem::exists(dir + ext)) {
             LOG_WARN("Brak shaderów terrain_shadow - cienie terenu z siatki CPU");
@@ -788,12 +785,12 @@ void Renderer::RendererImpl::createTerrainShadowPipeline() {
 
 /**
  * Potok map cieni dla materiałów z przemieszczeniem (shader displacement_shadow): ta sama teselacja i ten sam relief
- * z mapy wysokości co obraz (shared/displacement.slang). Tylko gdy GPU obsługuje teselację.
+ * z mapy wysokości co obraz (shared/object/displacement.slang). Tylko gdy GPU obsługuje teselację.
  */
 void Renderer::RendererImpl::createDisplacementShadowPipeline() {
     if (!vulkanContext_->isTessellationSupported()) return;
     VkDevice device = vulkanContext_->device();
-    const std::string dir = "bin/assets/shaders/displacement_shadow/displacement_shadow.";
+    const std::string dir = shaderPath("displacement_shadow/displacement_shadow.");
     for (const char* ext : {"vert.spv", "tesc.spv", "tese.spv", "frag.spv"}) {
         if (!std::filesystem::exists(dir + ext)) {
             LOG_WARN("Brak shaderów displacement_shadow - przemieszczone materiały rzucają cień płaskiej siatki");
@@ -824,8 +821,8 @@ void Renderer::RendererImpl::createDisplacementShadowPipeline() {
 // Potok cieni: tylko głębokość (bez koloru), depth bias przeciw "shadow acne", fragment shader tylko do alpha-testu liści.
 void Renderer::RendererImpl::createShadowPipeline() {
     VkDevice device = vulkanContext_->device();
-    const vk::ShaderModule vert(device, "bin/assets/shaders/shadow_depth/shadow_depth.vert.spv");
-    const vk::ShaderModule frag(device, "bin/assets/shaders/shadow_depth/shadow_depth.frag.spv");
+    const vk::ShaderModule vert(device, shaderPath("shadow_depth/shadow_depth.vert.spv"));
+    const vk::ShaderModule frag(device, shaderPath("shadow_depth/shadow_depth.frag.spv"));
 
     shadowPipelineLayout_ = vk::createPipelineLayout(device, {descriptorSetLayout_}, sizeof(ShadowPushConstants),
                                                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, "shadow");
@@ -839,8 +836,8 @@ void Renderer::RendererImpl::createShadowPipeline() {
 // Potok cieni postaci animowanych (skinning jak w G-Bufferze, set 1 = macierze kości).
 void Renderer::RendererImpl::createShadowSkinnedPipeline() {
     VkDevice device = vulkanContext_->device();
-    const vk::ShaderModule vert(device, "bin/assets/shaders/shadow_depth_skinned/shadow_depth_skinned.vert.spv");
-    const vk::ShaderModule frag(device, "bin/assets/shaders/shadow_depth_skinned/shadow_depth_skinned.frag.spv");
+    const vk::ShaderModule vert(device, shaderPath("shadow_depth_skinned/shadow_depth_skinned.vert.spv"));
+    const vk::ShaderModule frag(device, shaderPath("shadow_depth_skinned/shadow_depth_skinned.frag.spv"));
 
     shadowSkinnedPipelineLayout_ = vk::createPipelineLayout(
         device, {descriptorSetLayout_, boneDescriptorSetLayout_}, sizeof(ShadowPushConstants),

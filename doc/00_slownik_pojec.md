@@ -196,8 +196,8 @@ klasy, które je realizują.
 | `SkinVertex` | Dane kości wierzchołka | `joints[4]` + `weights[4]`; drugi bufor wierzchołków | `core/types.h` |
 
 > Układ bajtów `*PushConstants` musi odpowiadać blokowi w HLSL
-> (`shared/object_push.slang`, `shared/shadow_push.slang`), a `GpuMaterialData` -
-> strukturze `MaterialData` w `shared/material_data.slang`. `static_assert`
+> (`shared/object/object_push.slang`, `shared/object/shadow_push.slang`), a `GpuMaterialData` -
+> strukturze `MaterialData` w `shared/material/material_data.slang`. `static_assert`
 > pilnuje rozmiaru.
 
 ---

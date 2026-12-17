@@ -20,6 +20,7 @@
 #include "app/settlers_app.h"
 #include "feature/gui/game_settings_window.h"
 #include "test/world_test_access.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -469,7 +470,7 @@ void SettlersApp::runUiTestStep() {
         uiCheck("w pokazie AI rozbudowuje stronę gracza", playerSites > 1);
         LOG_INFO("[uitest] koniec, błędów: {}", uiFailures_);
         uiTest_ = false;
-        if (!std::getenv("SETTLERS_UITEST_KEEP")) pushQuitEvent();
+        if (!env::flag("SETTLERS_UITEST_KEEP").value_or(false)) pushQuitEvent();
     }
 }
 

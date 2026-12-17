@@ -14,14 +14,17 @@
  *   renderer_overlay_pass.cpp  - przezroczyste, nakładka GUI, wywołania IRenderFeature
  *   renderer_textures.cpp      - tekstury, tablica bindless, indeksy tekstur paczek
  *   renderer_fog_of_war.cpp    - tekstura mgły wojny
+ *   renderer_raytracing.cpp    - połączenie z podsystemem śledzenia promieni (RayTracer, ray_tracer.h)
+ *   renderer_ibl.cpp           - połączenie z odbiciami i światłem otoczenia z nieba (ImageBasedLighting,
+ *                                image_based_lighting.h)
  * Układ push constants: push_constants.h; rysowanie paczki materiałem: packet_draw.h.
  */
 #include "profiling/profiler.h"
+#include "core/env.h"
 #include "core/job_system.h"
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
-#include "render/backend/ray_tracing.h"
 #include "render/descriptor_layouts.h"
 #include "render/hiz_occlusion.h"
 #include "render/material_compiler.h"
@@ -57,16 +60,19 @@
 
 namespace engine3d {
 
+class RayTracer;            // render/ray_tracer.h - pełne definicje tylko w plikach .cpp, które z nich korzystają
+class ImageBasedLighting;   // render/image_based_lighting.h
+
 // Triple buffering: CPU może przygotowywać klatkę N+2 gdy GPU renderuje N.
 // Slot klatki wraca do CPU po osiągnięciu jego wartości timeline.
 constexpr int kMaxFrames = Renderer::kMaxFrames;
 constexpr int kMaxDescriptorSets = 64;
 
 // Najwięcej świateł w klatce (kierunkowe + lokalne). Leżą w buforze sceneLights (binding 6 setu klatki), a światła
-// lokalne liczy się tylko w klastrach, do których sięgają (renderer_lights.cpp, shared/light_clusters.slang).
+// lokalne liczy się tylko w klastrach, do których sięgają (renderer_lights.cpp, shared/lighting/light_clusters.slang).
 constexpr int kMaxLights = 256;
 // Klastry widoku: 16 x 9 prostokątów ekranu x 24 plasterki głębokości, na klaster 64 liczby (liczba + 63 numery
-// świateł) - te same stałe w shared/light_clusters.slang.
+// świateł) - te same stałe w shared/lighting/light_clusters.slang.
 constexpr uint32_t kLightClusterCount = 16 * 9 * 24;
 constexpr uint32_t kLightClusterStride = 64;
 constexpr int kShadowCascades = 4;
@@ -84,7 +90,7 @@ constexpr float kShadowFadeSeconds = 0.3f;
 constexpr float kShadowKeepBonus = 0.25f;
 constexpr uint32_t kLocalShadowLayer = kShadowCascades;
 // Światło punktowe ma kostkę cieni: 6 widoków po 90 stopni w kafelkach 3x2 swojej ćwiartki atlasu
-// (shader: shared/shadow_pcf.slang, ta sama bliska płaszczyzna kPointShadowNear w light_types.slang).
+// (shader: shared/shadows/shadow_projection.slang, ta sama bliska płaszczyzna kPointShadowNear w light_types.slang).
 constexpr uint32_t kPointShadowFaces = 6;
 constexpr float kPointShadowNear = 0.5f;
 // Światło lokalne sięga do range * kLightReachFactor (range = połowa jasności; shader light_eval.slang wygasza
@@ -138,7 +144,7 @@ struct GlobalUBO {
     uint32_t directionalShadowCascadeCount;
     uint32_t shadowFilterQuality;   // 0 = 1 próbka, 1 = 4 (namiot 3x3), 2 = 9 blisko / 4 dalej
     uint32_t rtReflectionTextureIndex;   // odbicia RT w bindless (= globals.slang)
-    float _shadowPadding;
+    float shadowMapSize;               // bok tablicy map cieni w pikselach (shadow_projection.slang - zamiast GetDimensions)
     float fogColor[4];
     float fogStart;
     float fogEnd;
@@ -161,7 +167,7 @@ struct GlobalUBO {
     float screenTexelX;                // 1 / rozmiar obrazu sceny
     float screenTexelY;
     float timeSeconds;                 // sekundy od startu (Material::uvScrollSpeed)
-    uint32_t iblEnabled;               // odbicia z mapy otoczenia (renderer_ibl.cpp)
+    uint32_t iblEnabled;               // odbicia z mapy otoczenia (image_based_lighting.h)
     float iblMaxLod;                   // ostatni poziom mip mapy otoczenia
     float iblIntensity;                // mnożnik jasności odbić
     uint32_t ambientShIndex;           // harmoniki sferyczne nieba w bindless (światło otoczenia); 0xFFFFFFFF - brak
@@ -177,36 +183,8 @@ struct GlobalUBO {
     uint32_t rtLightingTextureIndex;   // światło otoczenia RT w bindless (połowa rozdzielczości, rt/rt_gi.slang)
     float rtLightingTexelX;            // 1 / rozmiar obrazu oświetlenia RT
     float rtLightingTexelY;
-    uint32_t rtShadowWindowTextureIndex;   // miękkie cienie RT: półcień świateł piksela w bindless (rt_shadows.slang)
+    uint32_t rtShadowWindowTextureIndex;   // miękkie cienie RT: półcień świateł piksela w bindless (rt/rt_shadow_blur.slang)
 };
-
-// Parametry przebiegów śledzenia promieni (RtPushData w rt/rt_push_common.slang) - jeden blok dla promieni cieni,
-// promieni oświetlenia i kroków odszumiania. Kamera, światła i klastry są w UBO klatki (shared/globals.slang).
-struct RtPush {
-    float prevViewProj[16];   // widok-rzut poprzedniej klatki (reprojekcja historii oświetlenia)
-    uint32_t outWidth, outHeight;    // rozmiar obrazu wyjścia przebiegu
-    uint32_t fullWidth, fullHeight;  // rozmiar ekranu (G-Buffera)
-    uint32_t frame;           // numer klatki - ziarno liczb losowych kierunków promieni
-    uint32_t filterStep;      // rozmycie à-trous: odstęp próbek
-    uint32_t historyValid;    // 0 - bez historii (pierwsza klatka, nowy rozmiar)
-    uint32_t pad0;            // odbicia RT: 1 - ostatni przebieg rozmycia (wynik przemnożony przez wagę)
-    float maxHistory;         // najwięcej klatek w średniej
-    float hitSkyScale;        // ile światła nieba dostaje trafiona powierzchnia
-    float rayLength;          // zasięg promieni
-    float softShadows;        // cienie RT: 1 - promienie do losowego punktu źródła (półcień), 0 - do środka (ostre)
-};
-static_assert(sizeof(RtPush) == 112, "układ jak RtPushData w rt/rt_push_common.slang");
-
-// Opis obiektu TLAS dla shaderów RT (RtInstance w rt/rt_common.slang).
-struct RtInstanceData {
-    uint64_t vertexAddress;
-    uint64_t indexAddress;
-    uint32_t materialIndex;
-    uint32_t flags;           // bit 0 - test alfy, bit 1 - teren
-    uint32_t pad0;
-    uint32_t pad1;
-};
-static_assert(sizeof(RtInstanceData) == 32, "układ jak RtInstance w rt/rt_common.slang");
 
 struct TextureResources {
     VulkanImage image;
@@ -225,13 +203,10 @@ public:
         Platform* platform,
         MaterialManager* materialManager,
         std::shared_ptr<VulkanContext> context,
-        AssetRegistry* assetRegistry)
-        : platform_(platform),
-          materialManager_(materialManager),
-          vulkanContext_(context),
-          assetRegistry_(assetRegistry) {}
-
-    ~RendererImpl() { cleanup(); }
+        AssetRegistry* assetRegistry);
+    // Konstruktor i destruktor w renderer_core.cpp - tam RayTracer jest pełnym typem (unique_ptr musi znać jego
+    // destruktor, a ten nagłówek tylko go zapowiada).
+    ~RendererImpl();
 
     void setJobSystem(JobSystem* jobs) { jobSystem_ = jobs; }
 
@@ -265,6 +240,12 @@ public:
     void buildCascadeReceivers(CascadeReceivers& out, const std::array<Vec3, 8>& frustumCorners, float tNear, float tFar,
                                const Matrix4& lightViewProj, const Vec3& towardLight) const;
     std::array<std::array<CascadeReceivers, kShadowCascades>, kMaxLights> cascadeReceivers_{};
+    // ENGINE_SHADOW_RECEIVER_CULL=0 - casterzy kaskad bez odrzucania względem odbiorców (porównania); czytane raz,
+    // wspólne dla przebiegu cieni i komórek ekstrakcji (oba muszą odrzucać tak samo).
+    static bool shadowReceiverCullEnabled() {
+        static const bool enabled = env::flag("ENGINE_SHADOW_RECEIVER_CULL").value_or(true);
+        return enabled;
+    }
     // Najdalsza kaskada słońca odświeżana co farCascadeInterval_ klatek (ENGINE_SHADOW_FAR_INTERVAL, 1 - co klatkę):
     // w pozostałych klatkach jej warstwa mapy cieni zostaje z poprzedniego rysowania, a shader dostaje starą macierz -
     // tylko gdy obszar odbiorców nowego widoku mieści się w starym (receiversInside), inaczej rysujemy od nowa.
@@ -366,57 +347,34 @@ public:
     [[nodiscard]] bool aoActive() const { return aoEnabled_ && aoPipeline_ != VK_NULL_HANDLE; }
     void setAmbientOcclusion(bool enabled, float radius, float strength) {
         // Zmienne ENGINE_AO_* (porównania, strojenie) wygrywają z ustawieniem gry.
-        if (!std::getenv("ENGINE_AO")) aoEnabled_ = enabled;
-        if (radius > 0.0f && !std::getenv("ENGINE_AO_RADIUS")) aoRadius_ = radius;
-        if (strength > 0.0f && !std::getenv("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
+        if (!env::isSet("ENGINE_AO")) aoEnabled_ = enabled;
+        if (radius > 0.0f && !env::isSet("ENGINE_AO_RADIUS")) aoRadius_ = radius;
+        if (strength > 0.0f && !env::isSet("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
     }
 
-    // Śledzenie promieni (renderer_raytracing.cpp - BVH sceny, renderer_rt_passes.cpp - przebiegi; shadery rt/).
-    // Cienie RT zastępują w deferred mapy cieni, oświetlenie RT - światło otoczenia (ambientLight x GTAO).
-    void createRayTracingResources();
-    void destroyRayTracingResources();
-    void createRayTracingImages();    // zależne od rozmiaru ekranu - razem z G-Bufferem
-    void destroyRayTracingImages();
-    // BVH sceny tej klatki (BLAS nowych siatek, skinning postaci, TLAS) - przed przebiegami RT.
+    // Śledzenie promieni: cały podsystem to RayTracer (ray_tracer.h - BVH, potoki, obrazy, przebiegi). Renderer
+    // tylko podaje mu dane klatki i wpisuje jego wyniki do bindless (renderer_raytracing.cpp). Cienie RT zastępują
+    // w deferred mapy cieni, oświetlenie RT - światło otoczenia (ambientLight x GTAO), odbicia RT - mapę nieba.
+    [[nodiscard]] RayTracer& rayTracer() { return *rayTracer_; }
+    [[nodiscard]] const RayTracer& rayTracer() const { return *rayTracer_; }
+    // RayTracer + numery jego wyników w tablicy bindless (przy starcie); destroyRayTracing - przy zamykaniu.
+    void createRayTracing();
+    void destroyRayTracing();
+    // BVH sceny tej klatki - przed cieniami (budowa na GPU idzie równolegle z resztą przygotowań).
     void recordRayTracingScene(VkCommandBuffer cmd, const RenderScene& scene);
-    // Po G-Bufferze: maska cieni RT i oświetlenie RT (promienie + światło + czas + rozmycie).
-    void recordRayTracedShadows(VkCommandBuffer cmd);
-    void recordRayTracedLighting(VkCommandBuffer cmd);
-    // Odbicia RT: promień w kierunku odbicia -> średnia w czasie -> rozmycie (zamiast mapy nieba w deferred).
-    void recordRayTracedReflections(VkCommandBuffer cmd);
-    // Bufor siatki wycofany przez MeshManager - zapominamy zbudowane z niego BVH.
-    void forgetRayTracingBuffer(VkBuffer buffer);
-    // Wycofane struktury i bufory RT, których GPU już nie używa - niszczymy.
-    void collectRetiredRayTracing();
-    [[nodiscard]] bool rayTracingAvailable() const { return rtPipelinesReady_; }
-    // Włączenie oświetlenia RT zaczyna średnią w czasie od nowa (historia sprzed wyłączenia pokazuje inną scenę).
-    void setRayTracedLighting(bool enabled) {
-        if (enabled && !rtLightingEnabled_) rtGiHistoryValid_ = false;
-        rtLightingEnabled_ = enabled;
-    }
-    [[nodiscard]] bool rayTracedLighting() const { return rtLightingEnabled_; }
-    // Włączenie odbić RT też zaczyna ich średnią w czasie od nowa.
-    void setRayTracedReflections(bool enabled) {
-        if (enabled && !rtReflectionsEnabled_) rtReflectHistoryValid_ = false;
-        rtReflectionsEnabled_ = enabled;
-    }
-    [[nodiscard]] bool rayTracedReflections() const { return rtReflectionsEnabled_; }
-    void setRayTracedShadows(bool enabled) { rtShadowsEnabled_ = enabled; }
-    [[nodiscard]] bool rayTracedShadows() const { return rtShadowsEnabled_; }
-    void setRayTracedSoftShadows(bool enabled) { rtSoftShadows_ = enabled; }
-    [[nodiscard]] bool rayTracedSoftShadows() const { return rtSoftShadows_; }
+    // Przebiegi RT po G-Bufferze (cienie, oświetlenie, odbicia - te włączone) + wyniki do bindless.
+    void recordRayTracedPasses(VkCommandBuffer cmd, const RenderView& view);
     // Cienie RT działają też bez oświetlenia (tryb "sama tekstura + cień" - lightingEnabled == 0 w shadeSurface).
-    [[nodiscard]] bool rtShadowsActive() const { return rtShadowsEnabled_ && rtPipelinesReady_; }
-    [[nodiscard]] bool rtLightingActive() const { return rtLightingEnabled_ && rtPipelinesReady_ && lightingEnabled_; }
-    [[nodiscard]] bool rtReflectionsActive() const { return rtReflectionsEnabled_ && rtPipelinesReady_ && lightingEnabled_; }
+    [[nodiscard]] bool rtShadowsActive() const;
+    [[nodiscard]] bool rtLightingActive() const;
+    [[nodiscard]] bool rtReflectionsActive() const;
+    // Czy deferred czyta półcień miękkich cieni RT (cienie RT włączone i miękkie).
+    [[nodiscard]] bool rtSoftShadowsActive() const;
     // Czy w tej klatce biegnie jakikolwiek przebieg RT (wtedy trzeba zbudować BVH sceny).
     [[nodiscard]] bool rtAnyActive() const { return rtShadowsActive() || rtLightingActive() || rtReflectionsActive(); }
-    void fillRtPush(RtPush& push, uint32_t outWidth, uint32_t outHeight) const;
-    void prepareRayTracingImages(VkCommandBuffer cmd);
+    // Numery wyników RT w tablicy bindless dla UBO klatki (updateUniformBuffer) - 0, gdy wynik nie jest używany.
+    void fillRayTracingUbo(GlobalUBO& ubo) const;
 
-    // IBL (renderer_ibl.cpp, ibl/ibl_prefilter.slang): co kilka klatek niebo (feature z drawsEnvironment) rysuje się do
-    // 6 ścian sześcianu, compute rozmywa je dla kolejnych chropowatości (poziomy mip) - environmentSpecular czyta wynik
-    // z bindingu 4 setu klatki. ENGINE_IBL=0 - wyłączone, ENGINE_IBL_INTERVAL=<klatki>, ENGINE_IBL_INTENSITY=<x>.
     // Światła w klastrach (renderer_lights.cpp, lighting/light_cluster_build.slang): bufor świateł klatki (binding 6)
     // i listy świateł na klaster (binding 7), liczone compute na początku klatki. ENGINE_LIGHT_CLUSTERS=0 - każdy
     // piksel liczy wszystkie światła (porównanie), ENGINE_LIGHT_CLUSTERS_DEBUG=1 - mapa cieplna klastrów.
@@ -429,27 +387,18 @@ public:
     void setLightClustersEnabled(bool enabled) { lightClustersEnabled_ = enabled; }
     [[nodiscard]] bool lightClustersEnabled() const { return lightClustersEnabled_; }
 
+    // IBL (image_based_lighting.h - przechwycenie nieba, rozmycie, harmoniki; połączenie: renderer_ibl.cpp): mapa
+    // otoczenia w bindingu 4 setu klatki, harmoniki w bindless. ENGINE_IBL=0, ENGINE_IBL_INTERVAL, ENGINE_IBL_INTENSITY.
+    [[nodiscard]] ImageBasedLighting& ibl() { return *ibl_; }
     void createIblResources();
     void destroyIblResources();
+    // Co kilka klatek niebo -> mapa otoczenia (po cieniach, przed G-Bufferem).
     void recordEnvironmentCapture(VkCommandBuffer cmd, const RenderView& view);
-    // Odbicia z mapy otoczenia w tej klatce: włączone i mapa choć raz wypełniona przez niebo.
-    [[nodiscard]] bool iblActive() const { return iblEnabled_ && iblFilled_; }
-    // Światło otoczenia z nieba w harmonikach sferycznych (zamiast dwóch barw góra/dół) - gdy mapa jest wypełniona.
-    [[nodiscard]] bool ambientShActive() const { return iblActive() && ambientShEnabled_ && iblShPipeline_; }
-    // Przełączniki w trakcie gry (panel debugowania RenderDebugWindow); zmienna ENGINE_AMBIENT_SH wygrywa.
-    void setSkyAmbient(bool enabled) { if (!std::getenv("ENGINE_AMBIENT_SH")) ambientShEnabled_ = enabled; }
-    [[nodiscard]] bool skyAmbient() const { return ambientShEnabled_; }
-    [[nodiscard]] bool imageBasedLightingEnabled() const { return iblEnabled_; }
+    // Stan IBL do UBO klatki (updateUniformBuffer).
+    void fillIblUbo(GlobalUBO& ubo) const;
     void setBloomEnabled(bool enabled) { bloomEnabled_ = enabled; }
     [[nodiscard]] bool bloomEnabled() const { return bloomEnabled_; }
     void enableGpuProfiling();
-    // Ustawienie odbić nieba przez grę (patrz Renderer::setImageBasedLighting).
-    void setImageBasedLighting(bool enabled, float intensity, int updateInterval) {
-        // Zmienne ENGINE_IBL* (porównania) wygrywają z ustawieniem gry.
-        if (!std::getenv("ENGINE_IBL")) iblEnabled_ = enabled;
-        if (intensity > 0.0f && !std::getenv("ENGINE_IBL_INTENSITY")) iblIntensity_ = intensity;
-        if (updateInterval > 0 && !std::getenv("ENGINE_IBL_INTERVAL")) iblInterval_ = updateInterval;
-    }
 
     // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
     void recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
@@ -583,7 +532,7 @@ public:
     // Mgła wojny: tekstura widoczności R8 kFogOfWarSize^2, osobna na każdą klatkę w locie (na początku klatki, po jej
     // timeline, CPU kopiuje dane prosto do jej obrazu - hostImageCopy; bez wyścigu z klatką, która jeszcze czyta
     // poprzednią wersję). Shadery czytają ją z tablicy bindless
-    // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/surface_lighting.slang, applyAtmosphere().
+    // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/lighting/surface_lighting.slang, applyAtmosphere().
     // ---------------------------------------------------------------------------------
     static constexpr uint32_t kFowSize = Renderer::kFogOfWarSize;
     VulkanImage fowImage_[kMaxFrames];
@@ -877,7 +826,7 @@ private:
         float peakNits;
         uint32_t debugView;       // 1 - mapa jasności HDR, 2 - mapy cieni (RenderDebugView)
         float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
-        uint32_t antialiasing;    // 1 - FXAA (shared/fxaa.slang)
+        uint32_t antialiasing;    // 1 - FXAA (shared/post/fxaa.slang)
         uint32_t shadowCascades;  // podgląd map cieni: kaskady słońca w użyciu
         uint32_t shadowLocalLayer; // podgląd map cieni: warstwa atlasu świateł lokalnych
         uint32_t pad;
@@ -948,14 +897,14 @@ private:
 
     std::vector<std::unique_ptr<VulkanBuffer>> uniformBuffers_;
 
-    // Instancing: macierze obiektów rysowanych jednym poleceniem (binding 3 setu 0, shared/instancing.slang).
+    // Instancing: macierze obiektów rysowanych jednym poleceniem (binding 3 setu 0, shared/object/instancing.slang).
     // Osobny bufor na każdą klatkę w locie (jak UBO) - zapis CPU nie nadpisze danych czytanych przez GPU.
     // Bufor wypełniamy od początku w każdej klatce (cienie, potem G-Buffer); gdy się zapełni, kolejne paczki
     // rysujemy po staremu, pojedynczo.
     static constexpr uint32_t kMaxInstancesPerFrame = 65536;
     std::vector<std::unique_ptr<VulkanBuffer>> instanceBuffers_;
     uint32_t instancesUsed_ = 0;
-    // Bufor materiałów (binding 5 setu 0, shared/material_data.slang): rekord GpuMaterialData na każdy RÓŻNY materiał
+    // Bufor materiałów (binding 5 setu 0, shared/material/material_data.slang): rekord GpuMaterialData na każdy RÓŻNY materiał
     // klatki, numer rekordu idzie w push constants (ObjectPushConstants::materialIndex). Osobny bufor na klatkę w locie.
     // Mapa skrót -> numer rekordu żyje między klatkami (bez alokacji), czyszczona na początku każdej.
     static constexpr uint32_t kMaxMaterialsPerFrame = 8192;
@@ -1111,35 +1060,9 @@ private:
     std::vector<SortKey64> sortScratch_;              // pamięć pomocnicza radixSort (G-Buffer i cienie)
     std::vector<VkPipeline> gbufferPipelineSlots_;   // potoki tej klatki -> mały numer do klucza sortowania
 
-    // IBL: przechwycone niebo (6 warstw = ściany, mipmapy z blitów), głębokość do jego rysowania i rozmyta mapa
-    // otoczenia (6 warstw, poziom mip = chropowatość), stale w układzie GENERAL. Jedna kopia: zapis compute czeka
-    // barierą na odczyty poprzednich klatek (ta sama kolejka).
-    static constexpr uint32_t kIblFaceSize = 128;
-    static constexpr uint32_t kIblMipLevels = 6;   // 128 .. 4 pikseli
-    VulkanImage iblCaptureImage_;
-    VkImageView iblCaptureFaceViews_[6] = {};
-    VkImageView iblCaptureCubeView_ = VK_NULL_HANDLE;
-    VulkanImage iblDepthImage_;
-    VkImageView iblDepthView_ = VK_NULL_HANDLE;
-    VulkanImage iblEnvImage_;
-    VkImageView iblEnvCubeView_ = VK_NULL_HANDLE;
-    VkImageView iblEnvMipViews_[kIblMipLevels] = {};
-    VulkanSampler iblSampler_;
-    VkDescriptorSetLayout iblSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout iblLayout_ = VK_NULL_HANDLE;
-    VkPipeline iblPrefilterPipeline_ = VK_NULL_HANDLE;
-    // Światło otoczenia: 9 współczynników harmonik sferycznych nieba (mainSh) w pikselach obrazu 9 x 1 (RGBA16F,
-    // stale GENERAL). Widok tablicowy do zapisu compute, zwykły 2D do tablicy bindless "ibl_ambient_sh".
-    VulkanImage iblShImage_;
-    VkImageView iblShStorageView_ = VK_NULL_HANDLE;
-    VkImageView iblShSampledView_ = VK_NULL_HANDLE;
-    VkPipeline iblShPipeline_ = VK_NULL_HANDLE;
-    bool ambientShEnabled_ = true;  // ENGINE_AMBIENT_SH=0 - stare otoczenie hemisferyczne (porównania)
-    bool iblEnabled_ = true;
-    bool iblFilled_ = false;        // mapa zawiera niebo (inaczej shader używa przybliżenia)
-    float iblIntensity_ = 1.0f;
-    int iblInterval_ = 30;          // co ile klatek odświeżać (pora dnia, chmury)
-    uint64_t iblFrameCounter_ = 0;
+    // IBL (image_based_lighting.h) i numer jego harmonik w tablicy bindless (ustalony w createIblResources).
+    std::unique_ptr<ImageBasedLighting> ibl_;
+    uint32_t iblShSlot_ = 0;
 
     // GTAO: surowe (zasłonięcie, odległość) i rozmyte - osobne obrazy dla każdej klatki w locie, układ GENERAL.
     VulkanImage aoRawImage_[kMaxFrames];
@@ -1157,132 +1080,14 @@ private:
     float aoRadius_ = 3.0f;      // jednostki świata
     float aoStrength_ = 1.5f;    // wykładnik (więcej = ciemniej)
 
-    // --- Śledzenie promieni (renderer_raytracing.cpp, renderer_rt_passes.cpp) ---
-    vk::RayTracingFunctions rtFn_;
-    bool rtPipelinesReady_ = false;     // karta ma RT i shadery się wczytały
-    bool rtShadowsEnabled_ = false;     // Renderer::setRayTracedShadows / ENGINE_RT_SHADOWS
-    bool rtSoftShadows_ = true;         // Renderer::setRayTracedSoftShadows / ENGINE_RT_SOFT_SHADOWS
-    bool rtLightingEnabled_ = false;    // Renderer::setRayTracedLighting / ENGINE_RT_GI
-    bool rtReflectionsEnabled_ = false; // Renderer::setRayTracedReflections / ENGINE_RT_REFLECTIONS
-    bool rtSceneBuilt_ = false;         // TLAS tej klatki gotowy (przebiegi RT mogą biec)
-    uint64_t rtFrameCounter_ = 0;
-    // BLAS siatki: klucz = bufory wierzchołków i indeksów + liczba indeksów (ta sama siatka w wielu obiektach).
-    struct RtBlasKey {
-        VkBuffer vertexBuffer;
-        VkBuffer indexBuffer;
-        uint32_t indexCount;
-        bool operator==(const RtBlasKey&) const = default;
-    };
-    struct RtBlasKeyHash {
-        size_t operator()(const RtBlasKey& k) const {
-            return std::hash<uint64_t>()(reinterpret_cast<uint64_t>(k.vertexBuffer) * 0x9E3779B97F4A7C15ull ^
-                                         reinterpret_cast<uint64_t>(k.indexBuffer) ^ k.indexCount);
-        }
-    };
-    struct RtBlas {
-        vk::AccelerationStructure accel;
-        VkDeviceAddress vertexAddress = 0;
-        VkDeviceAddress indexAddress = 0;
-    };
-    std::unordered_map<RtBlasKey, RtBlas, RtBlasKeyHash> rtBlas_;
-    // Postać animowana kośćmi: wierzchołki w bieżącej pozie (rt/rt_skin.slang) i BVH z nich - osobne na klatkę w locie.
-    struct RtSkinKey {
-        VkBuffer vertexBuffer;
-        VkBuffer boneBuffer;
-        VkDeviceSize boneOffset;
-        bool operator==(const RtSkinKey&) const = default;
-    };
-    struct RtSkinKeyHash {
-        size_t operator()(const RtSkinKey& k) const {
-            return std::hash<uint64_t>()(reinterpret_cast<uint64_t>(k.vertexBuffer) * 0x9E3779B97F4A7C15ull ^
-                                         reinterpret_cast<uint64_t>(k.boneBuffer) ^ k.boneOffset);
-        }
-    };
-    // BVH postaci jest co klatkę tylko dopasowywane do nowej pozy (refit - szybkie, drzewo zostaje), a co
-    // kRtSkinRebuildInterval aktualizacji budowane od nowa (po wielu dopasowaniach drzewo traci jakość).
-    struct RtSkinned {
-        std::unique_ptr<VulkanBuffer> vertices[kMaxFrames];
-        vk::AccelerationStructure accel[kMaxFrames];
-        uint32_t builtVertexCount[kMaxFrames] = {};   // 0 - jeszcze nie zbudowane (pierwsza budowa pełna)
-        uint32_t updatesSinceBuild[kMaxFrames] = {};
-        uint64_t lastUsedFrame = 0;
-    };
-    static constexpr uint32_t kRtSkinRebuildInterval = 30;
-    std::unordered_map<RtSkinKey, RtSkinned, RtSkinKeyHash> rtSkinned_;
-    // Wycofane: struktura / bufor czeka, aż GPU skończy klatki, które mogły go używać (wartość timeline).
-    struct RtRetired {
-        uint64_t timelineValue = 0;
-        vk::AccelerationStructure accel;
-        std::unique_ptr<VulkanBuffer> buffer;
-    };
-    std::vector<RtRetired> rtRetired_;
-    // Na klatkę w locie: TLAS, bufor instancji TLAS, opisy obiektów (RtInstance) i bufor roboczy budowy.
-    vk::AccelerationStructure rtTlas_[kMaxFrames];
-    std::unique_ptr<VulkanBuffer> rtTlasInstances_[kMaxFrames];
-    std::unique_ptr<VulkanBuffer> rtInstanceData_[kMaxFrames];
-    std::unique_ptr<VulkanBuffer> rtScratch_[kMaxFrames];
-    uint32_t rtInstanceCount_ = 0;
-    std::vector<const RenderPacket*> rtPackets_;
-    // Potoki i układy.
-    VkDescriptorSetLayout rtTraceSetLayout_ = VK_NULL_HANDLE;   // TLAS, obiekty, G-Buffer, obrazy wyjścia
-    VkDescriptorSetLayout rtSkinSetLayout_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout rtGiSetLayout_ = VK_NULL_HANDLE;      // kroki HLSL oświetlenia RT
-    VkPipelineLayout rtTraceLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout rtSkinLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout rtGiLayout_ = VK_NULL_HANDLE;
-    VkPipeline rtShadowPipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtShadowWindowPipeline_ = VK_NULL_HANDLE;   // rt_shadows.slang@mainShadowWindow (układ rtTraceLayout_)
-    VkPipeline rtShadowBlurPipeline_ = VK_NULL_HANDLE;     // rt_shadows.slang@mainShadowBlur - rozmycie półcienia 5 x 5
-    VkPipeline rtGiTracePipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtSkinPipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtGiShadePipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtGiTemporalPipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtGiFilterPipeline_ = VK_NULL_HANDLE;
-    VkPipeline rtReflectPipeline_ = VK_NULL_HANDLE;           // rt_reflect.slang (układ rtTraceLayout_)
-    VkPipeline rtReflectTemporalPipeline_ = VK_NULL_HANDLE;   // rt_reflect_denoise.slang (układ rtGiLayout_)
-    VkPipeline rtReflectFilterPipeline_ = VK_NULL_HANDLE;
-    VulkanSampler rtPointSampler_;    // maska cieni RT w tablicy bindless (odczyt Load dokładnie piksela)
-    VulkanSampler rtLinearSampler_;   // wynik GI w deferred (połowa rozdzielczości)
-    // Obrazy (rozmiar ekranu): maska cieni (pełna rozdzielczość) i GI (połowa): trafienia, światło, historia, rozmycie.
-    VulkanImage rtShadowImage_;
-    VkImageView rtShadowView_ = VK_NULL_HANDLE;
-    // Miękkie cienie RT: półcień do 4 świateł piksela (mainShadowWindow w rt_shadows.slang), po rozmyciu w
-    // rtShadowBlurImage_; deferred czyta rozmyty z bindless "rt_shadow_window" (rtShadowValue w rt_lighting.slang).
-    VulkanImage rtShadowWindowImage_;
-    VkImageView rtShadowWindowView_ = VK_NULL_HANDLE;
-    VulkanImage rtShadowBlurImage_;                 // półcień po rozmyciu (mainShadowBlur) - bindless "rt_shadow_window"
-    VkImageView rtShadowBlurView_ = VK_NULL_HANDLE;
-    VulkanImage rtShadowTileImage_;                 // znaczniki kafelków 8 x 8 z półcieniem (mainShadowWindow)
-    VkImageView rtShadowTileView_ = VK_NULL_HANDLE;
-    VulkanImage rtShadowOccluderImage_;             // odległość przeszkody + numer światła (mainShadows, RG16F)
-    VkImageView rtShadowOccluderView_ = VK_NULL_HANDLE;
-    VulkanImage rtShadowRadiusImage_;               // promień rozmycia półcienia piksela (mainShadowWindow, R16F)
-    VkImageView rtShadowRadiusView_ = VK_NULL_HANDLE;
-    VulkanImage rtHitImages_[3];        // barwa+słońce, normalna+odległość, świecenie
-    VkImageView rtHitViews_[3] = {};
-    VulkanImage rtGeometryImages_[2];   // normalna + głębokość piksela GI (bieżąca / poprzednia klatka)
-    VkImageView rtGeometryViews_[2] = {};
-    VulkanImage rtRadianceImage_;       // światło z promieni tej klatki
-    VkImageView rtRadianceView_ = VK_NULL_HANDLE;
-    VulkanImage rtHistoryImages_[2];    // średnia w czasie (a - liczba klatek), na zmianę bieżąca / poprzednia
-    VkImageView rtHistoryViews_[2] = {};
-    VulkanImage rtFilterImages_[3];     // rozmycie à-trous: dwa pośrednie + wynik czytany w deferred
-    VkImageView rtFilterViews_[3] = {};
-    // Odbicia RT (ten sam rozmiar co GI): promienie tej klatki, geometria i historia na zmianę, dwa obrazy rozmycia
-    // (ostatni - wynik "przemnożony przez wagę" czytany w deferred).
-    VulkanImage rtReflectRawImage_;
-    VkImageView rtReflectRawView_ = VK_NULL_HANDLE;
-    VulkanImage rtReflectGeometryImages_[2];
-    VkImageView rtReflectGeometryViews_[2] = {};
-    VulkanImage rtReflectHistoryImages_[2];
-    VkImageView rtReflectHistoryViews_[2] = {};
-    VulkanImage rtReflectFilterImages_[2];
-    VkImageView rtReflectFilterViews_[2] = {};
-    bool rtReflectHistoryValid_ = false;
-    uint32_t rtGiWidth_ = 0, rtGiHeight_ = 0;
-    bool rtImagesFresh_ = true;         // obrazy właśnie utworzone (UNDEFINED, bez historii)
-    bool rtGiHistoryValid_ = false;     // historia GI z poprzedniej klatki jest użyteczna
-    Matrix4 rtPrevViewProj_{};
+    // --- Śledzenie promieni (ray_tracer.h; połączenie z rendererem: renderer_raytracing.cpp) ---
+    std::unique_ptr<RayTracer> rayTracer_;
+    // Numery wyników RT w tablicy bindless - ustalone raz w createRayTracing (jedna tabela nazw), używane przy wpisie
+    // obrazów (recordRayTracedPasses) i w UBO (fillRayTracingUbo).
+    struct RtBindlessSlots {
+        uint32_t shadows = 0, shadowWindow = 0, lighting = 0, reflections = 0;
+    } rtSlots_;
+    std::vector<const SceneLight*> orderedLights_;   // setLights: kierunkowe, potem lokalne (pamięć wielokrotnego użytku)
     GlobalUBO frameUbo_{};              // kopia UBO tej klatki (kamera, klastry) - push constants przebiegów RT
 
     // Kafle głębokości klatki zapisane w slocie (bufor czytany przez CPU) i kamera, z którą je narysowano.

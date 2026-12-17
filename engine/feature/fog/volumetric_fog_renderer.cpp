@@ -59,8 +59,8 @@ void VolumetricFogRenderer::setLocalVolumes(std::vector<LocalFogVolume> volumes)
 // bufory obłoków, potok compute liczący mgłę i potok nakładający ją na obraz.
 void VolumetricFogRenderer::init(Renderer* renderer) {
     renderer_ = renderer;
-    if (const char* v = std::getenv("ENGINE_FOG_SHADOWS")) sunShadows_ = v[0] != '0';
-    if (const char* v = std::getenv("ENGINE_FOG_LIGHTS")) localLightGlow_ = std::max(static_cast<float>(std::atof(v)), 0.0f);
+    sunShadows_ = env::flag("ENGINE_FOG_SHADOWS").value_or(sunShadows_);
+    localLightGlow_ = std::max(env::number("ENGINE_FOG_LIGHTS").value_or(localLightGlow_), 0.0f);
     if (!enabled_) { ready_ = false; return; }
 
     VkDevice device = renderer_->device();
@@ -77,13 +77,13 @@ void VolumetricFogRenderer::init(Renderer* renderer) {
 
 // Niszczy potoki, układy deskryptorów, obraz froxeli i bufory.
 void VolumetricFogRenderer::cleanup(VkDevice device) {
-    if (computePipeline_) { vkDestroyPipeline(device, computePipeline_, nullptr); computePipeline_ = VK_NULL_HANDLE; }
-    if (computePipelineLayout_) { vkDestroyPipelineLayout(device, computePipelineLayout_, nullptr); computePipelineLayout_ = VK_NULL_HANDLE; }
-    if (computeDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, computeDescriptorSetLayout_, nullptr); computeDescriptorSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, computePipeline_);
+    vk::destroyPipelineLayout(device, computePipelineLayout_);
+    vk::destroyDescriptorSetLayout(device, computeDescriptorSetLayout_);
 
-    if (compositePipeline_) { vkDestroyPipeline(device, compositePipeline_, nullptr); compositePipeline_ = VK_NULL_HANDLE; }
-    if (compositePipelineLayout_) { vkDestroyPipelineLayout(device, compositePipelineLayout_, nullptr); compositePipelineLayout_ = VK_NULL_HANDLE; }
-    if (compositeDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, compositeDescriptorSetLayout_, nullptr); compositeDescriptorSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, compositePipeline_);
+    vk::destroyPipelineLayout(device, compositePipelineLayout_);
+    vk::destroyDescriptorSetLayout(device, compositeDescriptorSetLayout_);
 
     if (descriptorPool_) { vkDestroyDescriptorPool(device, descriptorPool_, nullptr); descriptorPool_ = VK_NULL_HANDLE; }
 
@@ -219,13 +219,8 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     sampledInfo.imageView = volumeImageView_;
     sampledInfo.sampler = volumeSampler_.handle();
 
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = compositeDescriptorSet_;
-    write.dstBinding = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &sampledInfo;
+    const VkWriteDescriptorSet write =
+        vk::imageWrite(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sampledInfo, compositeDescriptorSet_);
     vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 }
 
@@ -274,17 +269,9 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
     VkDescriptorBufferInfo localVolumeInfo{};
     localVolumeInfo.buffer = localVolumeBuffers_[frameIndex]->handle();
     localVolumeInfo.range = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
-    VkWriteDescriptorSet computeWrites[2] = {};
-    computeWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    computeWrites[0].dstBinding = 0;
-    computeWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    computeWrites[0].descriptorCount = 1;
-    computeWrites[0].pImageInfo = &storageInfo;
-    computeWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    computeWrites[1].dstBinding = 1;
-    computeWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    computeWrites[1].descriptorCount = 1;
-    computeWrites[1].pBufferInfo = &localVolumeInfo;
+    const VkWriteDescriptorSet computeWrites[2] = {
+        vk::imageWrite(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &storageInfo),
+        vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &localVolumeInfo)};
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 1, 2, computeWrites);
 
     struct FogPush {

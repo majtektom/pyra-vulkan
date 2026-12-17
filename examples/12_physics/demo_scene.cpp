@@ -16,6 +16,7 @@
 #include "physics_demo.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "core/env.h"
 
 namespace physdemo {
 
@@ -194,24 +195,23 @@ void PhysicsDemo::buildScene() {
     createVehicle();
     createClothZone();
     createFractureZone();
-    if (const char* n = std::getenv("PHYS_STRESS")) createStressWall(std::max(1, std::atoi(n)));
+    if (const auto n = env::integer("PHYS_STRESS")) createStressWall(std::max(1, *n));
     initialBodies_ = physics_.bodyCount();
     // Równoległość: jedna pula wątków silnika jest wstrzykiwana do fizyki.
     // PHYS_SINGLE_THREAD=1 wyłącza ją do porównań wydajności.
-    if (!std::getenv("PHYS_SINGLE_THREAD")) engine_.attachPhysics(physics_);
+    if (!env::flag("PHYS_SINGLE_THREAD").value_or(false)) engine_.attachPhysics(physics_);
     // Solver kontaktów na wątkach przez kolorowanie grafu kontaktów: stosy i ściany skrzyń to jedna wielka wyspa,
     // więc podział na wyspy nic by nie dał. PHYS_SOLVER=islands - stary podział na wyspy (porównania).
-    const char* solver = std::getenv("PHYS_SOLVER");
-    physics_.parallelSolver = solver && std::string(solver) == "islands" ? PhysicsWorld::ParallelSolver::Islands
+    physics_.parallelSolver = env::string("PHYS_SOLVER") == "islands" ? PhysicsWorld::ParallelSolver::Islands
                                                                           : PhysicsWorld::ParallelSolver::Coloring;
     // Solver kontaktów SIMD (8 kontaktów naraz z AVX2, inaczej 2 x 4 z SSE - wybór wg procesora); PHYS_SIMD=0 - zwykły,
     // PHYS_SIMD=4 - zawsze SSE, do porównań (ENGINE_PROFILE=1: fizyka.solver.kontakty; ENGINE_SIMD=sse działa w całym silniku).
-    if (const char* simd = std::getenv("PHYS_SIMD")) {
-        physics_.simdSolver = std::string(simd) != "0";
-        if (std::string(simd) == "4") physics_.simdLanes = 4;
+    if (const auto simd = env::string("PHYS_SIMD")) {
+        physics_.simdSolver = *simd != "0";
+        if (*simd == "4") physics_.simdLanes = 4;
     }
     // Pamięć kolizji par (stojące skrzynie nie liczą kolizji od nowa w każdym podkroku); PHYS_CACHE=0 - pełny test zawsze.
-    if (const char* cache = std::getenv("PHYS_CACHE")) physics_.contactCaching = std::string(cache) != "0";
+    if (const auto cache = env::flag("PHYS_CACHE")) physics_.contactCaching = *cache;
     syncEntities();
 }
 

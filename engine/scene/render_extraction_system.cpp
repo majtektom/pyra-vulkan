@@ -1,4 +1,5 @@
 #include "scene/render_extraction_system.h"
+#include "core/env.h"
 
 #include <cstdlib>
 
@@ -46,17 +47,12 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     // ENGINE_LOD_FADE=0 - przeskok poziomów zamiast płynnego przejścia (dithering).
     // Odrzucanie: ENGINE_RENDER_CELLS=0 - bez komórek (każda encja co klatkę), ENGINE_FRUSTUM_CULL=0 - paczki spoza
     // kadru też w G-Bufferze (jak dawniej; porównania).
-    auto envOff = [](const char* name) {
-        const char* v = std::getenv(name);
-        return v && v[0] == '0';
-    };
-    static const bool lodEnabled = !envOff("ENGINE_LOD");
-    static const bool lodFade = !envOff("ENGINE_LOD_FADE");
-    static const bool cellsEnabled = !envOff("ENGINE_RENDER_CELLS");
-    static const bool frustumCull = !envOff("ENGINE_FRUSTUM_CULL");
+    static const bool lodEnabled = env::flag("ENGINE_LOD").value_or(true);
+    static const bool lodFade = env::flag("ENGINE_LOD_FADE").value_or(true);
+    static const bool cellsEnabled = env::flag("ENGINE_RENDER_CELLS").value_or(true);
+    static const bool frustumCull = env::flag("ENGINE_FRUSTUM_CULL").value_or(true);
     static const float lodScale = [] {
-        const char* v = std::getenv("ENGINE_LOD_SCALE");
-        const float s = v ? static_cast<float>(std::atof(v)) : 1.0f;
+        const float s = env::number("ENGINE_LOD_SCALE").value_or(1.0f);
         return s > 0.0f ? s : 1.0f;
     }();
     const bool hasView = scene.hasFrameView();

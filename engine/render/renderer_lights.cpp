@@ -7,6 +7,7 @@
 // zależy od liczby świateł w pobliżu, nie od liczby wszystkich świateł sceny.
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"
+#include "render/shader_path.h"
 
 #include <cmath>
 
@@ -24,21 +25,21 @@ constexpr uint32_t kClusterSlices = 24;
 // Bufory świateł i klastrów (po jednym na klatkę), układ i potok compute. Bufory muszą istnieć przed zapisem setów
 // klatki (createDescriptorResources), potok - po utworzeniu układu setu 0.
 void Renderer::RendererImpl::createLightClusterResources() {
-    if (const char* v = std::getenv("ENGINE_LIGHT_CLUSTERS")) lightClustersEnabled_ = v[0] != '0';
-    if (const char* v = std::getenv("ENGINE_LIGHT_CLUSTERS_DEBUG")) lightClusterDebug_ = v[0] != '0';
+    lightClustersEnabled_ = env::flag("ENGINE_LIGHT_CLUSTERS").value_or(lightClustersEnabled_);
+    lightClusterDebug_ = env::flag("ENGINE_LIGHT_CLUSTERS_DEBUG").value_or(lightClusterDebug_);
     VkDevice device = vulkanContext_->device();
     clusterSetLayout_ = createStorageBufferSetLayout(device);
     clusterLayout_ = vk::createPipelineLayout(device, {descriptorSetLayout_, clusterSetLayout_}, 0, 0, "light_clusters");
     clusterPipeline_ = vk::createComputePipeline(device, clusterLayout_,
-                                                 "bin/assets/shaders/lighting/light_cluster_build.comp.spv", "mainClusters");
+                                                 shaderPath("lighting/light_cluster_build.comp.spv"), "mainClusters");
 }
 
 // Zwalnia potok i układy (bufory zwalnia cleanup razem z innymi buforami klatek).
 void Renderer::RendererImpl::destroyLightClusterResources() {
     VkDevice device = vulkanContext_->device();
-    if (clusterPipeline_) { vkDestroyPipeline(device, clusterPipeline_, nullptr); clusterPipeline_ = VK_NULL_HANDLE; }
-    if (clusterLayout_) { vkDestroyPipelineLayout(device, clusterLayout_, nullptr); clusterLayout_ = VK_NULL_HANDLE; }
-    if (clusterSetLayout_) { vkDestroyDescriptorSetLayout(device, clusterSetLayout_, nullptr); clusterSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, clusterPipeline_);
+    vk::destroyPipelineLayout(device, clusterLayout_);
+    vk::destroyDescriptorSetLayout(device, clusterSetLayout_);
     lightBuffers_.clear();
     clusterBuffers_.clear();
 }
@@ -75,12 +76,7 @@ void Renderer::RendererImpl::recordLightClusters(VkCommandBuffer cmd) {
     VkDescriptorSet frameSet = descriptorSets_[currentFrame_];
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, clusterLayout_, 0, 1, &frameSet, 0, nullptr);
     const VkDescriptorBufferInfo out{clusters.handle(), 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstBinding = 0;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write.pBufferInfo = &out;
+    const VkWriteDescriptorSet write = vk::bufferWrite(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &out);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, clusterLayout_, 1, 1, &write);
     vkCmdDispatch(cmd, (kLightClusterCount + 63) / 64, 1, 1);
     // Listy gotowe dla oświetlenia (deferred, forward, woda) i compute (mgła).

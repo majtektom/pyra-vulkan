@@ -28,6 +28,7 @@
 #include "object/ocean_renderer.h"
 #include "object/skydome_renderer.h"
 #include "feature/fog/volumetric_fog_renderer.h"
+#include "render/shader_path.h"
 
 using namespace engine3d;
 
@@ -56,7 +57,7 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     cfg.waveSpeed = 1.0f;
     cfg.waveFrequency = 10.0f;
     cfg.foamThreshold = 2.95f;
-    ocean->configure(cfg, "bin/assets/shaders/ocean", "ocean");
+    ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
     return ocean;
@@ -71,7 +72,7 @@ std::shared_ptr<SkydomeRenderer> addSkydome(Renderer* renderer) {
     cfg.timeOfDay = 14.0f;
     cfg.cloudCoverage = 0.3f;
     cfg.sunElevation = 55.0f;
-    skydome->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+    skydome->configure(cfg, shaderPath("skydome"), "skydome");
     skydome->setEnabled(true);
     renderer->addFeature(skydome);
     return skydome;
@@ -279,7 +280,7 @@ int main() {
     addVegetation(engine, scene, terrain);
 
     auto valleyFog = std::make_shared<VolumetricFogRenderer>();
-    valleyFog->configure("bin/assets/shaders/fog");
+    valleyFog->configure(shaderPath("fog"));
     valleyFog->setFogRadius(2200.0f);
     valleyFog->setEnabled(true);
     engine.getRenderer()->addFeature(valleyFog);

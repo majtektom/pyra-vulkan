@@ -174,7 +174,7 @@ Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
   kontakt obiektów bez zmiany formatu G-Buffera. Wzorzec:
   `examples/ssao/ssao.cpp` (kernel w hemisferze + szum, specialization
   constants).
-- [x] Antyaliasing: FXAA zrobione (`shared/fxaa.hlsl` w przebiegu końcowym). Zostaje ewentualnie TAA
+- [x] Antyaliasing: FXAA zrobione (`shared/post/fxaa.hlsl` w przebiegu końcowym). Zostaje ewentualnie TAA
   (wymaga jittera i wektorów ruchu) - lepsze na migotanie liści przy ruchu kamery.
   Było: najpierw FXAA/SMAA albo TAA; MSAA tylko świadomie.
   Dlaczego: deferred + MSAA całego G-Buffera jest kosztowny pamięciowo,

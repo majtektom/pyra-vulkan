@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -83,7 +84,7 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
 void Renderer::RendererImpl::createDeferredPipeline() {
     VkDevice device = vulkanContext_->device();
 
-    std::string shaderDir = "bin/assets/shaders/deferred/";
+    std::string shaderDir = shaderPath("deferred/");
     const vk::ShaderModule vert(device, shaderDir + "deferred.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "deferred.frag.spv");
 

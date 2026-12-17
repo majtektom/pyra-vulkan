@@ -1198,6 +1198,24 @@ int collideMulti(const ShapeInstance& a, const ShapeInstance& b, Manifold* out, 
     return collideShapes(a, b, out[0], margin) ? 1 : 0;
 }
 
+namespace {
+// Numer grupy kontaktów z najgłębszym punktem (-1 - brak punktów). Zapytania (rzut kształtu, przenikania) potrzebują
+// jednego manifoldu, a kształt złożony, siatka i teren dają ich kilka - bierzemy ten, który najbardziej przenika.
+int deepestGroup(const Manifold* groups, int n) {
+    int best = -1;
+    float deepest = -1e30f;
+    for (int i = 0; i < n; ++i) {
+        for (int k = 0; k < groups[i].count; ++k) {
+            if (groups[i].points[k].depth > deepest) {
+                deepest = groups[i].points[k].depth;
+                best = i;
+            }
+        }
+    }
+    return best;
+}
+} // namespace
+
 // Kontakty kształtu z terenem (kształt złożony - każda część osobno); zwraca liczbę zapisanych manifoldów.
 int collideTerrainMulti(const ShapeInstance& a, const HeightFunction& height, Manifold* out, int maxOut, float margin) {
     if (maxOut <= 0) return 0;
@@ -1221,16 +1239,7 @@ bool collideShapes(const ShapeInstance& a, const ShapeInstance& b, Manifold& out
         out.count = 0;
         Manifold groups[8];
         const int n = collideMulti(a, b, groups, 8, margin);
-        int best = -1;
-        float deepest = -1e30f;
-        for (int i = 0; i < n; ++i) {
-            for (int k = 0; k < groups[i].count; ++k) {
-                if (groups[i].points[k].depth > deepest) {
-                    deepest = groups[i].points[k].depth;
-                    best = i;
-                }
-            }
-        }
+        const int best = deepestGroup(groups, n);
         if (best < 0) return false;
         out = groups[best];
         return true;
@@ -1247,16 +1256,7 @@ bool collideShapes(const ShapeInstance& a, const ShapeInstance& b, Manifold& out
         const bool aIsMesh = a.shape->type == ShapeType::Mesh;
         Manifold groups[4];
         const int n = collideMesh(aIsMesh ? b : a, aIsMesh ? a : b, groups, 4, margin);
-        int best = -1;
-        float deepest = -1e30f;
-        for (int i = 0; i < n; ++i) {
-            for (int k = 0; k < groups[i].count; ++k) {
-                if (groups[i].points[k].depth > deepest) {
-                    deepest = groups[i].points[k].depth;
-                    best = i;
-                }
-            }
-        }
+        const int best = deepestGroup(groups, n);
         if (best < 0) return false;
         out = groups[best];
         if (aIsMesh) out.normal = -out.normal;
@@ -1322,16 +1322,7 @@ bool collideTerrain(const ShapeInstance& a, const HeightFunction& height, Manifo
         // Najgłębsza grupa części (symulacja woła collideTerrainMulti i dostaje wszystkie).
         Manifold groups[8];
         const int n = collideTerrainMulti(a, height, groups, 8, margin);
-        int best = -1;
-        float deepest = -1e30f;
-        for (int i = 0; i < n; ++i) {
-            for (int k = 0; k < groups[i].count; ++k) {
-                if (groups[i].points[k].depth > deepest) {
-                    deepest = groups[i].points[k].depth;
-                    best = i;
-                }
-            }
-        }
+        const int best = deepestGroup(groups, n);
         if (best < 0) return false;
         out = groups[best];
         return true;

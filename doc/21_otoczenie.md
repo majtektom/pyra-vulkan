@@ -70,7 +70,7 @@ cfg.cloudScale1 = 800.0f;
 cfg.sunElevation = 50.0f;
 cfg.enableSunLight = true;      // skydome dostarcza kierunek/kolor słońca
 
-skydome->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+skydome->configure(cfg, "bin/shaders/skydome", "skydome");
 skydome->setEnabled(true);
 engine.getRenderer()->addFeature(skydome);
 
@@ -93,11 +93,11 @@ pod horyzont - prześwitywało czarne tło). Pod horyzontem widać przygaszony d
 `SkydomeConfig::domeScale` nie ma już znaczenia.
 
 Kolor nieba nie pochodzi z tabeli pór dnia, tylko z **fizyki rozpraszania światła w atmosferze** - tego
-samego rachunku, którym 13_space rysuje atmosferę planet (`shared/atmosphere_scatter.slang`). Kamera stoi
+samego rachunku, którym 13_space rysuje atmosferę planet (`shared/sky/atmosphere_scatter.slang`). Kamera stoi
 na planecie otoczonej powietrzem, a kolor piksela to światło słońca rozproszone po drodze: Rayleigh daje
 błękit (niebieski rozprasza się ok. 6x silniej niż czerwony), Mie - jasną poświatę wokół słońca. Świt,
 czerwony zachód i ciemnienie po zmierzchu wynikają same z położenia słońca. Gdy niebo ciemnieje,
-prześwitują przez nie gwiazdy i droga mleczna z nieba kosmosu (`shared/night_sky.slang`).
+prześwitują przez nie gwiazdy i droga mleczna z nieba kosmosu (`shared/sky/night_sky.slang`).
 
 **Chmury** leżą na warstwach na stałej wysokości nad poziomem 0 (`cloudHeight`) - kamera może się do nich
 zbliżyć, wlecieć między nie albo wznieść ponad nie. Niebo jest tłem sceny, więc chmury między kamerą a
@@ -147,7 +147,7 @@ cfg.enabled = true;
 cfg.size = 3500.0f;
 cfg.verticalOffset = 100.0f;
 
-skybox->configure(cfg, "bin/assets/shaders/skybox");
+skybox->configure(cfg, "bin/shaders/skybox");
 skybox->setTextureHandles(
     renderer->loadTexture("skybox_fb", dir + "/box_12.dds"),
     renderer->loadTexture("skybox_lr", dir + "/box_34.dds"),
@@ -186,7 +186,7 @@ cfg.waveSpeed = 1.0f;
 cfg.waveFrequency = 10.0f;
 cfg.foamThreshold = 2.95f;
 
-ocean->configure(cfg, "bin/assets/shaders/ocean", "ocean");
+ocean->configure(cfg, "bin/shaders/ocean", "ocean");
 ocean->setEnabled(true);
 engine.getRenderer()->addFeature(ocean);
 
@@ -216,7 +216,7 @@ cfg.size = 200.0f;
 cfg.spacing = 10.0f;
 cfg.color = {0.5f, 0.5f, 0.5f};
 
-grid->configure(cfg, "bin/assets/shaders/grid");
+grid->configure(cfg, "bin/shaders/grid");
 grid->setEnabled(true);
 renderer->addFeature(grid);
 ```

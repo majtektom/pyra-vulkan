@@ -230,7 +230,7 @@ Test: `ENGINE_CRASH_TEST=segv`, `abort`, `throw`.
 ## 12. Checklist przed zgłoszeniem błędu
 
 1. Czy uruchamiasz z katalogu głównego repo?
-2. Czy `bin/assets/shaders/` istnieje i jest aktualne?
+2. Czy `bin/shaders/` istnieje i jest aktualne?
 3. Czy `ENGINE_VALIDATION=1` coś zgłasza?
 4. Czy problem występuje na `SETTLERS_SEED=<n>` (powtarzalna mapa)?
 5. Czy w `crash/` jest plik?

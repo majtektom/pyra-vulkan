@@ -7,6 +7,7 @@
  */
 #include <cstdlib>
 #include "world/world_internal.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -23,7 +24,7 @@ World::World(Engine& engine, const GameMaterials& materials) : engine_(engine), 
     static int worldCounter = 0;   // każdy świat ma własny prefiks siatek (stary i nowy istnieją chwilę naraz)
     meshPrefix_ = "w" + std::to_string(++worldCounter) + "_";
     // Rozpychanie tłumu liczy silnik fizyki - na wspólnej puli wątków silnika (PHYS_SINGLE_THREAD=1 - jeden wątek).
-    if (!std::getenv("PHYS_SINGLE_THREAD")) crowd_.setTaskSystem(&engine_.getJobSystem());
+    if (!env::flag("PHYS_SINGLE_THREAD").value_or(false)) crowd_.setTaskSystem(&engine_.getJobSystem());
     activate();
 }
 

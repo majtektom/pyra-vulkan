@@ -19,6 +19,7 @@
 
 #include "app/settlers_app.h"
 #include "core/random.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -259,7 +260,7 @@ void SettlersApp::updateParticles(float dt) {
             if (shown(b.pos)) workshopEffects(b, dt);
         }
         // SETTLERS_SHOWCASE: wszystkie budynki obok siebie - warsztaty "pracują" na pokaz (zrzuty efektów).
-        static const bool showcase = std::getenv("SETTLERS_SHOWCASE") != nullptr;
+        static const bool showcase = env::flag("SETTLERS_SHOWCASE").value_or(false);
         if (showcase) {
             for (const Building& b : w.buildings) {
                 if (b.alive && b.constructed && shown(b.pos)) workshopEffects(b, dt);

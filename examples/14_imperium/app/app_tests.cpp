@@ -2,6 +2,7 @@
 // wejście; kroki co kilka klatek sprawdzają efekt w świecie. Kończy się linią "koniec, błędów: N"
 // (IMP_UITEST_KEEP=1 - okno zostaje otwarte).
 #include "app/app_internal.h"
+#include "core/env.h"
 
 namespace imperium {
 
@@ -45,7 +46,7 @@ void ImperiumApp::startUiTest() {
     uiTest_ = true;
     uiStep_ = 0;
     uiTimer_ = 0.0f;
-    if (!std::getenv("IMP_SEED")) newGame(7);
+    if (!env::isSet("IMP_SEED")) newGame(7);
     gameStarted_ = true;
     setMode(Mode::Game);
     speed_ = 1;
@@ -219,7 +220,7 @@ void ImperiumApp::updateUiTest(float dt) {
     default:
         LOG_INFO("[uitest] koniec, błędów: {}", uiErrors_);
         uiTest_ = false;
-        if (!std::getenv("IMP_UITEST_KEEP")) engine_.requestQuit();
+        if (!env::flag("IMP_UITEST_KEEP").value_or(false)) engine_.requestQuit();
         break;
     }
 }

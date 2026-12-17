@@ -16,6 +16,7 @@
 #include "sim/lagrange.h"
 #include "sim/landing_score.h"
 #include "sim/planner.h"
+#include "core/env.h"
 
 using namespace space;
 
@@ -576,7 +577,7 @@ void gravityTests() {
 // SPACE_GRAVITY_REPORT=1: porównanie metod całkowania (liczby w doc/01_fizyka_orbitalna.md, rozdział 1.18). Niska orbita
 // Modrej, 10 obiegów, wszystkie ciała; błąd położenia względem wzorca (RK4, krok 0,05 s) i liczba wyliczeń sił.
 void gravityMethodsReport() {
-    if (!std::getenv("SPACE_GRAVITY_REPORT")) return;
+    if (!engine3d::env::flag("SPACE_GRAVITY_REPORT").value_or(false)) return;
     SolarSystem sys;
     const int ref = kHome;
     const double mu = sys.body(ref).mu;
@@ -1335,7 +1336,7 @@ void autopilotTests() {
 // Testy symulacji 13_space bez okna; SPACE_TESTS_ONLY=<fragment nazwy> uruchamia jedną grupę.
 int main() {
     // SPACE_TESTS_ONLY=autopilot (fragment nazwy funkcji) - tylko wybrane grupy testów (szybsze sprawdzanie jednej rzeczy).
-    const char* only = std::getenv("SPACE_TESTS_ONLY");
+    const char* only = engine3d::env::get("SPACE_TESTS_ONLY");
     const auto run = [&](const char* name, void (*fn)()) {
         if (!only || std::strstr(name, only)) fn();
     };

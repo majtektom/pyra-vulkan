@@ -19,7 +19,7 @@ set(CMAKE_ENABLE_EXPORTS ON)
 # żeby nie nadpisać binarek używanych na co dzień).
 set(ENGINE3D_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/bin CACHE PATH "Katalog wyjściowy binarek i shaderów")
 set(PROJECT_OUTPUT_DIR ${ENGINE3D_OUTPUT_DIR})
-set(PROJECT_SHADER_OUTPUT_DIR ${PROJECT_OUTPUT_DIR}/assets/shaders)
+set(PROJECT_SHADER_OUTPUT_DIR ${PROJECT_OUTPUT_DIR}/shaders)   # = kShaderBinaryDir w engine/render/shader_path.h
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_OUTPUT_DIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_OUTPUT_DIR})
@@ -128,7 +128,7 @@ set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 set(CMAKE_INSTALL_RPATH "$ORIGIN")
 
-set(SHADER_SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
+set(SHADER_SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders)   # shadery są częścią silnika
 set(SHADER_BINARY_ROOT ${PROJECT_SHADER_OUTPUT_DIR})
 
 # Shadery kompiluje wyłącznie Slang (slangc): pliki *.slang oraz starsze *.hlsl (Slang czyta składnię HLSL).

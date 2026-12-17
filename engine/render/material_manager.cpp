@@ -1,4 +1,5 @@
 #include "render/material_manager.h"
+#include "core/env.h"
 #include "core/logger.h"
 
 #include <cstdlib>
@@ -13,10 +14,7 @@ MaterialHandle MaterialManager::add(const Material& material) {
     // wybieramy go tu, żeby gra ustawiała tylko pola materiału. Własny shader gry i przezroczyste zostają bez zmian.
     Material stored = material;
     // ENGINE_DISPLACEMENT=0 - bez przemieszczenia (porównanie obrazu i kosztu): zwykła siatka z mapą normalnych.
-    static const bool displacementAllowed = [] {
-        const char* env = std::getenv("ENGINE_DISPLACEMENT");
-        return !(env && env[0] == '0');
-    }();
+    static const bool displacementAllowed = env::flag("ENGINE_DISPLACEMENT").value_or(true);
     if (!displacementAllowed) {
         stored.displacementHeight = 0.0f;
         stored.tessellationSmoothing = false;

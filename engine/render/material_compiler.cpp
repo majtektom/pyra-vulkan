@@ -4,6 +4,7 @@
 #include "render/pipeline_builder.h"
 #include "render/push_constants.h"
 #include "render/vulkan_util.h"
+#include "render/shader_path.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -32,12 +33,7 @@ MaterialCompiler::~MaterialCompiler() {
         vkDestroyPipelineLayout(device, retired.pipeline.layout, nullptr);
     }
     // Zwolnienie układów deskryptorów
-    if (descriptorSetLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device, descriptorSetLayout_, nullptr);
-    }
-    if (boneDescriptorSetLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device, boneDescriptorSetLayout_, nullptr);
-    }
+    vk::destroyDescriptorSetLayout(device, descriptorSetLayout_, boneDescriptorSetLayout_);
 }
 
 const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& materialData) {
@@ -50,7 +46,7 @@ const VulkanPipeline& MaterialCompiler::getOrCreatePipeline(const Material& mate
 
     VkDevice device = context_->device();
     const std::string shaderName = materialData.shaderProgram.empty() ? "default" : materialData.shaderProgram;
-    const std::string shaderDir = "bin/assets/shaders/" + shaderName + "/";
+    const std::string shaderDir = shaderPath(shaderName + "/");
 
     // Teselacja (teren): używana, gdy GPU ją obsługuje, jest włączona i shader ma etapy hull/domain.
     const std::string tescPath = shaderDir + shaderName + ".tesc.spv";

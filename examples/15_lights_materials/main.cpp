@@ -43,6 +43,8 @@
 #include "light_show.h"
 #include "material_gallery.h"
 #include "toy_car.h"
+#include "render/shader_path.h"
+#include "core/env.h"
 
 using namespace engine3d;
 
@@ -121,15 +123,14 @@ Sky setupSky(Engine& engine, Scene* scene) {
     cfg.directory = dir;
     cfg.size = 3500;
     cfg.verticalOffset = 100;
-    sky.skybox->configure(cfg, "bin/assets/shaders/skybox");
+    sky.skybox->configure(cfg, shaderPath("skybox"));
     sky.skybox->setTextureHandles(renderer->loadTexture("skybox_fb", dir + "/box_12.dds"),
                                   renderer->loadTexture("skybox_lr", dir + "/box_34.dds"),
                                   renderer->loadTexture("skybox_top", dir + "/box_5.dds"));
     sky.skybox->setEnabled(true);
     renderer->addFeature(sky.skybox);
 
-    const char* day = std::getenv("LM_DAY");
-    applyDayNight(engine, sky, !(day && day[0] == '1'));
+    applyDayNight(engine, sky, !env::flag("LM_DAY").value_or(false));
     return sky;
 }
 
@@ -177,13 +178,13 @@ CameraComponent* setupCamera(Engine& engine, Scene* scene) {
     scene->setActiveCamera(camera);
 
     View view = kViews[0];
-    if (const char* v = std::getenv("LM_VIEW")) {
-        const int i = std::atoi(v);
+    if (const auto chosen = env::integer("LM_VIEW")) {
+        const int i = *chosen;
         if (i >= 1 && i <= static_cast<int>(kViews.size())) view = kViews[i - 1];
     }
-    if (const char* env = std::getenv("LM_CAMERA")) {
+    if (const char* place = env::get("LM_CAMERA")) {
         View custom;
-        if (std::sscanf(env, "%f,%f,%f,%f,%f,%f", &custom.position.x, &custom.position.y, &custom.position.z,
+        if (std::sscanf(place, "%f,%f,%f,%f,%f,%f", &custom.position.x, &custom.position.y, &custom.position.z,
                         &custom.target.x, &custom.target.y, &custom.target.z) == 6) {
             view = custom;
         }
@@ -247,10 +248,10 @@ int main() {
     CameraComponent* camera = setupCamera(engine, scene);
     auto gui = createGui(engine);
     RenderDebugWindow renderDebug(*gui, engine);
-    if (const char* v = std::getenv("LM_RENDER_DEBUG"); v && v[0] == '1') renderDebug.toggle();
+    if (env::flag("LM_RENDER_DEBUG").value_or(false)) renderDebug.toggle();
 
     float showTime = 0.0f;
-    if (const char* t = std::getenv("LM_TIME")) showTime = static_cast<float>(std::atof(t));
+    if (const auto t = env::number("LM_TIME")) showTime = *t;
     bool paused = false;
 
     engine.onUpdate = [&](float dt, Engine& e) {

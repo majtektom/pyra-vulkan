@@ -31,6 +31,7 @@
 #include "object/terrain/terrain_placement_component.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "render/shader_path.h"
 
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -212,7 +213,7 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
         cfg.cloudHeight = node.value("cloudHeight", std::max(1500.0f, (terrain ? terrain->maxHeight() : 0.0f) + 1500.0f));
         LOG_INFO("Chmury na wysokości {:.0f} (teren do {:.0f})", cfg.cloudHeight, terrain ? terrain->maxHeight() : 0.0f);
         currentSkydome_ = std::make_shared<SkydomeRenderer>();
-        currentSkydome_->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+        currentSkydome_->configure(cfg, shaderPath("skydome"), "skydome");
         currentSkydome_->setEnabled(true);
         renderer->addFeature(currentSkydome_);
     }
@@ -227,7 +228,7 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
         cfg.waveFrequency = node.value("waveFrequency", 9.0f);
         cfg.foamThreshold = node.value("foamThreshold", 15.9f);
         currentOcean_ = std::make_shared<OceanRenderer>();
-        currentOcean_->configure(cfg, "bin/assets/shaders/ocean", "ocean");
+        currentOcean_->configure(cfg, shaderPath("ocean"), "ocean");
         currentOcean_->setEnabled(true);
         renderer->addFeature(currentOcean_);
     }
@@ -241,7 +242,7 @@ void Engine::loadMapVolumetricFog(const nlohmann::json& root) {
     // Jedna mgła naraz: domyślnie wolumetryczna; "volumetric": false zostawia liniową z loadMapAtmosphere.
     if (!fog.value("volumetric", true)) return;
     volumetricFogRenderer_ = std::make_shared<VolumetricFogRenderer>();
-    volumetricFogRenderer_->configure("bin/assets/shaders/fog");
+    volumetricFogRenderer_->configure(shaderPath("fog"));
     volumetricFogRenderer_->setEnabled(volumetricFogEnabled_);   // osobny przełącznik (setVolumetricFogEnabled) - zostaje po zmianie mapy
     volumetricFogRenderer_->setFogDensity(fog.value("volumetricDensity", 0.002f));
     volumetricFogRenderer_->setHeightFalloff(fog.value("heightFalloff", 0.004f));

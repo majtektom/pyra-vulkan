@@ -144,7 +144,7 @@ i obejrzenie go. Wyniki raportuj uczciwie (także niestabilne/nieodtworzone bł�
 
 ## 8a. Shadery - gdzie co dopisać
 
-- Wspólne pliki w `assets/shaders/shared/`: `globals.slang` (UBO, tekstury), `surface.slang` (opis powierzchni),
+- Wspólne pliki w `engine/shaders/shared/`: `globals.slang` (UBO, tekstury), `surface.slang` (opis powierzchni),
   `gbuffer_output.slang`, `surface_lighting.slang` (oświetlenie, cienie, mgła, mgła wojny). Shader obiektu tylko
   wypełnia `SurfaceData`; nieprzezroczysty zwraca `packGBuffer(s)` (oświetla go deferred), przezroczysty
   `shadeSurfaceForward(s)`.

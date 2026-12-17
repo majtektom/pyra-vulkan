@@ -10,12 +10,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 ./bin/10_settlers_example         # uruchamiać z katalogu głównego repo (ścieżki assets/ są względne)
 ```
 
-- Binarki trafiają do `bin/`, shadery kompiluje **Slang** (`slangc`; `tools/install_slang.sh` pobiera go do
-  `third_party/slang-<wersja>/` - pakiety `slang`/`slang-devel` Fedory to inna biblioteka) do `bin/assets/shaders/`.
+- Binarki trafiają do `bin/`. Shadery są częścią silnika: źródła w `engine/shaders/`, kompiluje je **Slang** (`slangc`;
+  `tools/install_slang.sh` pobiera go do `third_party/slang-<wersja>/` - pakiety `slang`/`slang-devel` Fedory to inna
+  biblioteka) do `bin/shaders/`. Ścieżka w kodzie tylko przez `shaderPath("ao/gtao.comp.spv")` / `shaderPath("skydome")`
+  (`render/shader_path.h`), nie literał `"bin/shaders/..."`.
   Wszystkie shadery są w natywnym Slangu (`.slang`, wpis `nazwa.comp.slang=katalog/plik.slang@funkcja`; `.hlsl` nie jest
   przyjmowane - włączałoby tryb zgodności HLSL). Push constants (i bufory kości) to `struct` + `[[vk::push_constant]] ConstantBuffer<T> push;` - pola
   czytane z prefiksem `push.` (`push.model`, kości `bones.`); tylko UBO klatki w `globals.slang` zostało `cbuffer` (pola bez
-  prefiksu, czytane w setkach miejsc). Pliki wspólne to MODUŁY: `import shared.globals;`
+  prefiksu, czytane w setkach miejsc). Pliki wspólne to MODUŁY: `import shared.frame.globals;`
   (nie `#include`, bez strażników `#ifndef`); import nie przechodzi dalej - plik importuje wszystko, czego sam używa.
   Moduł, który potrzebuje pól push constants shadera rysującego, deklaruje funkcję `extern`, a moduł bloku ją `export`uje
   (`currentMaterialIndex` - `material_data`; `drawModel/drawInstanceBase/drawUseInstances` - `instancing`; dostawcy:
@@ -26,7 +28,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `shaderDemoteToHelperInvocation` (discard), `shaderDrawParameters` (SV_InstanceID) - sprawdza je wybór karty.
 - Tekstury: BMP/TGA/DDS przez `TextureAssetLoader`, `.ktx2` przez opcjonalny libktx (KTX::ktx, biblioteka systemowa albo
   `third_party/KTX-Software-*`), PNG/JPG przez SDL3_image (`platform/image_loader`). Bez libktx `.ktx2` zgłasza błąd z podpowiedzią.
-- `cmake/ShaderBundles.cmake` śledzi też `shared/*.slang|slang` i `*_common.slang|slang` — zmiana include przebudowuje shadery.
+- `cmake/ShaderBundles.cmake` śledzi też `shared/*/*.slang` i `*/*_common.slang` — zmiana modułu przebudowuje shadery.
+  Moduły wspólne leżą w `shared/<przeznaczenie>/` (`frame`, `object`, `material`, `lighting`, `shadows`, `raytracing`, `sky`,
+  `math`, `post` - opis w `engine/shaders/shared/README.md`); import z katalogiem: `import shared.lighting.pbr;`.
 - Nowy przykład: katalog w `examples/NN_nazwa/` + `add_subdirectory` w `examples/CMakeLists.txt`,
   `target_link_libraries(... PRIVATE engine3d)`. Nowy plik .cpp przykładu trzeba dopisać do jego `CMakeLists.txt`.
 - Optymalizacje całego programu (opcje CMake, domyślnie wyłączone - przebudowa po zmianie pliku 4 s -> 13 s):
@@ -49,13 +53,22 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   Obrazy aktualizowane z CPU (mgła wojny, obrazki GUI): `VK_IMAGE_USAGE_HOST_TRANSFER_BIT` + `vk::hostCopyToImage`
   po potwierdzeniu wartości timeline klatki, układ `vk::hostCopyLayout()` (także w deskryptorze). Jednorazowe obrazy
   (tekstury 1x1, atlas czcionki) też z CPU: `hostTransitionToCopyLayout` + `hostCopyToImage`, bez bufora pośredniego.
+- Deskryptory: zapisy przez `vk::imageWrite` / `vk::bufferWrite` / `vk::accelerationStructureWrite` (`vulkan_util.h`), nie ręczne
+  `VkWriteDescriptorSet`; sprzątanie potoków `vk::destroyPipeline/destroyPipelineLayout/destroyDescriptorSetLayout(device, a_, b_)`
+  (niszczy tylko istniejące, zeruje uchwyt; wspólny szablon `vk::destroyHandles`). Zmienne środowiskowe: `core/env.h` (pusta wartość = brak
+  zmiennej; `env::flag` - "0" wyłącza, każda inna wartość włącza - jedna zasada dla wszystkich przełączników, `env::number`, `env::integer`, `env::string`, `env::get` - surowy tekst, `env::isSet` w setterach -
+  zmienna wygrywa z grą), nie `getenv` + `atof` (`getenv` jest tylko w `env.h` - także przykłady i testy z własnymi
+  prefiksami `GAME08_`, `SETTLERS_`... idą przez `env::`; ziarno mapy: `env::unsignedInteger`; zmienna z wartością, której
+  sama obecność coś włącza (`SETTLERS_AUTOPLAY=<s>`, `SETTLERS_PLACE=0`) - `env::isSet`, nie `env::flag`). Lambda dla
+  `FunctionRef` (`core/function_ref.h`) musi być nazwaną zmienną - tymczasowa się nie skompiluje. Nowy przebieg RT: metoda `RayTracer` z
+  `traceRays` / `runDenoiseStep` (`ray_tracer_passes.cpp`); nowy obraz RT = numer w `RayTracer::TargetId` + wiersz `kTargetSpecs`.
 - Obrazy, samplery i bufory: `VulkanImage`/`VulkanSampler`/`VulkanBuffer` (`render/backend/vulkan_*.h`, RAII + VMA) -
   nie tworzyć `VkImage`/`VkSampler`/`VkBuffer`/`VkDeviceMemory` ręcznie. Bufory hosta: konstruktor + `upload`/`uploadAt`,
   dane stałe do VRAM: `VulkanBuffer::createDeviceLocal(context, data, size, usage)`. Stara generacja tekstury idzie do
   `retireTexture` i żyje do wartości timeline oraz podmiany deskryptorów wszystkich slotów. Zwalnianie buforów siatek
   i zasobów GPU: kolejka retirement (`resource_retirement.h`) na wspólnej osi `graphicsTimeline()`, bez `vkDeviceWaitIdle`.
 - Układy deskryptorów: tylko `render/descriptor_layouts.*` (`createFrameDescriptorSetLayout`, `createBoneDescriptorSetLayout`,
-  `createPushSamplerSetLayout`) - nie kopiować bindingów do renderera i `MaterialCompiler`. Limit bindless to
+  `createPushSamplerSetLayout`, dowolne typy push descriptors: `createPushSetLayout(device, {typy...}, etapy, nazwa)`) - nie kopiować bindingów do renderera i `MaterialCompiler`. Limit bindless to
   `kBindlessTextureCount = 1024`, a `ensureBindlessIndex` rzuca wyjątek po przekroczeniu.
 - Uploady siatek: `MeshManager::flushUploads` wysyła partie na osobną kolejkę transferową, jeśli karta ją ma;
   grafika czeka na `transferTimeline()` i robi acquire. Diagnostyka `MeshManager::uploadStats()`, a
@@ -66,9 +79,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   Mieszanie: `vk::BlendMode` (Opaque/Alpha/Premultiplied/Additive), inne przez `customBlend`. Zgrubne cieniowanie (VRS, opcjonalne `VK_KHR_fragment_shading_rate`): `.coarseShading(2, 2)` - tylko dla gładkich przebiegów z testem głębokości w sprzęcie (niebo w dzień; nie dla shaderów porównujących głębię same - chmury, mgła), `ENGINE_VRS=0`.
   Instancing G-Buffera i cieni robi renderer sam (serie po sortowaniu: ta sama siatka i push constants materiału poza
   macierzą i `lodFade`); nowy shader wierzchołków zwykłych siatek bierze macierz przez `objectModel(SV_InstanceID)`
-  (`shared/instancing.slang`), nie wprost `model`, a przejście LOD przez `objectLodFade` (`shared/lod_fade.slang`, do
+  (`shared/object/instancing.slang`), nie wprost `model`, a przejście LOD przez `objectLodFade` (`shared/object/lod_fade.slang`, do
   piksela jako `nointerpolation`). Dane różne w obrębie serii = pole `GpuInstanceData` (`push_constants.h`) i
-  `InstanceData` w `globals.slang`, nie push constants; nowe pole materiału w push constants = też w `materialBatchHash`.
+  `InstanceData` w `shared/frame/instance_data.slang`, nie push constants; nowe pole materiału w push constants = też w `materialBatchHash`.
   `ENGINE_INSTANCING=0` - rysowanie pojedynczo. Jednorazowe polecenia
   GPU przy tworzeniu zasobów: `vk::beginOneTimeCommands/endOneTimeCommands`. Sampler: `vk::createSampler` /
   `vk::createClampSampler(device, filtr)`. Dane kości animacji (binding 1): `SkinVertex` (core/types.h).
@@ -79,16 +92,20 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO (materiał x GTAO; podgląd panelu F6). Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
-- Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/09 rozdz. 12a): `renderer_raytracing.cpp` buduje
+- Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/09 rozdz. 12a): podsystem `RayTracer` (`render/ray_tracer.h` -
+  własne potoki, obrazy i BVH; renderer trzyma go jako `unique_ptr` (`renderer_impl.h` tylko go zapowiada), podaje mu `RtFrameInputs`
+  i wpisuje wyniki do bindless w `renderer_raytracing.cpp` - numery bindless `rtSlots_` ustala raz `createRayTracing`; poza nimi
+  nie dopisywać pól RT do `RendererImpl`): `ray_tracer_scene.cpp` buduje
   BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS co klatkę z OSOBNEJ listy
   `RenderScene::gatherRayTracingPackets` - niezależnej od cieni i `castShadows`; poza kadrem komórki w zasięgu cieni
   słońca, `ENGINE_RT_REACH`; test `render_scene_tests`, 07 `SHADOWS_OFF=1`; test alfy w BVH i mapach cieni:
   `alphaTested` - też tekstura z przezroczystymi tekselami),
-  `renderer_rt_passes.cpp` - cienie RT (`rt/rt_shadows.slang`; miękkie domyślnie - rozmiar źródła `LightComponent::sourceSize`,
+  `ray_tracer_passes.cpp` - cienie RT (`rt/rt_shadows.slang` promienie, `rt_shadow_window.slang`, `rt_shadow_blur.slang`; format maski i kanałów
+  półcienia - `shared/raytracing/rt_shadow_encoding.slang`, wspólny z deferred; miękkie domyślnie - rozmiar źródła `LightComponent::sourceSize`,
   promienie pikseli okna 4 x 4 do 16 kawałków tarczy światła, `mainShadowWindow` liczy półcień do 4 świateł piksela,
   `mainShadowBlur` rozmywa go z promieniem 1-3 px wg szerokości półcienia (odległość przeszkody `shadowOccluder` -> `blurRadiusFor`, wzór jak PCSS; tylko kafelki ze znacznikiem półcienia; sąsiad z innego klastra tylko dla świateł kierunkowych - ich bity są wspólne), deferred czyta `rtShadowValue`; `setRayTracedSoftShadows`, `ENGINE_RT_SOFT_SHADOWS=0`; maska bitów świateł listy klastra, deferred bierze listę
   przez `lightsInCluster`; maska 84 bity = cała lista klastra; przy cieniach RT światła lokalne nie dostają atlasu map cieni - `assignShadowSlots` - chyba że w kadrze są obiekty forward (`forwardShadedCount`), kaskady słońca zostają dla mgły) i oświetlenie RT (`rt/rt_gi.slang` promienie + `rt_gi_denoise.slang` światło/czas/à-trous,
-  zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`. Odczyt w deferred: `shared/rt_lighting.slang` -> pola `rt*` w `SurfaceData`.
+  zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`. Odczyt w deferred: `shared/raytracing/rt_lighting.slang` -> pola `rt*` w `SurfaceData`.
   Panel F6: listy "Oświetlenie"/"Cienie"/"Odbicia"; `ENGINE_RT_GI=1`, `ENGINE_RT_SHADOWS=1`, `ENGINE_RT_REFLECTIONS=1`, `ENGINE_RAYTRACING=0`. Bufory siatek
   mają przy RT adres GPU (`MeshManager::rtUsage_`), wycofany bufor kasuje BLAS (`setBufferRetiredCallback`). Teren w BVH
   to rzadsza siatka CPU - o trafieniu terenu decyduje `acceptCandidate` (`rt_common.slang`, `terrainHeightAt`).
@@ -102,13 +119,14 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `recordTonemapPass` przenosi ją na swapchain, po nim tylko nakładki. Potok dodatku rysującego w scenie:
   `renderer->colorFormat()` (HDR), nakładki `Stage::Overlay` (GUI, tekst): `renderer->overlayColorFormat()` (swapchain).
   `Renderer::setToneMapping(None|Aces|AgX, ekspozycja)` - domyślnie None (jak przed HDR); `ENGINE_TONEMAP=none|aces|agx`,
-  `ENGINE_EXPOSURE` wygrywają z grą. FXAA (`shared/fxaa.slang`) w tym samym przebiegu, przed GUI, mieszanie po krzywej:
+  `ENGINE_EXPOSURE` wygrywają z grą. FXAA (`shared/post/fxaa.slang`) w tym samym przebiegu, przed GUI, mieszanie po krzywej:
   `Renderer::setAntialiasing`, `GameSettings::antialiasing` (ptaszek "Wygładzanie"), `ENGINE_FXAA=0|1`. Kolor sceny dla oceanu (`ocean_scene_color`) też jest HDR.
   GUI rysuje do warstwy `uiImages_` (R8G8B8A8_SRGB, kolor przemnożony przez alfę), przebieg końcowy nakłada ją na scenę.
   Wyjście HDR na ekran: `Renderer::setHdrOutput` (`GameSettings::hdr`, ptaszek w `GameSettingsWindow`, `ENGINE_HDR=0|1`) -
   swapchain scRGB albo HDR10 (`OutputColorSpace`, `vulkan_swapchain.cpp`), kodowanie w `post/tonemap.slang`; działa
-  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.slang`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `surface_lighting.slang` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (`renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.slang`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/sh9.slang`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `surface_lighting.slang`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = struktury `ConstantBuffer` w shaderach.
-- Światła w klastrach (`renderer_lights.cpp`, `lighting/light_cluster_build.slang`, `shared/light_clusters.slang`):
+  tylko z HDR włączonym w systemie (KDE); szczyt jasności z zapasu ekranu (SDL3 `SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT`), biel papieru 260 nitów (na ekranie z zapasem < 1.5x wraca 203, żeby nie przepalać); `ENGINE_HDR_DEBUG=1` - mapa pikseli jaśniejszych od bieli. Bloom (`renderer_bloom.cpp`, `post/bloom.slang`): próg + rozmycia H/V w połowie rozdzielczości, dodawany w tonemapowaniu (`ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY/THRESHOLD/KNEE`). `environment_lighting.slang` ma `environmentSpecular` - odbicia otoczenia z mapy IBL (klasa `ImageBasedLighting`, `render/image_based_lighting.h` - obrazy, potoki,
+  ustawienia; renderer trzyma ją jako `unique_ptr`, podaje `IblCaptureInputs` i wpisuje wyniki do deskryptorów w `renderer_ibl.cpp`: niebo co 30 klatek do sześcianu 128 + rozmycie compute `ibl/ibl_prefilter.slang`, binding 4 setu 0 `environmentMap`, poziom mip = chropowatość; niebo-feature musi mieć `drawsEnvironment`/`renderEnvironmentFace`; niebo `SkydomeRenderer` czyta kolor atmosfery z tablicy 256x128 liczonej compute w `preRender` - `mainSkyLut`, `ENGINE_SKY_LUT=0`; obraz dodatku do bindless: `Renderer::bindFeatureImage`), bez nieba stare przybliżenie (barwy otoczenia + plama słońca); dla niemetali waga wygasa z chropowatością, więc liście/trawa ich nie dostają. `ENGINE_IBL=0`, `ENGINE_IBL_DEBUG=1` (podgląd mapy), `ENGINE_IBL_INTERVAL/INTENSITY`. Światło otoczenia (rozproszone) z tego samego nieba: 9 harmonik sferycznych (`mainSh`, `shared/math/sh9.slang`, `ambientShIndex` w UBO) -> `ambientLight(N)` w `environment_lighting.slang`, skalowane tak, by powierzchnia patrząca w górę miała dawne `ambientColor * ambientStrength`; bez nieba dwie barwy góra/dół; `ENGINE_AMBIENT_SH=0` - porównanie. Domyślna tekstura ORM = (1,1,1): `metallicFactor`/`roughnessFactor` działają bez tekstury. Push constants: `TonemapPush`/`BloomPush` (renderer_impl.h) = struktury `ConstantBuffer` w shaderach.
+- Światła w klastrach (`renderer_lights.cpp`, `lighting/light_cluster_build.slang`, `shared/lighting/light_clusters.slang`):
   do 256 świateł (`kMaxLights`) w buforze `sceneLights` (binding 6 setu 0, kierunkowe pierwsze), compute co klatkę
   wpisuje do 16x9x24 klastrów (binding 7) światła lokalne sięgające klastra (maks. 63). Nowa pętla po światłach w
   shaderze: `lightsAt(pozycja)` + `lightIndexIn` - nie `for (i < lightCount)`. W HLSL `?:` liczy obie gałęzie -
@@ -124,9 +142,9 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   Nowy przełącznik efektu renderera = setter + getter w `Renderer` i ptaszek w panelu. Lista "Podgląd" =
   `Renderer::setDebugView(RenderDebugView)` (`ENGINE_DEBUG_VIEW=<numer>`): albedo, normalne, głębia, chropowatość,
   metaliczność, AO, emisja, lakier, samo światło, cień słońca, kaskady, odbicia IBL (liczy `shadeSurface` - deferred
-  i forward razem, `surfaceDebugColor` w `surface_lighting.slang`), overdraw G-Buffera (`packGBuffer` pisze 1, potoki
+  i forward razem, `surfaceDebugColor` w `surface_debug.slang`), overdraw G-Buffera (`packGBuffer` pisze 1, potoki
   dodają na celu 1 - przebudowa; gry przełączają przez `Engine::setRenderDebugView`), mapy cieni i mapa HDR (tonemap).
-  Nowy podgląd = wartość enum (renderer.h), stała `kDebug*` w `globals.slang` i nazwa w `renderDebugViewName`.
+  Nowy podgląd = wartość enum (renderer.h), stała `kDebug*` w `shared/frame/debug_views.slang` i nazwa w `renderDebugViewName`.
   Ptaszek "Siatka" w panelu idzie przez `Engine::setWireframeEnabled` (sam renderer nie przełącza potoków terenu). Dawne `ENGINE_AO/IBL/HDR_DEBUG` to ten sam tryb.
 - Paczki klatki: `Scene::frameRenderScene()` (`RenderScene` - listy nieprzezroczyste/przezroczyste/tylko cień);
   ekstrakcja wpisuje do nich wprost (`addPacket(RenderPacket&&)`), `Engine::renderFrame` podaje ją rendererowi.
@@ -159,15 +177,15 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 
 | Katalog | Zawartość |
 |---|---|
-| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent` (typy pytane co klatkę przez systemy mają szybkie sloty `detail::FastComponentTypes` w `entity.h` - nowy taki typ dopisać tam; `TransformSystem` liczy macierz tylko po zmianie, `worldCache`), `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach, m.in. `makeQuad`, bryła obrotowa `lathe`; `setUvScale` - UV z położenia dla brył z teksturą), `math.h` (szablon `Vec3T<T>`: `Vec3` = float, `DVec3` = double; działania operatorami `a + b * s` (funkcji `add/subtract/multiply` dla Vec3 już nie ma); `dot/cross/length/lengthSq/normalize/lerp/mulPerAxis`, zamiana precyzji jawnie `vec3Cast<float>`; `multiply(Matrix4, Matrix4)` przez SSE, macierz obiektu `composeTransform`; dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (tylko nagłówek: `ValueNoise` 2D + fbm i kafelkowalne `fbmTiled`, `noise::random01` - powtarzalna liczba losowa zamiast `frac(sin(x)*43758)`, `noise::gradient3/fbm3/ridged3/craters3/worley3` - szum 3D, granie, kratery, szum komórkowy; używa go teren planet 13_space i `TerrainHeightmapGenerator::generateNoise`; w shaderach `shared/noise.slang`), `random.h` (`randomEngine/seedRandom/randomFloat/randomInt`, `thread_local` mt19937), `container_utils.h` (`deleteAllPointers`), `arg_min.h` (`ArgMin<T>` - wybór najlepszego kandydata zamiast pętli `best = 1e9f`), `ring_search.h` (`searchRings` - miejsce najbliżej środka, pierścieniami), `types.h` (`TimeDelta` w ms jako `double`, `kFramesInFlight=3`), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie/mgła liniowa, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
+| `core/` | `Engine` (pętla, `onUpdate`, wejście/akcje, tekst HUD, ustawienia), `Entity`/`Component`/`TransformComponent` (typy pytane co klatkę przez systemy mają szybkie sloty `detail::FastComponentTypes` w `entity.h` - nowy taki typ dopisać tam; `TransformSystem` liczy macierz tylko po zmianie, `worldCache`), `MeshManager`, `MeshBuilder` (proceduralne low-poly z kolorem w wierzchołkach, m.in. `makeQuad`, bryła obrotowa `lathe`; `setUvScale` - UV z położenia dla brył z teksturą), `math.h` (szablon `Vec3T<T>`: `Vec3` = float, `DVec3` = double; działania operatorami `a + b * s` (funkcji `add/subtract/multiply` dla Vec3 już nie ma); `dot/cross/length/lengthSq/normalize/lerp/mulPerAxis`, zamiana precyzji jawnie `vec3Cast<float>`; `multiply(Matrix4, Matrix4)` przez SSE, macierz obiektu `composeTransform`; dla gier: `distanceXZ`, `smoothstep`, `rotateY`, `angleLerp`), `noise.h` (tylko nagłówek: `ValueNoise` 2D + fbm i kafelkowalne `fbmTiled`, `noise::random01` - powtarzalna liczba losowa zamiast `frac(sin(x)*43758)`, `noise::gradient3/fbm3/ridged3/craters3/worley3` - szum 3D, granie, kratery, szum komórkowy; używa go teren planet 13_space i `TerrainHeightmapGenerator::generateNoise`; w shaderach `shared/math/noise.slang`), `random.h` (`randomEngine/seedRandom/randomFloat/randomInt`, `thread_local` mt19937), `container_utils.h` (`deleteAllPointers`), `arg_min.h` (`ArgMin<T>` - wybór najlepszego kandydata zamiast pętli `best = 1e9f`), `ring_search.h` (`searchRings` - miejsce najbliżej środka, pierścieniami), `types.h` (`TimeDelta` w ms jako `double`, `kFramesInFlight=3`), `game_settings` (`GameSettings`: dźwięk/okno/VSync/FPS/cienie/mgła liniowa, JSON load/save, apply), logger (`LOG_INFO/WARN/ERROR`) |
 | `camera/` | `CameraComponent` (`autoAspect`), `camera_picking` (`screenPointToRay`, `worldToScreen`, `rayPlaneY`, `raySphere`), `RtsCameraController` |
 | `render/` | renderer: `renderer_impl.h` (prywatna klasa `RendererImpl`, opis plików) + `renderer_core.cpp` (inicjalizacja, pętla klatki, UBO) i pliki przebiegów `renderer_shadow_pass` (4 kaskady słońca + atlas 2x2 dla 4 świateł lokalnych), `renderer_gbuffer_pass`, `renderer_deferred_pass`, `renderer_bloom`, `renderer_scene_copy`, `renderer_overlay_pass`, `renderer_textures`, `renderer_fog_of_war`; `backend/` (`VulkanContext`, `VulkanImage`/`VulkanSampler` RAII+VMA, `QueueTimeline`, `GpuProfiler`, `ValidationConfig/Diagnostics`, `resource_retirement`); `push_constants.h` (układ push constants = bloki w shaderach), materiały (`MaterialManager::add(Material)`), shadery |
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
 | `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `ai/crowd` (rozpychanie tłumu metodą Jacobiego na drzewie AABB silnika fizyki - kule agentów, wypchnięcie wg odwrotności mas: idący 8, stojący 1, pracujący nieskończona; równolegle po agentach przez `setTaskSystem(&engine.getJobSystem())`; `forEachNear` - szukanie w pobliżu), `particle/` (`ParticleSystem` + `ParticleEmitter`; nowy emiter z kodu: `addEmitter(EmitterSettings{.name=..., .emitRate=..., ...})` - pola po nazwach, nie listy liczb; dym/pył `.additive = false`;
 opcja gracza `GameSettings::particles` + `GameSettingsWindow::onParticlesChanged` -> `ParticleSystem::setEnabled`; emisja ciągła wokół `origin`, wyrzut `burst`; emitery dodać przed `initialize`), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `space/` (`SpaceSkyFeature` gwiazdy i słońce, `AtmosphereFeature` rozpraszanie na cały ekran), `gui/` (`ShapeOverlay` - kształty 2D; okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `GameSettingsWindow` - gotowe okno "Ustawienia" na `GameSettings` (nowa gra: użyć go, nie pisać własnego); `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
-| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; jak szybko upraszcza się z odległością: `setLodDistanceScale`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę; niebo = trójkąt na cały ekran (bez siatki kopuły - nie ma dziur przy horyzoncie) z rozpraszania w atmosferze `shared/atmosphere_scatter.slang` + gwiazdy `shared/night_sky.slang`, wspólne z 13_space; barwy słońca/otoczenia/horyzontu z tego samego modelu na CPU - `object/sky_atmosphere.h`; `ENGINE_SKY_HOUR`, `ENGINE_SKY_CLOUDS`, `ENGINE_SKY_STORM` do zrzutów; chmury na stałej wysokości nad poziomem 0, przed terenem dorysowuje je przebieg `SkydomeClouds` (dodawany sam, czyta głębokość; `engine_map` usuwa go razem z niebem); cumulusy (3 przekroje grubości) + cirrusy na warstwach o krzywiźnie 60x wysokości chmur (prawie płaskie - gęstnieją przy horyzoncie, zasłania je kula ziemi o tej samej krzywiźnie, więc z wysoka schodzą do opuszczonego horyzontu; mapa JSON: `cloudHeight`, domyślnie 1500 nad najwyższym szczytem terenu; nocne światło otoczenia `nightAmbient`), burza `SkydomeConfig::storminess` (< 0 - z zachmurzenia), `cirrus`, `cloudHeight`), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; poziomy szczegółów: `addStaticModelLods` (siatki z `buildMeshLod`, `core/mesh_lod.h` - przerzedzanie kartek liści +
+| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; jak szybko upraszcza się z odległością: `setLodDistanceScale`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę; niebo = trójkąt na cały ekran (bez siatki kopuły - nie ma dziur przy horyzoncie) z rozpraszania w atmosferze `shared/sky/atmosphere_scatter.slang` + gwiazdy `shared/sky/night_sky.slang`, wspólne z 13_space; barwy słońca/otoczenia/horyzontu z tego samego modelu na CPU - `object/sky_atmosphere.h`; `ENGINE_SKY_HOUR`, `ENGINE_SKY_CLOUDS`, `ENGINE_SKY_STORM` do zrzutów; chmury na stałej wysokości nad poziomem 0, przed terenem dorysowuje je przebieg `SkydomeClouds` (dodawany sam, czyta głębokość; `engine_map` usuwa go razem z niebem); cumulusy (3 przekroje grubości) + cirrusy na warstwach o krzywiźnie 60x wysokości chmur (prawie płaskie - gęstnieją przy horyzoncie, zasłania je kula ziemi o tej samej krzywiźnie, więc z wysoka schodzą do opuszczonego horyzontu; mapa JSON: `cloudHeight`, domyślnie 1500 nad najwyższym szczytem terenu; nocne światło otoczenia `nightAmbient`), burza `SkydomeConfig::storminess` (< 0 - z zachmurzenia), `cirrus`, `cloudHeight`), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; poziomy szczegółów: `addStaticModelLods` (siatki z `buildMeshLod`, `core/mesh_lod.h` - przerzedzanie kartek liści +
 grupowanie wierzchołków), wybór w `MeshComponent::lods` wg odległości od kamery, płynne przejście ditheringiem (`RenderPacket::lodFade`,
-`shared/lod_fade.slang` - nowy shader G-Buffera zwykłych siatek woła `applyLodFade`), `ENGINE_LOD=0`/`ENGINE_LOD_SCALE`/`ENGINE_LOD_FADE=0`;
+`shared/object/lod_fade.slang` - nowy shader G-Buffera zwykłych siatek woła `applyLodFade`), `ENGINE_LOD=0`/`ENGINE_LOD_SCALE`/`ENGINE_LOD_FADE=0`;
 impostor jako ostatni poziom: `addStaticModelImpostor` (`object/impostor.h`, wypiekanie `Renderer::bakeImpostor`, poziom z własnym
 materiałem `MeshLod::material`; `ENGINE_IMPOSTOR_DUMP=<katalog>` - atlasy do PNG); liście 3DS z teksturą alfa to próg alfy w G-Bufferze, nie mieszanie; animacja postaci: `GltfAnimator` - klip po nazwie, przejścia, klipy jednorazowe; `GltfSkinnedInstance::setVisible` ukrywa też części) |
 | `physics/` | własny silnik fizyki (biblioteka `engine3d_physics`, tylko `core/math.h`; interfejs `engine3d::TaskSystem` (`threading/task_system.h`) implementowany przez `JobSystem`; `Engine::attachPhysics` wstrzykuje wspólną pulę wątków, `PHYS_SINGLE_THREAD=1` wyłącza; `PROFILE_SCOPE` trafia do `ENGINE_PROFILE=1` jako `fizyka.*`; teren w trybie równoległym musi być thread-safe): `PhysicsWorld` (ciała statyczne/kinematyczne/dynamiczne; tensor bezwładności w świecie `invInertiaWorld` - po ręcznej zmianie orientacji/masy ciała odświeża go `refreshInertia` albo początek podkroku; duże światy `shiftOrigin(przesunięcie, prędkość)`, pole grawitacji `setGravityField`, opór powietrza `applyDrag/applyDragAt`, `step(dt)` stały krok 1/60 = 4 podkroki x 3 iteracje (`substeps`, `solverIterations`; kontakty spekulacyjne `speculativeDistance`), faza szeroka: trwała lista par grubych AABB `broadPairs_` (o nowe pary pyta drzewo tylko ciało z przebudowanym liściem - `markProxyMoved`), zapytania przez drzewo AABB `aabb_tree.h` (szeroka kopia 4-kierunkowa SIMD po `prepareQueries()` - wołać przed serią wielu zapytań, nie równolegle z nimi; po zmianie drzewa zapytania idą binarnym), `raycast`, `overlapSphere`, `contactEvents`, warstwy `layer`/`collidesWith`), `collision.h` (kula/kapsuła/pudło OBB/teren jako `HeightFunction`), `quaternionToEuler` (kolejność `TransformComponent`), przeguby `createJoint` (`JointType`: Ball - stożek + opór, Hinge/Slider - limit i silnik, Distance - pręt/lina/sprężyna), wyzwalacze `isTrigger` + `triggerEvents`, woda `addWater` (wypór), siatka trójkątów `Shape::triangleMesh(TriangleMesh::create(...))` (tylko statyczna, `triangle_mesh.h`), otoczka wypukła `Shape::convex(ConvexHull::create(punkty))` i kształt złożony `Shape::compoundOf(CompoundShape::create(części))` (ciało stawiać w `środek + centerOffset()`), GJK `gjk.h` + SAT, wiele manifoldów na parę `collideMulti`; pojazd na promieniach `vehicle.h` (`Vehicle::update` przed `step`, `applyForceAt`), `collisionGroup`, `ragdoll.h` (`spawnRagdoll`); liny i tkaniny XPBD `cloth.h` (`Cloth::rope/sheet`, `pin`/`attach` do ciała, `cloth.step(dt, world)` PRZED `world.step` - impulsy tkaniny zmieniają prędkości ciał; zderzenia z ciałami/terenem przez `penetrations` raz na klatkę, dwustronne; koszt rośnie z `substeps` x liczba więzów - hamak ze skrzynią potrzebuje 32 kroków, flaga 16; siatkę rysuje gra przez `updateMesh`; chwyt myszą `raycast` + `grab`/`moveGrab`/`release`); rozpad Voronoi `fracture.h` (`voronoiFracture` - odłamki pudła/otoczki jako `ConvexHull` + `outerFace` (powierzchnia czy przełom), `fractureBody` - podmiana ciała na odłamki z zachowaniem masy i pędu; slot usuniętego ciała może dostać pierwszy odłamek - gra zapomina stare id PRZED rozbiciem; ok. 0,4 ms na 14 odłamków; 12_physics: energia uderzenia z `contactEvents` - `ContactEvent::impulse` to prędkość zbliżania [m/s]); rzut kształtu `shapeCast`/`sphereCast`, `penetrations`; kontroler postaci `character_controller.h` (`moveCharacter`: ślizg, stopnie, zbocza, `wallsOnly`); CCD, ciepły start, wyspy (`continuousCollision`, `warmStarting`; lista `contacts_` jest zawsze posortowana kluczem pary `contactKey` - teren wpleciony za parami ciała - bo ciepły start szuka poprzednich kontaktów jednym przejściem obu list; nowe źródło kontaktów musi zachować ten porządek; pamięć kolizji par z pudłami `contactCaching` (`ContactCache` w `SolverContact`: zaczepienia punktów na obu ciałach, położenie B względem A i parametry kształtów z ostatniego pełnego testu; pełny test co `cacheRefreshSubsteps` podkroków, `cachedPairs()`; 12_physics `PHYS_CACHE=0`)); solver kontaktów SIMD `simdSolver` (`contact_solver_wide.cpp` - kolory + paczki po 8 kontaktów: AVX2 albo 2 x SSE, wybór w czasie działania wg `core/cpu_features.h` (`cpuFeatures()`, `ENGINE_SIMD=sse` wymusza SSE; `simdLanes`, `wideLanes()`); obliczenia raz w `contact_solver_wide_kernel.inl`, włączone dla SSE i w `#pragma GCC target("avx2")`; ciała paczki z wierszy `wideBodies_` (64 B, transpozycja w rejestrach) - prędkości wracają do `bodies_` po każdej iteracji, nowy kod liczący na `bodies_` w trakcie iteracji solvera musi to uwzględnić (`loadWideVelocities`); bez FMA - wynik bit w bit jak zwykły solver; 12_physics `PHYS_SIMD=0|4`); solver kontaktów na wątkach `parallelSolver` (`Islands`/`Coloring` - kolorowanie grafu kontaktów dla jednej dużej wyspy/`Auto`; 12_physics: Coloring, `PHYS_STRESS=<n>` ściana skrzyń, `PHYS_SOLVER=islands`); ragdoll ze szkieletu Mixamo: `object/gltf/gltf_ragdoll.h` (`buildHumanoidRagdollRig`, `computeRagdollPose`); debuger fizyki: `physics_debug.h` (`buildDebugLines`) + `feature/gui/debug_lines_overlay.h` (`drawDebugLines3D`); testy `tests/physics_tests.cpp`; przykład-plac zabaw `examples/12_physics` (`PHYS_TEST=1` - w teście klatka = jeden krok 1/60 s, kroki testu w klatkach; `PHYS_DEBUG=1..3`) |
@@ -184,12 +202,13 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 ## Pułapki (już raz rozwiązane)
 
 - G-Buffer (`gbufferAttachmentFormat`, 28 B/piksel): albedo RGBA8 sRGB, normalna i AO/emisja RGBA16F, cel 3 = R32G32F:
-  głębokość w układzie kamery (0 - tło) + lakier. Pozycję świata odtwarza `gbufferWorldPosition` (`shared/gbuffer_output.slang`,
+  głębokość w układzie kamery (0 - tło) + lakier. Pozycję świata odtwarza `gbufferWorldPosition` (`shared/material/gbuffer_output.slang`,
   względem kamery, nie przez invViewProj); głębokość musi być 32-bitowa (RGBA16F przy współrzędnych ~300 dawało shadow acne).
-- Bias/normal-offset cieni skalowany rozmiarem teksela kaskady (`assets/shaders/shared/shadow_pcf.slang`).
-- Teren teselowany rzuca cień potokiem `terrain_shadow` (ta sama teselacja i `shared/terrain_height.slang` co ekran) -
+- Bias/normal-offset cieni skalowany rozmiarem teksela kaskady (`projectShadow` w `engine/shaders/shared/shadows/shadow_projection.slang`;
+  filtr PCF - `shadow_filter.slang`, wybór/mieszanie kaskad i zanikanie - `shadow_pcf.slang`).
+- Teren teselowany rzuca cień potokiem `terrain_shadow` (ta sama teselacja i `shared/object/terrain_height.slang` co ekran) -
   zmiana wysokości terenu w shaderze musi iść przez tę wspólną funkcję, inaczej wrócą "cienie znikąd".
-- Teselacja terenu: podział KAŻDEJ krawędzi liczy `terrainEdgeTess` (`shared/terrain_height.slang`) z jej długości na ekranie
+- Teselacja terenu: podział KAŻDEJ krawędzi liczy `terrainEdgeTess` (`shared/object/terrain_height.slang`) z jej długości na ekranie
   (rzut przez odległość środka od kamery; kawałek `48 / poziom teselacji` px - domyślnie 12, nigdy drobniej niż teksel mapy
   wysokości, a dalej niż tam, gdzie teksel ma tyle pikseli, kawałek rośnie z odległością - siatka upraszcza się w oddali;
   `ENGINE_TERRAIN_EDGE_PIXELS`) - nie jeden współczynnik na węzeł. Siatka CPU przy teselacji jest o poziom
@@ -200,6 +219,8 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 - Światło lokalne: `range` = odległość połowy jasności; światło i jego mapa cieni sięgają `range * kLightReachFactor`
   (2,5 - stała w `renderer_impl.h` i `light_types.slang`, muszą być równe). Okno w `light_eval.slang` gasi światło do zera
   na tej odległości, cień zanika w ostatnich 20% (`shadow_pcf.slang`). Światło sięgające dalej niż mapa cieni = ucięte cienie.
+- `LightData.direction` jest jednostkowy (normalizuje go `setLights` w `renderer_core.cpp`) - shadery używają go bez `normalize`;
+  nowe źródło danych świateł na GPU musi to zachować.
 - `depthClamp` tylko dla kaskad słońca (ortho); w mapach cieni świateł lokalnych (perspektywa) psuje obcinanie.
 - Casterzy kaskady słońca odrzucani względem obszaru odbiorców (`CascadeReceivers` - wycinek widoku od 90% poprzedniej
   kaskady, bo `shadow_pcf.slang` miesza ostatnie 10%); zmiana wyboru/mieszania kaskad w shaderze = zmiana `receiverNear`
@@ -212,12 +233,14 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   `GAME08_FOREST_ALL=1` - las na całym terenie (150 tys. roślin, test odrzucania), podgląd bloków/komórek odrzucania F4
   (`GAME08_CELLS=1`, F5 - zamrożenie; silnik: `Scene::setRenderCellsDebug`)
   (użytkownik ogląda cienie z wyłączonym światłem i mgłą - tryb `lightingEnabled == 0` w deferred.slang).
-- Shadery - jedno miejsce na każdą rzecz (`assets/shaders/shared/`):
-  `globals.slang` (UBO klatki + tablica tekstur bindless + mapa cieni; nowe pole UBO = tu i w `GlobalUBO` w
-  `renderer_impl.h`), `surface.slang` (`SurfaceData`, `perturbNormal`), `gbuffer_output.slang` (`packGBuffer`),
+- Shadery - jedno miejsce na każdą rzecz (`engine/shaders/shared/<katalog>/`, układ w `shared/README.md`):
+  `globals.slang` (sam UBO klatki - `cbuffer`; nowe pole UBO = tu i w `GlobalUBO` w `renderer_impl.h`), reszta setu 0 w osobnych
+  modułach: `bindless.slang` (`textures[]`, `globalSampler`), `shadow_map.slang`, `environment_map.slang`, `instance_data.slang`,
+  `scene_lights.slang` (`sceneLights`, `lightClusters`), `debug_views.slang` (`kDebug*`) - shader importuje to, czego używa, `surface.slang` (`SurfaceData`, `perturbNormal`), `gbuffer_output.slang` (`packGBuffer`),
   `noise.slang` (szumy), `normal_matrix.slang` (`normalMatrix(model)` - normalne do świata, poprawne przy nierównej skali), `atmosphere_scatter.slang` (rozpraszanie w atmosferze - skydome i atmosfera planet), `night_sky.slang` (gwiazdy, droga mleczna, tarcza słońca),
-  `surface_lighting.slang` (`shadeSurface` - światła/cienie/otoczenie, `applyAtmosphere` - mgła i mgła wojny,
-  `shadeSurfaceForward`). Obiekty nieprzezroczyste (też teren - `MaterialCompiler::writesGBuffer`) zapisują
+  `surface_lighting.slang` (`shadeSurface` - pętla świateł, cienie, złożenie wyniku; `applyAtmosphere` - mgła i mgła
+  wojny, `shadeSurfaceForward`), jego części: `environment_lighting.slang` (`environmentSpecular`, `ambientLight` - też
+  dla przebiegów RT), `layer_brdf.slang` (opalizacja, meszek), `sun_shadow.slang`, `surface_debug.slang` (podglądy F6). Obiekty nieprzezroczyste (też teren - `MaterialCompiler::writesGBuffer`) zapisują
   G-Buffer, oświetlenie liczy raz deferred; przezroczyste i woda wołają te same funkcje. NIE kopiować oświetlenia
   ani cbuffer do shaderów - nowy efekt świetlny dopisuje się w `surface_lighting.slang`.
 - Mgła wojny czytana przez `fogOfWarVisibility()` - wspólny sampler bindless powtarza teksturę, bez sprawdzenia
@@ -228,31 +251,31 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   nowy shader zwykłych siatek czyta wszystkie tekstury w UV po paralaksie; nie dla terenu i trójplanarnego),
   przemieszczenie z teselacją `displacementHeight`/`displacementMidLevel`/`tessellationEdgePixels`/`tessellationMaxFactor`
   (ta sama `heightMapHandle`; `MaterialManager::add` wybiera wtedy program `displacement`, cienie `displacement_shadow`,
-  wspólne funkcje `shared/displacement.slang` - podział krawędzi z jej długości na ekranie, teselacja Phonga,
+  wspólne funkcje `shared/object/displacement.slang` - podział krawędzi z jej długości na ekranie, teselacja Phonga,
   odrzucanie trójkątów poza kadrem; samo wygładzanie Phonga bez mapy: `tessellationSmoothing` (modele MD2 - 03 `goblin_smooth`;
   cień wybiera `RenderPacket::tessellated`); siatka bazowa rzadka, z WSPÓLNYMI wierzchołkami (sześcian z `box` pęka na
   krawędziach, wierzchołki bieguna kuli mają różne u - wysokość przy v = 0/1 stała), mapa wysokości miękka (ostre
   uskoki = schodki); tylko G-Buffer, bez efektów forward; `ENGINE_DISPLACEMENT=0` - porównanie), szkło `transmission`/`ior`/`refractionStrength` (tylko z `blendMode` != Disabled; czyta
-  kopię sceny - `shared/glass.slang`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze drugi kanał celu 3 -
+  kopię sceny - `shared/material/glass.slang`), lakier `clearcoat`/`clearcoatRoughness` (w G-Bufferze drugi kanał celu 3 -
   `encodeClearcoat`; maska "jest geometria" to głębokość > 0). Rozszerzenia glTF (clearcoat, transmission, ior,
   volume, dispersion, sheen, iridescence, anisotropy, emisja z barwą mapy `emissionTextureColor`) -> `applyGltfMaterialExtensions`.
   Warstwy materiału do `SurfaceData`: `applyMaterialLayers` (`material_sampling.slang`) - nowy shader materiału woła ją. Nowe pole `SurfaceData` = wartość domyślna w `surfaceDefaults()`
-  (`shared/surface.slang`). Meszek `sheenColor`, `subsurface`, `iridescence`, anizotropię `anisotropy`/`anisotropyRotation` (metal
+  (`shared/material/surface.slang`). Meszek `sheenColor`, `subsurface`, `iridescence`, anizotropię `anisotropy`/`anisotropyRotation` (metal
   szczotkowany; kierunek z osi u tekstury - `applyMaterialAnisotropy`) liczy tylko shader forward - obiekt
   nieprzezroczysty z nimi idzie do `OpaquePass` zamiast G-Buffera (`MaterialShaderParams::forwardShading`).
   Parametry materiału leżą w BUFORZE MATERIAŁÓW klatki (binding 5 setu 0): rekord `GpuMaterialData`
-  (`push_constants.h`, 240 B) = `MaterialData` w `shared/material_data.slang` (kolor, PBR, indeksy tekstur, lakier,
+  (`push_constants.h`, 240 B) = `MaterialData` w `shared/material/material_data.slang` (kolor, PBR, indeksy tekstur, lakier,
   paralaksa, dane terenu: warstwy, mapa wysokości, teselacja + pakiet 48 liczb half w 24 słowach `pack` -
   `packMaterialParams` w `render_types.h` <-> `material*()`; wolne słowa 15-23, tablicę wolno powiększyć). Rekord
   na każdy RÓŻNY materiał w klatce: `prepareRenderPacket` liczy `RenderPacket::materialHash` (`materialBatchHash`),
   `assignMaterialRecords` (renderer_textures.cpp, początek `render`) daje paczkom o tym samym skrócie wspólny
   `materialIndex` (maks. `kMaxMaterialsPerFrame` = 8192; profil "rekordy materiałów"). Push constants obiektu to tylko
-  80 B (`ObjectPushConstants` = `shared/object_push.slang`: macierz, `materialIndex`, `instanceBase`, `useInstances`,
+  80 B (`ObjectPushConstants` = `shared/object/object_push.slang`: macierz, `materialIndex`, `instanceBase`, `useInstances`,
   `lodFade`); w shaderze `material().pole` albo `const MaterialData mat = material();`. Nowe pole materiału = rekord
   C++, `MaterialData` HLSL, `makeGpuMaterial` i `materialBatchHash`. Serie instancji G-Buffera porównują `materialIndex`.
   `uvScrollSpeed` używa `timeSeconds` z UBO. Do paczki parametry trafiają przez `MaterialShaderParams` (`render_types.h`,
   `shaderParams`). Nowy shader zwykłych siatek: tekstury przez `sampleMaterialTexture`/`materialNormal`/
-  `materialEmission`, UV przez `materialUv` (`shared/material_sampling.slang`). Galeria wszystkich materiałów:
+  `materialEmission`, UV przez `materialUv` (`shared/material/material_sampling.slang`). Galeria wszystkich materiałów:
   15_lights_materials (`material_gallery.cpp`, `LM_VIEW=2`; kamera `LM_CAMERA=x,y,z,celX,celY,celZ`).
 - Siatka widoczna z obu stron (spadochron, liście, kartka): `Material::cullMode = CullMode::Disabled` - nie podwajać trójkątów. Zwykłe siatki
   idą wtedy potokiem `gbufferDoubleSidedPipeline_`, a `shadeGBuffer` odwraca normalną tylnej strony (`SV_IsFrontFace`).
@@ -279,7 +302,7 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   (`transferTimeline()`), a grafika robi acquire dopiero po jej wartości. Zwalnianie buforów obrazów i siatek
   planuj przez `resource_retirement` na `graphicsTimeline()`, nie przez odliczanie klatek CPU.
 - Push constants: struktury w `render/push_constants.h` (static_assert na rozmiar) muszą mieć ten sam układ co blok
-  w shaderze - obiekt: `shared/object_push.slang` (dostarcza `shared/material_data.slang` numer rekordu), cienie: `shared/shadow_push.slang`
+  w shaderze - obiekt: `shared/object/object_push.slang` (dostarcza `shared/material/material_data.slang` numer rekordu), cienie: `shared/object/shadow_push.slang`
   (import, nie kopiować bloku do shadera); nowe pole dopisać w obu miejscach. Do push constants trafia tylko to, co
   różni się między rysowaniami - parametry materiału idą do rekordu w buforze materiałów.
 - Dane terenu w paczce to `RenderPacket::terrain` (`TerrainSurface`, wspólny dla paczek jednego terenu); indeksy

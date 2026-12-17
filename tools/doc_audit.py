@@ -106,7 +106,8 @@ def audit_file(path, min_lines):
         if "//" in line or base in in_header:
             continue
         j = i - 1
-        while j >= 0 and (not lines[j].strip() or lines[j].strip().startswith(("template", "[[", "inline", "static", "#"))):
+        # Nad funkcją mogą stać: szablon, atrybuty C++ ([[nodiscard]]) i Slanga ([numthreads(8, 8, 1)], [shader("...")]).
+        while j >= 0 and (not lines[j].strip() or lines[j].strip().startswith(("template", "[", "inline", "static", "#"))):
             if not lines[j].strip() and j < i - 2:
                 break
             j -= 1
@@ -135,7 +136,7 @@ def main():
     for a in sys.argv[1:]:
         if a.startswith("--min-lines="):
             min_lines = int(a.split("=")[1])
-    roots = args or ["engine", "examples", "assets/shaders", "tests"]
+    roots = args or ["engine", "examples", "tests"]
     per_dir = {}
     for path in walk(roots):
         total, missing = audit_file(path, min_lines)

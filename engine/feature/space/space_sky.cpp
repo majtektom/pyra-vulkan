@@ -1,18 +1,20 @@
 // Niebo kosmosu i atmosfery planet: pełnoekranowe przebiegi z własnymi shaderami.
 #include "feature/space/space_sky.h"
+#include "render/vulkan_util.h"
 
 #include <algorithm>
 
 #include "render/pipeline_builder.h"
 #include "render/renderer.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
 // Niszczy potok i jego układ.
 FullscreenFeature::~FullscreenFeature() {
     if (!renderer_) return;
-    if (pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(renderer_->device(), pipeline_, nullptr);
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(renderer_->device(), layout_, nullptr);
+    vk::destroyPipeline(renderer_->device(), pipeline_);
+    vk::destroyPipelineLayout(renderer_->device(), layout_);
 }
 
 // Potok "trójkąt na cały ekran" z shaderów space/<nazwa>: bez bufora wierzchołków (wierzchołki z SV_VertexID),
@@ -20,7 +22,7 @@ FullscreenFeature::~FullscreenFeature() {
 void FullscreenFeature::createPipeline(Renderer* renderer, uint32_t pushSize, bool premultiplied) {
     renderer_ = renderer;
     const VkDevice device = renderer->device();
-    const std::string dir = "bin/assets/shaders/space/" + shader_;
+    const std::string dir = shaderPath("space/") + shader_;
     const vk::ShaderModule vert(device, dir + ".vert.spv");
     const vk::ShaderModule frag(device, dir + ".frag.spv");
     layout_ = vk::createPipelineLayout(device, {renderer->descriptorSetLayout()}, pushSize, VK_SHADER_STAGE_FRAGMENT_BIT, shader_);

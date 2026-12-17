@@ -92,7 +92,7 @@ się trójkątów. `depthPrepass` dla podglądu modelu zapisuje najbliższą gł
 ale zmienia efekt: ukrywa dalsze warstwy zamiast mieszać je wszystkie.
 
 Kod: [`renderer_deferred_pass.cpp`](../engine/render/renderer_deferred_pass.cpp),
-[`surface_lighting.slang`](../assets/shaders/shared/surface_lighting.slang).
+[`surface_lighting.slang`](../engine/shaders/shared/lighting/surface_lighting.slang).
 Formaty i kolejność: [09](09_render_potoki.md).
 
 ## 4. PBR i normal mapping
@@ -108,7 +108,7 @@ mikroskopijnych nierówności powierzchni:
 * Fresnel opisuje zależność odbicia od kąta patrzenia,
 * człon geometrii uwzględnia wzajemne przesłanianie mikropowierzchni.
 
-Sprawdź [`pbr.slang`](../assets/shaders/shared/pbr.slang) oraz wywołania w
+Sprawdź [`pbr.slang`](../engine/shaders/shared/lighting/pbr.slang) oraz wywołania w
 `surface_lighting.slang`. AO przyciemnia tu składową otoczenia, emisja jest
 dodawana do wyniku.
 
@@ -123,7 +123,7 @@ wielokrotnych odbić.
 
 **Otoczenie z harmonik sferycznych.** Gdy scena ma niebo przechwytywane do mapy otoczenia (IBL), dwie barwy zastępuje
 prawdziwy rozkład jasności nieba. Compute `mainSh` sumuje 1536 kierunków mapy z wagą 9 funkcji bazowych
-(`shared/sh9.slang`) - wychodzi 9 liczb RGB, coś jak "szereg Fouriera na kuli": średnia, różnice góra/dół, wschód/zachód,
+(`shared/math/sh9.slang`) - wychodzi 9 liczb RGB, coś jak "szereg Fouriera na kuli": średnia, różnice góra/dół, wschód/zachód,
 północ/południe i kilka łagodnych wzorów. Matowa powierzchnia zbiera światło z całej półkuli, co rozmywa wszystkie
 drobniejsze szczegóły, więc 9 liczb wystarcza (Ramamoorthi i Hanrahan, 2001). `ambientLight(N)` liczy z nich światło dla
 normalnej i skaluje je tak, by powierzchnia patrząca w górę miała tyle, co dawniej `ambientColor * ambientStrength`
@@ -136,7 +136,7 @@ obcięcie, ACES, AgX).
 Normal mapping zmienia normalną używaną w oświetleniu bez dodawania geometrii.
 Próbka RGB mapy normalnych jest zamieniana z [0,1] do [-1,1], a następnie
 przenoszona do przestrzeni świata. `perturbNormal` w
-[`surface.slang`](../assets/shaders/shared/surface.slang) wyznacza bazę TBN
+[`surface.slang`](../engine/shaders/shared/material/surface.slang) wyznacza bazę TBN
 (styczna, bitangens, normalna) z pochodnych pozycji świata i UV `ddx/ddy`.
 Dlatego nie wymaga tangentów w podstawowym formacie `Vertex`. Nie zmienia
 sylwetki obiektu ani jego cienia geometrycznego. Materiały: [10](10_render_materialy.md).
@@ -171,7 +171,9 @@ odkleja cień od obiektu. `depthClamp` ma sens w wariancie kaskad słońca;
 w perspektywicznych mapach lokalnych użycie jest wyłączone.
 
 Kod: [`renderer_shadow_pass.cpp`](../engine/render/renderer_shadow_pass.cpp),
-[`shadow_pcf.slang`](../assets/shaders/shared/shadow_pcf.slang).
+[`shadow_projection.slang`](../engine/shaders/shared/shadows/shadow_projection.slang) (bias, rzut),
+[`shadow_filter.slang`](../engine/shaders/shared/shadows/shadow_filter.slang) (PCF),
+[`shadow_pcf.slang`](../engine/shaders/shared/shadows/shadow_pcf.slang) (kaskady, zanikanie).
 Ograniczenie: światło punktowe ma tu jedną projekcję, a nie pełne sześć ścian
 cube mapy. Tabela zasobów: [09](09_render_potoki.md).
 
@@ -184,7 +186,7 @@ w kafelkach 3x2 swojej ćwiartki atlasu świateł lokalnych. Shader nie potrzebu
 po osi, wzdłuż której kierunek światło -> punkt jest najdłuższy, i liczy współrzędne jak `lookAt` + `perspective`
 (głębokość `F/(F-n) - F*n/((F-n)*d)`). Koszt: 6 przebiegów cieni na światło punktowe (każdy z własnym cullingiem),
 rozdzielczość ściany = 1/6 ćwiartki. Kod: `pointShadowFaceMatrix` w `renderer_shadow_pass.cpp`,
-`shared/shadow_pcf.slang`.
+`projectPointShadow` w `shared/shadows/shadow_projection.slang`.
 
 ## 6. Teren: quadtree, LOD i zszywanie
 
@@ -259,7 +261,7 @@ Dlatego określenie „animacja na GPU” dotyczy tu przede wszystkim deformacji
 wierzchołków — nie całej oceny animacji. Dane kości muszą mieć bezpieczny
 czas życia dla klatek w locie, a przebieg cieni musi wykonać ten sam skinning.
 Kod: [`model_gltf.cpp`](../engine/object/gltf/model_gltf.cpp),
-[`gbuffer_skinned.slang`](../assets/shaders/gbuffer/gbuffer_skinned.slang).
+[`gbuffer_skinned.slang`](../engine/shaders/gbuffer/gbuffer_skinned.slang).
 API i obsługiwane formaty: [20](20_modele.md).
 
 ### Przejścia między klipami: mieszanie póz
@@ -318,8 +320,8 @@ Zaletą jest wielokrotne użycie zgrubnie obliczonej objętości przez piksele
 ekranu. Koszt i dokładność zależą od rozdzielczości siatki oraz próbkowania;
 małe objętości mogą tracić szczegóły. Nie jest to mgła wojny, która przechowuje
 wiedzę frakcji o mapie. Kod:
-[`fog_volume.slang`](../assets/shaders/fog/fog_volume.slang),
-[`fog_composite.slang`](../assets/shaders/fog/fog_composite.slang).
+[`fog_volume.slang`](../engine/shaders/fog/fog_volume.slang),
+[`fog_composite.slang`](../engine/shaders/fog/fog_composite.slang).
 Konfiguracja: [17](17_mgly.md).
 
 ## 11. Fizyka ciał sztywnych: kontakty i impulsy sekwencyjne

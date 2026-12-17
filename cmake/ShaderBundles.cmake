@@ -1,7 +1,7 @@
 # Kompilacja shaderów: wszystkie przez Slang (slangc, ProjectSettings.cmake) do SPIR-V.
 #
 # Wpis w add_shader_bundle: <wyjście>.<etap>.<język>=<plik źródłowy>@<funkcja wejścia>, np.
-#   gtao.comp.slang=ao/gtao.slang@mainAo  ->  bin/assets/shaders/ao/gtao.comp.spv z funkcji mainAo
+#   gtao.comp.slang=ao/gtao.slang@mainAo  ->  bin/shaders/ao/gtao.comp.spv z funkcji mainAo
 # Etap: vert, frag, comp, tesc (hull), tese (domain). Wszystkie shadery są w natywnym Slangu (.slang) - rozszerzenie
 # .hlsl włączałoby w slangc tryb zgodności z HLSL (inne reguły, np. zasięg zmiennych pętli), więc go nie przyjmujemy.
 #
@@ -16,8 +16,8 @@
 # Moduły wspólne (import) - CMake nie analizuje ich w shaderach, więc ich zmiana musi jawnie
 # przebudować wszystkie shadery.
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/shared/*.slang"
-    "${CMAKE_CURRENT_LIST_DIR}/../assets/shaders/*/*_common.slang")
+    "${CMAKE_CURRENT_LIST_DIR}/../engine/shaders/shared/*/*.slang"   # shared/<przeznaczenie>/moduł.slang
+    "${CMAKE_CURRENT_LIST_DIR}/../engine/shaders/*/*_common.slang")
 
 function(add_shader_bundle bundle_name)
     set(bundle_output_dir ${SHADER_BINARY_ROOT}/${bundle_name})

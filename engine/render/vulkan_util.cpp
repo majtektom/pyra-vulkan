@@ -415,14 +415,8 @@ void hostCopyToImage(VkDevice device, VkImage image, const void* pixels, uint32_
 void pushImageSamplers(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t set, const VkDescriptorImageInfo* images,
                        uint32_t count) {
     VkWriteDescriptorSet writes[8];
-    for (uint32_t i = 0; i < count && i < 8; ++i) {
-        writes[i] = {};
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writes[i].pImageInfo = &images[i];
-    }
+    for (uint32_t i = 0; i < count && i < 8; ++i)
+        writes[i] = imageWrite(i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i]);
     pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, set, count < 8 ? count : 8, writes);
 }
 

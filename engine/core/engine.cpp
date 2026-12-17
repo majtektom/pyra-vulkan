@@ -1,4 +1,5 @@
 #include "core/benchmark.h"
+#include "core/env.h"
 #include <ctime>
 #include "core/engine.h"
 #include "render/backend/validation_config.h"
@@ -29,6 +30,7 @@
 
 #include "profiling/profiler.h"
 #include "physics/physics_world.h"
+#include "render/shader_path.h"
 #include <cstdlib>
 
 #include <chrono>
@@ -57,7 +59,7 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
         constexpr bool debugBuild = true;
 #endif
         const auto validation = vk::ValidationConfig::resolve(enableValidationLayers, debugBuild,
-            std::getenv("ENGINE_VALIDATION"), std::getenv("ENGINE_SYNC_VALIDATION"));
+            env::get("ENGINE_VALIDATION"), env::get("ENGINE_SYNC_VALIDATION"));
         enableValidationLayers = validation.enabled;
         platform = std::make_unique<Platform>(appName, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
         if (!platform) {
@@ -284,24 +286,23 @@ void Engine::update(TimeDelta deltaTime) {
         }
     }
 
-    // ENGINE_TESSELLATION=0|1: teselacja terenu wymuszona od 30. klatki (wygrywa z grą) - podgląd ścieżki kart bez
+    // ENGINE_TESSELLATION=0|1 (jak każdy przełącznik env::flag: "0" wyłącza, inna wartość włącza): teselacja terenu wymuszona od 30. klatki (wygrywa z grą) - podgląd ścieżki kart bez
     // teselacji: sama siatka CPU z mapy wysokości upraszczana z odległością (drzewo LOD w Terrain).
     if (frameCount == 30) {
-        if (const char* tess = std::getenv("ENGINE_TESSELLATION"); tess && (tess[0] == '0' || tess[0] == '1'))
-            setTessellationEnabled(tess[0] == '1');
+        if (const std::optional<bool> tess = env::flag("ENGINE_TESSELLATION")) setTessellationEnabled(*tess);
     }
 
-    // ENGINE_WIREFRAME=1: tryb siatki od 30. klatki (gra zdążyła zbudować scenę) - zrzuty gęstości siatki terenu i modeli.
+    // ENGINE_WIREFRAME=1 (każda wartość poza "0"): tryb siatki od 30. klatki (gra zdążyła zbudować scenę) - zrzuty gęstości siatki terenu i modeli.
     if (frameCount == 30) {
-        if (const char* wire = std::getenv("ENGINE_WIREFRAME"); wire && wire[0] == '1') setWireframeEnabled(true);
+        if (env::flag("ENGINE_WIREFRAME").value_or(false)) setWireframeEnabled(true);
     }
 
     // ENGINE_CRASH_TEST=segv|abort|throw: celowa awaria po 60 klatkach - sprawdzenie raportu w crash/.
     if (frameCount == 60) {
-        if (const char* crash = std::getenv("ENGINE_CRASH_TEST")) {
-            LOG_WARN("ENGINE_CRASH_TEST={} - celowa awaria (test raportu awarii)", crash);
-            if (std::string(crash) == "abort") std::abort();
-            if (std::string(crash) == "throw") throw std::runtime_error("test nieobsłużonego wyjątku");
+        if (const std::optional<std::string> crash = env::string("ENGINE_CRASH_TEST")) {
+            LOG_WARN("ENGINE_CRASH_TEST={} - celowa awaria (test raportu awarii)", *crash);
+            if (*crash == "abort") std::abort();
+            if (*crash == "throw") throw std::runtime_error("test nieobsłużonego wyjątku");
             volatile int* nothing = nullptr;
             *nothing = 42;   // segv
         }
@@ -472,12 +473,12 @@ void Engine::reloadShader(const std::string&) {
     }
 }
 
-// Hot reload: obserwator plików assets/shaders - zmieniony shader jest kompilowany od nowa, a materiały z nim
+// Hot reload: obserwator plików engine/shaders - zmieniony shader jest kompilowany od nowa, a materiały z nim
 // dostają nowe potoki bez restartu gry.
 void Engine::enableShaderHotReload(bool enable) {
     if (enable) {
         shaderHotReload_ = std::make_unique<ShaderHotReload>(
-            "assets/shaders", "bin/assets/shaders");
+            std::string(kShaderSourceDir), shaderPath());
         shaderHotReload_->setOnChanged([this](const std::string& shaderName) {
             if (materialSystem) materialSystem->invalidatePipelinesForShader(shaderName);
             reloadShader(shaderName);

@@ -5,6 +5,7 @@
 // pomija paczki, których pudełko w całości leży za tą głębokością. Bez czekania na GPU - zawsze bierzemy
 // najnowszą UKOŃCZONĄ klatkę (zwykle sprzed 1-3 klatek).
 #include "render/renderer_impl.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -24,12 +25,12 @@ static_assert(sizeof(DepthTilesPush) == 16);
 // (mała mapa "co na pewno zasłania"). Bufory wyniku po jednym na klatkę w locie, w pamięci hosta - CPU czyta je
 // w następnych klatkach. ENGINE_OCCLUSION=0 wyłącza.
 void Renderer::RendererImpl::createOcclusionResources() {
-    if (const char* env = std::getenv("ENGINE_OCCLUSION")) occlusionEnabled_ = std::atoi(env) != 0;
+    occlusionEnabled_ = env::flag("ENGINE_OCCLUSION").value_or(occlusionEnabled_);
     VkDevice device = vulkanContext_->device();
     depthTilesSetLayout_ = createDepthTilesSetLayout(device);
     depthTilesLayout_ = vk::createPipelineLayout(device, {depthTilesSetLayout_}, sizeof(DepthTilesPush),
                                                  VK_SHADER_STAGE_COMPUTE_BIT, "depth_tiles");
-    depthTilesPipeline_ = vk::createComputePipeline(device, depthTilesLayout_, "bin/assets/shaders/occlusion/depth_tiles.comp.spv");
+    depthTilesPipeline_ = vk::createComputePipeline(device, depthTilesLayout_, shaderPath("occlusion/depth_tiles.comp.spv"));
 }
 
 // Niszczy bufory kafli i potok testu zasłonięcia.
@@ -41,9 +42,9 @@ void Renderer::RendererImpl::destroyOcclusionResources() {
         slot.written = false;
     }
     occlusionReady_ = false;
-    if (depthTilesPipeline_) { vkDestroyPipeline(device, depthTilesPipeline_, nullptr); depthTilesPipeline_ = VK_NULL_HANDLE; }
-    if (depthTilesLayout_) { vkDestroyPipelineLayout(device, depthTilesLayout_, nullptr); depthTilesLayout_ = VK_NULL_HANDLE; }
-    if (depthTilesSetLayout_) { vkDestroyDescriptorSetLayout(device, depthTilesSetLayout_, nullptr); depthTilesSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, depthTilesPipeline_);
+    vk::destroyPipelineLayout(device, depthTilesLayout_);
+    vk::destroyDescriptorSetLayout(device, depthTilesSetLayout_);
 }
 
 // Wybór danych do testu w tej klatce: najnowszy slot, którego klatka już się skończyła na GPU.
@@ -113,17 +114,8 @@ void Renderer::RendererImpl::recordDepthTiles(VkCommandBuffer cmd, uint32_t imag
     depthInfo.imageView = swapchain_->depthImageView(imageIndex);
     depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     VkDescriptorBufferInfo bufferInfo{slot.buffer->handle(), 0, size};
-    VkWriteDescriptorSet writes[2] = {};
-    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[0].dstBinding = 0;
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    writes[0].descriptorCount = 1;
-    writes[0].pImageInfo = &depthInfo;
-    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[1].dstBinding = 1;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[1].descriptorCount = 1;
-    writes[1].pBufferInfo = &bufferInfo;
+    const VkWriteDescriptorSet writes[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depthInfo),
+                                            vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bufferInfo)};
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, depthTilesLayout_, 0, 2, writes);
     const DepthTilesPush push{extent.width, extent.height, tilesX, 0};
     vkCmdPushConstants(cmd, depthTilesLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);

@@ -2,6 +2,7 @@
 // odczytany z powrotem na CPU. Robione raz przy wczytywaniu gry - jednorazowy bufor poleceń, CPU czeka na GPU.
 #include "render/impostor_bake.h"
 #include "render/renderer_impl.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -57,8 +58,8 @@ bool Renderer::RendererImpl::bakeImpostor(const ImpostorBakeRequest& request, Im
 
     // Potok: tekstura części jako push descriptor (set 0), reszta w push constants. Bez odrzucania tylnych ścian -
     // liście są dwustronne, a pień i tak zasłania głębokość.
-    const vk::ShaderModule vert(device, "bin/assets/shaders/impostor_bake/impostor_bake.vert.spv");
-    const vk::ShaderModule frag(device, "bin/assets/shaders/impostor_bake/impostor_bake.frag.spv");
+    const vk::ShaderModule vert(device, shaderPath("impostor_bake/impostor_bake.vert.spv"));
+    const vk::ShaderModule frag(device, shaderPath("impostor_bake/impostor_bake.frag.spv"));
     VkDescriptorSetLayout setLayout = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT);
     VkPipelineLayout layout = vk::createPipelineLayout(device, {setLayout}, sizeof(BakePush),
                                                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

@@ -132,7 +132,7 @@ Pokrycie mierzy `tools/doc_audit.py` (heurystyka bez parsera C++: definicja funk
 `//` albo `*/`; funkcje do 3 linii i oczywiste gettery są pomijane):
 
 ```bash
-python3 tools/doc_audit.py                    # podsumowanie wg katalogów (engine, examples, assets/shaders, tests)
+python3 tools/doc_audit.py                    # podsumowanie wg katalogów (engine, examples, engine/shaders, tests)
 python3 tools/doc_audit.py engine/physics     # lista nieopisanych funkcji: plik:linia nazwa (długość)
 python3 tools/doc_audit.py --min-lines=1 engine   # także krótkie funkcje
 ```

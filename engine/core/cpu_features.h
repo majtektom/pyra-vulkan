@@ -13,9 +13,9 @@
  *
  * Tylko nagłówek: korzysta z niego także biblioteka fizyki (engine3d_physics), która nie zależy od reszty silnika.
  */
-#include <cstdlib>
 #include <cstring>
 #include <string>
+#include "core/env.h"
 
 namespace engine3d {
 
@@ -53,7 +53,7 @@ inline CpuFeatures detectCpuFeatures() {
     f.fma = __builtin_cpu_supports("fma");
     f.avx512f = __builtin_cpu_supports("avx512f");
 #endif
-    if (const char* force = std::getenv("ENGINE_SIMD")) {
+    if (const char* force = env::get("ENGINE_SIMD")) {
         if (std::strcmp(force, "sse") == 0) f.avx = f.avx2 = f.fma = f.avx512f = false;
         else if (std::strcmp(force, "avx2") == 0) f.avx512f = false;
     }

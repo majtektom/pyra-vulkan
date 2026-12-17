@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
+#include <initializer_list>
 #include <vulkan/vulkan.h>
 
 namespace engine3d {
@@ -47,7 +47,10 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 [[nodiscard]] VkDescriptorSetLayout createStorageImageSetLayout(VkDevice device);
 // Set z jednym buforem do zapisu w compute (push descriptor) - listy świateł klastrów.
 [[nodiscard]] VkDescriptorSetLayout createStorageBufferSetLayout(VkDevice device);
-// Push descriptors dla compute: binding i ma typ types[i] (przebiegi śledzenia promieni).
-[[nodiscard]] VkDescriptorSetLayout createComputePushSetLayout(VkDevice device, const std::vector<VkDescriptorType>& types);
+// Ogólny układ push descriptors: binding i ma typ types[i] (po jednym deskryptorze) w etapach stages; what - nazwa
+// do komunikatu błędu. Na nim stoją wszystkie funkcje wyżej; przebiegi z wieloma zasobami (śledzenie promieni)
+// wołają go wprost: createPushSetLayout(device, {STORAGE_IMAGE, SAMPLED_IMAGE, ...}, VK_SHADER_STAGE_COMPUTE_BIT, "...").
+[[nodiscard]] VkDescriptorSetLayout createPushSetLayout(VkDevice device, std::initializer_list<VkDescriptorType> types,
+                                                        VkShaderStageFlags stages, const char* what);
 
 }  // namespace engine3d

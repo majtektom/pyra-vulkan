@@ -7,6 +7,7 @@
 #include <random>
 #include <nlohmann/json.hpp>
 #include "app/settlers_app.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -14,7 +15,7 @@ namespace settlers {
 void SettlersApp::updateAutoplay() {
     const World& w = *world_;
     // SETTLERS_SAVEAT=<s>: zapis stanu w tej chwili gry (osobny plik - nie nadpisuje zapisu gracza).
-    if (const char* sa = std::getenv("SETTLERS_SAVEAT"); sa && !autoplaySaved_ && w.gameTime >= static_cast<float>(std::atof(sa))) {
+    if (const auto sa = env::number("SETTLERS_SAVEAT"); sa && !autoplaySaved_ && w.gameTime >= *sa) {
         autoplaySaved_ = true;
         saveGame("save/settlers_autoplay_save.json");
     }
@@ -141,7 +142,7 @@ void SettlersApp::updateAutoplay() {
                              audio_->isMusicPlaying(), audio_->peakLevel(), audio_->activeVoices());
     }
     if (w.winner >= 0 || w.gameTime >= autoplaySeconds_) {
-        if (std::getenv("SETTLERS_FLAGDUMP")) {
+        if (env::flag("SETTLERS_FLAGDUMP").value_or(false)) {
             for (size_t i = 0; i < w.flags.size(); ++i) {
                 const Flag& fl = w.flags[i];
                 if (!fl.alive || fl.goods.empty()) continue;

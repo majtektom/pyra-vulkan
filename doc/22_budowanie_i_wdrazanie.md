@@ -16,7 +16,7 @@ assets/                 — shadery, tekstury, modele, dźwięki, mapy
 tests/                  — testy sceny, reguł gospodarki i ustawień (scene_hierarchy_tests,
                           settlers_economy_tests, settlers_repair_tests, game_settings_tests)
 tools/build_release.sh  — paczka dla innych (kontener Ubuntu)
-bin/                    — wynik: libengine3d.so, libengine3d_physics.so, libengine3d_profiling.so, przykłady, assets/shaders
+bin/                    — wynik: libengine3d.so, libengine3d_physics.so, libengine3d_profiling.so, przykłady, engine/shaders
 ```
 
 `examples/` są budowane jako osobne binarki. Każda ma własny
@@ -45,7 +45,7 @@ bin/libengine3d_physics.so
 bin/libengine3d_profiling.so
 bin/01_rotating_triangle_example
 bin/... (pozostałe)
-bin/assets/shaders/<bundle>/*.spv
+bin/shaders/<bundle>/*.spv
 ```
 
 ### Shadery
@@ -61,9 +61,9 @@ piszemy `[[vk::binding(0, 0)]]`. Slang zamienia `f16tof32` na typ half i `discar
 `shaderInt16`, `shaderDemoteToHelperInvocation`, `shaderDrawParameters` (`VulkanContext`).
 
 `add_shader_bundle(nazwa plik=źródło@entry ...)` tworzy target
-`<nazwa>_shaders` i katalog `bin/assets/shaders/<nazwa>/`.
+`<nazwa>_shaders` i katalog `bin/shaders/<nazwa>/`.
 
-Zmiana pliku z `assets/shaders/shared/*.slang` lub `*_common.slang` przebudowuje
+Zmiana pliku z `engine/shaders/shared/*.slang` lub `*_common.slang` przebudowuje
 wszystkie shadery (CMake śledzi include jawnie, bo nie analizuje `#include`).
 
 ### Tekstury
@@ -137,7 +137,7 @@ osadnicy/
   uruchom.sh
   bin/10_settlers_example
   bin/libengine3d.so
-  bin/assets/shaders/
+  bin/shaders/
   assets/...
 ```
 
@@ -201,6 +201,10 @@ Zawsze z katalogu głównego repo. Najważniejsze zmienne:
 | `ENGINE_GPU_PROFILE=0` | przy `ENGINE_PROFILE=1` zostawia same pomiary CPU |
 | `ENGINE_DISABLE_TRANSFER_QUEUE=1` | uploady siatek na kolejce graficznej (punkt odniesienia) |
 | `ENGINE_CRASH_TEST=segv\|abort\|throw` | test raportu awarii |
+
+Zasada dla wszystkich zmiennych `ENGINE_*` (`engine/core/env.h`): pusta wartość (`ENGINE_X=`) znaczy to samo co
+brak zmiennej, a przełącznik wyłącza tylko `0` - każda inna wartość (`1`, `2`, `yes`, nawet `no`) go włącza. Zapis
+`=0|1` w opisach to tylko dwie typowe wartości.
 | `SETTLERS_UITEST=1` | test UI + symulacji |
 | `SETTLERS_UITEST_KEEP=1` | nie zamyka okna po teście |
 | `SETTLERS_AUTOPLAY=<s>` | AI gra za obie strony |

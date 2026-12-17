@@ -9,6 +9,7 @@
 
 #include "core/logger.h"
 #include "physics_demo.h"
+#include "core/env.h"
 
 namespace physdemo {
 
@@ -302,7 +303,7 @@ void PhysicsDemo::runTestStep() {
         releaseCloth();
         check("puszczenie PPM zwalnia tkaninę", heldCloth_ < 0);
         LOG_INFO("[test] koniec, błędów: {}", testErrors_);
-        if (!std::getenv("PHYS_KEEP")) engine_.requestQuit();
+        if (!env::flag("PHYS_KEEP").value_or(false)) engine_.requestQuit();
     }
 }
 

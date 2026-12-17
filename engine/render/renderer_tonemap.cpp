@@ -1,10 +1,10 @@
 #include "render/renderer_impl.h"
+#include "core/env.h"
 #include "render/descriptor_layouts.h"
 #include "core/logger.h"
+#include "render/shader_path.h"
 
 #include <algorithm>
-#include <cstdlib>
-#include <cstring>
 #include <iterator>
 
 namespace engine3d {
@@ -54,32 +54,32 @@ void Renderer::RendererImpl::createTonemapResources() {
     tonemapLayout_ = vk::createPipelineLayout(device, {tonemapSetLayout_}, sizeof(TonemapPush), VK_SHADER_STAGE_FRAGMENT_BIT,
                                               "tonemap");
     // Zmienne środowiskowe wygrywają z ustawieniem gry (setToneMapping / setHdrOutput je wtedy pomijają).
-    if (const char* env = std::getenv("ENGINE_TONEMAP")) {
-        if (std::strcmp(env, "aces") == 0) toneMapping_ = ToneMapping::Aces;
-        else if (std::strcmp(env, "agx") == 0) toneMapping_ = ToneMapping::AgX;
+    if (const std::optional<std::string> mode = env::string("ENGINE_TONEMAP")) {
+        if (*mode == "aces") toneMapping_ = ToneMapping::Aces;
+        else if (*mode == "agx") toneMapping_ = ToneMapping::AgX;
         else toneMapping_ = ToneMapping::None;
     }
-    if (const char* env = std::getenv("ENGINE_EXPOSURE")) exposure_ = static_cast<float>(std::atof(env));
-    if (const char* env = std::getenv("ENGINE_FXAA")) antialiasing_ = std::atoi(env) != 0;
-    if (const char* env = std::getenv("ENGINE_HDR_PEAK")) {
-        hdrPeakNits_ = static_cast<float>(std::atof(env));
+    exposure_ = env::number("ENGINE_EXPOSURE").value_or(exposure_);
+    antialiasing_ = env::flag("ENGINE_FXAA").value_or(antialiasing_);
+    if (const std::optional<float> nits = env::number("ENGINE_HDR_PEAK")) {
+        hdrPeakNits_ = *nits;
         hdrPeakFixed_ = true;
     }
-    if (const char* env = std::getenv("ENGINE_HDR_PAPER_WHITE")) {
-        hdrPaperWhiteNits_ = static_cast<float>(std::atof(env));
+    if (const std::optional<float> nits = env::number("ENGINE_HDR_PAPER_WHITE")) {
+        hdrPaperWhiteNits_ = *nits;
         hdrPaperWhiteFixed_ = true;
     }
     swapchain_->setHdrLuminance(hdrPeakNits_, hdrPaperWhiteNits_);
     // Podgląd danych od startu: ENGINE_DEBUG_VIEW=<numer RenderDebugView> albo dawne zmienne pojedynczych podglądów.
-    if (const char* env = std::getenv("ENGINE_AO_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::AmbientOcclusion;
-    if (const char* env = std::getenv("ENGINE_IBL_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::Reflections;
-    if (const char* env = std::getenv("ENGINE_HDR_DEBUG")) if (env[0] != '0') debugView_ = RenderDebugView::HdrLuminance;
-    if (const char* env = std::getenv("ENGINE_DEBUG_VIEW")) {
-        const int view = std::atoi(env);
+    if (env::flag("ENGINE_AO_DEBUG").value_or(false)) debugView_ = RenderDebugView::AmbientOcclusion;
+    if (env::flag("ENGINE_IBL_DEBUG").value_or(false)) debugView_ = RenderDebugView::Reflections;
+    if (env::flag("ENGINE_HDR_DEBUG").value_or(false)) debugView_ = RenderDebugView::HdrLuminance;
+    if (const std::optional<int> debugView = env::integer("ENGINE_DEBUG_VIEW")) {
+        const int view = *debugView;
         // Przez setDebugView: overdraw przebuduje potoki G-Buffera, jeśli już powstały.
         if (view >= 0 && view < static_cast<int>(RenderDebugView::Count)) setDebugView(static_cast<RenderDebugView>(view));
     }
-    if (const char* env = std::getenv("ENGINE_HDR")) hdrRequested_ = std::atoi(env) != 0;
+    hdrRequested_ = env::flag("ENGINE_HDR").value_or(hdrRequested_);
     if (hdrRequested_) {
         // Gra (albo ENGINE_HDR) poprosiła o HDR przed startem renderera - swapchain powstał jako SDR, odtwarzamy go.
         swapchain_->setHdrRequested(true);
@@ -91,9 +91,9 @@ void Renderer::RendererImpl::createTonemapResources() {
 // Potok przebiegu końcowego dla bieżącego formatu swapchaina (zmienia się przy włączeniu/wyłączeniu HDR).
 void Renderer::RendererImpl::createTonemapPipeline() {
     VkDevice device = vulkanContext_->device();
-    if (tonemapPipeline_) vkDestroyPipeline(device, tonemapPipeline_, nullptr);
-    const vk::ShaderModule vert(device, "bin/assets/shaders/post/tonemap.vert.spv");
-    const vk::ShaderModule frag(device, "bin/assets/shaders/post/tonemap.frag.spv");
+    vk::destroyPipeline(device, tonemapPipeline_);
+    const vk::ShaderModule vert(device, shaderPath("post/tonemap.vert.spv"));
+    const vk::ShaderModule frag(device, shaderPath("post/tonemap.frag.spv"));
     tonemapPipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)
         .cull(VK_CULL_MODE_NONE)
@@ -107,25 +107,25 @@ void Renderer::RendererImpl::createTonemapPipeline() {
 void Renderer::RendererImpl::destroyTonemapPipeline() {
     VkDevice device = vulkanContext_->device();
     shadowPreviewSampler_.reset();
-    if (tonemapPipeline_) { vkDestroyPipeline(device, tonemapPipeline_, nullptr); tonemapPipeline_ = VK_NULL_HANDLE; }
-    if (tonemapLayout_) { vkDestroyPipelineLayout(device, tonemapLayout_, nullptr); tonemapLayout_ = VK_NULL_HANDLE; }
-    if (tonemapSetLayout_) { vkDestroyDescriptorSetLayout(device, tonemapSetLayout_, nullptr); tonemapSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, tonemapPipeline_);
+    vk::destroyPipelineLayout(device, tonemapLayout_);
+    vk::destroyDescriptorSetLayout(device, tonemapSetLayout_);
 }
 
 // Ustawienie gry; zmienna środowiskowa (ENGINE_TONEMAP / ENGINE_EXPOSURE) ma pierwszeństwo - do porównań zrzutów.
 void Renderer::RendererImpl::setToneMapping(ToneMapping mode, float exposure) {
-    if (!std::getenv("ENGINE_TONEMAP")) toneMapping_ = mode;
-    if (!std::getenv("ENGINE_EXPOSURE") && exposure > 0.0f) exposure_ = exposure;
+    if (!env::isSet("ENGINE_TONEMAP")) toneMapping_ = mode;
+    if (!env::isSet("ENGINE_EXPOSURE") && exposure > 0.0f) exposure_ = exposure;
 }
 
 // Wygładzanie krawędzi FXAA (opcja gry, GameSettings::antialiasing); ENGINE_FXAA=0|1 wygrywa - porównania zrzutów.
 void Renderer::RendererImpl::setAntialiasing(bool enabled) {
-    if (!std::getenv("ENGINE_FXAA")) antialiasing_ = enabled;
+    if (!env::isSet("ENGINE_FXAA")) antialiasing_ = enabled;
 }
 
 // Włączenie wyjścia HDR z gry (opcja w ustawieniach); ENGINE_HDR=0/1 wygrywa.
 void Renderer::RendererImpl::setHdrOutput(bool enabled) {
-    if (std::getenv("ENGINE_HDR")) return;
+    if (env::isSet("ENGINE_HDR")) return;
     setHdrOutputNow(enabled);
 }
 
@@ -142,11 +142,11 @@ void Renderer::RendererImpl::setHdrOutputNow(bool enabled) {
 
 // Jasność ekranu HDR: szczytowa (np. 600-1000 nitów telewizora) i biel papieru (zwykła biel, GUI; 100-300).
 void Renderer::RendererImpl::setHdrLuminance(float peakNits, float paperWhiteNits) {
-    if (!std::getenv("ENGINE_HDR_PEAK") && peakNits > 0.0f) {
+    if (!env::isSet("ENGINE_HDR_PEAK") && peakNits > 0.0f) {
         hdrPeakNits_ = peakNits;
         hdrPeakFixed_ = true;   // gra podała szczyt wprost - nie bierzemy go z ekranu
     }
-    if (!std::getenv("ENGINE_HDR_PAPER_WHITE") && paperWhiteNits > 0.0f) {
+    if (!env::isSet("ENGINE_HDR_PAPER_WHITE") && paperWhiteNits > 0.0f) {
         hdrPaperWhiteNits_ = paperWhiteNits;
         hdrPaperWhiteFixed_ = true;   // gra podała biel papieru wprost
     }

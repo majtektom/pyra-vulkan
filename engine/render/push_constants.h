@@ -17,7 +17,7 @@
 namespace engine3d {
 
 /**
- * Dane "na polecenie rysowania" obiektu - w shaderach blok assets/shaders/shared/object_push.slang (moduł
+ * Dane "na polecenie rysowania" obiektu - w shaderach blok engine/shaders/shared/object/object_push.slang (moduł
  * importowany w default, G-Buffer, terrain, vegetation, particle, sprite, displacement). Tylko to, co różni się między
  * kolejnymi rysowaniami: macierz, numer rekordu materiału, instancing i przejście LOD. Parametry materiału
  * (kolor, tekstury, emisja, szkło, lakier, warstwy terenu...) leżą w buforze materiałów klatki (GpuMaterialData
@@ -27,16 +27,16 @@ struct ObjectPushConstants {
     Matrix4 model;                              // macierz świata obiektu
     uint32_t materialIndex = 0;                 // rekord w buforze materiałów klatki (RenderPacket::materialIndex)
     // Instancing (G-Buffer zwykłych siatek): useInstances != 0 - macierz obiektu z bufora instancji klatki
-    // (binding 3 setu 0, shared/instancing.slang) pod indeksem instanceBase + numer instancji, a nie z pola model.
+    // (binding 3 setu 0, shared/object/instancing.slang) pod indeksem instanceBase + numer instancji, a nie z pola model.
     uint32_t instanceBase = 0;
     uint32_t useInstances = 0;
-    float lodFade = 0.0f;                       // przejście poziomów LOD (RenderPacket::lodFade, shared/lod_fade.slang)
+    float lodFade = 0.0f;                       // przejście poziomów LOD (RenderPacket::lodFade, shared/object/lod_fade.slang)
 };
-static_assert(sizeof(ObjectPushConstants) == 80, "układ musi odpowiadać blokowi w shared/object_push.slang");
+static_assert(sizeof(ObjectPushConstants) == 80, "układ musi odpowiadać blokowi w shared/object/object_push.slang");
 
 /**
  * Rekord materiału w buforze materiałów klatki (binding 5 setu 0) - w shaderach `MaterialData` w
- * shared/material_data.slang (ten sam układ, std430: wektory wyrównane do 16 B). Jeden rekord na każdy RÓŻNY
+ * shared/material/material_data.slang (ten sam układ, std430: wektory wyrównane do 16 B). Jeden rekord na każdy RÓŻNY
  * zestaw parametrów w klatce (renderer łączy paczki o tym samym materialBatchHash), więc 1000 drzew z jednym
  * materiałem zajmuje jeden rekord. Nowe pole materiału: tu, w MaterialData (HLSL) i w materialBatchHash.
  */
@@ -69,12 +69,12 @@ struct GpuMaterialData {
     // w 24 słowach - układ w packMaterialParams (render_types.h), odczyt material*() w material_data.slang.
     uint32_t pack[kMaterialPackWords];
 };
-static_assert(kMaxTerrainLayers == 12 && kMaterialPackWords == 24, "uint4[3] i uint4[6] w shared/material_data.slang");
-static_assert(sizeof(GpuMaterialData) == 240, "układ jak MaterialData w shared/material_data.slang");
+static_assert(kMaxTerrainLayers == 12 && kMaterialPackWords == 24, "uint4[3] i uint4[6] w shared/material/material_data.slang");
+static_assert(sizeof(GpuMaterialData) == 240, "układ jak MaterialData w shared/material/material_data.slang");
 
 /**
  * Dane jednej instancji w buforze instancji klatki (binding 3 setu 0) - w shaderach `InstanceData` w
- * shared/globals.slang (czyta shared/instancing.slang i shared/lod_fade.slang). Pola, które różnią się między
+ * shared/frame/instance_data.slang (czyta shared/object/instancing.slang i shared/object/lod_fade.slang). Pola, które różnią się między
  * obiektami jednej serii, muszą być TU, a nie w push constants (te są wspólne dla całego polecenia rysowania).
  */
 struct GpuInstanceData {
@@ -82,9 +82,9 @@ struct GpuInstanceData {
     float lodFade = 0.0f;       // przejście poziomów LOD obiektu (RenderPacket::lodFade) - per obiekt, nie per seria
     float pad[3] = {};          // wyrównanie do 16 B (float4 w HLSL) - miejsce na kolejne pola
 };
-static_assert(sizeof(GpuInstanceData) == 80, "układ jak InstanceData w shared/globals.slang");
+static_assert(sizeof(GpuInstanceData) == 80, "układ jak InstanceData w shared/frame/instance_data.slang");
 
-/** Mapa cieni zwykłych i animowanych siatek - w shaderach shared/shadow_push.slang. */
+/** Mapa cieni zwykłych i animowanych siatek - w shaderach shared/object/shadow_push.slang. */
 struct ShadowPushConstants {
     Matrix4 model;
     Matrix4 lightViewProj;                      // kaskada słońca albo światło lokalne
@@ -93,7 +93,7 @@ struct ShadowPushConstants {
     uint32_t instanceBase;                      // instancing jak w ObjectPushConstants
     uint32_t useInstances;
 };
-static_assert(sizeof(ShadowPushConstants) == 144, "układ jak w shared/shadow_push.slang");
+static_assert(sizeof(ShadowPushConstants) == 144, "układ jak w shared/object/shadow_push.slang");
 
 /** Cień terenu teselowanego (terrain_shadow.slang) - ta sama teselacja i wysokość co na ekranie. */
 struct TerrainShadowPushConstants {
@@ -109,7 +109,7 @@ struct TerrainShadowPushConstants {
 static_assert(sizeof(TerrainShadowPushConstants) == 160, "układ jak w terrain_shadow.slang");
 
 // Cienie materiałów z przemieszczeniem (displacement_shadow.slang): macierze + numer rekordu materiału - wysokość,
-// teselację i UV shader czyta z bufora materiałów (shared/material_data.slang), jak shader na ekranie.
+// teselację i UV shader czyta z bufora materiałów (shared/material/material_data.slang), jak shader na ekranie.
 struct DisplacementShadowPushConstants {
     Matrix4 model;
     Matrix4 lightViewProj;

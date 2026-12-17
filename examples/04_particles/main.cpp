@@ -27,6 +27,7 @@
 #include "object/ocean_renderer.h"
 #include "object/skydome_renderer.h"
 #include "render/renderer.h"
+#include "render/shader_path.h"
 
 using namespace engine3d;
 
@@ -56,7 +57,7 @@ void addGrid(Renderer* renderer) {
     cfg.enabled = true;
     cfg.size = 200;
     cfg.spacing = 5;
-    grid->configure(cfg, "bin/assets/shaders/grid");
+    grid->configure(cfg, shaderPath("grid"));
     grid->setEnabled(true);
     renderer->addFeature(grid);
 }
@@ -71,7 +72,7 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     cfg.waveSpeed = 1.0f;
     cfg.waveFrequency = 1.0f;
     cfg.foamThreshold = 0.5f;
-    ocean->configure(cfg, "bin/assets/shaders/ocean", "ocean");
+    ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
     return ocean;
@@ -90,7 +91,7 @@ std::shared_ptr<SkydomeRenderer> addSkydome(Renderer* renderer) {
     cfg.cloudScale0 = 1200.0f;
     cfg.cloudScale1 = 800.0f;
     cfg.sunElevation = 50.0f;
-    skydome->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+    skydome->configure(cfg, shaderPath("skydome"), "skydome");
     skydome->setEnabled(true);
     renderer->addFeature(skydome);
     return skydome;

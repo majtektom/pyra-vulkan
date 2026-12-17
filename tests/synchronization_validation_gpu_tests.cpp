@@ -12,6 +12,7 @@
 #include "platform/platform.h"
 #include "render/renderer.h"
 #include "render/backend/validation_diagnostics.h"
+#include "render/shader_path.h"
 
 using namespace engine3d;
 namespace {
@@ -60,7 +61,7 @@ int main() {
             engine.setFrameRateLimit(120);
             engine.setShadowsEnabled(true);
             auto fog = std::make_shared<VolumetricFogRenderer>();
-            fog->configure("bin/assets/shaders/fog");
+            fog->configure(shaderPath("fog"));
             fog->setEnabled(true);
             engine.getRenderer()->addFeature(fog);
             require(fog->isActive(), "fog must be active to test its GPU timestamps");

@@ -4,9 +4,9 @@ Silnik ma **trzy niezależne efekty**, które często myli się ze sobą:
 
 | Efekt | Plik | Zastosowanie |
 |---|---|---|
-| mgła odległościowa | `shared/surface_lighting.slang` (`applyAtmosphere`) | atmosfera, głębia sceny |
+| mgła odległościowa | `shared/lighting/surface_lighting.slang` (`applyAtmosphere`) | atmosfera, głębia sceny |
 | mgła wolumetryczna | `feature/fog/volumetric_fog_renderer.*` | promienie słońca, mgła w dolinach |
-| mgła wojny | `renderer_fog_of_war.cpp`, `shared/fog_of_war.slang` | ukrywanie nieodkrytego terenu w RTS |
+| mgła wojny | `renderer_fog_of_war.cpp`, `shared/lighting/fog_of_war.slang` | ukrywanie nieodkrytego terenu w RTS |
 
 Można ich używać razem — działają w różnych miejscach potoku.
 
@@ -78,7 +78,7 @@ constants 16 B: `sceneDepthIdx`, `fogRadius`, `waterLevel`, `hasWater`.
 
 ```cpp
 auto fog = std::make_shared<VolumetricFogRenderer>();
-fog->configure("bin/assets/shaders/fog");
+fog->configure("bin/shaders/fog");
 fog->setEnabled(true);
 fog->setFogDensity(0.002f);
 fog->setHeightFalloff(0.004f);
@@ -216,7 +216,7 @@ Liczniki obserwatorów, aktualizacja przyrostowa, prostokąt zmian i ograniczeni
 
 ### Shader
 
-`shared/fog_of_war.slang`:
+`shared/lighting/fog_of_war.slang`:
 
 * `fogOfWarUv(worldPos, origin, size)`,
 * `fogOfWarVisibility(tex, sampler, uv)` — zwraca 0 poza zakresem UV [0,1],

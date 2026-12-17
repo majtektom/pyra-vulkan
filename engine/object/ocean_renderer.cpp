@@ -151,14 +151,8 @@ void OceanRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Rende
 void OceanRenderer::cleanup(VkDevice device) {
     vertexBuffer_.reset();
     indexBuffer_.reset();
-    if (pipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device, pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-    }
-    if (pipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
-        pipelineLayout_ = VK_NULL_HANDLE;
-    }
+    vk::destroyPipeline(device, pipeline_);
+    vk::destroyPipelineLayout(device, pipelineLayout_);
     ready_ = false;
 }
 

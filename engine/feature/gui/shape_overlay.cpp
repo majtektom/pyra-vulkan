@@ -1,5 +1,6 @@
 // Linie, trójkąty i koła 2D na nakładce - jeden dynamiczny bufor wierzchołków na klatkę.
 #include "feature/gui/shape_overlay.h"
+#include "render/vulkan_util.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include "render/backend/vulkan_resources.h"
 #include "render/pipeline_builder.h"
 #include "render/renderer.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -16,16 +18,16 @@ ShapeOverlay::ShapeOverlay() = default;
 // Niszczy potok kształtów 2D.
 ShapeOverlay::~ShapeOverlay() {
     if (!renderer_) return;
-    if (pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(renderer_->device(), pipeline_, nullptr);
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(renderer_->device(), layout_, nullptr);
+    vk::destroyPipeline(renderer_->device(), pipeline_);
+    vk::destroyPipelineLayout(renderer_->device(), layout_);
 }
 
 // Potok kształtów 2D: trójkąty z kolorem w wierzchołkach, mieszanie alfa, bez głębokości.
 void ShapeOverlay::init(Renderer* renderer) {
     renderer_ = renderer;
     const VkDevice device = renderer->device();
-    const vk::ShaderModule vert(device, "bin/assets/shaders/shape_overlay/shape_overlay.vert.spv");
-    const vk::ShaderModule frag(device, "bin/assets/shaders/shape_overlay/shape_overlay.frag.spv");
+    const vk::ShaderModule vert(device, shaderPath("shape_overlay/shape_overlay.vert.spv"));
+    const vk::ShaderModule frag(device, shaderPath("shape_overlay/shape_overlay.frag.spv"));
     layout_ = vk::createPipelineLayout(device, {}, 0, 0, "shape_overlay");
     pipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)

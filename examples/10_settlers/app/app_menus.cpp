@@ -8,6 +8,7 @@
 #include "app/settlers_app.h"
 
 #include "feature/gui/game_settings_window.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -262,7 +263,7 @@ void SettlersApp::applySettings(bool startup) {
 
 // Testy automatyczne startują zawsze na ustawieniach domyślnych (niezależnie od pliku gracza).
 void SettlersApp::loadSettings() {
-    if (std::getenv("SETTLERS_UITEST") || std::getenv("SETTLERS_AUTOPLAY")) return;
+    if (env::flag("SETTLERS_UITEST").value_or(false) || env::isSet("SETTLERS_AUTOPLAY")) return;
     settings_.load(kSettingsPath);
 }
 

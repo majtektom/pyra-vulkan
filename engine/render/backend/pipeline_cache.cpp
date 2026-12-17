@@ -1,8 +1,8 @@
 #include "render/backend/pipeline_cache.h"
+#include "core/env.h"
 #include "core/logger.h"
 
 #include <cctype>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -58,9 +58,9 @@ PipelineCacheFile::~PipelineCacheFile() { saveAndDestroy(); }
 // potem vkCreatePipelineCache z danymi (albo pustą pamięcią, gdy plik nie pasuje).
 void PipelineCacheFile::create(VkPhysicalDevice physicalDevice, VkDevice device, const std::string& appName) {
     device_ = device;
-    const char* env = std::getenv("ENGINE_PIPELINE_CACHE");
-    if (env && std::strcmp(env, "0") == 0) path_.clear();
-    else if (env && *env) path_ = env;
+    const std::optional<std::string> envPath = env::string("ENGINE_PIPELINE_CACHE");   // "0" - bez pliku
+    if (envPath && *envPath == "0") path_.clear();
+    else if (envPath) path_ = *envPath;
     else path_ = "cache/pipelines_" + sanitizeName(appName) + ".bin";
 
     std::vector<char> data;

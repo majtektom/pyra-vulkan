@@ -1,4 +1,5 @@
 #include "render/backend/vulkan_context.h"
+#include "core/env.h"
 #include "core/logger.h"
 #include "render/vulkan_util.h"
 #include "render/backend/validation_config.h"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <stdexcept>
 #include <cstring>
-#include <cstdlib>
 #include <optional>
 
 namespace engine3d {
@@ -205,7 +205,7 @@ bool VulkanContext::initialize(const std::string& appName, bool enableValidation
             setupDebugMessenger();
         }
         // Etykiety i nazwy obiektów: funkcje rozszerzenia z instancji (ENGINE_DEBUG_LABELS=0 - wyłączone).
-        if (const char* env = std::getenv("ENGINE_DEBUG_LABELS"); debugUtilsAvailable_ && !(env && env[0] == '0')) {
+        if (debugUtilsAvailable_ && env::flag("ENGINE_DEBUG_LABELS").value_or(true)) {
             vk::setDebugUtilsFunctions(
                 reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance_, "vkCmdBeginDebugUtilsLabelEXT")),
                 reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance_, "vkCmdEndDebugUtilsLabelEXT")),
@@ -466,8 +466,8 @@ void VulkanContext::pickPhysicalDevice() {
 void VulkanContext::createLogicalDevice() {
     auto indices = findQueueFamilies(physicalDevice_, surface_);
     // Diagnostyczny punkt odniesienia do pomiarów na tej samej karcie.
-    if (const char* disableTransfer = std::getenv("ENGINE_DISABLE_TRANSFER_QUEUE");
-        disableTransfer && std::strcmp(disableTransfer, "1") == 0) {
+    // ENGINE_DISABLE_TRANSFER_QUEUE=1 (każda wartość poza "0", jak wszystkie przełączniki env::flag).
+    if (env::flag("ENGINE_DISABLE_TRANSFER_QUEUE").value_or(false)) {
         indices.transferFamily = indices.graphicsFamily;
     }
 
@@ -562,9 +562,8 @@ void VulkanContext::createLogicalDevice() {
         rtQuery.pNext = &supported12;
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &rtQuery);
     }
-    const char* rtEnv = std::getenv("ENGINE_RAYTRACING");
     rayQueryEnabled_ = rtExtensions && supportedAs.accelerationStructure && supportedRq.rayQuery &&
-                       supported12.bufferDeviceAddress && supported.shaderInt64 && !(rtEnv && rtEnv[0] == '0');
+                       supported12.bufferDeviceAddress && supported.shaderInt64 && env::flag("ENGINE_RAYTRACING").value_or(true);
     VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{};
     asFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     asFeatures.accelerationStructure = VK_TRUE;
@@ -642,9 +641,8 @@ void VulkanContext::createLogicalDevice() {
         rateQuery.pNext = &supportedRate;
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &rateQuery);
     }
-    const char* vrsEnv = std::getenv("ENGINE_VRS");
     fragmentShadingRateEnabled_ = shadingRateExtension && supportedRate.pipelineFragmentShadingRate == VK_TRUE &&
-                                  !(vrsEnv && vrsEnv[0] == '0');
+                                  env::flag("ENGINE_VRS").value_or(true);
     VkPhysicalDeviceFragmentShadingRateFeaturesKHR rateFeatures{};
     rateFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
     rateFeatures.pNext = &features14;
@@ -655,8 +653,7 @@ void VulkanContext::createLogicalDevice() {
     // deskryptor (nullDescriptor) dają zero zamiast śmieci albo zawieszenia karty. Na poziomie 2 także bufory - odczyt
     // poza buforem daje 0, zapis jest pomijany (wymaga starego robustBufferAccess, sprawdzanie granic przy każdym
     // odczycie). ENGINE_ROBUSTNESS=0|1|2 (domyślnie 1). To siatka bezpieczeństwa, nie zamiennik poprawnego kodu.
-    const char* robustEnv = std::getenv("ENGINE_ROBUSTNESS");
-    const int robustLevel = robustEnv ? std::clamp(std::atoi(robustEnv), 0, 2) : 1;
+    const int robustLevel = std::clamp(env::integer("ENGINE_ROBUSTNESS").value_or(1), 0, 2);
     const char* robustExtension = nullptr;
     {
         uint32_t count = 0;

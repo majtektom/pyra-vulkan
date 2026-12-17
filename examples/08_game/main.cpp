@@ -40,6 +40,7 @@
 #include "render/renderer.h"
 #include "forest.h"
 #include "feature/gui/debug_lines_overlay.h"
+#include "core/env.h"
 
 using namespace engine3d;
 
@@ -128,28 +129,28 @@ public:
 
         // Pomocnicze (testy, zrzuty ekranu): GAME08_MAP=<plik w assets/maps> - od razu gra na tej mapie,
         // GAME08_HOUR=<0-24> - pora dnia na starcie (skydome: godzina = 11 + czas * 0.05).
-        if (const char* map = std::getenv("GAME08_MAP")) {
-            currentMapPath_ = std::string("assets/maps/") + map;
+        if (const auto map = env::string("GAME08_MAP")) {
+            currentMapPath_ = "assets/maps/" + *map;
             if (ensureGameScene(currentMapPath_)) {
-                if (const char* hour = std::getenv("GAME08_HOUR")) {
-                    worldTime_ = std::fmod(static_cast<float>(std::atof(hour)) - 11.0f + 24.0f, 24.0f) / 0.05f;
+                if (const auto hour = env::number("GAME08_HOUR")) {
+                    worldTime_ = std::fmod(*hour - 11.0f + 24.0f, 24.0f) / 0.05f;
                 }
                 enterGame();
                 // GAME08_NOLIGHT=1 / GAME08_NOFOG=1 / GAME08_NOVFOG=1 - bez oświetlenia / mgły odległościowej / wolumetrycznej
-                if (std::getenv("GAME08_NOLIGHT")) engine_.setLightingEnabled(false);
-                if (std::getenv("GAME08_NOFOG")) engine_.setFogEnabled(false);
-                if (std::getenv("GAME08_NOVFOG")) engine_.setVolumetricFogEnabled(false);   // bez mgły wolumetrycznej
+                if (env::flag("GAME08_NOLIGHT").value_or(false)) engine_.setLightingEnabled(false);
+                if (env::flag("GAME08_NOFOG").value_or(false)) engine_.setFogEnabled(false);
+                if (env::flag("GAME08_NOVFOG").value_or(false)) engine_.setVolumetricFogEnabled(false);   // bez mgły wolumetrycznej
                 // GAME08_CAMY=<wysokość> - kamera wyżej nad terenem (test cieni przy oddaleniu)
-                if (const char* camY = std::getenv("GAME08_CAMY"); camY && gameCamera_) {
+                if (const auto camY = env::number("GAME08_CAMY"); camY && gameCamera_) {
                     Vec3 pos = gameCamera_->getOwner()->transform().position;
-                    const float dy = static_cast<float>(std::atof(camY)) - pos.y;
+                    const float dy = *camY - pos.y;
                     pos.y += dy;
                     Vec3 target = gameCamera_->target;
                     target.y += dy * 0.3f;
                     engine_.getCameraController()->setPositionAndTarget(pos, target);
                 }
                 // GAME08_CAM=x,y,z,celX,celY,celZ - kamera dokładnie w tym miejscu (powtarzalne pomiary i zrzuty).
-                if (const char* cam = std::getenv("GAME08_CAM"); cam && gameCamera_) {
+                if (const char* cam = env::get("GAME08_CAM"); cam && gameCamera_) {
                     float v[6] = {};
                     if (std::sscanf(cam, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
                         engine_.getCameraController()->setPositionAndTarget({v[0], v[1], v[2]}, {v[3], v[4], v[5]});
@@ -349,7 +350,7 @@ private:
         // Panel debugowania renderera (F6; GAME08_RENDER_DEBUG=1 - otwarty od startu, do zrzutów).
         renderDebug_ = std::make_unique<RenderDebugWindow>(*guiMgr_, engine_);
         renderDebug_->window()->setPosition(20, 240);   // pod nakładką debug (F2)
-        if (const char* v = std::getenv("GAME08_RENDER_DEBUG"); v && v[0] == '1') renderDebug_->toggle();
+        if (env::flag("GAME08_RENDER_DEBUG").value_or(false)) renderDebug_->toggle();
 
         wireGuiCallbacks();
         return true;
@@ -1106,10 +1107,7 @@ private:
     UiMode modeBeforeSettings_ = UiMode::MenuMain;
     bool debugOverlayEnabled_ = true;
     // Podgląd bloków/komórek odrzucania (F4, GAME08_CELLS=1), F5 - zamrożony obraz.
-    bool cellsDebug_ = [] {
-        const char* v = std::getenv("GAME08_CELLS");
-        return v && v[0] == '1';
-    }();
+    bool cellsDebug_ = env::flag("GAME08_CELLS").value_or(false);
     bool cellsFrozen_ = false;
     std::vector<RenderCellDebugBox> cellsDebugBoxes_;
     bool gameSceneReady_ = false;

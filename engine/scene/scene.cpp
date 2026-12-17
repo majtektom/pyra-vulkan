@@ -322,45 +322,26 @@ const Entity* Scene::parentOf(const Entity* child) const {
     return hierarchy ? hierarchy->parent : nullptr;
 }
 
-std::vector<Entity*> Scene::childrenOf(Entity* parent) {
-    std::vector<Entity*> result;
-    if (!parent) {
-        return result;
-    }
-
-    auto* hierarchy = parent->getComponent<HierarchyComponent>();
-    if (!hierarchy) {
-        return result;
-    }
-
+namespace {
+// Wspólne ciało obu wersji childrenOf (zwykłej i const): kopiuje niepuste wskaźniki dzieci z HierarchyComponent.
+// EntityPtr to Entity* albo const Entity* - jedna implementacja zamiast dwóch identycznych pętli.
+template <class EntityPtr> std::vector<EntityPtr> collectChildren(const Entity* parent) {
+    std::vector<EntityPtr> result;
+    const auto* hierarchy = parent ? parent->getComponent<HierarchyComponent>() : nullptr;
+    if (!hierarchy) return result;
     result.reserve(hierarchy->children.size());
     for (Entity* child : hierarchy->children) {
-        if (child) {
-            result.push_back(child);
-        }
+        if (child) result.push_back(child);
     }
     return result;
 }
+} // namespace
 
-std::vector<const Entity*> Scene::childrenOf(const Entity* parent) const {
-    std::vector<const Entity*> result;
-    if (!parent) {
-        return result;
-    }
+// Dzieci encji w hierarchii (bez pustych wpisów); pusty wynik dla encji bez HierarchyComponent.
+std::vector<Entity*> Scene::childrenOf(Entity* parent) { return collectChildren<Entity*>(parent); }
 
-    auto* hierarchy = parent->getComponent<HierarchyComponent>();
-    if (!hierarchy) {
-        return result;
-    }
-
-    result.reserve(hierarchy->children.size());
-    for (Entity* child : hierarchy->children) {
-        if (child) {
-            result.push_back(child);
-        }
-    }
-    return result;
-}
+// Wersja const - ta sama lista, wskaźniki tylko do odczytu.
+std::vector<const Entity*> Scene::childrenOf(const Entity* parent) const { return collectChildren<const Entity*>(parent); }
 
 Entity* Scene::createDirectionalLight(const std::string& name, const Vec3& direction,
                                       const Vec3& color, float intensity) {

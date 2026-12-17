@@ -39,12 +39,7 @@ void DrawBindCache::bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer) {
 void pushBoneMatrices(VkCommandBuffer cmd, VkPipelineLayout layout, const RenderPacket& packet) {
     if (packet.boneBuffer == VK_NULL_HANDLE || packet.boneRange == 0) return;
     VkDescriptorBufferInfo boneInfo{packet.boneBuffer, packet.boneOffset, packet.boneRange};
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstBinding = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    write.descriptorCount = 1;
-    write.pBufferInfo = &boneInfo;
+    const VkWriteDescriptorSet write = vk::bufferWrite(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &boneInfo);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &write);
 }
 

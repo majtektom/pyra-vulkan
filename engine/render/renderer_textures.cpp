@@ -253,14 +253,8 @@ void Renderer::RendererImpl::writeBindlessImage(uint32_t frameIndex, uint32_t in
     imageInfo.imageView = view;
     imageInfo.sampler = sampler;
 
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptorSets_[frameIndex];
-    write.dstBinding = binding;
-    write.dstArrayElement = index;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
+    const VkWriteDescriptorSet write = vk::imageWrite(binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &imageInfo,
+                                                     descriptorSets_[frameIndex], index);
     vkUpdateDescriptorSets(vulkanContext_->device(), 1, &write, 0, nullptr);
 }
 
@@ -317,14 +311,8 @@ void Renderer::RendererImpl::applyDescriptorWrites() {
             imageInfo.imageLayout = p.layout;
             imageInfo.imageView = p.view;
             imageInfo.sampler = p.sampler;
-            VkWriteDescriptorSet write{};
-            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet = descriptorSets_[slot];
-            write.dstBinding = 1;
-            write.dstArrayElement = p.index;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            write.descriptorCount = 1;
-            write.pImageInfo = &imageInfo;
+            const VkWriteDescriptorSet write = vk::imageWrite(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &imageInfo,
+                                                             descriptorSets_[slot], p.index);
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
             p.done[slot] = true;
             for (auto& retired : retiredTextures_) {

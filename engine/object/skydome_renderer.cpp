@@ -1,9 +1,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <stdexcept>
 #include <vector>
+#include "core/env.h"
 #include "render/renderer.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
@@ -85,7 +85,7 @@ void SkydomeRenderer::init(Renderer* renderer) {
 // Tablica nieba: mały obraz RGBA16F (kolor nieba po ekspozycji) i potok compute mainSkyLut z tymi samymi push
 // constants co niebo. Obraz trafia do tablicy bindless (bindFeatureImage w preRender), shader nieba czyta go po indeksie.
 void SkydomeRenderer::createSkyLut(VkDevice device) {
-    if (const char* v = std::getenv("ENGINE_SKY_LUT")) useSkyLut_ = v[0] != '0';
+    useSkyLut_ = env::flag("ENGINE_SKY_LUT").value_or(useSkyLut_);
     if (!useSkyLut_) return;
     skyLutImage_ = VulkanImage::create2D(renderer_->context(), kSkyLutWidth, kSkyLutHeight, 1,
                                          VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -133,12 +133,7 @@ void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const 
     VkDescriptorSet frameSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutLayout_, 0, 1, &frameSet, 0, nullptr);
     VkDescriptorImageInfo storageInfo{VK_NULL_HANDLE, skyLutView_, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstBinding = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    write.descriptorCount = 1;
-    write.pImageInfo = &storageInfo;
+    const VkWriteDescriptorSet write = vk::imageWrite(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &storageInfo);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutLayout_, 1, 1, &write);
 
     const SkydomePushConstants push =
@@ -206,34 +201,17 @@ void SkydomeRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameI
 
 // Niszczy potoki rysowania nieba i chmur (przebudowa po przełączeniu trybu siatki); tablica nieba zostaje.
 void SkydomeRenderer::destroyDrawPipelines(VkDevice device) {
-    if (pipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device, pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-    }
-    if (pipelineFine_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device, pipelineFine_, nullptr);
-        pipelineFine_ = VK_NULL_HANDLE;
-    }
-    if (cloudsPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device, cloudsPipeline_, nullptr);
-        cloudsPipeline_ = VK_NULL_HANDLE;
-    }
-    if (pipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
-        pipelineLayout_ = VK_NULL_HANDLE;
-    }
+    vk::destroyPipeline(device, pipeline_, pipelineFine_, cloudsPipeline_);
+    vk::destroyPipelineLayout(device, pipelineLayout_);
     ready_ = false;
 }
 
 // Niszczy wszystko: potoki rysowania, potok i obraz tablicy nieba (zamykanie - GPU już skończyło pracę).
 void SkydomeRenderer::cleanup(VkDevice device) {
     destroyDrawPipelines(device);
-    if (skyLutPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device, skyLutPipeline_, nullptr);
-    if (skyLutLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, skyLutLayout_, nullptr);
-    if (skyLutSetLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, skyLutSetLayout_, nullptr);
-    skyLutPipeline_ = VK_NULL_HANDLE;
-    skyLutLayout_ = VK_NULL_HANDLE;
-    skyLutSetLayout_ = VK_NULL_HANDLE;
+    vk::destroyPipeline(device, skyLutPipeline_);
+    vk::destroyPipelineLayout(device, skyLutLayout_);
+    vk::destroyDescriptorSetLayout(device, skyLutSetLayout_);
     // Obraz zostaje wpisany w sety bindless, ale nic go już nie odczyta (zamykanie albo dodatek wyłączony).
     skyLutView_ = VK_NULL_HANDLE;
     skyLutImage_.reset();
@@ -309,20 +287,20 @@ SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPositi
 
 // Pora dnia; ENGINE_SKY_HOUR=<godzina> ustawia ją na stałe w każdej grze (porównania zrzutów nieba).
 float SkydomeRenderer::hour() const {
-    static const char* fixedHour = std::getenv("ENGINE_SKY_HOUR");
-    return fixedHour ? static_cast<float>(std::atof(fixedHour)) : config_.timeOfDay;
+    static const std::optional<float> fixedHour = env::number("ENGINE_SKY_HOUR");
+    return fixedHour.value_or(config_.timeOfDay);
 }
 
 // Zachmurzenie; ENGINE_SKY_CLOUDS=<0..1> ustawia je na stałe (porównania zrzutów nieba, razem z ENGINE_SKY_HOUR).
 float SkydomeRenderer::cloudCoverage() const {
-    static const char* fixedClouds = std::getenv("ENGINE_SKY_CLOUDS");
-    return fixedClouds ? static_cast<float>(std::atof(fixedClouds)) : config_.cloudCoverage;
+    static const std::optional<float> fixedClouds = env::number("ENGINE_SKY_CLOUDS");
+    return fixedClouds.value_or(config_.cloudCoverage);
 }
 
 // Burza: z konfiguracji albo (storminess < 0) sama narasta przy dużym zachmurzeniu. ENGINE_SKY_STORM=<0..1> - na stałe.
 float SkydomeRenderer::getStorminess() const {
-    static const char* fixedStorm = std::getenv("ENGINE_SKY_STORM");
-    if (fixedStorm) return std::clamp(static_cast<float>(std::atof(fixedStorm)), 0.0f, 1.0f);
+    static const std::optional<float> fixedStorm = env::number("ENGINE_SKY_STORM");
+    if (fixedStorm) return std::clamp(*fixedStorm, 0.0f, 1.0f);
     if (config_.storminess >= 0.0f) return std::min(config_.storminess, 1.0f);
     const float t = std::clamp((cloudCoverage() - 0.6f) / 0.35f, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);

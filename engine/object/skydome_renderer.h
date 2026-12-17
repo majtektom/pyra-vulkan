@@ -15,7 +15,7 @@
 
 namespace engine3d {
 
-// Układ = blok SkydomePushConstants w assets/shaders/skydome/skydome.slang.
+// Układ = blok SkydomePushConstants w engine/shaders/skydome/skydome.slang.
 struct SkydomePushConstants {
     float cameraPosition[4];   // w - ekspozycja
     float time;
@@ -52,7 +52,7 @@ inline constexpr uint32_t kSkyLutHeight = 128;
 inline constexpr uint32_t kSkyLutMissing = 0xFFFFFFFFu;
 
 /**
- * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (assets/shaders/skydome/skydome.slang). Mimo nazwy nie ma
+ * Niebo: rozpraszanie w atmosferze, gwiazdy, słońce i chmury (engine/shaders/skydome/skydome.slang). Mimo nazwy nie ma
  * siatki kopuły - niebo to kierunki patrzenia (trójkąt na cały ekran), a chmury leżą na zakrzywionych warstwach.
  * Dwa przebiegi: niebo jako tło sceny (przed obiektami) i - dodawany automatycznie - SkydomeCloudsPass, który po scenie
  * dorysowuje chmury bliższe niż teren (widziane z góry albo przed szczytem wysokiej góry).

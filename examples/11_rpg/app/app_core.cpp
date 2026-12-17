@@ -20,6 +20,7 @@
 #include "object/terrain/terrain_loader.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "core/env.h"
 
 namespace rpg {
 
@@ -72,13 +73,13 @@ bool RpgApp::initialize() {
     gui_->enableCursor(false);   // mysz obraca kamerę - kursor niewidoczny
     engine_.getRenderer()->addFeature(gui_);
 
-    uiTest_ = std::getenv("RPG_UITEST") != nullptr;
-    if (const char* a = std::getenv("RPG_AUTOPLAY")) {
-        autoplaySeconds_ = static_cast<float>(std::atof(a));
-        if (const char* s = std::getenv("RPG_SPEED")) autoplaySpeed_ = std::max(1.0f, static_cast<float>(std::atof(s)));
+    uiTest_ = env::flag("RPG_UITEST").value_or(false);
+    if (const auto a = env::number("RPG_AUTOPLAY")) {
+        autoplaySeconds_ = *a;
+        if (const auto s = env::number("RPG_SPEED")) autoplaySpeed_ = std::max(1.0f, *s);
         LOG_INFO("[autoplay] start: {} s gry, przyspieszenie x{}", autoplaySeconds_, autoplaySpeed_);
     }
-    if (const char* d = std::getenv("RPG_CAMERA")) camDistance_ = static_cast<float>(std::atof(d));
+    if (const auto d = env::number("RPG_CAMERA")) camDistance_ = *d;
 
     if (!setupWorld()) return false;
     setupAudio();
@@ -89,11 +90,10 @@ bool RpgApp::initialize() {
 
     // Start: menu główne; autoplay od razu gra. RPG_OPEN=game|settings|controls|pause - do zrzutów ekranu.
     setMode(Mode::Menu);
-    const char* open = std::getenv("RPG_OPEN");
-    const std::string what = open ? open : "";
+    const std::string what = env::string("RPG_OPEN").value_or("");
     if (autoplaySeconds_ > 0.0f || what == "game" || what == "pause") startNewGame();
     if (what == "pause") setMode(Mode::Paused);
-    if (std::getenv("RPG_SHOWCASE")) {
+    if (env::flag("RPG_SHOWCASE").value_or(false)) {
         startNewGame();
         spawnShowcase();
     }
@@ -175,11 +175,11 @@ void RpgApp::newGame() {
     createCharacterViews();
     createPropEntities();
     // RPG_HOUR=<godzina> - start o danej porze dnia (zrzuty ekranu nocy, zmierzchu).
-    if (const char* hour = std::getenv("RPG_HOUR")) world_.clockHours = static_cast<float>(std::atof(hour));
+    if (const auto hour = env::number("RPG_HOUR")) world_.clockHours = *hour;
     // RPG_HERO_AT=house|tent - bohater obok latarni pierwszego domu / pochodni pierwszego namiotu, kamera za nim
     // patrzy na rekwizyt (zrzuty ekranu cieni lamp nocą).
-    if (const char* at = std::getenv("RPG_HERO_AT")) {
-        const PropKind kind = std::string(at) == "tent" ? PropKind::Tent : PropKind::House;
+    if (const auto at = env::string("RPG_HERO_AT")) {
+        const PropKind kind = *at == "tent" ? PropKind::Tent : PropKind::House;
         for (const Prop& p : world_.props) {
             if (p.kind != kind) continue;
             Vec3 pos = p.pos + rotateY(Vec3{kind == PropKind::Tent ? 5.0f : 2.0f, 0.0f, 13.0f}, p.yaw);

@@ -249,7 +249,7 @@ scene->addSystem(std::make_unique<TerrainPlacementSystem>());
 ```cpp
 scene->createDirectionalLight("sun", {2, 3, 2}, {1, 1, 0.9f}, 3.0f);
 auto skydome = std::make_shared<SkydomeRenderer>();
-skydome->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+skydome->configure(cfg, "bin/shaders/skydome", "skydome");
 engine.getRenderer()->addFeature(skydome);
 ```
 

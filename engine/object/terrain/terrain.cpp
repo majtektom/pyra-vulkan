@@ -10,6 +10,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #endif
+#include "core/env.h"
 #include "core/math.h"
 #include "core/entity.h"
 #include "core/mesh_manager.h"
@@ -522,14 +523,14 @@ void Terrain::collectRenderPackets(
         const int stitchConfig = TerrainIndexGenerator::computeStitchConfig(
             needLeftStitch, needRightStitch, needBottomStitch, needTopStitch);
 
-        // Teselacja: podział krawędzi liczy shader z jej długości na ekranie (terrainEdgeTess w shared/terrain_height.slang)
+        // Teselacja: podział krawędzi liczy shader z jej długości na ekranie (terrainEdgeTess w shared/object/terrain_height.slang)
         // - nie ze współczynnika węzła, bo sąsiedzi o różnym LOD dzieliliby wspólną krawędź inaczej i powstawały szczeliny.
         // Poziom teselacji = jak drobne kawałki: 48 / poziom pikseli (domyślny poziom 4 - 12 px), nigdy drobniej niż teksel.
         const float tessFactor = tessellationActive ? std::max(1.0f, tessellationLevel) : 1.0f;
         // ENGINE_TERRAIN_EDGE_PIXELS=<px> ustawia długość kawałka na stałe (porównania gęstości i kosztu).
         static const float fixedEdgePixels = [] {
-            const char* v = std::getenv("ENGINE_TERRAIN_EDGE_PIXELS");
-            return v ? std::max(1.0f, static_cast<float>(std::atof(v))) : 0.0f;
+            const std::optional<float> px = env::number("ENGINE_TERRAIN_EDGE_PIXELS");
+            return px ? std::max(1.0f, *px) : 0.0f;
         }();
         const float edgePixels = fixedEdgePixels > 0.0f ? fixedEdgePixels
                                                         : kTessellationPixelsAtLevel1 / std::max(tessellationLevel, 0.25f);

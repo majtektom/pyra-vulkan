@@ -147,7 +147,7 @@ cmake --build build -j11
 
 Aplikacje czytają `assets/` **względem katalogu bieżącego** — dlatego uruchamiamy je
 z katalogu głównego repo, nie z `bin/`. Shadery trafiają do
-`bin/assets/shaders/<bundle>/`.
+`bin/shaders/<bundle>/`.
 
 Skróty:
 

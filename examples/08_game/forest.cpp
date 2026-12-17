@@ -15,6 +15,7 @@
 #include "object/static_model.h"
 #include "object/terrain/terrain.h"
 #include "scene/scene.h"
+#include "core/env.h"
 
 namespace game08 {
 
@@ -36,8 +37,7 @@ Plant plant(Engine& engine, const std::string& path, float height) {
 // dalej coraz mniej (powiększonych) kartek liści i coraz grubsze grupowanie wierzchołków pnia - drobne gałązki
 // znikają. GAME08_LOD=0 - bez poziomów (porównania; to samo dla całego silnika: ENGINE_LOD=0).
 bool lodsEnabled() {
-    const char* v = std::getenv("GAME08_LOD");
-    return !(v && v[0] == '0');
+    return env::flag("GAME08_LOD").value_or(true);
 }
 
 // Poziomy szczegółów drzewa: od 70, 180 i 450 m coraz mniej kartek liści (keepCards), ale większych (maxCardScale -
@@ -66,8 +66,7 @@ std::vector<StaticModelLodLevel> grassLods() { return {{.distance = 500.0f, .hid
 // Impostory drzew (object/impostor.h): od tej odległości drzewo to 7 prostokątów z wypieczonym obrazem modelu
 // zamiast setek kartek liści. GAME08_IMPOSTOR=<odległość> - inna granica, 0 - bez impostorów (porównania).
 float impostorDistance() {
-    const char* v = std::getenv("GAME08_IMPOSTOR");
-    return v ? static_cast<float>(std::atof(v)) : 300.0f;
+    return env::number("GAME08_IMPOSTOR").value_or(300.0f);
 }
 
 // Drzewa jak w 11_rpg (dąb glTF i drzewka 3DS), trochę wyższe - na tej mapie postacie są większe.
@@ -121,15 +120,15 @@ bool spawnPlant(Scene& scene, const Plant& p, const std::string& name, const Vec
 
 ForestSettings forestSettingsFromEnv() {
     ForestSettings s;
-    if (const char* v = std::getenv("GAME08_FOREST_ALL"); v && v[0] == '1') {
+    if (env::flag("GAME08_FOREST_ALL").value_or(false)) {
         s.wholeTerrain = true;
         s.trees = s.wholeTerrainTrees;
         s.bushes = s.wholeTerrainBushes;
         s.grass = s.wholeTerrainGrass;
         s.treeClump = 0.05f;
     }
-    if (const char* v = std::getenv("GAME08_FOREST")) {
-        const float k = std::max(0.0f, static_cast<float>(std::atof(v)));
+    if (const auto forest = env::number("GAME08_FOREST")) {
+        const float k = std::max(0.0f, *forest);
         s.trees = static_cast<int>(static_cast<float>(s.trees) * k);
         s.bushes = static_cast<int>(static_cast<float>(s.bushes) * k);
         s.grass = static_cast<int>(static_cast<float>(s.grass) * k);

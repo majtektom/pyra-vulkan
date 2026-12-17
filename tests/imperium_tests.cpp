@@ -13,6 +13,7 @@
 
 #include "ai/rival_ai.h"
 #include "world/imp_world.h"
+#include "core/env.h"
 
 using namespace imperium;
 
@@ -259,7 +260,7 @@ void epoch2Tests() {
     check(w.buildings[farm].constructed && w.buildings[mill].constructed && w.buildings[bakery].constructed, "budynki Ep. II zbudowane");
     check(fs.producedTotal[gi(Good::Wheat)] > 0, "poletka dały pszenicę (" + std::to_string(fs.producedTotal[gi(Good::Wheat)]) + ")");
     check(fs.producedTotal[gi(Good::Bread)] > 0, "chleb z młyna i piekarni (" + std::to_string(fs.producedTotal[gi(Good::Bread)]) + ")");
-    if (std::getenv("IMP_VERBOSE")) {
+    if (engine3d::env::flag("IMP_VERBOSE").value_or(false)) {
         for (int id : {smelter, smith}) {
             const Building& b = w.buildings[id];
             std::printf("  %s: zbudowany %d, stan %s, robotnicy %zu, wyprodukowano %d\n", std::string(buildingDef(b.type).name).c_str(),
@@ -306,14 +307,14 @@ void longGameTests() {
     const auto start0 = snapshot(w, kPlayer);
     const auto start1 = snapshot(w, kRival);
     RivalAi a(kPlayer), b(kRival);
-    a.log = b.log = std::getenv("IMP_AILOG") != nullptr;
-    const float minutes = std::getenv("IMP_LONG_MINUTES") ? static_cast<float>(std::atof(std::getenv("IMP_LONG_MINUTES"))) : 40.0f;
+    a.log = b.log = engine3d::env::flag("IMP_AILOG").value_or(false);
+    const float minutes = engine3d::env::number("IMP_LONG_MINUTES").value_or(40.0f);
     const auto t0 = std::chrono::steady_clock::now();
     int peak = 0;
     for (int m = 0; m < static_cast<int>(minutes); ++m) {
         run(w, 60.0f, {&a, &b});
         peak = std::max(peak, w.population(kPlayer));
-        if ((m + 1) % 10 == 0 || std::getenv("IMP_VERBOSE")) {
+        if ((m + 1) % 10 == 0 || engine3d::env::flag("IMP_VERBOSE").value_or(false)) {
             std::string missing;
             (void)w.epochConditionMet(kPlayer, &missing);
             std::printf("  [%2d min] ludność %d/%d, epoka %d/%d, budynki %zu, tragarze %d, kultura %.0f, brakuje: %s\n", m + 1,
@@ -335,7 +336,7 @@ void longGameTests() {
 
 // Grupy testów po kolei (IMP_TESTS_ONLY - jedna); kod wyjścia 1 przy błędach.
 int main() {
-    const char* only = std::getenv("IMP_TESTS_ONLY");
+    const char* only = engine3d::env::get("IMP_TESTS_ONLY");
     const std::pair<const char*, std::function<void()>> groups[] = {
         {"create", createTests},   {"bootstrap", bootstrapTests}, {"transport", transportTests},
         {"population", populationTests}, {"science", scienceTests},   {"epoch2", epoch2Tests},

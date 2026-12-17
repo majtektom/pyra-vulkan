@@ -75,7 +75,7 @@ R -> G : recordRayTracingScene (BVH sceny, gdy RT włączone)
 R -> G : recordShadowPass (opcjonalnie)
 R -> G : recordGBufferPass
 R -> G : recordAmbientOcclusion (GTAO; nie przy oświetleniu RT)
-R -> G : recordRayTracedShadows / recordRayTracedLighting (opcjonalnie)
+R -> G : recordRayTracedPasses - cienie / oświetlenie / odbicia RT (opcjonalnie, RayTracer)
 R -> G : recordLightingPass (deferred + forward opaque)
 R -> G : copySceneColor (jeśli feature potrzebuje)
 R -> G : recordTransparentPass (ocean, przezroczyste, sprite, mgła wolumetryczna)
@@ -97,7 +97,7 @@ Dlaczego tak:
    rozmycia H/V w połowie rozdzielczości), a `recordTonemapPass` (`renderer_tonemap.cpp`,
    `post/tonemap.slang`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
-   W tym samym przebiegu jest wygładzanie krawędzi FXAA (`shared/fxaa.slang`, `Renderer::setAntialiasing`,
+   W tym samym przebiegu jest wygładzanie krawędzi FXAA (`shared/post/fxaa.slang`, `Renderer::setAntialiasing`,
    domyślnie włączone, `ENGINE_FXAA=0|1`): krawędź szukana jest w jasności sceny HDR (ściśniętej do 0..1),
    a piksel miesza się z sąsiadem po drugiej stronie krawędzi już PO krzywej - jasne miejsca nie dominują
    średniej. Przed nałożeniem GUI, więc napisy zostają ostre. Koszt ok. 0,065 ms (1440 x 900).
@@ -240,9 +240,9 @@ wierzchołków i indeksów), tym samym potokiem i identycznymi push constants
 materiału poza macierzą (`gbufferBatchEnd`) idą jednym `vkCmdDrawIndexed` z
 liczbą instancji = długość serii (`drawGBufferInstanced`). Macierze trafiają do
 bufora instancji klatki (`instanceBuffers_`, binding 3 setu 0 - `StructuredBuffer`
-w `shared/globals.slang`), a push constants dostają `instanceBase` i
+w `shared/frame/instance_data.slang`), a push constants dostają `instanceBase` i
 `useInstances = 1`. Vertex shader bierze macierz przez `objectModel(SV_InstanceID)`
-(`shared/instancing.slang`) - pojedyncza paczka ma `useInstances = 0` i macierz z
+(`shared/object/instancing.slang`) - pojedyncza paczka ma `useInstances = 0` i macierz z
 push constants jak dawniej. Rysujemy zawsze z `firstInstance = 0`, więc
 `SV_InstanceID` liczy się od zera niezależnie od kompilatora shaderów. Te same
 serie robią mapy cieni (`drawShadowCasterList`: ta sama siatka i tekstura
@@ -291,8 +291,8 @@ a światła w klastrach (niżej) - na tym, że piksel liczy tylko światła, kt�
 ### Światła w klastrach
 
 Kod: [`renderer_lights.cpp`](../engine/render/renderer_lights.cpp),
-[`light_cluster_build.slang`](../assets/shaders/lighting/light_cluster_build.slang),
-[`light_clusters.slang`](../assets/shaders/shared/light_clusters.slang).
+[`light_cluster_build.slang`](../engine/shaders/lighting/light_cluster_build.slang),
+[`light_clusters.slang`](../engine/shaders/shared/lighting/light_clusters.slang).
 
 * Światła (do `kMaxLights = 256`) leżą w buforze `sceneLights` (binding 6 setu 0), kierunkowe na początku
   (`directionalLightCount` w UBO) - te liczy każdy piksel.
@@ -471,7 +471,7 @@ Przejście między poziomami jest płynne: w strefie wokół granicy
 (`lodFadeFraction`, 15% odległości) `collectRenderPackets` wysyła obie siatki -
 znikającą z `lodFade = -t`, pojawiającą się z `lodFade = t` (t = postęp 0..1,
 zaokrąglony do 1/32, żeby paczki dalej łączyły się instancingiem). Shader
-G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/lod_fade.slang`): ten sam
+G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/object/lod_fade.slang`): ten sam
 szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nich.
 Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
 przeskok.
@@ -501,8 +501,8 @@ tekstury x alfa koloru co odrzucanie w G-Bufferze.
 
 Push constants obiektu: `push_constants.h` (`ObjectPushConstants`, 80 B: macierz,
 `materialIndex`, instancing, `lodFade`). Układ **musi** się zgadzać z
-`assets/shaders/shared/object_push.slang`; rekord materiału (`GpuMaterialData`) -
-z `MaterialData` w `shared/material_data.slang`. `static_assert` pilnuje rozmiaru.
+`engine/shaders/shared/object/object_push.slang`; rekord materiału (`GpuMaterialData`) -
+z `MaterialData` w `shared/material/material_data.slang`. `static_assert` pilnuje rozmiaru.
 
 ---
 
@@ -603,7 +603,7 @@ po przebiegu cel trzyma liczbę fragmentów, które przeszły test głębokości
 pamięci). Dlatego zmiana idzie przez `Engine::setRenderDebugView`, nie wprost do renderera. Mapy cieni rysuje
 przebieg końcowy (`shadowMapPreview` w `post/tonemap.slang`, mapa podpięta z samplerem bez porównania).
 
-Widoki 1-12 liczy `shadeSurface` (`surfaceDebugColor` w `shared/surface_lighting.slang`) - ten sam kod dla G-Buffera
+Widoki 1-12 liczy `shadeSurface` (`surfaceDebugColor` w `shared/lighting/surface_debug.slang`) - ten sam kod dla G-Buffera
 w deferred i dla obiektów forward (szkło, woda), bez mgły (`applyAtmosphere`, `fog_composite`). Wartości trafiają na
 ekran bez tonemapowania, ekspozycji, bloomu i FXAA; szarości są podniesione do potęgi 2,2, żeby jasność na ekranie
 sRGB odpowiadała liczbie (chropowatość 0,5 = szarość 50%). Numer w UBO: `debugView` (`globals.slang`).
@@ -649,13 +649,17 @@ potoku RT z tablicą shaderów. Pyta strukturę przyspieszającą sceny:
   siatki - kwadraty zwrócone do kamery). Test regresji: `render_scene_tests`, 07 `SHADOWS_OFF=1` (licznik
   "RT obiekty" w `ENGINE_PROFILE=1`).
 
-Pliki: `renderer_raytracing.cpp` (BVH), `renderer_rt_passes.cpp` (przebiegi), shadery `assets/shaders/rt/*.slang`,
-odczyt w deferred `shared/rt_lighting.slang`.
+Pliki: całe RT to osobna klasa `RayTracer` (`render/ray_tracer.h`): `ray_tracer.cpp` (potoki, obrazy, przełączniki),
+`ray_tracer_scene.cpp` (BVH), `ray_tracer_passes.cpp` (przebiegi). Renderer zna ją tylko przez `renderer_raytracing.cpp`:
+podaje dane klatki (`RtFrameInputs` - set klatki, widoki G-Buffera, rozmiar ekranu, profiler) i wpisuje gotowe wyniki
+(`shadowMaskView`, `penumbraView`, `lightingView`, `reflectionsView`) do tablicy bindless. Shadery `engine/shaders/rt/*.slang`,
+odczyt w deferred `shared/raytracing/rt_lighting.slang`.
 
 **Cienie RT** (`rt/rt_shadows.slang`, pełna rozdzielczość): z każdego piksela G-Buffera jeden promień do każdego
 światła z listy jego klastra (kierunkowe + lokalne, do 84 - cała lista klastra: 63 lokalne + do 21 kierunkowych).
 Wynik - maska bitów "światło k widzi piksel" w obrazie RGBA32F (3 x 24 bity + numer klastra w 12 bitach i 12 bitów
-maski w czwartej liczbie). Bez klastrów (`ENGINE_LIGHT_CLUSTERS=0`) światła dalsze niż 84. świecą bez cienia. Deferred bierze listę świateł z TEGO SAMEGO klastra (`lightsInCluster`),
+maski w czwartej liczbie; pakowanie i odczyt w jednym miejscu - `shared/raytracing/rt_shadow_encoding.slang`, wspólnym dla
+shaderów RT i deferred; obrazy przebiegów - `rt/rt_shadow_common.slang`). Bez klastrów (`ENGINE_LIGHT_CLUSTERS=0`) światła dalsze niż 84. świecą bez cienia. Deferred bierze listę świateł z TEGO SAMEGO klastra (`lightsInCluster`),
 więc bity odpowiadają kolejnym światłom pętli w `shadeSurface`. Cień ma każde światło (nie tylko 4 z atlasu),
 ostry na każdą odległość, bez kaskad i trądziku. Promień do światła lokalnego kończy się `kPointShadowNear`
 przed nim (klosz lampy nie zasłania własnego światła - jak w mapie cieni). Światło schowane w bryle (pod autem)
@@ -671,25 +675,25 @@ lokalnego (domyślnie 0,1) albo promień kątowy tarczy słońca w stopniach (do
 widzi tylko część tarczy, leży w półcieniu - półcień jest tym szerszy, im dalej od rzucającego (przy styku cień
 zostaje ostry). Zapis na GPU: słońce - tangens kąta w `params.x`, lokalne - promień w `lightViewProj[1]` na przekątnej
 (`lightSourceSize` w `light_types.slang`).
-1. `mainShadows` - promień każdego piksela biegnie do innego kawałka tarczy: tarcza podzielona na 16 równych części
+1. `mainShadows` (`rt/rt_shadows.slang`; punkt tarczy i promień - `rt_shadow_ray_common.slang`) - promień każdego piksela biegnie do innego kawałka tarczy: tarcza podzielona na 16 równych części
    (siatka 4 x 4 przeniesiona na koło mapowaniem koncentrycznym), piksel (x, y) bierze część wg macierzy Bayera
    z (x % 4, y % 4) i stałe przesunięcie w niej (próbkowanie przeplatane). Każde okno 4 x 4 pikseli zawiera więc
    wszystkie 16 części raz. Maska bitów ma ten sam układ co przy cieniach ostrych. Dodatkowo obraz `shadowOccluder`
    (RG16F): odległość do przeszkody pierwszego zasłoniętego światła i jego numer (flaga "pierwsze trafienie kończy"
    daje dowolne trafienie, nie najbliższe - do szacunku wystarcza).
-2. `mainShadowWindow` (osobny przebieg compute, sekcja profilera "RT: półcień") - maski kafelka 8 x 8 z obwódką
+2. `mainShadowWindow` (`rt/rt_shadow_window.slang`, osobny przebieg compute, sekcja profilera "RT: półcień") - maski kafelka 8 x 8 z obwódką
    (11 x 11) w pamięci grupy; okno 4 x 4 piksela (przesunięcia -2..1): jeśli wszyscy sąsiedzi z tego samego klastra
    mają te same bity - półcienia nie ma (większość ekranu), zapis 0. Sąsiad z innego klastra liczy się tylko dla
    świateł kierunkowych (ich bity 0..directionalLightCount-1 są takie same w każdym klastrze) - bez tego brzeg cienia
    słońca miał "schodek" na każdej granicy klastra na ekranie (co 80 px i na granicach plastrów głębokości). Inaczej zostają sąsiedzi na płaszczyźnie piksela
-   (cień tła nie rozlewa się na obiekt przed nim) i dla do 4 świateł z różnymi bitami zapis `encodeSoft` (część
+   (cień tła nie rozlewa się na obiekt przed nim) i dla do 4 świateł z różnymi bitami zapis `rtEncodeSoft` (część
    całkowita = numer światła + 1, ułamek = widoczność). Dalsze światła półcienia piksela dostają jego ostry bit.
    Grupa zapisuje też znacznik kafelka "jest tu półcień" (obraz 1/8 rozdzielczości) i promień rozmycia piksela:
    szerokość półcienia jak w PCSS (miękkie mapy cieni) - podobne trójkąty, `2R x dOcc / (D - dOcc)` dla kuli
    o promieniu R w odległości D (słońce: `2 x dOcc x tan(promień kątowy)`), podzielona przez cos kąta padania
    i rozmiar piksela w świecie (`2 x głębokość / (proj[1][1] x wysokość ekranu)`); `dOcc` - średnia odległość
    przeszkody tego światła u sąsiadów okna (`penumbraPixels`, `blurRadiusFor`). Promień = 1/3 szerokości, 1-3 px.
-3. `mainShadowBlur` ("RT: rozmycie półcienia") - 16 poziomów okna 4 x 4 to ziarno na szerokim półcieniu (cień daleko
+3. `mainShadowBlur` (`rt/rt_shadow_blur.slang`, "RT: rozmycie półcienia") - 16 poziomów okna 4 x 4 to ziarno na szerokim półcieniu (cień daleko
    od rzucającego - wazon na ścianie w 07 wyglądał na poszarpany), więc półcień jest rozmywany namiotem o promieniu
    piksela z kroku 2 (1 px przy styku - cień zostaje ostry, 3 px = 7 x 7 na szerokim półcieniu): kafelek 14 x 14 do
    pamięci grupy, rozmycie poziome do pamięci grupy (promień wpisu), pionowe do wyniku (promień piksela). Tylko
@@ -772,8 +776,8 @@ oświetlenie RT 0,72 ms (klatka GPU 3,1 -> 4,8 ms; mapy cieni dalej liczone dla 
 * **`depthClamp` tylko dla kaskad słońca** — w perspektywie psuje obcinanie.
 * **Głębokość w G-Bufferze (cel 3) musi być 32-bitowa** — pozycja z 16 bitów daje shadow acne.
 * **Cienie terenu muszą używać tej samej teselacji i wysokości** co ekran
-  (`shared/terrain_height.slang`), inaczej pojawią się „cienie znikąd”.
+  (`shared/object/terrain_height.slang`), inaczej pojawią się „cienie znikąd”.
 * **Nie kopiuj oświetlenia do shaderów** — wszystko idzie przez
-  `shared/surface_lighting.slang`.
+  `shared/lighting/surface_lighting.slang`.
 * **Zmiana formatu załącznika** wymaga zmiany `gbufferAttachmentFormat`,
   potoku G-Buffera i shaderów — trzymaj to w jednym miejscu.

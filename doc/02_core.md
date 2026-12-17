@@ -257,9 +257,9 @@ engine.enableShaderHotReload(true);
 engine.reloadShader("gbuffer");
 ```
 
-Hot reload monitoruje `assets/shaders/` przez `inotify`, kompiluje zmieniony
+Hot reload monitoruje `engine/shaders/` przez `inotify`, kompiluje zmieniony
 `.slang` przez `slangc` (ten sam co build) i unieważnia potoki materiałów.
-Wymaga katalogu `bin/assets/shaders/`.
+Wymaga katalogu `bin/shaders/`.
 Nie używaj w wersji wydanej graczom — to narzędzie deweloperskie.
 
 ---

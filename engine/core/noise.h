@@ -16,7 +16,7 @@
  *                                                                  (powtarzalne rozrzucenie: odłamki, gwiazdy, kamienie)
  *
  * Wszystkie generatory są deterministyczne: ten sam seed daje zawsze ten sam wynik, więc teren da się odtworzyć z ziarna.
- * Odpowiedniki dla shaderów (niebo, chmury, gwiazdy): assets/shaders/shared/noise.slang.
+ * Odpowiedniki dla shaderów (niebo, chmury, gwiazdy): engine/shaders/shared/math/noise.slang.
  */
 #include <algorithm>
 #include <cmath>

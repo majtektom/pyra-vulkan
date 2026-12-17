@@ -9,6 +9,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+#include "core/env.h"
 #include "core/math.h"
 #include "render/render_feature.h"
 #include "render/backend/vulkan_image.h"
@@ -62,7 +63,7 @@ public:
     // Poświata świateł lokalnych (lampy, ogniska) w mgle - z list klastrów świateł, bez cieni. 1 = rozpraszanie
     // fizyczne (w rzadkiej mgle prawie niewidoczne), więcej - wyraźniejsze kule światła; 0 wyłącza.
     // ENGINE_FOG_LIGHTS=<siła> wygrywa z grą (porównania).
-    void setLocalLightGlow(float strength) { if (!std::getenv("ENGINE_FOG_LIGHTS")) localLightGlow_ = std::max(strength, 0.0f); }
+    void setLocalLightGlow(float strength) { if (!env::isSet("ENGINE_FOG_LIGHTS")) localLightGlow_ = std::max(strength, 0.0f); }
     [[nodiscard]] float localLightGlow() const { return localLightGlow_; }
     bool sunShadows() const { return sunShadows_; }
     void setLocalVolumes(std::vector<LocalFogVolume> volumes);

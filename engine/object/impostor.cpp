@@ -1,10 +1,10 @@
 // Impostory dalekich modeli (opis w impostor.h): prostokąty, wypiekanie atlasu, obróbka tekstur na CPU.
 #include "object/impostor.h"
+#include "core/env.h"
 
 #include <algorithm>
 #include <cmath>
 #include <chrono>
-#include <cstdlib>
 
 #include "core/engine.h"
 #include "core/logger.h"
@@ -355,11 +355,11 @@ bool addStaticModelImpostor(Engine& engine, StaticModel& model, const ImpostorSe
 
     const std::string name = model.parts[0].meshName + "_impostor";
     // ENGINE_IMPOSTOR_DUMP=<katalog>: atlasy do plików PNG (podgląd, co wypiekł renderer).
-    if (const char* dir = std::getenv("ENGINE_IMPOSTOR_DUMP")) {
+    if (const std::optional<std::string> dir = env::string("ENGINE_IMPOSTOR_DUMP")) {
         std::string file = name;
         std::replace_if(file.begin(), file.end(), [](char c) { return c == '/' || c == '.'; }, '_');
-        saveImageRgbaPng(std::string(dir) + "/" + file + "_albedo.png", ImageRgba{w, h, albedoMips[0]});
-        saveImageRgbaPng(std::string(dir) + "/" + file + "_normal.png", ImageRgba{w, h, normalMips[0]});
+        saveImageRgbaPng(*dir + "/" + file + "_albedo.png", ImageRgba{w, h, albedoMips[0]});
+        saveImageRgbaPng(*dir + "/" + file + "_normal.png", ImageRgba{w, h, normalMips[0]});
     }
     Material material;
     material.name = name;

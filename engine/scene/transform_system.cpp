@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "core/entity.h"
+#include "core/env.h"
 #include "core/hierarchy_component.h"
 #include "core/transform_component.h"
 #include "core/job_system.h"
@@ -103,7 +104,7 @@ bool wholeTreeInRenderCells(const Entity* entity) {
 void TransformSystem::rebuildLists(Scene& scene) {
     builtLayout_ = scene.layoutVersion();
     builtCells_ = scene.renderCellsVersion();
-    if (const char* v = std::getenv("ENGINE_STATIC_CHECK")) staticCheckFrames_ = std::max(1, std::atoi(v));
+    staticCheckFrames_ = std::max(1, env::integer("ENGINE_STATIC_CHECK").value_or(staticCheckFrames_));
     others_.clear();
     staticRoots_.clear();
     const auto& entities = scene.getEntities();

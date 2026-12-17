@@ -1,8 +1,8 @@
 #include "core/benchmark.h"
+#include "core/env.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -12,14 +12,9 @@
 namespace engine3d {
 
 namespace {
-// Liczba ze zmiennej środowiskowej albo wartość domyślna (brak / nie liczba).
-double envSeconds(const char* name, double fallback) {
-    const char* value = std::getenv(name);
-    if (!value || !*value) return fallback;
-    char* end = nullptr;
-    const double parsed = std::strtod(value, &end);
-    return end != value ? parsed : fallback;
-}
+// Liczba sekund ze zmiennej środowiskowej albo wartość domyślna (brak / nie liczba).
+// Precyzja float (env::number) wystarcza - to sekundy pomiaru, nie ułamki milisekund.
+float envSeconds(const char* name, float fallback) { return env::number(name).value_or(fallback); }
 
 // Liczba z kropką dziesiętną niezależnie od ustawień języka (CSV czytają arkusze i skrypty).
 std::string number(double value) {
@@ -34,16 +29,15 @@ Benchmark::Benchmark(double warmupSeconds, double measureSeconds, std::string la
     : warmup_(std::max(0.0, warmupSeconds)), duration_(std::max(0.0, measureSeconds)), label_(std::move(label)) {}
 
 // ENGINE_BENCHMARK ustawione na liczbę > 0.
-bool Benchmark::requested() { return envSeconds("ENGINE_BENCHMARK", 0.0) > 0.0; }
+bool Benchmark::requested() { return envSeconds("ENGINE_BENCHMARK", 0.0f) > 0.0f; }
 
 // Tworzy pomiar z ENGINE_BENCHMARK* (opis zmiennych w benchmark.h).
 std::unique_ptr<Benchmark> Benchmark::fromEnvironment(const std::string& defaultLabel) {
-    const double seconds = envSeconds("ENGINE_BENCHMARK", 0.0);
+    const double seconds = envSeconds("ENGINE_BENCHMARK", 0.0f);
     if (seconds <= 0.0) return nullptr;
-    const char* label = std::getenv("ENGINE_BENCHMARK_LABEL");
-    auto bench = std::make_unique<Benchmark>(envSeconds("ENGINE_BENCHMARK_WARMUP", 3.0), seconds,
-                                             label && *label ? std::string(label) : defaultLabel);
-    if (const char* out = std::getenv("ENGINE_BENCHMARK_OUT"); out && *out) bench->outputPath = out;
+    auto bench = std::make_unique<Benchmark>(envSeconds("ENGINE_BENCHMARK_WARMUP", 3.0f), seconds,
+                                             env::string("ENGINE_BENCHMARK_LABEL").value_or(defaultLabel));
+    if (auto out = env::string("ENGINE_BENCHMARK_OUT")) bench->outputPath = *out;
     return bench;
 }
 

@@ -1,4 +1,4 @@
-// Model atmosfery na CPU - kopia rachunku z assets/shaders/shared/atmosphere_scatter.slang (opis tam).
+// Model atmosfery na CPU - kopia rachunku z engine/shaders/shared/sky/atmosphere_scatter.slang (opis tam).
 #include "object/sky_atmosphere.h"
 
 #include <algorithm>

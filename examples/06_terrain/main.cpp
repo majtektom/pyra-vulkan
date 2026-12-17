@@ -34,6 +34,8 @@
 #include "object/terrain/terrain_placement_system.h"
 #include "object/terrain/terrain_system.h"
 #include "render/renderer.h"
+#include "render/shader_path.h"
+#include "core/env.h"
 
 using namespace engine3d;
 
@@ -130,7 +132,7 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     cfg.waveSpeed = 1.0f;
     cfg.waveFrequency = 10.0f;
     cfg.foamThreshold = 2.95f;
-    ocean->configure(cfg, "bin/assets/shaders/ocean", "ocean");
+    ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
     return ocean;
@@ -149,7 +151,7 @@ std::shared_ptr<SkydomeRenderer> addSkydome(Renderer* renderer) {
     cfg.cloudScale0 = 1200.0f;
     cfg.cloudScale1 = 800.0f;
     cfg.sunElevation = 50.0f;
-    skydome->configure(cfg, "bin/assets/shaders/skydome", "skydome");
+    skydome->configure(cfg, shaderPath("skydome"), "skydome");
     skydome->setEnabled(true);
     renderer->addFeature(skydome);
     return skydome;
@@ -285,12 +287,12 @@ void setupCamera(Engine& engine, Scene* scene, const Terrain& terrain) {
     auto* camera = scene->createEntity("main_camera")->addComponent<CameraComponent>();
     camera->getOwner()->transform().position = {0.0f, std::max(120.0f, terrain.getHeight(0.0f, 0.0f) + 40.0f), 0.0f};
     // TERRAIN06_CAMY=<wysokość> - kamera wysoko (zrzuty chmur z góry; warstwa chmur leży na ok. 1500).
-    if (const char* y = std::getenv("TERRAIN06_CAMY")) camera->getOwner()->transform().position.y = static_cast<float>(std::atof(y));
+    if (const auto y = env::number("TERRAIN06_CAMY")) camera->getOwner()->transform().position.y = *y;
     // Patrzymy przed siebie i lekko w dół (na krajobraz, nie pionowo pod nogi).
     const Vec3 start = camera->getOwner()->transform().position;
     camera->target = {start.x + 100.0f, start.y - 25.0f, start.z + 100.0f};
     // TERRAIN06_LOOKUP=<wysokość celu> - kamera patrzy w górę (zrzuty nieba, razem z ENGINE_SKY_HOUR=<godzina>).
-    if (const char* up = std::getenv("TERRAIN06_LOOKUP")) camera->target.y = start.y + static_cast<float>(std::atof(up));
+    if (const auto up = env::number("TERRAIN06_LOOKUP")) camera->target.y = start.y + *up;
     camera->fieldOfViewDegrees = 60.0f;
     camera->nearPlane = 0.5f;
     camera->farPlane = 18000.0f;
@@ -375,10 +377,10 @@ int main() {
     TerrainComponent* terrainComponent = createTerrainEntity(engine, scene, terrain);
 
     auto valleyFog = std::make_shared<VolumetricFogRenderer>();
-    valleyFog->configure("bin/assets/shaders/fog");
+    valleyFog->configure(shaderPath("fog"));
     valleyFog->setFogRadius(2200.0f);
     valleyFog->setLocalVolumes(findValleyFogVolumes(*terrain, kWaterLevel));
-    valleyFog->setEnabled(std::getenv("TERRAIN06_NOFOG") == nullptr);   // TERRAIN06_NOFOG=1 - bez mgły (porównania nieba)
+    valleyFog->setEnabled(!env::flag("TERRAIN06_NOFOG").value_or(false));   // TERRAIN06_NOFOG=1 - bez mgły (porównania nieba)
     engine.getRenderer()->addFeature(valleyFog);
 
     setupCamera(engine, scene, *terrain);
@@ -388,14 +390,14 @@ int main() {
     bool showDebug = true;
     TerrainGenerator generator = TerrainGenerator::Plasma;
     // TERRAIN06_GEN=1..4 - od razu teren z tego generatora (jak klawisz), TERRAIN06_WIREFRAME=1 - siatka od startu.
-    if (const char* g = std::getenv("TERRAIN06_GEN")) {
-        const int n = std::atoi(g);
+    if (const auto g = env::integer("TERRAIN06_GEN")) {
+        const int n = *g;
         generator = n == 2 ? TerrainGenerator::Fault : n == 3 ? TerrainGenerator::Deposition : n == 4 ? TerrainGenerator::Noise : TerrainGenerator::Plasma;
         regenerateTerrain(engine, *terrain, *terrainComponent, *valleyFog, generator);
         snapCameraToGround(engine, *terrain);
     }
-    if (std::getenv("TERRAIN06_WIREFRAME")) engine.setWireframeEnabled(true);
-    if (const char* lod = std::getenv("TERRAIN06_LOD")) terrain->setLodDistanceScale(static_cast<float>(std::atof(lod)));
+    if (env::flag("TERRAIN06_WIREFRAME").value_or(false)) engine.setWireframeEnabled(true);
+    if (const auto lod = env::number("TERRAIN06_LOD")) terrain->setLodDistanceScale(*lod);
     Weather weather;
     float animTime = 0.0f;
 

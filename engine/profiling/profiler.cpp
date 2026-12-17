@@ -1,8 +1,8 @@
 #include "profiling/profiler.h"
+#include "core/env.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 
@@ -16,8 +16,7 @@ Profiler& Profiler::get() {
 
 // Włączony przez ENGINE_PROFILE (różne od "0"); wyłączony nic nie mierzy - koszt to jedno sprawdzenie flagi.
 Profiler::Profiler() {
-    const char* env = std::getenv("ENGINE_PROFILE");
-    enabled_ = env && std::strcmp(env, "0") != 0;
+    enabled_ = env::flag("ENGINE_PROFILE").value_or(false);
     windowStart_ = std::chrono::steady_clock::now();
 }
 

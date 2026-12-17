@@ -20,6 +20,7 @@
 #include "physics/physics_debug.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "core/env.h"
 
 namespace space {
 
@@ -38,10 +39,10 @@ SpaceApp::~SpaceApp() { planets_.shutdown(); }
 // wejście i menu. Zwraca false, gdy nie udało się uruchomić silnika.
 bool SpaceApp::initialize() {
     if (!engine_.initialize("engine3d: Szlak Orbitalny", 1440, 900)) return false;
-    test_ = std::getenv("SPACE_TEST") != nullptr;
+    test_ = env::flag("SPACE_TEST").value_or(false);
     // W grze planowanie przelotu w tle; w testach (bez okna i SPACE_TEST) od razu - wynik nie zależy od szybkości komputera.
     autopilot_.asyncPlanning = !test_;
-    tutorialTest_ = test_ && std::string(std::getenv("SPACE_TEST")) == "tutorial";
+    tutorialTest_ = env::string("SPACE_TEST") == "tutorial";
     if (!test_) settings_.load(kSettingsPath);
     engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
     Renderer* r = engine_.getRenderer();
@@ -88,7 +89,7 @@ bool SpaceApp::initialize() {
     a->setSoundLimits("wind", 3, 0.0f);
 
     newGame();
-    if (const char* v = std::getenv("SPACE_CAM")) {
+    if (const char* v = env::get("SPACE_CAM")) {
         float yaw, pitch, dist;
         if (std::sscanf(v, "%f,%f,%f", &yaw, &pitch, &dist) == 3) {
             camYaw_ = yaw;
@@ -97,7 +98,7 @@ bool SpaceApp::initialize() {
         }
     }
     const float yaw = camYaw_, pitch = camPitch_, dist = camDistTarget_;
-    const char* start = std::getenv("SPACE_START");
+    const char* start = env::get("SPACE_START");
     if (start || test_) {
         setMode(Mode::Flight);
         const std::string s = start ? start : "pad";
@@ -171,33 +172,33 @@ bool SpaceApp::initialize() {
     } else {
         setMode(Mode::Menu);
     }
-    if (std::getenv("SPACE_CAM")) {
+    if (env::isSet("SPACE_CAM")) {
         camYaw_ = yaw;
         camPitch_ = pitch;
         camDist_ = camDistTarget_ = dist;
     }
     if (tutorialTest_ || (start && std::string(start) == "tutorial")) newGame(MissionKind::Tutorial);
-    if (std::getenv("SPACE_AUTO"))
+    if (env::flag("SPACE_AUTO").value_or(false))
         autopilot_.start(start && std::string(start) == "dock" ? AutoTask::Dock : mission_ == MissionKind::Lagrange ? AutoTask::Lagrange : AutoTask::Mission);
-    if (std::getenv("SPACE_HELP")) showHelp_ = true;
-    if (mode_ == Mode::Menu && std::getenv("SPACE_MENU")) {   // SPACE_MENU=exercises - od razu podmenu ćwiczeń (zrzuty ekranu)
+    if (env::flag("SPACE_HELP").value_or(false)) showHelp_ = true;
+    if (mode_ == Mode::Menu && env::isSet("SPACE_MENU")) {   // SPACE_MENU=exercises - od razu podmenu ćwiczeń (zrzuty ekranu)
         menuWindow_->setVisible(false);
         exercisesWindow_->setVisible(true);
     }
-    if (std::getenv("SPACE_NOHUD")) showHud_ = false;
-    if (std::getenv("SPACE_MAP")) {
+    if (env::flag("SPACE_NOHUD").value_or(false)) showHud_ = false;
+    if (env::flag("SPACE_MAP").value_or(false)) {
         map_ = true;
         openMap();
-        if (const double km = std::atof(std::getenv("SPACE_MAP")); km > 1.0) mapDist_ = mapDistTarget_ = km * 1000.0;   // oddalenie (zrzuty ekranu)
+        if (const double km = env::number("SPACE_MAP").value_or(0.0f); km > 1.0) mapDist_ = mapDistTarget_ = km * 1000.0;   // oddalenie (zrzuty ekranu)
         if (sim_.landed()) {
-        } else if (std::getenv("SPACE_ASSIST")) {
+        } else if (env::flag("SPACE_ASSIST").value_or(false)) {
             planAssist();   // zrzuty ekranu: plan z asystą (wynik po kilku sekundach)
         } else {
             planTransfer();
         }
     }
-    if (std::getenv("SPACE_DEBUG")) showDebug_ = true;
-    if (const char* v = std::getenv("SPACE_SPEED")) autoSpeed_ = static_cast<float>(std::atof(v));
+    if (env::flag("SPACE_DEBUG").value_or(false)) showDebug_ = true;
+    if (const auto v = env::number("SPACE_SPEED")) autoSpeed_ = *v;
     if (test_) autoSpeed_ = 1.0f;   // najpierw lot ręczny w zwykłym tempie (app_tests.cpp), potem misja autopilota
     LOG_INFO("13_space: {} cial niebieskich, Modra R={:.0f} km, zapas dv {:.0f} m/s", sim_.system().count(),
              sim_.system().body(kHome).radius / 1000.0, sim_.vessel().totalDeltaV());
@@ -423,7 +424,7 @@ void SpaceApp::processEvents() {
             a->play("chute", 0.8f);
             break;
         }
-        if (test_ || std::getenv("SPACE_AUTO")) {
+        if (test_ || env::flag("SPACE_AUTO").value_or(false)) {
             if (!e.text.empty()) LOG_INFO("[lot] t={:.0f} {}", sim_.time(), e.text);
         }
     }

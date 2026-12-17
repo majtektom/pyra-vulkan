@@ -2,6 +2,7 @@
 #include "render/descriptor_layouts.h"
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
+#include "render/shader_path.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -14,7 +15,7 @@ void GuiRenderer::init(std::shared_ptr<VulkanContext> context, VkFormat colorFor
     device_ = device;
 
     // GUI używa shaderów nakładki tekstu (ten sam format wierzchołków).
-    const std::string dir = "bin/assets/shaders/text_overlay/";
+    const std::string dir = shaderPath("text_overlay/");
     const vk::ShaderModule vert(device, dir + "text.vert.spv");
     const vk::ShaderModule frag(device, dir + "text.frag.spv");
 
@@ -186,9 +187,9 @@ void GuiRenderer::cleanup() {
     sampler_.reset();
     whiteImage_.reset();
     whiteView_ = VK_NULL_HANDLE;
-    if (pipeline_) { vkDestroyPipeline(device_, pipeline_, nullptr); pipeline_ = VK_NULL_HANDLE; }
-    if (pipelineLayout_) { vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr); pipelineLayout_ = VK_NULL_HANDLE; }
-    if (textureSetLayout_) { vkDestroyDescriptorSetLayout(device_, textureSetLayout_, nullptr); textureSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device_, pipeline_);
+    vk::destroyPipelineLayout(device_, pipelineLayout_);
+    vk::destroyDescriptorSetLayout(device_, textureSetLayout_);
     ready_ = false;
 }
 

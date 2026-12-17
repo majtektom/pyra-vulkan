@@ -8,6 +8,8 @@
 #include "app/settlers_app.h"
 
 #include "profiling/profiler.h"
+#include "render/shader_path.h"
+#include "core/env.h"
 
 namespace settlers {
 
@@ -36,41 +38,41 @@ bool SettlersApp::initialize() {
     buildGameMeshes(engine_);
     materials_ = createGameMaterials(engine_);
     loadSettings();
-    if (const char* q = std::getenv("SETTLERS_SHADOW_QUALITY")) {
-        settings_.shadowQuality = std::clamp(std::atoi(q), 0, 3);
+    if (const auto q = env::integer("SETTLERS_SHADOW_QUALITY")) {
+        settings_.shadowQuality = std::clamp(*q, 0, 3);
     }
     setupGui();
     setupAudio();
     applySettings(true);
     // SETTLERS_NOVSYNC=1 - bez synchronizacji pionowej (FPS nie jest ograniczony do odświeżania monitora); pomiary
     // wydajności w każdym trybie, niezależnie od ustawień gracza.
-    if (std::getenv("SETTLERS_NOVSYNC")) engine_.setPresentMode(PresentMode::Immediate);
+    if (env::flag("SETTLERS_NOVSYNC").value_or(false)) engine_.setPresentMode(PresentMode::Immediate);
 
     newWorld(static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()), Difficulty::Normal);
     world_->aiEnabled = false;
     showMenu();
 
     // Tryb autotestu: SETTLERS_AUTOPLAY=<sekundy gry>, SETTLERS_SPEED=<mnożnik czasu>
-    if (const char* autoplay = std::getenv("SETTLERS_AUTOPLAY")) {
-        autoplaySeconds_ = static_cast<float>(std::atof(autoplay));
-        if (const char* sp = std::getenv("SETTLERS_SPEED")) autoplaySpeed_ = std::max(1, std::atoi(sp));
+    if (env::isSet("SETTLERS_AUTOPLAY")) {
+        autoplaySeconds_ = env::number("SETTLERS_AUTOPLAY").value_or(0.0f);
+        if (const auto sp = env::integer("SETTLERS_SPEED")) autoplaySpeed_ = std::max(1, *sp);
         startNewGame();
         world_->aiControlsPlayer = true;
         gameSpeed_ = autoplaySpeed_;
         // Pomiar wydajności dużej osady: SETTLERS_SLOWAT=<s> - od tej chwili gry autoplay zwalnia do x1
         // (z ENGINE_PROFILE=1 widać wtedy czasy klatki bez wielokrotnych kroków symulacji),
-        if (const char* sa = std::getenv("SETTLERS_SLOWAT")) slowAt_ = static_cast<float>(std::atof(sa));
+        if (const auto sa = env::number("SETTLERS_SLOWAT")) slowAt_ = *sa;
         LOG_INFO("[autoplay] start: {} s czasu gry, przyspieszenie x{}", autoplaySeconds_, autoplaySpeed_);
     }
 
     // Pomocnicze: SETTLERS_OPEN=settings|controls|help|economy|demo|game - okno lub partia od razu po starcie
-    if (const char* open = std::getenv("SETTLERS_OPEN")) {
-        const std::string what = open;
+    if (const auto open = env::string("SETTLERS_OPEN")) {
+        const std::string& what = *open;
         if (what == "settings") openSubWindow(settingsWindow_, menuWindow_);
         if (what == "controls") openSubWindow(controlsWindow_, menuWindow_);
         if (what == "demo") startNewGame(true);
         if (what == "load") {
-            if (const char* load = std::getenv("SETTLERS_LOAD")) loadGame(load);
+            if (const auto load = env::string("SETTLERS_LOAD")) loadGame(*load);
             else openLoadBrowser();
         }
         if (what == "game" || what == "economy" || what == "help" || what == "stats") startNewGame();
@@ -82,15 +84,15 @@ bool SettlersApp::initialize() {
         if (what == "help") showHelp_ = true;
         if (what == "stats") {
             showStats_ = true;   // okno statystyk (F2) od razu po starcie
-            if (const char* tab = std::getenv("SETTLERS_STATS_TAB")) statsTab_ = std::clamp(std::atoi(tab), 0, 3);
+            if (const auto tab = env::integer("SETTLERS_STATS_TAB")) statsTab_ = std::clamp(*tab, 0, 3);
         }
         // SETTLERS_PLACE=<n> (z OPEN=game): od razu tryb stawiania n-tego budynku z paska (kursor na środku ekranu)
-        if (const char* place = std::getenv("SETTLERS_PLACE"); place && gameStarted_) {
-            beginPlacement(kBuildMenu[std::clamp(std::atoi(place), 0, kBuildMenuSize - 1)]);
+        if (const auto place = env::integer("SETTLERS_PLACE"); place && gameStarted_) {
+            beginPlacement(kBuildMenu[std::clamp(*place, 0, kBuildMenuSize - 1)]);
         }
         }
         // SETTLERS_SELECT=barracks (z OPEN=game): gotowe koszary obok zamku, zaznaczone (zrzuty okna koszar)
-        if (const char* sel = std::getenv("SETTLERS_SELECT"); sel && gameStarted_ && std::string(sel) == "barracks") {
+        if (env::string("SETTLERS_SELECT") == "barracks" && gameStarted_) {
             const Vec3 home = world_->buildings[world_->factions[kPlayer].castle].pos;
             for (float r = 45.0f; r < 150.0f && selectedBuilding_ < 0; r += 8.0f) {
                 for (int k = 0; k < 24 && selectedBuilding_ < 0; ++k) {
@@ -103,26 +105,26 @@ bool SettlersApp::initialize() {
             }
         }
         // SETTLERS_STRESS=<n> (z OPEN=game): każda strona dostaje n osadników więcej (test wydajności przy dużej ludności)
-        if (const char* st = std::getenv("SETTLERS_STRESS"); st && gameStarted_) {
-            const int n = std::clamp(std::atoi(st), 0, kMaxPopulation);
+        if (const auto st = env::integer("SETTLERS_STRESS"); st && gameStarted_) {
+            const int n = std::clamp(*st, 0, kMaxPopulation);
             for (int f = 0; f < kFactionCount; ++f) {
                 const Vec3 door = world_->buildings[world_->factions[f].castle].door();
                 for (int i = 0; i < n; ++i) world_->debugSpawnUnit(UnitType::Settler, f, door);
             }
             LOG_INFO("[stress] dodano {} osadników na stronę", n);
         }
-        if (std::getenv("SETTLERS_SHOWCASE")) {
+        if (env::flag("SETTLERS_SHOWCASE").value_or(false)) {
             if (!gameStarted_) startNewGame();
             showcaseBuildings();
         }
         // Pomocnicze: SETTLERS_CAMERA=<odległość> ustawia odległość kamery (np. zbliżenie na zamek)
-        if (const char* camDist = std::getenv("SETTLERS_CAMERA")) {
-            cam_.setDistance(static_cast<float>(std::atof(camDist)));
+        if (const auto camDist = env::number("SETTLERS_CAMERA")) {
+            cam_.setDistance(*camDist);
     }
-    if (const char* dbg = std::getenv("SETTLERS_DEBUG")) debugMode_ = std::clamp(std::atoi(dbg), 0, 2);
+    if (const auto dbg = env::integer("SETTLERS_DEBUG")) debugMode_ = std::clamp(*dbg, 0, 2);
 
     // Test interfejsu: SETTLERS_UITEST=1 - wstrzykuje zdarzenia SDL (klawiatura/mysz) i sprawdza efekty.
-    if (std::getenv("SETTLERS_UITEST")) {
+    if (env::flag("SETTLERS_UITEST").value_or(false)) {
         startNewGame();
         uiTest_ = true;
     }
@@ -186,7 +188,7 @@ void SettlersApp::setupSkyAndWater() {
     sky.cloudCoverage = 0.35f;
     sky.sunElevation = 50.0f;
     sky.enableSunLight = true;
-    skydome_->configure(sky, "bin/assets/shaders/skydome", "skydome");
+    skydome_->configure(sky, shaderPath("skydome"), "skydome");
     skydome_->setEnabled(true);
     renderer_->addFeature(skydome_);
 
@@ -198,7 +200,7 @@ void SettlersApp::setupSkyAndWater() {
     oc.waveSpeed = 0.8f;
     oc.waveFrequency = 8.0f;
     oc.foamThreshold = 2.5f;
-    ocean_->configure(oc, "bin/assets/shaders/ocean", "ocean");
+    ocean_->configure(oc, shaderPath("ocean"), "ocean");
     ocean_->setEnabled(true);
     renderer_->addFeature(ocean_);
 }
@@ -239,15 +241,15 @@ bool SettlersApp::newWorld(uint32_t seed, Difficulty diff, const nlohmann::json*
         if (!world_->loadState(scene_, *save, error)) return false;
     } else {
         // SETTLERS_SEED=<n>: zawsze ta sama mapa (porównanie zachowania AI przed/po zmianie, powtarzanie błędów).
-        if (const char* fixed = std::getenv("SETTLERS_SEED")) seed = static_cast<uint32_t>(std::strtoul(fixed, nullptr, 10));
+        if (const auto fixed = env::unsignedInteger("SETTLERS_SEED")) seed = *fixed;
         LOG_INFO("Nowa gra: ziarno mapy {} (powtórzenie: SETTLERS_SEED={})", seed, seed);
         world_->create(scene_, seed, diff);
     }
     setupParticles();   // emitery należą do sceny partii - przy nowej grze budowane od nowa
     // SETTLERS_AIFOG=0: AI zna całą mapę (bez mgły wojny AI) - do porównań.
-    if (const char* aiFog = std::getenv("SETTLERS_AIFOG")) world_->aiFogOfWar = std::atoi(aiFog) != 0;
+    if (const auto aiFog = env::flag("SETTLERS_AIFOG")) world_->aiFogOfWar = *aiFog;
     // Decyzje AI do logu ("[ai] ... buduje Tartak - ..."): w autoplayu albo z SETTLERS_AILOG=1.
-    world_->aiLog = std::getenv("SETTLERS_AUTOPLAY") || std::getenv("SETTLERS_AILOG");
+    world_->aiLog = env::isSet("SETTLERS_AUTOPLAY") || env::flag("SETTLERS_AILOG").value_or(false);
 
     debugNavEntity_ = scene_->createEntity("debug_nav");
     {
@@ -292,8 +294,8 @@ void SettlersApp::startNewGame(bool spectator) {
     world_->aiEnabled = true;
     world_->aiControlsPlayer = spectator;
     // Mgła wojny w zwykłej grze (w pokazie AI widz ogląda całą mapę; SETTLERS_NOFOG=1 wyłącza - zrzuty, testy).
-    world_->fogOfWar = (!spectator && !std::getenv("SETTLERS_NOFOG") && !std::getenv("SETTLERS_AUTOPLAY")) ||
-                       std::getenv("SETTLERS_FOG");   // SETTLERS_FOG=1: mgła także w autoplay (pomiar wydajności)
+    world_->fogOfWar = (!spectator && !env::flag("SETTLERS_NOFOG").value_or(false) && !env::isSet("SETTLERS_AUTOPLAY")) ||
+                       env::flag("SETTLERS_FOG").value_or(false);   // SETTLERS_FOG=1: mgła także w autoplay (pomiar wydajności)
     spectator_ = spectator;
     gameSpeed_ = spectator ? 4 : 1;
     updateSpeedButton();
@@ -430,12 +432,12 @@ void SettlersApp::update(float dt, Engine& e) {
     // Pomocnicze (zrzuty ekranu): SETTLERS_HOVERBAR=<n> - po chwili kursor nad n-tym przyciskiem paska budowy
     // (0-8 budynki jak klawisze 1-9, -1 droga).
     static int hoverFrames = 0;
-    if (std::getenv("SETTLERS_PLACE") && placing_ && ++hoverFrames >= 30 && hoverFrames % 5 == 0) {
+    if (env::isSet("SETTLERS_PLACE") && placing_ && ++hoverFrames >= 30 && hoverFrames % 5 == 0) {
         pushMouseMotion(screenW_ * 0.5f, screenH_ * 0.55f);
     }
-    if (const char* hb = std::getenv("SETTLERS_HOVERBAR"); hb && ++hoverFrames >= 30 && hoverFrames % 5 == 0) {
+    if (const auto hb = env::integer("SETTLERS_HOVERBAR"); hb && ++hoverFrames >= 30 && hoverFrames % 5 == 0) {
         float hx, hy;
-        const int n = std::atoi(hb);
+        const int n = *hb;
         if (buildBarSlotCenter(n < 0 ? kBarRoad : n, hx, hy)) pushMouseMotion(hx, hy);
     }
 
@@ -580,7 +582,7 @@ namespace {
 const Vec3 kSkyAmbient{0.70f, 0.78f, 0.95f};
 const Vec3 kGroundAmbient{0.50f, 0.46f, 0.36f};
 float ambientStrengthOverride() {   // SETTLERS_AMBIENT=<siła> - strojenie bez przebudowy
-    static const float v = [] { const char* s = std::getenv("SETTLERS_AMBIENT"); return s ? std::strtof(s, nullptr) : 0.0f; }();
+    static const float v = env::number("SETTLERS_AMBIENT").value_or(0.0f);
     return v;
 }
 constexpr float kAmbientDay = 0.45f;   // 0,35 - wyraźna rzeźba, 0,55 - płaski obraz (zrzuty porównawcze)

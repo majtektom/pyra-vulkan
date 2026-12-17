@@ -303,8 +303,8 @@ sensowne domyślne wartości:
 * viewport i scissor jako stan dynamiczny.
 
 ```cpp
-const vk::ShaderModule vert(device, "bin/assets/shaders/skybox/skybox.vert.spv");
-const vk::ShaderModule frag(device, "bin/assets/shaders/skybox/skybox.frag.spv");
+const vk::ShaderModule vert(device, "bin/shaders/skybox/skybox.vert.spv");
+const vk::ShaderModule frag(device, "bin/shaders/skybox/skybox.frag.spv");
 
 layout_ = vk::createPipelineLayout(device, {descriptorSetLayout}, sizeof(Push),
                                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

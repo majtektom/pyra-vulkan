@@ -15,6 +15,7 @@
 #include "physics_demo.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "core/env.h"
 
 namespace physdemo {
 
@@ -72,11 +73,11 @@ bool PhysicsDemo::initialize() {
     createGroundMesh();
     buildScene();
 
-    test_ = std::getenv("PHYS_TEST") != nullptr;
-    if (const char* d = std::getenv("PHYS_DEBUG")) debugMode_ = std::clamp(std::atoi(d), 0, 3);
+    test_ = env::flag("PHYS_TEST").value_or(false);
+    if (const auto d = env::integer("PHYS_DEBUG")) debugMode_ = std::clamp(*d, 0, 3);
     if (test_) showHelp_ = false;
     // PHYS_LOOK=ex,ey,ez,tx,ty,tz - kamera od startu (zrzuty ekranu wybranej części sceny).
-    if (const char* look = std::getenv("PHYS_LOOK")) {
+    if (const char* look = env::get("PHYS_LOOK")) {
         float v[6];
         if (std::sscanf(look, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
             lookAt({v[0], v[1], v[2]}, {v[3], v[4], v[5]});

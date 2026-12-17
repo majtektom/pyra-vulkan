@@ -12,7 +12,7 @@
 #     bin/libengine3d.so            silnik - szukany obok binarki (RUNPATH $ORIGIN)
 #     bin/libengine3d_physics.so    silnik fizyki (osobny moduł)
 #     bin/libengine3d_profiling.so  Profiler/PROFILE_SCOPE (osobny moduł)
-#     bin/assets/shaders/           skompilowane shadery SPIR-V
+#     bin/shaders/                  skompilowane shadery SPIR-V
 #     assets/...                    tylko katalogi używane przez grę
 #
 # U odbiorcy potrzebne są tylko: sterownik karty z Vulkan 1.3 (Mesa / NVIDIA), SDL3, SDL3_ttf i SDL3_image
@@ -51,9 +51,9 @@ podman run --rm -v "$ROOT":/src:Z -w /src "$IMAGE" bash -euc "
 
 echo "== Składanie paczki w $PKG =="
 rm -rf "$PKG"
-mkdir -p "$PKG/bin/assets" "$PKG/assets/sound"
+mkdir -p "$PKG/bin" "$PKG/assets/sound"
 cp "$ROOT/$OUT_BIN/$EXAMPLE" "$ROOT/$OUT_BIN/libengine3d.so" "$ROOT/$OUT_BIN/libengine3d_physics.so" "$ROOT/$OUT_BIN/libengine3d_profiling.so" "$PKG/bin/"
-cp -r "$ROOT/$OUT_BIN/assets/shaders" "$PKG/bin/assets/"
+cp -r "$ROOT/$OUT_BIN/shaders" "$PKG/bin/"
 # Assety używane przez Osadników (reszta katalogu assets/ to modele i tekstury innych przykładów).
 for d in fonts textures woda skydome; do cp -r "$ROOT/assets/$d" "$PKG/assets/"; done
 mkdir -p "$PKG/assets/teren"

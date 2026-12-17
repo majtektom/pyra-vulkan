@@ -3,6 +3,7 @@
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
 #include "core/logger.h"
+#include "render/shader_path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,10 +46,10 @@ void Renderer::RendererImpl::destroyBloomTargets() {
 // Sampler, układ deskryptorów (jeden obraz przez push descriptor), układ potoku i dwa potoki: próg i rozmycie.
 // Ustawienia z ENGINE_BLOOM (0 wyłącza), ENGINE_BLOOM_INTENSITY, ENGINE_BLOOM_THRESHOLD, ENGINE_BLOOM_KNEE.
 void Renderer::RendererImpl::createBloomResources() {
-    if (const char* env = std::getenv("ENGINE_BLOOM")) bloomEnabled_ = std::atoi(env) != 0;
-    if (const char* env = std::getenv("ENGINE_BLOOM_INTENSITY")) bloomIntensity_ = static_cast<float>(std::atof(env));
-    if (const char* env = std::getenv("ENGINE_BLOOM_THRESHOLD")) bloomThreshold_ = static_cast<float>(std::atof(env));
-    if (const char* env = std::getenv("ENGINE_BLOOM_KNEE")) bloomKnee_ = static_cast<float>(std::atof(env));
+    bloomEnabled_ = env::flag("ENGINE_BLOOM").value_or(bloomEnabled_);
+    bloomIntensity_ = env::number("ENGINE_BLOOM_INTENSITY").value_or(bloomIntensity_);
+    bloomThreshold_ = env::number("ENGINE_BLOOM_THRESHOLD").value_or(bloomThreshold_);
+    bloomKnee_ = env::number("ENGINE_BLOOM_KNEE").value_or(bloomKnee_);
     bloomIntensity_ = std::max(bloomIntensity_, 0.0f);
     bloomKnee_ = std::max(bloomKnee_, 0.0f);
 
@@ -57,9 +58,9 @@ void Renderer::RendererImpl::createBloomResources() {
     bloomSetLayout_ = createPushSamplerSetLayout(device, VK_SHADER_STAGE_FRAGMENT_BIT, 1);
     bloomLayout_ = vk::createPipelineLayout(device, {bloomSetLayout_}, sizeof(BloomPush), VK_SHADER_STAGE_FRAGMENT_BIT,
                                            "bloom");
-    const vk::ShaderModule vert(device, "bin/assets/shaders/post/tonemap.vert.spv");
-    const vk::ShaderModule prefilter(device, "bin/assets/shaders/post/bloom_prefilter.frag.spv");
-    const vk::ShaderModule blur(device, "bin/assets/shaders/post/bloom_blur.frag.spv");
+    const vk::ShaderModule vert(device, shaderPath("post/tonemap.vert.spv"));
+    const vk::ShaderModule prefilter(device, shaderPath("post/bloom_prefilter.frag.spv"));
+    const vk::ShaderModule blur(device, shaderPath("post/bloom_blur.frag.spv"));
     bloomPrefilterPipeline_ = vk::GraphicsPipelineBuilder()
         .shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
         .shader(VK_SHADER_STAGE_FRAGMENT_BIT, prefilter, "prefilterMain")
@@ -78,10 +79,9 @@ void Renderer::RendererImpl::createBloomResources() {
 
 void Renderer::RendererImpl::destroyBloomResources() {
     VkDevice device = vulkanContext_->device();
-    if (bloomPrefilterPipeline_) { vkDestroyPipeline(device, bloomPrefilterPipeline_, nullptr); bloomPrefilterPipeline_ = VK_NULL_HANDLE; }
-    if (bloomBlurPipeline_) { vkDestroyPipeline(device, bloomBlurPipeline_, nullptr); bloomBlurPipeline_ = VK_NULL_HANDLE; }
-    if (bloomLayout_) { vkDestroyPipelineLayout(device, bloomLayout_, nullptr); bloomLayout_ = VK_NULL_HANDLE; }
-    if (bloomSetLayout_) { vkDestroyDescriptorSetLayout(device, bloomSetLayout_, nullptr); bloomSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, bloomPrefilterPipeline_, bloomBlurPipeline_);
+    vk::destroyPipelineLayout(device, bloomLayout_);
+    vk::destroyDescriptorSetLayout(device, bloomSetLayout_);
     bloomSampler_.reset();
     destroyBloomTargets();
 }

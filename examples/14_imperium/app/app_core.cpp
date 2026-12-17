@@ -1,5 +1,7 @@
 // Rdzeń aplikacji: start, nowa gra, pętla klatki (stały krok symulacji x prędkość), tryby, zapis gry.
 #include "app/app_internal.h"
+#include "render/shader_path.h"
+#include "core/env.h"
 
 #include <chrono>
 
@@ -35,12 +37,12 @@ bool ImperiumApp::initialize() {
     settingsWindow_->applyAll(true);
 
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    if (const char* s = std::getenv("IMP_SEED")) seed = static_cast<uint32_t>(std::strtoul(s, nullptr, 10));
+    if (const auto s = env::unsignedInteger("IMP_SEED")) seed = *s;
     newGame(seed);
     setMode(Mode::Menu);
 
-    if (const char* open = std::getenv("IMP_OPEN")) {
-        const std::string what = open;
+    if (const auto open = env::string("IMP_OPEN")) {
+        const std::string& what = *open;
         if (what == "game" || what == "tech" || what == "economy") {
             setMode(Mode::Game);
             gameStarted_ = true;
@@ -54,23 +56,23 @@ bool ImperiumApp::initialize() {
             gui_->setActive(settingsWindow_->window()->name());
         }
     }
-    if (const char* a = std::getenv("IMP_AUTOPLAY")) {
-        autoplaySeconds_ = static_cast<float>(std::atof(a));
-        speed_ = std::getenv("IMP_SPEED") ? std::max(1, std::atoi(std::getenv("IMP_SPEED"))) : 8;
+    if (const auto a = env::number("IMP_AUTOPLAY")) {
+        autoplaySeconds_ = *a;
+        speed_ = std::max(1, env::integer("IMP_SPEED").value_or(8));
         ai_[kPlayer] = std::make_unique<RivalAi>(kPlayer);
         ai_[kPlayer]->log = ai_[kRival]->log = true;
         setMode(Mode::Game);
         gameStarted_ = true;
         LOG_INFO("[autoplay] {} s gry, prędkość x{}", autoplaySeconds_, speed_);
     }
-    if (std::getenv("IMP_SHOWCASE")) showcase();
-    if (std::getenv("IMP_OPEN") && std::string(std::getenv("IMP_OPEN")) == "stats") {
+    if (env::flag("IMP_SHOWCASE").value_or(false)) showcase();
+    if (env::string("IMP_OPEN") == "stats") {
         setMode(Mode::Game);
         gameStarted_ = true;
         showStats_ = true;
     }
-    if (const char* d = std::getenv("IMP_CAMERA")) cam_.setDistance(static_cast<float>(std::atof(d)));
-    if (std::getenv("IMP_UITEST")) startUiTest();
+    if (const auto d = env::number("IMP_CAMERA")) cam_.setDistance(*d);
+    if (env::flag("IMP_UITEST").value_or(false)) startUiTest();
     engine_.onUpdate = [this](float dt, Engine& e) { update(dt, e); };
     return true;
 }
@@ -140,7 +142,7 @@ void ImperiumApp::setupSkyAndWater() {
     sky.timeOfDay = 11.0f;
     sky.cloudCoverage = 0.35f;
     sky.enableSunLight = true;
-    skydome_->configure(sky, "bin/assets/shaders/skydome", "skydome");
+    skydome_->configure(sky, shaderPath("skydome"), "skydome");
     skydome_->setEnabled(true);
     renderer_->addFeature(skydome_);
     ocean_ = std::make_shared<OceanRenderer>();
@@ -151,7 +153,7 @@ void ImperiumApp::setupSkyAndWater() {
     oc.waveSpeed = 0.7f;
     oc.waveFrequency = 8.0f;
     oc.foamThreshold = 2.5f;
-    ocean_->configure(oc, "bin/assets/shaders/ocean", "ocean");
+    ocean_->configure(oc, shaderPath("ocean"), "ocean");
     ocean_->setEnabled(true);
     renderer_->addFeature(ocean_);
 }
@@ -273,13 +275,13 @@ void ImperiumApp::update(float dt, Engine& e) {
 
 // Ustawienia gracza z pliku (w trybach testowych - domyślne).
 void ImperiumApp::loadSettings() {
-    if (std::getenv("IMP_UITEST") || std::getenv("IMP_AUTOPLAY")) return;
+    if (env::flag("IMP_UITEST").value_or(false) || env::isSet("IMP_AUTOPLAY")) return;
     settings_.load("save/imperium_settings.json");
 }
 
 // Zapis ustawień (po zamknięciu okna Ustawienia).
 void ImperiumApp::saveSettings() {
-    if (std::getenv("IMP_UITEST") || std::getenv("IMP_AUTOPLAY")) return;
+    if (env::flag("IMP_UITEST").value_or(false) || env::isSet("IMP_AUTOPLAY")) return;
     settings_.save("save/imperium_settings.json");
 }
 

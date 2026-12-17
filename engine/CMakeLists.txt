@@ -71,8 +71,11 @@ add_library(engine3d SHARED
     render/renderer_occlusion.cpp
     render/renderer_ao.cpp
     render/renderer_raytracing.cpp
-    render/renderer_rt_passes.cpp
+    render/ray_tracer.cpp
+    render/ray_tracer_scene.cpp
+    render/ray_tracer_passes.cpp
     render/renderer_ibl.cpp
+    render/image_based_lighting.cpp
     render/renderer_lights.cpp
     render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
@@ -306,12 +309,12 @@ add_shader_bundle(
     gtao_blur.comp.slang=ao/gtao.slang@mainBlur
 )
 
-# Śledzenie promieni (ray query, renderer_raytracing.cpp / renderer_rt_passes.cpp): cienie i oświetlenie RT.
+# Śledzenie promieni (ray query, RayTracer - render/ray_tracer*.cpp): cienie, oświetlenie i odbicia RT.
 add_shader_bundle(
     rt
     rt_shadows.comp.slang=rt/rt_shadows.slang@mainShadows
-    rt_shadow_window.comp.slang=rt/rt_shadows.slang@mainShadowWindow
-    rt_shadow_blur.comp.slang=rt/rt_shadows.slang@mainShadowBlur
+    rt_shadow_window.comp.slang=rt/rt_shadow_window.slang@mainShadowWindow
+    rt_shadow_blur.comp.slang=rt/rt_shadow_blur.slang@mainShadowBlur
     rt_skin.comp.slang=rt/rt_skin.slang@mainSkin
     rt_gi_trace.comp.slang=rt/rt_gi.slang@mainTrace
     rt_gi_shade.comp.slang=rt/rt_gi_denoise.slang@mainShade
@@ -366,7 +369,8 @@ if(ENGINE3D_HAS_KTX)
     endif()
 endif()
 
-# Shadery ładowane są względnie: bin/assets/shaders/... (od katalogu, z którego uruchamia się grę).
+# Shadery: źródła w engine/shaders/, SPIR-V w bin/shaders/... - kod bierze ścieżkę z shaderPath (render/shader_path.h),
+# względnie od katalogu, z którego uruchamia się grę.
 
 target_include_directories(engine3d
     PUBLIC

@@ -7,6 +7,7 @@
 #include "render/pipeline_builder.h"
 #include "render/vulkan_util.h"
 #include "feature/font/utf8.h"
+#include "render/shader_path.h"
 
 namespace engine3d {
 
@@ -22,7 +23,7 @@ void TextOverlayRenderer::init(Renderer* renderer) {
 
     device_ = device;
 
-    std::string shaderDir = "bin/assets/shaders/text_overlay/";
+    std::string shaderDir = shaderPath("text_overlay/");
     const vk::ShaderModule vert(device, shaderDir + "text.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "text.frag.spv");
 
@@ -242,18 +243,9 @@ void TextOverlayRenderer::cleanup() {
     }
     releaseFontResources();
     retiredFontResources_.clear();
-    if (pipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-    }
-    if (pipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
-        pipelineLayout_ = VK_NULL_HANDLE;
-    }
-    if (descriptorSetLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device_, descriptorSetLayout_, nullptr);
-        descriptorSetLayout_ = VK_NULL_HANDLE;
-    }
+    vk::destroyPipeline(device_, pipeline_);
+    vk::destroyPipelineLayout(device_, pipelineLayout_);
+    vk::destroyDescriptorSetLayout(device_, descriptorSetLayout_);
     ready_ = false;
     fontLoaded_ = false;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <type_traits>
 
 #include "render/backend/debug_utils.h"
 
@@ -83,6 +84,66 @@ inline void imageBarrier(VkCommandBuffer cmd, const ImageBarrier& barrier) { ima
 // Mipmapy: poziom 0 (już wgrany, w układzie TRANSFER_DST) jest kolejno zmniejszany o połowę (vkCmdBlitImage) do
 // poziomów 1..mipLevels-1. Na końcu wszystkie poziomy są w układzie do odczytu w shaderze.
 void generateMipmaps(VkCommandBuffer cmd, VkImage image, uint32_t width, uint32_t height, uint32_t mipLevels);
+// Niszczenie obiektów urządzenia przy sprzątaniu: obiekt jest niszczony tylko, jeśli istnieje, a uchwyt wraca do
+// VK_NULL_HANDLE - drugie wywołanie (np. cleanup po nieudanej inicjalizacji albo przed odtworzeniem potoku) nic
+// nie robi. Jeden szablon dla każdego typu uchwytu: typ bierze się z funkcji niszczącej Vulkana
+// (void vkDestroyX(VkDevice, X, const VkAllocationCallbacks*)), więc pomylenie uchwytów nie skompiluje się.
+// Przykład: vk::destroyHandles(device, vkDestroySampler, samplerA_, samplerB_).
+template <class Handle, class... Handles>
+void destroyHandles(VkDevice device, void (*destroy)(VkDevice, Handle, const VkAllocationCallbacks*), Handles&... handles) {
+    static_assert((std::is_same_v<Handles, Handle> && ...), "uchwyty muszą mieć typ niszczony przez tę funkcję");
+    ((handles != VK_NULL_HANDLE ? destroy(device, handles, nullptr) : void()), ...);
+    ((handles = VK_NULL_HANDLE), ...);
+}
+// Najczęstsze przypadki pod czytelnymi nazwami: vk::destroyPipeline(device, a_, b_, c_).
+template <class... Handles> void destroyPipeline(VkDevice device, Handles&... handles) {
+    destroyHandles(device, vkDestroyPipeline, handles...);
+}
+template <class... Handles> void destroyPipelineLayout(VkDevice device, Handles&... handles) {
+    destroyHandles(device, vkDestroyPipelineLayout, handles...);
+}
+template <class... Handles> void destroyDescriptorSetLayout(VkDevice device, Handles&... handles) {
+    destroyHandles(device, vkDestroyDescriptorSetLayout, handles...);
+}
+// Opis jednego deskryptora obrazu (tekstura z samplerem, obraz do próbkowania albo do zapisu z compute) pod
+// bindingiem binding. dstSet - set do vkUpdateDescriptorSets (dla push descriptors zostaje pusty), arrayElement -
+// miejsce w tablicy (bindless). Jedno miejsce zamiast ręcznego wypełniania VkWriteDescriptorSet w każdym przebiegu.
+inline VkWriteDescriptorSet imageWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info,
+                                       VkDescriptorSet dstSet = VK_NULL_HANDLE, uint32_t arrayElement = 0) {
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = dstSet;
+    w.dstBinding = binding;
+    w.dstArrayElement = arrayElement;
+    w.descriptorType = type;
+    w.descriptorCount = 1;
+    w.pImageInfo = info;
+    return w;
+}
+// Opis jednego deskryptora bufora (uniform albo storage buffer) - jak imageWrite.
+inline VkWriteDescriptorSet bufferWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorBufferInfo* info,
+                                        VkDescriptorSet dstSet = VK_NULL_HANDLE) {
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = dstSet;
+    w.dstBinding = binding;
+    w.descriptorType = type;
+    w.descriptorCount = 1;
+    w.pBufferInfo = info;
+    return w;
+}
+// Opis struktury przyspieszającej (TLAS) dla śledzenia promieni - jej uchwyt jest w strukturze pNext (as).
+inline VkWriteDescriptorSet accelerationStructureWrite(uint32_t binding,
+                                                       const VkWriteDescriptorSetAccelerationStructureKHR* as) {
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.pNext = as;
+    w.dstBinding = binding;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    w.descriptorCount = 1;
+    return w;
+}
+
 // Push descriptors (Vulkan 1.4): deskryptory podawane wprost w buforze poleceń, bez puli i setów.
 // Set w layoucie potoku musi mieć flagę VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT.
 void pushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint bindPoint, VkPipelineLayout layout, uint32_t set,

@@ -44,6 +44,8 @@
 #include "render/material_system.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
+#include "render/shader_path.h"
+#include "core/env.h"
 
 
 using namespace engine3d;
@@ -112,7 +114,7 @@ void setupLightingAndSky(SceneContext& ctx) {
     cfg.directory = dir;
     cfg.size = 3500;
     cfg.verticalOffset = 100;
-    skybox->configure(cfg, "bin/assets/shaders/skybox");
+    skybox->configure(cfg, shaderPath("skybox"));
     skybox->setTextureHandles(ctx.renderer->loadTexture("skybox_fb", dir + "/box_12.dds"),
                               ctx.renderer->loadTexture("skybox_lr", dir + "/box_34.dds"),
                               ctx.renderer->loadTexture("skybox_top", dir + "/box_5.dds"));
@@ -458,9 +460,9 @@ void setupCamera(SceneContext& ctx) {
     camera->getOwner()->transform().position = {-60.0f, 15.0f, -62.0f};
     camera->target = {0.5f, 0.0f, 0.5f};
     // FLY_CAMERA=x,y,z,celX,celY,celZ - inne miejsce startu (zrzuty ekranu konkretnego fragmentu sceny).
-    if (const char* env = std::getenv("FLY_CAMERA")) {
+    if (const char* place = env::get("FLY_CAMERA")) {
         Vec3 p{}, t{};
-        if (std::sscanf(env, "%f,%f,%f,%f,%f,%f", &p.x, &p.y, &p.z, &t.x, &t.y, &t.z) == 6) {
+        if (std::sscanf(place, "%f,%f,%f,%f,%f,%f", &p.x, &p.y, &p.z, &t.x, &t.y, &t.z) == 6) {
             camera->getOwner()->transform().position = p;
             camera->target = t;
         }
@@ -590,7 +592,7 @@ int main() {
     // Panel debugowania renderera (F6) - jedyne okno GUI w tym przykładzie.
     auto gui = createGui(engine);
     RenderDebugWindow renderDebug(*gui, engine);
-    if (const char* v = std::getenv("FLY_RENDER_DEBUG"); v && v[0] == '1') renderDebug.toggle();
+    if (env::flag("FLY_RENDER_DEBUG").value_or(false)) renderDebug.toggle();
 
     // Logika co klatkę.
     engine.onUpdate = [&](float dt, Engine& e) {

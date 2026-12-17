@@ -2,7 +2,7 @@
 /**
  * hiz_occlusion.h - "czy ten obiekt na pewno jest zasłonięty?" z głębokości narysowanej klatkę (kilka klatek) temu.
  *
- * Po G-Bufferze compute shader (assets/shaders/occlusion/depth_tiles.slang) dzieli ekran na kafle 16 x 16 pikseli
+ * Po G-Bufferze compute shader (engine/shaders/occlusion/depth_tiles.slang) dzieli ekran na kafle 16 x 16 pikseli
  * i zapisuje dla każdego najbliższą i najdalszą głębokość. CPU czyta te liczby z ukończonej klatki i przed
  * rysowaniem G-Buffera sprawdza każdą paczkę: jeśli najbliższy punkt jej pudełka jest dalej niż NAJDALSZY piksel
  * w każdym kaflu, który pudełko zakrywa, to wszystko, co tam narysowano, leży przed obiektem - obiektu nie widać

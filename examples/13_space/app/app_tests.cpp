@@ -12,6 +12,7 @@
 #include "core/logger.h"
 #include "feature/gui/shape_overlay.h"
 #include "sim/kepler.h"
+#include "core/env.h"
 
 namespace space {
 
@@ -335,7 +336,7 @@ void SpaceApp::runTestStep() {
     }
     if (f == 1710) {
         newGame();
-        if (!std::getenv("SPACE_SPEED")) autoSpeed_ = 8.0f;
+        if (!engine3d::env::isSet("SPACE_SPEED")) autoSpeed_ = 8.0f;
         autopilot_.start(AutoTask::Mission);
     }
     if (f < 1730) return;
@@ -368,7 +369,7 @@ void SpaceApp::runTestStep() {
         check("misja wykonana", missionComplete_);
         LOG_INFO("[test] koniec, błędów: {}", testErrors_);
         test_ = false;
-        if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
+        if (!engine3d::env::flag("SPACE_TEST_KEEP").value_or(false)) engine_.requestQuit();
     }
 }
 
@@ -507,7 +508,7 @@ void SpaceApp::runTutorialTest() {
         } else if (phase == 1 && f % 120 == 0) {
             LOG_INFO("[test] koniec, błędów: {}", testErrors_);
             phase = 2;
-            if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
+            if (!engine3d::env::flag("SPACE_TEST_KEEP").value_or(false)) engine_.requestQuit();
         }
         return;
     }
@@ -516,7 +517,7 @@ void SpaceApp::runTutorialTest() {
         LOG_INFO("[test] samouczek zatrzymany na kroku: {}", tutorialTitle(tutorialStep_));
         LOG_INFO("[test] koniec, błędów: {}", testErrors_);
         tutorialTest_ = false;
-        if (!std::getenv("SPACE_TEST_KEEP")) engine_.requestQuit();
+        if (!engine3d::env::flag("SPACE_TEST_KEEP").value_or(false)) engine_.requestQuit();
     }
 }
 

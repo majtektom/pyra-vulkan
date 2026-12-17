@@ -89,14 +89,8 @@ void GridRenderer::init(Renderer* renderer) {
 // cleanup niszczy pipeline, layout i bufor wierzcholkow.
 void GridRenderer::cleanup(VkDevice device) {
     vertexBuffer_.reset();
-    if (pipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device, pipeline_, nullptr);
-        pipeline_ = VK_NULL_HANDLE;
-    }
-    if (pipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
-        pipelineLayout_ = VK_NULL_HANDLE;
-    }
+    vk::destroyPipeline(device, pipeline_);
+    vk::destroyPipelineLayout(device, pipelineLayout_);
     ready_ = false;
 }
 

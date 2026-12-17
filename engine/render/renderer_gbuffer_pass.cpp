@@ -1,4 +1,6 @@
 #include "render/renderer_impl.h"
+#include "render/ray_tracer.h"
+#include "render/shader_path.h"
 
 #include <cmath>
 #include <cstddef>
@@ -252,7 +254,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
     destroyAoResources();
-    destroyRayTracingImages();
+    rayTracer_->destroyImages();
     for (int f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
             gbufferImages_[a][f].reset();
@@ -260,14 +262,13 @@ void Renderer::RendererImpl::cleanupGBuffer() {
         }
     }
     gbufferSampler_.reset();
-    if (gbufferPipeline_) { vkDestroyPipeline(device, gbufferPipeline_, nullptr); gbufferPipeline_ = VK_NULL_HANDLE; }
-    if (gbufferPipelineLayout_) { vkDestroyPipelineLayout(device, gbufferPipelineLayout_, nullptr); gbufferPipelineLayout_ = VK_NULL_HANDLE; }
-    if (gbufferSkinnedPipeline_) { vkDestroyPipeline(device, gbufferSkinnedPipeline_, nullptr); gbufferSkinnedPipeline_ = VK_NULL_HANDLE; }
-    if (gbufferDoubleSidedPipeline_) { vkDestroyPipeline(device, gbufferDoubleSidedPipeline_, nullptr); gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE; }
-    if (gbufferSkinnedPipelineLayout_) { vkDestroyPipelineLayout(device, gbufferSkinnedPipelineLayout_, nullptr); gbufferSkinnedPipelineLayout_ = VK_NULL_HANDLE; }
-    if (deferredPipeline_) { vkDestroyPipeline(device, deferredPipeline_, nullptr); deferredPipeline_ = VK_NULL_HANDLE; }
-    if (deferredPipelineLayout_) { vkDestroyPipelineLayout(device, deferredPipelineLayout_, nullptr); deferredPipelineLayout_ = VK_NULL_HANDLE; }
-    if (deferredDescriptorSetLayout_) { vkDestroyDescriptorSetLayout(device, deferredDescriptorSetLayout_, nullptr); deferredDescriptorSetLayout_ = VK_NULL_HANDLE; }
+    vk::destroyPipeline(device, gbufferPipeline_);
+    vk::destroyPipelineLayout(device, gbufferPipelineLayout_);
+    vk::destroyPipeline(device, gbufferSkinnedPipeline_, gbufferDoubleSidedPipeline_);
+    vk::destroyPipelineLayout(device, gbufferSkinnedPipelineLayout_);
+    vk::destroyPipeline(device, deferredPipeline_);
+    vk::destroyPipelineLayout(device, deferredPipelineLayout_);
+    vk::destroyDescriptorSetLayout(device, deferredDescriptorSetLayout_);
 }
 
 // Obrazy G-Buffera w rozdzielczości ekranu, osobne na każdą klatkę w locie (kolor, normalna, materiał, pozycja świata
@@ -297,7 +298,7 @@ void Renderer::RendererImpl::createGBufferResources() {
     createGBufferSkinnedPipeline();
     createDeferredPipeline();
     createAoResources();
-    createRayTracingImages();
+    rayTracer_->createImages(swapchain_->extent());
 }
 
 // Wspólne ustawienia potoków G-Buffera: 4 cele koloru (formaty z gbufferAttachmentFormat) bez mieszania,
@@ -324,7 +325,7 @@ VkPipelineLayout Renderer::RendererImpl::createGBufferPipelineLayout(const std::
 // Potoki G-Buffera zwykłych siatek: jednostronny (odrzuca tylne ściany) i dwustronny (liście, tkaniny - Material::cullMode).
 void Renderer::RendererImpl::createGBufferPipeline() {
     VkDevice device = vulkanContext_->device();
-    const std::string shaderDir = "bin/assets/shaders/gbuffer/";
+    const std::string shaderDir = shaderPath("gbuffer/");
     const vk::ShaderModule vert(device, shaderDir + "gbuffer.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "gbuffer.frag.spv");
 
@@ -346,7 +347,7 @@ void Renderer::RendererImpl::createGBufferPipeline() {
 // wierzchołków z kośćmi i wagami (SkinVertex).
 void Renderer::RendererImpl::createGBufferSkinnedPipeline() {
     VkDevice device = vulkanContext_->device();
-    const std::string shaderDir = "bin/assets/shaders/gbuffer_skinned/";
+    const std::string shaderDir = shaderPath("gbuffer_skinned/");
     const vk::ShaderModule vert(device, shaderDir + "gbuffer_skinned.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "gbuffer_skinned.frag.spv");
 

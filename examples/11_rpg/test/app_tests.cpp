@@ -19,6 +19,7 @@
 #include "core/logger.h"
 #include "feature/gui/gui.h"
 #include "object/terrain/terrain_component.h"
+#include "core/env.h"
 
 namespace rpg {
 
@@ -366,7 +367,7 @@ void RpgApp::runUiTest(float dt) {
         uiCheck("W + Spacja - sprint (sprint_loop)", gaitClip[2] == clip::kSprint);
     } else if (f == 226) {
         LOG_INFO("[uitest] koniec, błędów: {}", uiErrors_);
-        if (!std::getenv("RPG_UITEST_KEEP")) requestQuit();
+        if (!env::flag("RPG_UITEST_KEEP").value_or(false)) requestQuit();
     }
 }
 
@@ -829,7 +830,7 @@ void RpgApp::updateAutoplay(float dt) {
     if (world_.time >= autoplaySeconds_ || (doneAt >= 0.0f && world_.time - doneAt > 5.0f)) {
         LOG_INFO("[autoplay] koniec: t={:.0f}s, etap: {}, zgony {}", world_.time, world_.objectiveText(), world_.hero.deaths);
         autoplaySeconds_ = 0.0f;
-        if (!std::getenv("RPG_AUTOPLAY_KEEP")) requestQuit();
+        if (!env::flag("RPG_AUTOPLAY_KEEP").value_or(false)) requestQuit();
     }
 }
 
