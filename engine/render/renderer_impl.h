@@ -26,6 +26,7 @@
 #include "profiling/profiler.h"
 #include "core/env.h"
 #include "core/job_system.h"
+#include "render/mesh_detail.h"
 #include "render/backend/gpu_profiler.h"
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
@@ -206,6 +207,7 @@ public:
     struct ShadowDraw {
         const RenderPacket* packet = nullptr;
         ShadowDrawKind kind = ShadowDrawKind::Mesh;
+        float alphaCutoff = 0.0f;               // > 0: obiekt z dziurami z alfy (shadowAlphaCutoff) - potok z testem alfy
         Vec3 center{}, extent{};                // granice paczki (świat): środek i połowa rozmiaru
     };
     void recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene);
@@ -223,21 +225,39 @@ public:
         int cubeFace = -1;             // światło punktowe: ściana kostki 0..5 (kafelek w ćwiartce)
         float extraMargin = 0.0f;      // dodatkowy zapas wokół odbiorców (clip) - daleka kaskada do ponownego użycia
         float depthSlack = 0.0f;       // i w głębokości (jednostki świata)
-        std::vector<const ShadowDraw*> draws;
+        float resolution = 0.0f;       // bok tego widoku w tekselach (setShadowViewport) - wybór wersji siatki
+        struct Caster {
+            const ShadowDraw* draw = nullptr;
+            IndexRange range;          // pełna siatka albo uproszczona, gdy teksel tej mapy jest większy od jej błędu
+        };
+        std::vector<Caster> draws;
     };
     // Culling cieni: każda kaskada/światło lokalne niezależnie, potem nagrywanie w kolejności.
     void cullShadowCasters(ShadowCullTask& task);
     void drawShadowCasterList(VkCommandBuffer cmd, const ShadowCullTask& task);
-    void drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw, const Matrix4& lightViewProj,
-                          bool sun, uint32_t instanceBase = 0, uint32_t instanceCount = 0);
+    void drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw, IndexRange range,
+                          const Matrix4& lightViewProj, bool sun, uint32_t instanceBase = 0, uint32_t instanceCount = 0);
     void beginShadowLayer(VkCommandBuffer cmd, uint32_t layer);
     void setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace = -1);
+    static float shadowViewResolution(int atlasSlot, int cubeFace);
 
     // G-Buffer: obiekty nieprzezroczyste zapisują albedo, normalne, materiał i pozycję (oświetlenie - deferred).
-    void recordGBufferPass(VkCommandBuffer cmd, const RenderScene& scene, uint32_t imageIndex);
+    void recordGBufferPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
     void beginGBufferRendering(VkCommandBuffer cmd, uint32_t imageIndex);
-    void sortGBufferDraws(const RenderScene& scene);
-    void drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const RenderPacket& packet);
+    void sortGBufferDraws(const RenderScene& scene, const RenderView& view);
+    // Pola potrzebne do łączenia serii instancji są KOPIOWANE z paczki: gbufferBatchEnd czyta wtedy ten mały
+    // element tablicy, a nie skacze po paczkach (~400 B każda, rozrzucone w pamięci) - mniej chybień cache.
+    struct GBufferDraw {
+        VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka (grupowanie tych samych modeli)
+        uint32_t materialIndex = 0;             // rekord materiału (serie do instancingu - ten sam = identyczny materiał)
+        int group = 0;                          // 0 zwykłe, 1 animowane, 2 własny materiał (teren)
+        VkPipeline pipeline = VK_NULL_HANDLE;   // potok rysowania (gbufferMeshPipeline, animowany albo materiału)
+        IndexRange range;                       // pełna siatka albo uproszczona (render/mesh_detail.h)
+        const RenderPacket* packet = nullptr;
+    };
+    void drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const GBufferDraw& draw);
+    [[nodiscard]] bool backFacesVisible(const RenderPacket& packet) const;
+    [[nodiscard]] VkPipeline gbufferMeshPipeline(const RenderPacket& packet) const;
     // Rysuje paczki gbufferOrder_[begin, end) tej samej siatki i materiału jednym poleceniem z instancjami.
     void drawGBufferInstanced(VkCommandBuffer cmd, DrawBindCache& bound, size_t begin, size_t end);
     // Koniec serii paczek od `begin`, które można narysować razem (ta sama siatka, potok i materiał).
@@ -325,7 +345,7 @@ public:
     TextureHandle loadTextureFromMemory(const std::string& name, const std::vector<float>& data, uint32_t width, uint32_t height, bool mirroredRepeat);
 
     TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
-                                       uint32_t width, uint32_t height, bool mirroredRepeat);
+                                       uint32_t width, uint32_t height, bool mirroredRepeat, bool disableAlpha);
     TextureHandle loadTextureFromRgba8Mips(const std::string& name, const std::vector<std::vector<uint8_t>>& levels,
                                            uint32_t width, uint32_t height);
     bool bakeImpostor(const ImpostorBakeRequest& request, ImpostorBakeResult& result);   // renderer_impostor_bake.cpp
@@ -666,7 +686,11 @@ private:
     std::unordered_map<uint64_t, uint32_t> materialRecordIndex_;
     uint32_t materialsUsed_ = 0;                // rekordy zapisane w tej klatce (profiler)
     bool materialOverflowWarned_ = false;
-    uint32_t shadowDrawCalls_ = 0;             // polecenia rysowania cieni w tej klatce (profiler)                // ile macierzy zapisano w buforze bieżącej klatki
+    uint32_t shadowDrawCalls_ = 0;             // polecenia rysowania cieni w tej klatce (profiler)
+    uint64_t shadowTriangles_ = 0;             // i ich trójkąty (wszystkie kaskady i światła)
+    // Uproszczone siatki (render/mesh_detail.h): dopuszczalny błąd w pikselach obrazu (tekselach mapy cieni);
+    // ENGINE_MESH_DETAIL=<piksele>, 0 - zawsze pełne siatki (porównania).
+    float meshDetailPixels_ = 0.5f;
     bool instancingEnabled_ = true;             // ENGINE_INSTANCING=0 - każda paczka osobno (porównania)
     // Rezerwuje miejsce na `count` instancji w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
     GpuInstanceData* allocateInstances(uint32_t count, uint32_t& base);
@@ -744,19 +768,23 @@ private:
     VkImageView shadowMapView_ = VK_NULL_HANDLE;
     std::vector<VkImageView> shadowMapLayerViews_;
     VulkanSampler shadowSampler_;
-    VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
-    VkPipeline shadowSunPipeline_ = VK_NULL_HANDLE;
+    // Potoki cieni zwykłych i animowanych siatek: światła lokalne i słońce (depthClamp), każdy w wersji pełnej (bez
+    // shadera pikseli - karta zapisuje samą głębokość najszybszą ścieżką) i z testem alfy (liście, kraty).
+    struct ShadowPipelines {
+        VkPipeline local = VK_NULL_HANDLE, sun = VK_NULL_HANDLE;
+        VkPipeline localCutout = VK_NULL_HANDLE, sunCutout = VK_NULL_HANDLE;
+    };
+    ShadowPipelines shadowMesh_;
+    ShadowPipelines shadowSkinned_;
     // Cienie terenu teselowanego (terrain_shadow).
     VkPipeline terrainShadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline terrainShadowSunPipeline_ = VK_NULL_HANDLE;
-    VkPipelineLayout terrainShadowPipelineLayout_ = VK_NULL_HANDLE;          // jak shadowPipeline_, z depthClamp (kaskady słońca)
+    VkPipelineLayout terrainShadowPipelineLayout_ = VK_NULL_HANDLE;
     // Cienie materiałów z przemieszczeniem (displacement_shadow) - ta sama teselacja co obraz.
     VkPipeline displacementShadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline displacementShadowSunPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout displacementShadowPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline shadowSkinnedSunPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout shadowPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline shadowSkinnedPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout shadowSkinnedPipelineLayout_ = VK_NULL_HANDLE;
     VkImageLayout shadowMapLayout_ = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -774,15 +802,6 @@ private:
     // GBuffer pipeline
     VkPipelineLayout gbufferPipelineLayout_ = VK_NULL_HANDLE;
     // Kolejność rysowania (pamięć wektorów między klatkami - bez alokacji co klatkę).
-    // Pola potrzebne do łączenia serii instancji są KOPIOWANE z paczki: gbufferBatchEnd czyta wtedy ten mały
-    // element tablicy, a nie skacze po paczkach (~400 B każda, rozrzucone w pamięci) - mniej chybień cache.
-    struct GBufferDraw {
-        VkBuffer vertexBuffer = VK_NULL_HANDLE; // siatka (grupowanie tych samych modeli)
-        uint32_t materialIndex = 0;             // rekord materiału (serie do instancingu - ten sam = identyczny materiał)
-        int group = 0;                          // 0 zwykłe, 1 animowane, 2 własny materiał (teren)
-        VkPipeline pipeline = VK_NULL_HANDLE;   // potok materiału dla grupy 2 / dwustronny dla grupy 0
-        const RenderPacket* packet = nullptr;
-    };
     std::vector<GBufferDraw> gbufferOrder_;
     std::vector<GBufferDraw> gbufferUnsorted_;        // paczki przed sortowaniem (sortujemy same klucze)
     // Klucz sortowania (64 bity, układ w sortGBufferDraws) + numer paczki - radix sort (core/radix_sort.h).
@@ -816,11 +835,13 @@ private:
     std::vector<ShadowDraw> shadowUnsorted_;       // paczki cieni przed sortowaniem (sortujemy klucze)
     std::vector<SortKey64> shadowSortKeys_;
     std::vector<const RenderPacket*> shadowPacketPtrs_;
-    VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
+    VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;         // zwykłe siatki z odrzucaniem pikseli (alfa, przejście LOD)
+    VkPipeline gbufferOpaquePipeline_ = VK_NULL_HANDLE;   // pełne siatki - bez discard (gbufferMeshPipeline)
 
     // GBuffer skinned pipeline
     VkPipelineLayout gbufferSkinnedPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline gbufferSkinnedPipeline_ = VK_NULL_HANDLE;
+    VkPipeline gbufferSkinnedDoubleSidedPipeline_ = VK_NULL_HANDLE;   // postać z otwartą siatką i materiałem dwustronnym
     VkPipeline gbufferDoubleSidedPipeline_ = VK_NULL_HANDLE;   // jak gbufferPipeline_, bez odrzucania tylnych ścian (Material::cullMode = Disabled)
 
     // Deferred lighting pipeline

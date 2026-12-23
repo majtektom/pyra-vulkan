@@ -63,7 +63,7 @@ std::vector<StaticModelLodLevel> bushLods() {
 // Trawa: 18 trójkątów, więc tylko granica widoczności - dalej kępy i tak mają poniżej piksela.
 std::vector<StaticModelLodLevel> grassLods() { return {{.distance = 500.0f, .hide = true}}; }
 
-// Impostory drzew (object/impostor.h): od tej odległości drzewo to 7 prostokątów z wypieczonym obrazem modelu
+// Impostory drzew (object/impostor.h): od tej odległości drzewo to prostokąt z wypieczonym obrazem modelu
 // zamiast setek kartek liści. GAME08_IMPOSTOR=<odległość> - inna granica, 0 - bez impostorów (porównania).
 float impostorDistance() {
     return env::number("GAME08_IMPOSTOR").value_or(300.0f);

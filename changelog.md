@@ -12,6 +12,29 @@
   (rozmycie à-trous: 13 próbek w rombie zamiast 25, geometria w RGBA16F zamiast RGBA32F); odbicia RT 0,12 -> 0,05 ms,
   gdy żadna powierzchnia w kadrze nie potrzebuje promienia (odszumianie przez `vkCmdDispatchIndirect`); TLAS nie jest
   budowany, gdy lista obiektów się nie zmieniła (0,10 -> 0 ms w nieruchomej scenie).
+- Silnik - szybsze cienie i G-Buffer bez widocznej zmiany obrazu (RTX 3060 Ti, 1440 x 900, czas GPU klatki): 11_rpg 4,7 -> 3,2 ms
+  (cienie 1,45 -> 0,20), 08_game 3,3 -> 2,7 ms (cienie 0,91 -> 0,40), z RT 6,3 -> 5,8 ms, 15_lights_materials 2,0 -> 1,7 ms. Gęste siatki glTF dostają
+  w tle uproszczone wersje (`MeshManager::loadDetailedMesh`, `core/mesh_simplify.h`), a renderer bierze taką, której błąd jest
+  mniejszy niż pół piksela (`render/mesh_detail.h`, `ENGINE_MESH_DETAIL=0` - zawsze pełne); postacie z kośćmi mają granice z bieżącej pozy, więc
+  poza kadrem nie są rysowane; obiekty bez dziur z alfy mają potoki bez `discard`, a w cieniach bez shadera pikseli; ściany
+  światła punktowego nie rysują obiektów leżących za nimi. Cienie pełnych obiektów mają osobne uproszczone wersje liczone z samego
+  kształtu (`shapeOnly` - bez szwów tekstury i normalnych, które blokowały upraszczanie), a luźne kartki (liście) nie są ruszane.
+- Silnik, dalsze przyspieszenia (ten sam pomiar): 11_rpg 3,2 -> 2,7 ms i 14_imperium 1,6 -> 1,2 ms (nowe `addTreeLods` w
+  `object/impostor.h`: rzadsze liście od 5,5 wysokości drzewa, impostor od 11), 13_space na powierzchni 1,18 -> 0,88 ms (niebo kosmosu tylko w pustych pikselach,
+  szum drogi mlecznej tylko w jej pasie), nakładanie mgły wolumetrycznej 0,13 -> 0,06 ms (objętość w RGBA16F), fale i odbicia
+  oceanu nie są liczone, gdy wody nie widać (zapytanie o widoczność; 0,11 -> 0,015 ms), oświetlenie deferred odrzuca niebo
+  sprzętowym testem głębokości.
+- Silnik (fix): impostory drzew wyglądają jak modele, które zastępują - wcześniej korona była 2-3 razy gęstsza i ciemniejsza, z kilkoma pniami.
+  Widać tylko prostokąt zwrócony do patrzącego (kamery, światła w mapie cieni, promienia RT; `shared/object/impostor_cards.slang`), doszło
+  6 widoków z ukosa dla kamer z góry (13 prostokątów, atlas 4 x 4 klatki po 128 px), mipmapy atlasu są losowane zamiast uśredniane
+  (liście nie zlewają się w plamy), a normalne i sampler przy wypiekaniu są takie jak w grze. Wypiekanie ok. 15 ms na gatunek.
+- Silnik (fix): dalekie tekstury używają wszystkich mipmap. Wspólny sampler tablicy bindless był ograniczony do dwóch największych
+  poziomów (powstawał dla tekstury 1x1), stąd ziarno i powtarzalny deseń na dalekim terenie. Liście z progiem alfy dostają
+  korektę o poziom mipmapy (`shared/material/cutout.slang`), żeby korony nie łysiały z odległością. `setTextureFilter`
+  zmienia teraz też ten sampler - wcześniej nie miało to żadnego skutku.
+- Silnik (fix): glTF - materiał `OPAQUE` pomija alfę tekstury, jak każe specyfikacja (`GltfTextureRef::ignoreAlpha`); gobliny były
+  przez nią rysowane jak obiekty z dziurami.
+- Silnik (fix): przez płaszcz bohatera 11_rpg nie przebijają już pojedyncze piksele podszewki - zamknięte siatki nie rysują tylnych ścian.
 - Silnik - nowy ocean: fale FFT (metoda Tessendorfa) sterowane wiatrem.
   - Fale: `OceanWaves` (`object/ocean_waves.cpp`, compute `ocean/ocean_fft.slang`) co klatkę liczy odwrotną FFT widma
     JONSWAP dla 3 kaskad 256 x 256 (fale od setek metrów do kilku cm; łaty obrócone o różne kąty, bez widocznych powtórzeń) - mapy przesunięcia

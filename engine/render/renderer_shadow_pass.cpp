@@ -44,6 +44,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             task.depthSlack = sunCascades_.reuseDepthSlack(cascade);
             task.layer = cascade;
             task.atlasSlot = -1;
+            task.resolution = shadowViewResolution(-1, -1);
         }
     }
     for (uint32_t slot = 0; slot < kLocalShadowSlots; ++slot) {
@@ -71,6 +72,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             task.depthSlack = 0.0f;
             task.atlasSlot = static_cast<int>(slot);
             task.cubeFace = point ? static_cast<int>(face) : -1;
+            task.resolution = shadowViewResolution(task.atlasSlot, task.cubeFace);
         }
     }
 
@@ -85,6 +87,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     {
     PROFILE_SCOPE("cienie.nagrywanie");
     shadowDrawCalls_ = 0;
+    shadowTriangles_ = 0;
     // 1. Kaskady słońca - każda w osobnej warstwie.
     for (size_t i = 0; i < shadowCullTaskCount_; ++i) {
         const ShadowCullTask& task = shadowCullTasks_[i];
@@ -109,6 +112,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     }
     if (localLayerOpen) vkCmdEndRendering(cmd);
     Profiler::get().count("rysowania cieni", static_cast<double>(shadowDrawCalls_));
+    Profiler::get().count("trójkąty cieni", static_cast<double>(shadowTriangles_));
     }
 
     // Mapy cieni gotowe: zapisy głębokości widoczne dla odczytu w shaderze oświetlenia i w compute
@@ -129,7 +133,7 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
 // Głębokość nie jest sortowana: shader cienia jest prawie pusty, więc kolejność od przodu niewiele daje. Przy okazji
 // liczymy raz środek i połowę rozmiaru granic (AABB) każdej paczki - test "czy paczka trafia w mapę cieni" robimy
 // potem dla wszystkich warstw bez przeliczania.
-// Klucz 48-bitowy (6 przejść radix sortu): [47-46] rodzaj  [45-16] skrót pary buforów (wierzchołki, indeksy)
+// Klucz 48-bitowy (6 przejść radix sortu): [47-46] rodzaj  [45] test alfy (osobny potok)  [44-16] skrót pary buforów (wierzchołki, indeksy)
 // [15-0] tekstura albedo
 // (seria instancji cieni wymaga tej samej tekstury - próg alfy liści). Radix sort (core/radix_sort.h) zamiast
 // std::sort z porównaniem, które przy każdym kroku sięgało do paczki przez wskaźnik. Zbieżność skrótów dwóch
@@ -152,14 +156,15 @@ void Renderer::RendererImpl::sortShadowDraws(const RenderScene& scene) {
                    p->indexBuffer != VK_NULL_HANDLE) {
             d.kind = ShadowDrawKind::Displaced;   // relief z teselacji rzuca prawdziwy cień
         }
+        d.alphaCutoff = shadowAlphaCutoff(*p);
         if (p->hasBounds) {
             d.center = (p->boundsMin + p->boundsMax) * 0.5f;
             d.extent = (p->boundsMax - p->boundsMin) * 0.5f;
         }
         uint64_t buffers = (reinterpret_cast<uintptr_t>(p->vertexBuffer) * 0x9E3779B97F4A7C15ull) ^
                            (reinterpret_cast<uintptr_t>(p->indexBuffer) * 0xC2B2AE3D27D4EB4Full);
-        buffers >>= 34;   // 30 najstarszych (najlepiej wymieszanych) bitów
-        const uint64_t key = (static_cast<uint64_t>(d.kind) << 46) | (buffers << 16) | (p->diffuseTextureIndex & 0xFFFFu);
+        buffers >>= 35;   // 29 najstarszych (najlepiej wymieszanych) bitów
+        const uint64_t key = (static_cast<uint64_t>(d.kind) << 46) | (static_cast<uint64_t>(d.alphaCutoff > 0.0f) << 45) | (buffers << 16) | (p->diffuseTextureIndex & 0xFFFFu);
         shadowSortKeys_.push_back({key, static_cast<uint32_t>(shadowUnsorted_.size())});
         shadowUnsorted_.push_back(d);
     }
@@ -189,7 +194,7 @@ bool shadowBoundsVisible(const RenderPacket& packet, const Vec3& center, const V
     }
     // Perspektywa (reflektor, światło punktowe): 8 narożników, każdy z własnym w. Niewidoczne, gdy wszystkie
     // narożniki leżą po tej samej stronie jednej krawędzi kadru.
-    int outL = 0, outR = 0, outB = 0, outT = 0;
+    int outL = 0, outR = 0, outB = 0, outT = 0, behind = 0;
     for (int c = 0; c < 8; ++c) {
         const Vec3 corner{(c & 1) ? packet.boundsMax.x : packet.boundsMin.x,
                           (c & 2) ? packet.boundsMax.y : packet.boundsMin.y,
@@ -197,13 +202,16 @@ bool shadowBoundsVisible(const RenderPacket& packet, const Vec3& center, const V
         const float x = m[0] * corner.x + m[4] * corner.y + m[8] * corner.z + m[12];
         const float y = m[1] * corner.x + m[5] * corner.y + m[9] * corner.z + m[13];
         const float w = m[3] * corner.x + m[7] * corner.y + m[11] * corner.z + m[15];
-        if (w <= 0.0f) continue;   // za "okiem" światła lokalnego - nie oceniamy
+        if (w <= 0.0f) {   // za "okiem" światła lokalnego - położenia w kadrze nie da się ocenić
+            ++behind;
+            continue;
+        }
         outL += (x < -w) ? 1 : 0;
         outR += (x > w) ? 1 : 0;
         outB += (y < -w) ? 1 : 0;
         outT += (y > w) ? 1 : 0;
     }
-    return !(outL == 8 || outR == 8 || outB == 8 || outT == 8);
+    return !(behind == 8 || outL == 8 || outR == 8 || outB == 8 || outT == 8);
 }
 
 // Zapas wokół obszaru odbiorców (w tekselach mapy cieni): filtr PCF i przesunięcie wzdłuż normalnej czytają
@@ -230,17 +238,31 @@ void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
                                                       receiverMargin, task.depthSlack)) {
             continue;
         }
-        task.draws.push_back(&draw);
+        // Dziury z alfy potrzebują UV - siatka jak na ekran; pełnym obiektom wystarcza sam kształt.
+        const DetailUse use = draw.alphaCutoff > 0.0f ? DetailUse::Look : DetailUse::Shape;
+        task.draws.push_back({&draw, detailRange(packet, use, meshDetailPixels_, *task.lightViewProj, task.resolution, task.resolution)});
+    }
+    // Obiekty jednej siatki leżą już obok siebie; układamy je jeszcze wersjami, żeby każda wersja była jedną serią instancji.
+    const auto sameMesh = [](const ShadowCullTask::Caster& a, const ShadowCullTask::Caster& b) {
+        const RenderPacket &p = *a.draw->packet, &q = *b.draw->packet;
+        return p.vertexBuffer == q.vertexBuffer && p.indexBuffer == q.indexBuffer && p.diffuseTextureIndex == q.diffuseTextureIndex;
+    };
+    for (auto begin = task.draws.begin(); begin != task.draws.end();) {
+        auto end = begin + 1;
+        bool mixed = false;
+        for (; end != task.draws.end() && sameMesh(*begin, *end); ++end) mixed |= end->range != begin->range;
+        if (mixed) std::stable_sort(begin, end, [](const auto& a, const auto& b) { return a.range.first < b.range.first; });
+        begin = end;
     }
 }
 
 // Czy o kształcie obiektu w mapach cieni i w BVH decyduje alfa (jak odrzucanie w G-Buffera: alfa tekstury x alfa
-// koloru materiału < Material::alphaCutoff): przezroczyste, dwustronne (liście, kartki), materiał z alfą koloru
+// koloru materiału < Material::alphaCutoff): przezroczyste, materiał z alfą koloru
 // poniżej 1 i tekstura z przezroczystymi tekselami (sprawdzana przy wczytaniu - textureHasAlpha_). Reszta jest pełna -
 // bez odczytu tekstury w shaderze cieni i bez wołania shadera przy trafieniu promienia (szybciej).
 bool Renderer::RendererImpl::alphaTested(const RenderPacket& p) const {
     if (!p.material) return false;
-    if (p.material->isTransparent() || p.doubleSided || p.materialColor[3] < 1.0f) return true;
+    if (p.material->isTransparent() || p.materialColor[3] < 1.0f) return true;
     return p.diffuseTextureIndex < textureHasAlpha_.size() && textureHasAlpha_[p.diffuseTextureIndex] != 0;
 }
 
@@ -258,17 +280,16 @@ void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const Sha
     DrawBindCache bound;
     // Instancing: kolejne zwykłe siatki z tymi samymi buforami i tą samą teksturą albedo (lista jest posortowana
     // po siatce - sortShadowDraws) rysujemy jednym poleceniem, macierze idą do bufora instancji klatki.
-    auto alphaCutoff = [this](const RenderPacket& p) { return shadowAlphaCutoff(p); };
     const auto& draws = task.draws;
     for (size_t i = 0; i < draws.size();) {
-        const RenderPacket& a = *draws[i]->packet;
+        const ShadowDraw& first = *draws[i].draw;
+        const RenderPacket& a = *first.packet;
         size_t end = i + 1;
-        if (instancingEnabled_ && draws[i]->kind == ShadowDrawKind::Mesh && a.indexBuffer != VK_NULL_HANDLE) {
-            const float cutoffA = alphaCutoff(a);
-            while (end < draws.size() && draws[end]->kind == ShadowDrawKind::Mesh) {
-                const RenderPacket& b = *draws[end]->packet;
-                if (b.vertexBuffer != a.vertexBuffer || b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount ||
-                    b.diffuseTextureIndex != a.diffuseTextureIndex || alphaCutoff(b) != cutoffA) break;
+        if (instancingEnabled_ && first.kind == ShadowDrawKind::Mesh && a.indexBuffer != VK_NULL_HANDLE) {
+            while (end < draws.size() && draws[end].draw->kind == ShadowDrawKind::Mesh) {
+                const RenderPacket& b = *draws[end].draw->packet;
+                if (b.vertexBuffer != a.vertexBuffer || b.indexBuffer != a.indexBuffer || draws[end].range != draws[i].range ||
+                    b.diffuseTextureIndex != a.diffuseTextureIndex || draws[end].draw->alphaCutoff != first.alphaCutoff) break;
                 ++end;
             }
         }
@@ -276,11 +297,12 @@ void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const Sha
         GpuInstanceData* out = end - i > 1 ? allocateInstances(static_cast<uint32_t>(end - i), base) : nullptr;
         if (out) {
             // Mapa cieni nie robi przejścia LOD (lodFade = 0) - liczy się tylko macierz.
-            for (size_t k = i; k < end; ++k) *out++ = GpuInstanceData{draws[k]->packet->transform};
-            drawShadowCaster(cmd, bound, *draws[i], *task.lightViewProj, task.sun, base, static_cast<uint32_t>(end - i));
+            for (size_t k = i; k < end; ++k) *out++ = GpuInstanceData{draws[k].draw->packet->transform};
+            drawShadowCaster(cmd, bound, first, draws[i].range, *task.lightViewProj, task.sun, base, static_cast<uint32_t>(end - i));
         } else {
-            for (size_t k = i; k < end; ++k) drawShadowCaster(cmd, bound, *draws[k], *task.lightViewProj, task.sun);
+            for (size_t k = i; k < end; ++k) drawShadowCaster(cmd, bound, *draws[k].draw, draws[k].range, *task.lightViewProj, task.sun);
         }
+        shadowTriangles_ += static_cast<uint64_t>(draws[i].range.count / 3) * (end - i);
         shadowDrawCalls_ += out ? 1u : static_cast<uint32_t>(end - i);
         i = end;
     }
@@ -288,7 +310,7 @@ void Renderer::RendererImpl::drawShadowCasterList(VkCommandBuffer cmd, const Sha
 
 // instanceCount > 0: jedno polecenie dla instanceCount kopii siatki, macierze w buforze instancji od instanceBase.
 void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache& bound, const ShadowDraw& draw,
-                                              const Matrix4& lightViewProj, bool sun, uint32_t instanceBase,
+                                              IndexRange range, const Matrix4& lightViewProj, bool sun, uint32_t instanceBase,
                                               uint32_t instanceCount) {
     const RenderPacket& packet = *draw.packet;
     VkDescriptorSet globalSet = descriptorSets_[currentFrame_];
@@ -336,10 +358,10 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
     // Zwykłe i animowane siatki (animowane mają set 1 z macierzami kości - push descriptor - i drugi bufor wierzchołków).
     const bool skinned = draw.kind == ShadowDrawKind::Skinned;
     const VkPipelineLayout layout = skinned ? shadowSkinnedPipelineLayout_ : shadowPipelineLayout_;
-    VkPipeline pipeline = skinned ? shadowSkinnedPipeline_ : shadowPipeline_;
-    VkPipeline sunPipeline = skinned ? shadowSkinnedSunPipeline_ : shadowSunPipeline_;
+    const ShadowPipelines& pipelines = skinned ? shadowSkinned_ : shadowMesh_;
+    const bool cutout = draw.alphaCutoff > 0.0f;
     bound.bindGlobalSet(cmd, layout, globalSet);
-    bound.bindPipeline(cmd, sun && sunPipeline ? sunPipeline : pipeline);
+    bound.bindPipeline(cmd, sun ? (cutout ? pipelines.sunCutout : pipelines.sun) : (cutout ? pipelines.localCutout : pipelines.local));
     if (skinned) pushBoneMatrices(cmd, layout, packet);
 
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
@@ -350,12 +372,13 @@ void Renderer::RendererImpl::drawShadowCaster(VkCommandBuffer cmd, DrawBindCache
     ShadowPushConstants push{};
     push.model = packet.transform;
     push.lightViewProj = lightViewProj;
-    push.alphaCutoff = shadowAlphaCutoff(packet);
+    push.alphaCutoff = draw.alphaCutoff;
     push.baseColorTextureSet = packet.diffuseTextureIndex;
     push.instanceBase = instanceBase;
     push.useInstances = instanceCount > 0 ? 1u : 0u;
+    push.impostorCards = packet.shaderParams.impostorCards ? 1u : 0u;
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-    vkCmdDrawIndexed(cmd, packet.indexCount, std::max(instanceCount, 1u), 0, 0, 0);
+    vkCmdDrawIndexed(cmd, range.count, std::max(instanceCount, 1u), range.first, 0, 0);
 }
 
 // Rozpoczyna rysowanie do jednej warstwy tablicy cieni (z wyczyszczeniem całej warstwy).
@@ -376,17 +399,23 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
     vkCmdBeginRendering(cmd, &info);
 }
 
+// Bok obszaru rysowania widoku cieni w tekselach: cała warstwa, ćwiartka atlasu albo jej kafelek 3x2 (ściana kostki).
+float Renderer::RendererImpl::shadowViewResolution(int atlasSlot, int cubeFace) {
+    const float size = static_cast<float>(kShadowMapSize) * (atlasSlot >= 0 ? 0.5f : 1.0f);
+    return cubeFace >= 0 ? size / 3.0f : size;
+}
+
 // Obszar rysowania: cała warstwa (słońce, atlasSlot < 0) albo ćwiartka atlasu (światło lokalne).
 void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace) {
-    float x = 0.0f, y = 0.0f, size = static_cast<float>(kShadowMapSize);
+    const float size = shadowViewResolution(atlasSlot, cubeFace);
+    float x = 0.0f, y = 0.0f;
     if (atlasSlot >= 0) {
-        size *= 0.5f;
-        x = static_cast<float>(atlasSlot % 2) * size;
-        y = static_cast<float>(atlasSlot / 2) * size;
+        const float quarter = shadowViewResolution(atlasSlot, -1);
+        x = static_cast<float>(atlasSlot % 2) * quarter;
+        y = static_cast<float>(atlasSlot / 2) * quarter;
     }
     if (cubeFace >= 0) {
         // Ściana kostki: kafelek 3x2 w ćwiartce (ten sam układ co w projectShadow, shared/shadows/shadow_projection.slang).
-        size /= 3.0f;
         x += static_cast<float>(cubeFace % 3) * size;
         y += static_cast<float>(cubeFace / 3) * size;
     }
@@ -656,7 +685,8 @@ void Renderer::RendererImpl::createDisplacementShadowPipeline() {
                             displacementShadowSunPipeline_, "displacement_shadow");
 }
 
-// Potok cieni: tylko głębokość (bez koloru), depth bias przeciw "shadow acne", fragment shader tylko do alpha-testu liści.
+// Potoki cieni zwykłych siatek: tylko głębokość (bez koloru), depth bias przeciw "shadow acne". Shader pikseli mają tylko
+// obiekty z dziurami z alfy: `discard` w shaderze - nawet niewykonany - każe karcie czekać z zapisem głębokości na jego wynik.
 void Renderer::RendererImpl::createShadowPipeline() {
     VkDevice device = vulkanContext_->device();
     const vk::ShaderModule vert(device, shaderPath("shadow_depth/shadow_depth.vert.spv"));
@@ -666,9 +696,11 @@ void Renderer::RendererImpl::createShadowPipeline() {
                                                      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, "shadow");
     vk::GraphicsPipelineBuilder builder;
     // Tylko atrybuty czytane przez vertex shader (cienie: pozycja + UV dla alpha-testu).
-    builder.shaders(vert, frag)
+    builder.shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
         .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()));
-    buildShadowPipelinePair(builder, shadowPipelineLayout_, shadowPipeline_, shadowSunPipeline_, "shadow");
+    buildShadowPipelinePair(builder, shadowPipelineLayout_, shadowMesh_.local, shadowMesh_.sun, "shadow");
+    builder.shader(VK_SHADER_STAGE_FRAGMENT_BIT, frag, "fragmentMain");
+    buildShadowPipelinePair(builder, shadowPipelineLayout_, shadowMesh_.localCutout, shadowMesh_.sunCutout, "shadow_cutout");
 }
 
 // Potok cieni postaci animowanych (skinning jak w G-Bufferze, set 1 = macierze kości).
@@ -681,11 +713,13 @@ void Renderer::RendererImpl::createShadowSkinnedPipeline() {
         device, {descriptorSetLayout_, boneDescriptorSetLayout_}, sizeof(ShadowPushConstants),
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, "shadow_skinned");
     vk::GraphicsPipelineBuilder builder;
-    builder.shaders(vert, frag)
+    builder.shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
         .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
         .vertexInput(SkinVertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), SkinVertex::attributeDescriptions()));
-    buildShadowPipelinePair(builder, shadowSkinnedPipelineLayout_, shadowSkinnedPipeline_, shadowSkinnedSunPipeline_,
-                            "shadow_skinned");
+    buildShadowPipelinePair(builder, shadowSkinnedPipelineLayout_, shadowSkinned_.local, shadowSkinned_.sun, "shadow_skinned");
+    builder.shader(VK_SHADER_STAGE_FRAGMENT_BIT, frag, "fragmentMain");
+    buildShadowPipelinePair(builder, shadowSkinnedPipelineLayout_, shadowSkinned_.localCutout, shadowSkinned_.sunCutout,
+                            "shadow_skinned_cutout");
 }
 
 } // namespace engine3d

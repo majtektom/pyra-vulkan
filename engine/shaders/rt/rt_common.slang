@@ -46,6 +46,7 @@ struct RtInstance
 import shared.lighting.light_types;
 import shared.frame.bindless;
 import shared.frame.scene_lights;
+import shared.object.impostor_cards;
 
 static const uint kVertexFloats = 11u;   // sizeof(Vertex) / 4
 static const uint kFlagAlphaTest = 1u;
@@ -104,8 +105,9 @@ float2 materialUvAt(float2 uv)
 //     rzadsza - jej duże trójkąty potrafią wystawać nad prawdziwą powierzchnię). Teselowany: trafienie liczy się tylko
 //     wtedy, gdy punkt leży pod prawdziwą powierzchnią (ta sama terrainHeightAt co ekran i mapy cieni). Bez teselacji
 //     siatka jest ta sama co na ekranie - pomijamy tylko trafienia bliżej niż terrainSkip (rzadsze LOD w oddali).
+// objectDir - kierunek promienia w tym układzie (wybór prostokąta impostora).
 // objectPos - punkt kandydata w układzie obiektu (dla terenu: lokalny układ mapy wysokości).
-bool acceptCandidate(uint instanceId, uint primitive, float2 bary, float t, float3 objectPos, float terrainSkip)
+bool acceptCandidate(uint instanceId, uint primitive, float2 bary, float t, float3 objectPos, float3 objectDir, float terrainSkip)
 {
     const RtInstance inst = rtInstances[instanceId];
     hitMaterialIndex = inst.materialIndex;
@@ -122,6 +124,9 @@ bool acceptCandidate(uint instanceId, uint primitive, float2 bary, float t, floa
     }
     const HitVertex h = fetchHit(inst, primitive, bary);
     const MaterialData m = material();
+    // Impostor: promień widzi tylko prostokąt zwrócony do swojego początku (jak kamera i mapa cieni).
+    if (m.impostorCards != 0u && !impostorCardChosen(impostorCardOffset(h.normal, -objectDir), float2(0.0, 0.0)))
+        return false;
     const float alpha = textures[NonUniformResourceIndex(m.baseColorTextureSet)]
                             .SampleLevel(globalSampler, materialUvAt(h.uv), 0.0).a * m.baseColorFactor.a;
     if ((inst.flags & kFlagTransparent) != 0u) return alpha > rtAlphaThreshold;
@@ -133,7 +138,7 @@ bool acceptCurrentCandidate<let Flags : uint>(RayQuery<Flags> q, float terrainSk
 {
     const float t = q.CandidateTriangleRayT();
     return acceptCandidate(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), t,
-                           q.CandidateObjectRayOrigin() + q.CandidateObjectRayDirection() * t, terrainSkip);
+                           q.CandidateObjectRayOrigin() + q.CandidateObjectRayDirection() * t, q.CandidateObjectRayDirection(), terrainSkip);
 }
 
 // Wysokość punktu nad prawdziwą powierzchnią terenu z mapy wysokości (układ terenu; ujemna - pod ziemią).

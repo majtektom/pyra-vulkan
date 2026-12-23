@@ -1,6 +1,11 @@
 import gbuffer.gbuffer_common;
 import shared.object.instancing;   // objectModel - macierz z push constants albo z bufora instancji
 import shared.object.lod_fade;     // applyLodFade - płynne przejście poziomów szczegółów
+import shared.object.impostor_cards;   // wybór prostokąta impostora zwróconego do kamery
+import shared.object.impostor_texel;   // odczyt atlasu impostora bez filtrowania
+import shared.material.material_data;
+import shared.material.surface;
+import shared.frame.bindless;
 import shared.material.material_sampling;
 import shared.math.normal_matrix;
 import shared.frame.globals;
@@ -31,7 +36,37 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);
     output.lodFade = objectLodFade(instanceId);
+    output.impostorCard = float2(0.0, 0.0);
+    if (material().impostorCards != 0u)
+    {
+        // Kierunek liczony od początku obiektu, nie od wierzchołka - cały prostokąt musi dostać tę samą decyzję.
+        const float3 origin = mul(model, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+        output.impostorCard = impostorCardOffset(output.worldNormal, cameraPos.xyz - origin);
+        if (!impostorCardPossible(output.impostorCard))
+            output.position = float4(2.0, 2.0, 2.0, 1.0);   // prostokąt w jednym punkcie poza kadrem - nic nie rysuje
+    }
     return output;
+}
+
+// Piksel impostora: liść odczytany z atlasu (kolor i normalna w układzie prostokąta). Metaliczność i chropowatość są
+// jedne dla całego drzewa - z jego głównego materiału.
+GBufferOutput shadeImpostor(VertexOutput input)
+{
+    const MaterialData mat = material();
+    const int3 texel = impostorTexel(mat.baseColorTextureSet, input.texCoord);
+    const float4 color = textures[mat.baseColorTextureSet].Load(texel);
+    const float3 normalTexel = textures[mat.normalTextureSet].Load(texel).xyz;
+    SurfaceData surf = surfaceDefaults();
+    surf.albedo = color.rgb * mat.baseColorFactor.rgb;
+    surf.alpha = 1.0;
+    surf.metallic = mat.metallicFactor;
+    surf.roughness = mat.roughnessFactor;
+    surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord, normalTexel, mat.bumpIntensity);
+    surf.worldPos = input.worldPos;
+    applyImpostorCard(input.position.xy, input.impostorCard);
+    if (color.a < mat.alphaMaskCutoff)
+        discard;
+    return packGBuffer(surf);
 }
 
 /**
@@ -43,5 +78,18 @@ VertexOutput vertexMain(VertexInput input, uint instanceId : SV_InstanceID)
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
     applyLodFade(input.position.xy, input.lodFade);
-    return shadeGBuffer(input, frontFace);
+    if (material().impostorCards != 0u)
+        return shadeImpostor(input);
+    return shadeGBuffer(input, frontFace, true);
+}
+
+/**
+ * @brief Fragment Shader pełnych obiektów (bez dziur z alfy, poza przejściem LOD) - bez discard.
+ *
+ * Karta wie wtedy, że każdy piksel trójkąta powstanie, więc sprawdza i ZAPISUJE głębokość przed shaderem (early-Z).
+ */
+[earlydepthstencil]
+GBufferOutput fragmentOpaqueMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
+{
+    return shadeGBuffer(input, frontFace, false);
 }

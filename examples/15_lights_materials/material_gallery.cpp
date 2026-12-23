@@ -196,15 +196,16 @@ MeshData makePanel(float width, float height, int cellsX, int cellsY, float mete
 }
 
 // Siatki: gładka kula z UV, kula z kolorami wierzchołków (tęcza z kierunku normalnej) i kula low-poly.
+// loadDetailedMesh: gładka kula ma 9216 trójkątów, a w mapach cieni wystarcza jej kilkaset.
 void createGalleryMeshes(MeshManager* meshes) {
-    meshes->loadMesh("gallery_sphere", MeshBuilder().uvSphere({}, kSphereRadius, 48, 96, {1, 1, 1}).build());
+    meshes->loadDetailedMesh("gallery_sphere", MeshBuilder().uvSphere({}, kSphereRadius, 48, 96, {1, 1, 1}).build());
 
     MeshData rainbow = MeshBuilder().uvSphere({}, kSphereRadius, 48, 96, {1, 1, 1}).build();
     for (Vertex& v : rainbow.vertices) {
         // Kolor z normalnej (składowe -1..1 -> 0..1): każdy kierunek ma inny kolor, GPU interpoluje go między wierzchołkami.
         v.color = {v.normal[0] * 0.5f + 0.5f, v.normal[1] * 0.5f + 0.5f, v.normal[2] * 0.5f + 0.5f};
     }
-    meshes->loadMesh("gallery_sphere_rainbow", rainbow);
+    meshes->loadDetailedMesh("gallery_sphere_rainbow", rainbow);
 
     // MeshBuilder::sphere: każdy trójkąt ma własną normalną - ściany widać jak w modelach low-poly.
     // Kostka do paralaksy: UV z położenia (setUvScale), dwa powtórzenia tekstury na ścianę, granice wzoru na krawędziach.

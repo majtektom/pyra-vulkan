@@ -127,5 +127,5 @@ VertexOutput domainMain(PatchConstants pc, float3 bary : SV_DomainLocation, cons
 // Piksel: zapis G-Buffera jak zwykła siatka.
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    return shadeGBuffer(input, frontFace);
+    return shadeGBuffer(input, frontFace, true);
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -60,6 +61,8 @@ private:
     void destroyPipelines();
     void ensureReflectionTargets();
     void advanceAnimation();
+    void readVisibility(uint32_t frameIndex);
+    bool nearSurface(const Vec3& cameraPosition) const;
     bool cameraUnderwater(const Vec3& cameraPosition) const;
     void renderUnderwater(VkCommandBuffer cmd, uint32_t frameIndex, const Vec3& cameraPosition);
     PushConstants makePushConstants(const Vec3& cameraPosition, int gridHalfCells) const;
@@ -97,6 +100,12 @@ private:
     uint32_t coarseFirstIndex_ = 0;   // początek rzadszej siatki (komórki 2 x większe) w buforze indeksów
 
     OceanWaves waves_;
+
+    // Zapytanie o widoczność (occlusion query): karta mówi, czy choć jeden piksel tafli przeszedł test głębokości. Wynik
+    // znamy po kFramesInFlight klatkach. Wody nie widać (za wzgórzem, za plecami) - nie liczymy fal ani odbić.
+    VkQueryPool visibilityPool_ = VK_NULL_HANDLE;
+    std::array<bool, kFramesInFlight> visibilityAsked_{};   // czy klatka tego slotu zadała pytanie
+    bool surfaceVisible_ = true;
 
     // Odbicia sceny (SSR, RT) w połowie rozdzielczości: kolor x pewność trafienia i pewność (RGBA16F) + własna głębokość.
     bool ssrEnabled_ = true;

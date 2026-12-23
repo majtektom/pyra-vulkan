@@ -18,8 +18,10 @@ FullscreenFeature::~FullscreenFeature() {
 }
 
 // Potok "trójkąt na cały ekran" z shaderów space/<nazwa>: bez bufora wierzchołków (wierzchołki z SV_VertexID),
-// dane z push constants; premultiplied - mieszanie z kolorem już przemnożonym przez alfę (atmosfera nad sceną).
-void FullscreenFeature::createPipeline(Renderer* renderer, uint32_t pushSize, bool premultiplied) {
+// dane z push constants. Background - tło sceny: shader stawia trójkąt na końcu zakresu głębokości, więc sprzętowy test
+// odrzuca piksele zasłonięte przez obiekty, zanim policzy się ich kolor. Overlay - nakładka na scenę: bez testu
+// głębokości, mieszanie z kolorem już przemnożonym przez alfę (atmosfera).
+void FullscreenFeature::createPipeline(Renderer* renderer, uint32_t pushSize, Layer layer) {
     renderer_ = renderer;
     const VkDevice device = renderer->device();
     const std::string dir = shaderPath("space/") + shader_;
@@ -29,8 +31,8 @@ void FullscreenFeature::createPipeline(Renderer* renderer, uint32_t pushSize, bo
     pipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)
         .cull(VK_CULL_MODE_NONE)
-        .depth(false, false)
-        .colorFormat(renderer->colorFormat(), premultiplied ? vk::BlendMode::Premultiplied : vk::BlendMode::Opaque)
+        .depth(layer == Layer::Background, false, VK_COMPARE_OP_LESS_OR_EQUAL)
+        .colorFormat(renderer->colorFormat(), layer == Layer::Overlay ? vk::BlendMode::Premultiplied : vk::BlendMode::Opaque)
         .depthFormat(renderer->depthFormat())
         .build(device, layout_, shader_);
 }
@@ -46,7 +48,7 @@ void FullscreenFeature::draw(VkCommandBuffer cmd, uint32_t frameIndex, const voi
 
 // --- Gwiazdy i słońce ---
 
-void SpaceSkyFeature::init(Renderer* renderer) { createPipeline(renderer, sizeof(Push), false); }
+void SpaceSkyFeature::init(Renderer* renderer) { createPipeline(renderer, sizeof(Push), Layer::Background); }
 
 // Kierunek do słońca, jego promień kątowy (wielkość tarczy) i jasność.
 void SpaceSkyFeature::setSun(const Vec3& d, float angularRadius, float brightness) {
@@ -61,7 +63,7 @@ void SpaceSkyFeature::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
 
 // --- Atmosfery ---
 
-void AtmosphereFeature::init(Renderer* renderer) { createPipeline(renderer, sizeof(Push), true); }
+void AtmosphereFeature::init(Renderer* renderer) { createPipeline(renderer, sizeof(Push), Layer::Overlay); }
 
 // Kierunek do słońca i jego natężenie dla rozpraszania w atmosferze.
 void AtmosphereFeature::setSun(const Vec3& d, float intensity) {

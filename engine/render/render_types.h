@@ -79,6 +79,7 @@ struct MaterialShaderParams {
     // Meszek / rozpraszanie / opalizacja / anizotropia nie mieszczą się w G-Bufferze - nieprzezroczysty obiekt z nimi
     // rysuje przebieg forward (OpaquePass) pełnym shaderem materiału, zamiast zapisu G-Buffera i deferred.
     bool forwardShading = false;
+    bool impostorCards = false;             // prostokąty impostora (Material::impostorCards)
 };
 
 class MaterialInstance {
@@ -146,6 +147,23 @@ struct TerrainSurface {
     uint32_t heightmapTextureIndex = 0;
 };
 
+// Uproszczona wersja siatki: fragment tego samego bufora indeksów i jej błąd (render/mesh_detail.h).
+struct MeshDetailLevel {
+    uint32_t firstIndex = 0;
+    uint32_t indexCount = 0;
+    float error = 0.0f;   // różnica od oryginału [jednostki siatki]
+};
+constexpr uint32_t kMaxMeshDetailLevels = 3;
+
+// Uproszczone wersje jednej siatki, od najdokładniejszej. Osobno do cieni pełnych obiektów: tam liczy się sam kształt
+// (shapeOnly w core/mesh_simplify.h), więc są prostsze, a pierwsza to cała siatka ze sklejonymi szwami (błąd 0).
+struct MeshDetail {
+    std::array<MeshDetailLevel, kMaxMeshDetailLevels> look{};
+    uint32_t lookCount = 0;
+    std::array<MeshDetailLevel, kMaxMeshDetailLevels + 1> shape{};
+    uint32_t shapeCount = 0;
+};
+
 struct RenderPacket {
     VkBuffer vertexBuffer;
     VkBuffer indexBuffer;
@@ -153,6 +171,8 @@ struct RenderPacket {
     VkBuffer instanceBuffer = VK_NULL_HANDLE;
     uint32_t instanceCount = 0;
     uint32_t indexCount;
+    MeshDetail detail;   // uproszczone wersje siatki (MeshManager::loadDetailedMesh); wybiera je detailRange
+    float detailErrorScale = 1.0f;   // jednostka siatki w jednostkach świata (skala obiektu i kości)
     uint32_t vertexCount = 0;   // wierzchołków w buforze (budowa BVH śledzenia promieni; 0 - nieznana, bez RT)
     Matrix4 transform;
     std::shared_ptr<MaterialInstance> material;
@@ -200,6 +220,7 @@ struct RenderPacket {
     // swoim potokiem; oświetlenie, cienie i mgłę liczy dla niego przebieg deferred.
     bool gbufferMaterialPass = false;
     bool castShadows = true;
+    bool closedMesh = false;   // zamknięta bryła (isClosedMesh) - tylnych ścian nie widać, chyba że przez dziury z alfy
     bool doubleSided = false;   // materiał dwustronny - wspólny potok G-Buffera w wersji bez odrzucania tylnych ścian
     // Tylko do mapy cieni (nie jest rysowana na ekranie) - np. teren poza kadrem, który rzuca cień w kadr.
     bool shadowOnly = false;
@@ -210,6 +231,13 @@ struct RenderPacket {
     bool layerBlendEnabled() const { return terrain && terrain->layerBlendEnabled; }
     bool heightmapEnabled() const { return terrain && terrain->heightmapEnabled; }
 };
+
+// Największe rozciągnięcie, jakie daje macierz (długość najdłuższej osi) - ile jednostek świata ma jednostka siatki.
+inline float maxAxisScale(const Matrix4& m) {
+    const auto& v = m.values;
+    return std::sqrt(std::max({dot(Vec3{v[0], v[1], v[2]}, Vec3{v[0], v[1], v[2]}), dot(Vec3{v[4], v[5], v[6]}, Vec3{v[4], v[5], v[6]}),
+                               dot(Vec3{v[8], v[9], v[10]}, Vec3{v[8], v[9], v[10]})}));
+}
 
 // Granice w świecie: 8 narożników lokalnego prostopadłościanu przekształconych macierzą.
 inline void transformBounds(const Matrix4& m, const Vec3& localMin, const Vec3& localMax, Vec3& outMin, Vec3& outMax) {

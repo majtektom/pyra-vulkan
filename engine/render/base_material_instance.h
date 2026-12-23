@@ -40,6 +40,7 @@ public:
         p.packed = packMaterialParams(v);
         p.clearcoat = m.clearcoat;
         p.clearcoatRoughness = m.clearcoatRoughness;
+        p.impostorCards = m.impostorCards;
         p.transmissive = m.transmission > 0.0f;
         p.forwardShading = m.subsurface > 0.0f || m.iridescence > 0.0f || m.anisotropy > 0.0f ||
                            m.sheenColor[0] + m.sheenColor[1] + m.sheenColor[2] > 0.0f;

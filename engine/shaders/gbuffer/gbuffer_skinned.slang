@@ -60,6 +60,7 @@ VertexOutput vertexMain(VertexInput input)
     output.worldNormal = normalize(worldNormal);
     output.color = input.color;
     output.texCoord = materialUv(input.texCoord);
+    output.impostorCard = float2(0.0, 0.0);
     output.lodFade = 0.0;   // postacie animowane nie mają poziomów LOD
     return output;
 }
@@ -69,5 +70,5 @@ VertexOutput vertexMain(VertexInput input)
  */
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    return shadeGBuffer(input, frontFace);
+    return shadeGBuffer(input, frontFace, true);
 }

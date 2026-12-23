@@ -92,12 +92,11 @@ bool Renderer::RendererImpl::bakeImpostor(const ImpostorBakeRequest& request, Im
         b.indices->upload(m.mesh->indices.data(), ibytes);
         b.indexCount = static_cast<uint32_t>(m.mesh->indices.size());
         VkImageView view = defaultTex_.view;
-        VkSampler sampler = defaultTex_.sampler;
-        if (m.texture.isValid() && !getTextureInfo(m.texture, view, sampler)) {
-            view = defaultTex_.view;
-            sampler = defaultTex_.sampler;
-        }
-        b.texture = {sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkSampler ownSampler = VK_NULL_HANDLE;
+        if (m.texture.isValid() && !getTextureInfo(m.texture, view, ownSampler)) view = defaultTex_.view;
+        // Sampler jak w grze: tablica bindless czyta każdą teksturę samplerem elementu 0 (domyślnej). Z własnym samplerem
+        // tekstury liście miałyby inne mipmapy, a po progu alfy - inną gęstość niż na modelu.
+        b.texture = {defaultTex_.sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         meshes.push_back(std::move(b));
     }
 
@@ -121,7 +120,7 @@ bool Renderer::RendererImpl::bakeImpostor(const ImpostorBakeRequest& request, Im
     };
     vk::imageBarriers(cmd, toDraw, 3);
 
-    // Tło: kolor przezroczysty, normalna "do patrzącego" (płaska) - przy filtrowaniu brzegów nie wchodzą dziwne kierunki.
+    // Tło: kolor przezroczysty, normalna "do patrzącego" (płaska).
     VkRenderingAttachmentInfo colors[2] = {};
     const VkImageView colorViews[2] = {albedoView, normalView};
     for (int a = 0; a < 2; ++a) {

@@ -82,10 +82,16 @@ void MeshComponent::emitPacket(std::vector<RenderPacket>& packets, MeshManager& 
     packet.transform = owner->transform().getWorldMatrix();
     packet.castShadows = shadows;
     packet.lodFade = lodFade;
-    // Instancje rozsiane po świecie i siatki animowane szkieletowo nie mają wiarygodnych granic.
-    if (gpuMesh->hasBounds && !gpuMesh->instanceBuffer && skinVertexBuffer == VK_NULL_HANDLE) {
+    // Granice: postać z kośćmi ma je z bieżącej pozy, zwykła siatka - z wierzchołków. Instancje rozsiane po świecie
+    // nie mają wiarygodnych granic.
+    const bool skinned = skinVertexBuffer != VK_NULL_HANDLE;
+    packet.closedMesh = gpuMesh->closed;
+    if (!gpuMesh->instanceBuffer && (skinned ? hasPoseBounds : gpuMesh->hasBounds)) {
         packet.hasBounds = true;
-        transformBounds(packet.transform, gpuMesh->boundsMin, gpuMesh->boundsMax, packet.boundsMin, packet.boundsMax);
+        transformBounds(packet.transform, skinned ? poseBoundsMin : gpuMesh->boundsMin,
+                        skinned ? poseBoundsMax : gpuMesh->boundsMax, packet.boundsMin, packet.boundsMax);
+        packet.detail = gpuMesh->detail;
+        packet.detailErrorScale = maxAxisScale(packet.transform) * (skinned ? poseScale : 1.0f);
     }
     // Poziom z własnym materiałem (impostor) - jego materiał, inaczej materiał komponentu.
     const MeshLod* lod = level > 0 ? &lods[level - 1] : nullptr;

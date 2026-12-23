@@ -83,11 +83,7 @@ void ImperiumApp::createTerrain() {
     if (!lodsReady) {
         lodsReady = true;
         for (StaticModel& m : treeModels_) {
-            addStaticModelLods(engine_, m,
-                               {{.distance = 60.0f, .mesh = {.keepCards = 0.5f, .seed = 11}, .clusterCellOfHeight = 0.01f},
-                                {.distance = 140.0f, .mesh = {.keepCards = 0.25f, .maxCardScale = 1.8f, .seed = 11},
-                                 .clusterCellOfHeight = 0.03f}});
-            addStaticModelImpostor(engine_, m, {.distance = 220.0f});
+            addTreeLods(engine_, m, kTreeHeight);
         }
     }
 }

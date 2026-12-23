@@ -479,22 +479,68 @@ szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nic
 Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
 przeskok.
 
-**Impostory** (`object/impostor.h`). Ostatni poziom LOD drzewa może być impostorem:
-7 prostokątów (3 pionowe płaszczyzny co 60°, każda strona osobno, plus poziomy
-na 0,6 wysokości) z obrazem modelu z tego kierunku. `addStaticModelImpostor`
-wypieka atlas 4 x 2 klatek: `Renderer::bakeImpostor` (`renderer_impostor_bake.cpp`,
-shader `impostor_bake`) rysuje model rzutem prostokątnym do każdej klatki - kolor
-z alfą i normalną w układzie klatki (x w prawo, y w górę, z do patrzącego; tak
-samo czyta ją `perturbNormal` płaskiego prostokąta). CPU uśrednia podwójną
-rozdzielczość, rozlewa kolor poza obrys i liczy mipmapy z zachowaniem pokrycia
-(`impostorMips`: alfa każdego poziomu przeskalowana tak, żeby próg przechodziło
-tyle pikseli co na poziomie 0 - inaczej korona z daleka chudnie);
-`loadTextureFromRgba8Mips` wgrywa gotowy łańcuch. Poziom LOD może mieć własny
-materiał (`MeshLod::material`) - impostor to zwykły materiał G-Buffera
-(dwustronny, próg alfy, mapa normalnych), więc działają instancing, cienie,
-dithering przejścia i oświetlenie deferred. `ENGINE_IMPOSTOR_DUMP=<katalog>` -
-atlasy do PNG. Bufory odczytu GPU -> CPU: `VulkanBuffer` z `HOST_CACHED`
-(pamięć write-combined czytała się 650 ms na 8 MB).
+**Uproszczone siatki modeli glTF (niewidoczne).** Postać z pliku ma 100-150 tys.
+trójkątów, a karta liczyła je w G-Bufferze i w każdej z 4 kaskad cieni, także gdy
+postać miała na ekranie 30 pikseli. `MeshManager::loadDetailedMesh` dokłada do
+siatki do 3 prostszych wersji (`core/mesh_simplify.h` - zwijanie krawędzi z
+kwadrykami błędu). Wersje używają tych samych wierzchołków, różnią się tylko
+fragmentem bufora indeksów (`MeshDetailLevel`: `firstIndex`, `indexCount`) - dlatego
+działają też z kośćmi. Każda zna swój błąd w jednostkach siatki:
+
+* wersje na ekran (`MeshDetail::look`) liczą do błędu kształt, ruch kości, przesunięcie
+  tekstury i zmianę normalnych; szwów tekstury nie wolno im ruszyć,
+* wersje do cieni pełnych obiektów (`MeshDetail::shape`) powstają z samego kształtu
+  (`shapeOnly`: wierzchołki w tym samym miejscu sklejone, bez UV i normalnych).
+  Goblin ma tyle szwów, że na ekran schodzi z 99 do 50 tys. trójkątów, a do cieni do 3 tys.
+
+Obiekt z dziurami z alfy potrzebuje w cieniu UV, więc bierze tam wersje na ekran. Luźne
+kartki (liście) zostają nietknięte (`freezeCards`) - rozrzedza je LOD drzew.
+
+`detailRange` (`render/mesh_detail.h`) bierze najprostszą wersję, której błąd jest
+mniejszy niż pół piksela w miejscu, gdzie stoi obiekt; w mapie cieni liczy się
+teksel tej kaskady, więc w dalekich kaskadach siatki są najprostsze. Nie ma
+odległości do ustawiania ani przejść. `ENGINE_MESH_DETAIL=<piksele>` zmienia próg,
+0 - zawsze pełne siatki. Wyjątki: G-Buffer przy włączonym RT rysuje pełne siatki
+(promienie trafiają w pełną siatkę BVH), a obiekty forward i teselowane zawsze.
+Wersje liczą się w tle, ok. 0,5 s na postać; do tego czasu rysowana jest pełna siatka.
+
+**Granice postaci z kośćmi.** Pudełko siatki w pozie spoczynkowej nic nie mówi o
+postaci w ruchu, więc dawniej postać była rysowana zawsze, nawet za kamerą. Teraz
+`GltfSkinnedInstance::setJointMatrices` przekształca macierzami kości pudełka
+wierzchołków każdej kości (`JointBounds`) i bierze ich sumę. Wierzchołek jest średnią
+ważoną swoich położeń w układach kości, więc zawsze leży w środku.
+
+**Pełne obiekty bez testu alfy.** Materiał glTF `OPAQUE` pomija alfę tekstury
+(`GltfTextureRef::ignoreAlpha`) - pliki często mają zero w nieużywanych miejscach atlasu. `discard` w shaderze każe karcie czekać z zapisem
+głębokości na koniec shadera pikseli. Obiekty bez dziur z alfy (`alphaTested`) idą
+więc osobnymi potokami: w G-Bufferze `gbufferOpaquePipeline_`
+(`fragmentOpaqueMain`), w cieniach w ogóle bez shadera pikseli (`ShadowPipelines`).
+Tylne ściany materiału dwustronnego rysujemy tylko, gdy da się je zobaczyć
+(`backFacesVisible`): zamknięta bryła (`isClosedMesh`) ich nie potrzebuje.
+
+**Impostory** (`object/impostor.h`). Ostatni poziom LOD drzewa może być impostorem: 13 prostokątów z obrazem modelu
+widzianego z 13 kierunków (6 z boku co 60°, 6 z ukosa 45° nad poziomem, 1 z góry). `addStaticModelImpostor` wypieka atlas
+4 x 4 klatek: `Renderer::bakeImpostor` (`renderer_impostor_bake.cpp`, shader `impostor_bake`) rysuje model rzutem
+prostokątnym do każdej klatki - kolor z alfą i normalną w układzie klatki (x w prawo, y w górę, z do patrzącego; tak samo
+czyta ją `perturbNormal` płaskiego prostokąta). Żeby daleki las wyglądał jak z modeli, ważne są cztery rzeczy:
+
+* **Widać tylko jeden prostokąt** - zwrócony do patrzącego. Każdy obraz zawiera całe drzewo, więc wszystkie naraz dają koronę
+  2-3 razy gęstszą i kilka pni. Wybór robi `shared/object/impostor_cards.slang`: w G-Bufferze wg kamery (między sąsiednimi
+  kierunkami przejście ditheringiem), w mapie cieni wg światła, w RT wg promienia (`acceptCandidate`). Zbędne prostokąty
+  odpadają w shaderze wierzchołków. Materiał oznacza `Material::impostorCards`.
+* **Mipmapy losowane, nie uśredniane** (`impostorMips`): piksel to jeden z czterech pikseli poprzedniego poziomu, ten sam w
+  atlasie koloru i normalnych. Średnia skleja liście w plamy i wyrównuje ich normalne - znikają prześwity i połysk. Shader
+  czyta atlas bez filtrowania (`shared/object/impostor_texel.slang`).
+* **Normalne jak w G-Bufferze**: tylna strona trójkąta odwrócona wg `SV_IsFrontFace`, a nie zawsze do patrzącego.
+* **Ten sam sampler co w grze** (element 0 tablicy bindless): inne mipmapy liści to po progu alfy inna gęstość korony.
+
+`loadTextureFromRgba8Mips` wgrywa gotowy łańcuch. Poziom LOD może mieć własny materiał (`MeshLod::material`), więc działają
+instancing, przejście LOD i oświetlenie deferred. `ENGINE_IMPOSTOR_DUMP=<katalog>` - atlasy do PNG. Porównanie z modelem:
+ten sam zrzut z `ENGINE_LOD=0` (pełne modele) i `ENGINE_LOD_SCALE=0.01` (same impostory). Bufory odczytu GPU -> CPU:
+`VulkanBuffer` z `HOST_CACHED` (pamięć write-combined czytała się 650 ms na 8 MB).
+
+Gotowy zestaw dla drzew to `addTreeLods(engine, model, wysokość)`: połowa liści od 5,5 wysokości drzewa, impostor od 11.
+Odległość liczymy w wysokościach, bo o widocznych szczegółach decyduje rozmiar na ekranie.
 
 Cienie materiałów dwustronnych (liście, impostory) mają próg alfy jak G-Buffer
 (`shadowAlphaCutoff`), nie tylko przezroczyste. O tym, czy obiekt ma test alfy w mapach cieni i w BVH, decyduje

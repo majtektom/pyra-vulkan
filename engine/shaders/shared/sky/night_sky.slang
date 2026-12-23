@@ -41,6 +41,9 @@ float3 nightSky(float3 dir, float pixel, float stars, float milky)
 
     float3 pole = normalize(float3(0.35, 0.80, -0.48));
     float band = exp(-pow(dot(dir, pole) * 3.4, 2.0));
+    // Z dala od pasa droga mleczna jest ciemniejsza niż najmniejszy krok jasności ekranu - szumu 3D (najdroższa część
+    // nieba, 10 oktaw) tam nie liczymy.
+    if (band < 0.002) return c;
     float clouds = fbm3(dir * 5.0 + 3.0, 5);
     float dust = smoothstep(0.42, 0.68, fbm3(dir * 8.5 + 11.0, 5));
     float3 color = lerp(float3(0.42, 0.46, 0.62), float3(0.75, 0.62, 0.52), clouds);

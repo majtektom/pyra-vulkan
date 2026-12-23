@@ -105,7 +105,7 @@ StaticModelPart loadGltfPart(Engine& engine, const GltfPrimitive& primitive, con
     Renderer* renderer = engine.getRenderer();
     const std::string meshName = "static_gltf_mesh_" + std::to_string(i) + "_" + path;
     const std::string materialName = "static_gltf_mat_" + std::to_string(i) + "_" + path;
-    engine.getMeshManager()->loadMesh(meshName, primitive.mesh);
+    engine.getMeshManager()->loadDetailedMesh(meshName, primitive.mesh);
 
     Material material;
     material.name = materialName;

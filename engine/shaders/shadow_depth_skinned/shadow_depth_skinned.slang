@@ -25,6 +25,7 @@ struct VertexOutput
 
 import shared.frame.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 import shared.frame.bindless;
+import shared.material.cutout;   // alfa poprawiona o poziom mipmapy (jak w G-Bufferze)
 
 /**
  * @brief Shader wierzchołków dla cieni obiektów animowanych szkieletowo (Skinned Shadow VS).
@@ -68,7 +69,8 @@ void fragmentMain(VertexOutput input)
 {
     if (push.alphaCutoff > 0.0)
     {
-        float alpha = textures[push.baseColorTextureSet].Sample(globalSampler, input.texCoord).a;
+        const float alpha = cutoutAlpha(textures[push.baseColorTextureSet], globalSampler, input.texCoord,
+                                        textures[push.baseColorTextureSet].Sample(globalSampler, input.texCoord).a);
         if (alpha < push.alphaCutoff)
             discard;
     }

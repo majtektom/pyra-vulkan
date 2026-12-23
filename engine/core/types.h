@@ -270,6 +270,10 @@ struct Material {
     // wartość = metry na jedno powtórzenie. Dla brył bez UV albo z rozciągniętymi UV (skały, kule, teren).
     float triplanarScale = 0.0f;
 
+    // Siatka to prostokąty impostora (object/impostor.h): shader rysuje tylko ten, który jest zwrócony do patrzącego
+    // (kierunek prostokąta = normalna jego wierzchołków). Ustawia addStaticModelImpostor.
+    bool impostorCards = false;
+
     // Szkło (tylko materiały przezroczyste - blendMode != Disabled): transmission > 0 - przez obiekt widać scenę
     // za nim, załamaną (ior - współczynnik załamania, refractionStrength - siła przesunięcia obrazu) i rozmytą
     // zgodnie z roughnessFactor (szkło matowe). Kolor materiału barwi przepuszczone światło.

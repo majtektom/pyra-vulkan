@@ -13,12 +13,12 @@
 namespace engine3d {
 
 // G-Buffer: obiekty nieprzezroczyste zapisują albedo, normalne, materiał i pozycję (oświetlenie - deferred).
-void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const RenderScene& scene, uint32_t imageIndex) {
+void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex) {
     Profiler::get().count("paczki nieprzezroczyste", static_cast<double>(scene.getOpaquePackets().size()));
     Profiler::get().count("paczki cieni", static_cast<double>(scene.shadowPacketCount()));
 
     beginGBufferRendering(cmd, imageIndex);
-    sortGBufferDraws(scene);
+    sortGBufferDraws(scene, view);
     DrawBindCache bound;
     // Kolejne paczki tej samej siatki i materiału (drzewa jednego gatunku w pierścieniu odległości) idą jednym
     // poleceniem z instancjami; pozostałe - pojedynczo.
@@ -26,7 +26,7 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
     for (size_t i = 0; i < gbufferOrder_.size();) {
         const size_t end = gbufferBatchEnd(i);
         if (end - i > 1) drawGBufferInstanced(cmd, bound, i, end);
-        else drawGBufferPacket(cmd, bound, *gbufferOrder_[i].packet);
+        else drawGBufferPacket(cmd, bound, gbufferOrder_[i]);
         ++drawCalls;
         i = end;
     }
@@ -115,13 +115,14 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
 // Kompromis 1 i 2: odległość dzielimy na pierścienie po kGBufferRing jednostek; w pierścieniu paczki są
 // pogrupowane po siatce (np. wszystkie drzewa jednego rodzaju) i materiale, dalej - po odległości.
 // Wszystko to jest spakowane w JEDEN klucz 48-bitowy (od najstarszych bitów - najważniejsze):
-//   [47-46] grupa  [45-40] numer potoku w klatce  [39-30] pierścień  [29-16] skrót (siatka, materiał)
+//   [47-46] grupa  [45-40] numer potoku w klatce  [39-30] pierścień  [29-16] skrót (siatka i jej wersja, materiał)
 //   [15-0] starsze bity odległości (bity dodatniego floata porównywane jako liczba dają ten sam porządek co float;
 //   16 starszych bitów to ok. 1% dokładności - do kolejności "od przodu" w pierścieniu wystarczy)
 // i sortowany pozycyjnie (radixSort, core/radix_sort.h): 6 przejść po bajcie, bez porównań.
 // Skrót ma tylko 14 bitów: zbieżność dwóch różnych par (siatka, materiał) przeplata ich paczki w pierścieniu
 // (gbufferBatchEnd i tak sprawdza siatkę i numer rekordu materiału) - mniej instancingu, ale obraz bez zmian.
-void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
+// Przy okazji wybierana jest wersja siatki (uproszczona, gdy różnicy nie widać) - paczki różnych wersji nie łączą się w serię.
+void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene, const RenderView& view) {
     PROFILE_SCOPE("gbuffer.sortowanie");
     constexpr float kGBufferRing = 40.0f;
     constexpr float kMaxRing = 1023.0f;       // 10 bitów pierścienia = 41 km; dalej wszystko w ostatnim pierścieniu
@@ -130,7 +131,8 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
     gbufferUnsorted_.reserve(packets.size());
     gbufferSortKeys_.clear();
     gbufferSortKeys_.reserve(packets.size());
-    gbufferPipelineSlots_.clear();
+    // Pełne siatki pierwsze: zasłaniają (early-Z) droższe piksele liści i dwustronnych.
+    gbufferPipelineSlots_.assign({gbufferOpaquePipeline_, gbufferPipeline_, gbufferDoubleSidedPipeline_});
     // Uchwyt potoku -> mały numer (kolejność pierwszego wystąpienia). Potoków jest kilka-kilkanaście,
     // więc wyszukiwanie liniowe jest szybsze niż mapa. Numer służy tylko do grupowania, nie do kolejności.
     auto pipelineSlot = [this](VkPipeline pipeline) -> uint64_t {
@@ -139,6 +141,11 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         gbufferPipelineSlots_.push_back(pipeline);
         return gbufferPipelineSlots_.size() - 1;
     };
+    // Promienie trafiają w pełne siatki (BVH) - uproszczona powierzchnia na ekranie zasłaniałaby sama siebie.
+    const float detailPixels = rtAnyActive() ? 0.0f : meshDetailPixels_;
+    const Matrix4 viewProj = multiply(view.projection, view.view);
+    const auto width = static_cast<float>(swapchain_->extent().width), height = static_cast<float>(swapchain_->extent().height);
+    double triangles = 0.0;
     uint32_t occluded = 0;
     for (const auto& packet : packets) {
         if (packet.vertexBuffer == VK_NULL_HANDLE || packet.forwardOpaquePass) continue;
@@ -149,15 +156,18 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         d.packet = &packet;
         d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
         d.pipeline = packet.gbufferMaterialPass ? packet.material->getPipeline().pipeline
-                     : packet.doubleSided && packet.boneBuffer == VK_NULL_HANDLE ? gbufferDoubleSidedPipeline_ : VK_NULL_HANDLE;
+                     : d.group == 1             ? (backFacesVisible(packet) ? gbufferSkinnedDoubleSidedPipeline_ : gbufferSkinnedPipeline_)
+                                                : gbufferMeshPipeline(packet);
         d.vertexBuffer = packet.vertexBuffer;
         // Rekord materiału (ustalony w assignMaterialRecords) - ten sam numer = identyczny materiał.
         d.materialIndex = packet.materialIndex;
+        d.range = detailRange(packet, DetailUse::Look, detailPixels, viewProj, width, height);
+        triangles += d.range.count / 3;
 
         // distanceToCamera to kwadrat odległości.
         const float dist = std::max(packet.distanceToCamera, 0.0f);
         const uint64_t ring = static_cast<uint64_t>(std::min(std::sqrt(dist) / kGBufferRing, kMaxRing));
-        uint64_t pair = (reinterpret_cast<uintptr_t>(d.vertexBuffer) ^ d.materialIndex) * 0x9E3779B97F4A7C15ull;
+        uint64_t pair = (reinterpret_cast<uintptr_t>(d.vertexBuffer) ^ d.materialIndex ^ (static_cast<uint64_t>(d.range.first) << 32)) * 0x9E3779B97F4A7C15ull;
         pair = (pair >> 50) & 0x3FFF;   // najstarsze bity iloczynu są najlepiej wymieszane
         uint32_t distBits;
         std::memcpy(&distBits, &dist, sizeof(distBits));
@@ -167,6 +177,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         gbufferUnsorted_.push_back(d);
     }
     Profiler::get().count("zasłonięte (G-Buffer)", static_cast<double>(occluded));
+    Profiler::get().count("trójkąty G-Buffer", triangles);
 
     radixSort(gbufferSortKeys_, sortScratch_);
     gbufferOrder_.clear();
@@ -186,7 +197,7 @@ size_t Renderer::RendererImpl::gbufferBatchEnd(size_t begin) const {
         const GBufferDraw& d = gbufferOrder_[end];
         // Najpierw tanie pola z tablicy (bez sięgania do paczki), potem bufor indeksów z paczki.
         if (d.group != 0 || d.pipeline != first.pipeline || d.vertexBuffer != first.vertexBuffer ||
-            d.materialIndex != first.materialIndex) break;
+            d.materialIndex != first.materialIndex || d.range != first.range) break;
         const RenderPacket& b = *d.packet;
         if (b.indexBuffer != a.indexBuffer || b.indexCount != a.indexCount) break;
     }
@@ -200,7 +211,7 @@ void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindC
     uint32_t base = 0;
     GpuInstanceData* out = allocateInstances(count, base);
     if (!out) {
-        for (size_t i = begin; i < end; ++i) drawGBufferPacket(cmd, bound, *gbufferOrder_[i].packet);
+        for (size_t i = begin; i < end; ++i) drawGBufferPacket(cmd, bound, gbufferOrder_[i]);
         return;
     }
     // Macierz i przejście LOD każdego obiektu osobno - dzięki temu obiekty w trakcie przejścia (różne lodFade)
@@ -212,7 +223,7 @@ void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindC
 
     const RenderPacket& packet = *gbufferOrder_[begin].packet;
     bound.bindGlobalSet(cmd, gbufferPipelineLayout_, descriptorSets_[currentFrame_]);
-    bound.bindPipeline(cmd, packet.doubleSided ? gbufferDoubleSidedPipeline_ : gbufferPipeline_);
+    bound.bindPipeline(cmd, gbufferOrder_[begin].pipeline);
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
     bound.bindIndexBuffer(cmd, packet.indexBuffer);
     ObjectPushConstants push = makeObjectPush(packet);
@@ -221,12 +232,28 @@ void Renderer::RendererImpl::drawGBufferInstanced(VkCommandBuffer cmd, DrawBindC
     vkCmdPushConstants(cmd, gbufferPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                        sizeof(push), &push);
     // firstInstance = 0: SV_InstanceID liczy się od zera, początek serii podaje instanceBase.
-    vkCmdDrawIndexed(cmd, packet.indexCount, count, 0, 0, 0);
+    const IndexRange range = gbufferOrder_[begin].range;
+    vkCmdDrawIndexed(cmd, range.count, count, range.first, 0, 0);
+}
+
+// Potok zwykłej siatki. Pełny obiekt (bez dziur z alfy i nie w trakcie przejścia LOD) idzie potokiem bez discard:
+// karta zapisuje głębokość przed shaderem pikseli, więc od razu zasłania to, co rysuje się za nim. Dwustronny - ten
+// sam shader co z dziurami, bez odrzucania tylnych ścian (chyba że nie da się ich zobaczyć - backFacesVisible).
+VkPipeline Renderer::RendererImpl::gbufferMeshPipeline(const RenderPacket& packet) const {
+    if (backFacesVisible(packet)) return gbufferDoubleSidedPipeline_;
+    return packet.lodFade == 0.0f && !alphaTested(packet) ? gbufferOpaquePipeline_ : gbufferPipeline_;
+}
+
+// Czy rysować tylne ściany: materiał dwustronny, a siatka jest otwarta (liść, kartka) albo widać przez dziury z alfy.
+// Zamknięta bryła ich nie potrzebuje - a płaszcz z dwóch warstw tuż obok siebie przestaje przebijać podszewką.
+bool Renderer::RendererImpl::backFacesVisible(const RenderPacket& packet) const {
+    return packet.doubleSided && (!packet.closedMesh || alphaTested(packet));
 }
 
 // Rysuje jedną paczkę do G-Buffera właściwym potokiem: teren - potok swojego materiału, postać animowana - potok
 // z kośćmi, reszta - zwykły (jedno- albo dwustronny).
-void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const RenderPacket& packet) {
+void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCache& bound, const GBufferDraw& draw) {
+    const RenderPacket& packet = *draw.packet;
     VkDescriptorSet globalSet = descriptorSets_[currentFrame_];
     if (packet.gbufferMaterialPass) {
         // Teren (własny shader z teselacją) zapisuje G-Buffer swoim potokiem materiału.
@@ -238,8 +265,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     const bool skinned = packet.boneBuffer != VK_NULL_HANDLE;
     const VkPipelineLayout layout = skinned ? gbufferSkinnedPipelineLayout_ : gbufferPipelineLayout_;
     bound.bindGlobalSet(cmd, layout, globalSet);
-    // Materiał dwustronny: ten sam shader, potok bez odrzucania tylnych ścian (animowane i tak ich nie odrzucają).
-    bound.bindPipeline(cmd, skinned ? gbufferSkinnedPipeline_ : packet.doubleSided ? gbufferDoubleSidedPipeline_ : gbufferPipeline_);
+    bound.bindPipeline(cmd, draw.pipeline);
     if (skinned) pushBoneMatrices(cmd, layout, packet);
 
     bound.bindVertexBuffer(cmd, 0, packet.vertexBuffer);
@@ -249,7 +275,7 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
 
     const ObjectPushConstants push = makeObjectPush(packet);   // układ: push_constants.h
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-    vkCmdDrawIndexed(cmd, packet.indexCount, 1, 0, 0, 0);
+    vkCmdDrawIndexed(cmd, draw.range.count, 1, draw.range.first, 0, 0);
 }
 
 // Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO i RT) - przed zmianą rozmiaru okna i przy zamknięciu.
@@ -264,9 +290,9 @@ void Renderer::RendererImpl::cleanupGBuffer() {
         }
     }
     gbufferSampler_.reset();
-    vk::destroyPipeline(device, gbufferPipeline_);
+    vk::destroyPipeline(device, gbufferPipeline_, gbufferOpaquePipeline_);
     vk::destroyPipelineLayout(device, gbufferPipelineLayout_);
-    vk::destroyPipeline(device, gbufferSkinnedPipeline_, gbufferDoubleSidedPipeline_);
+    vk::destroyPipeline(device, gbufferSkinnedPipeline_, gbufferSkinnedDoubleSidedPipeline_, gbufferDoubleSidedPipeline_);
     vk::destroyPipelineLayout(device, gbufferSkinnedPipelineLayout_);
     vk::destroyPipeline(device, deferredPipeline_);
     vk::destroyPipelineLayout(device, deferredPipelineLayout_);
@@ -330,6 +356,7 @@ void Renderer::RendererImpl::createGBufferPipeline() {
     const std::string shaderDir = shaderPath("gbuffer/");
     const vk::ShaderModule vert(device, shaderDir + "gbuffer.vert.spv");
     const vk::ShaderModule frag(device, shaderDir + "gbuffer.frag.spv");
+    const vk::ShaderModule opaqueFrag(device, shaderDir + "gbuffer_opaque.frag.spv");
 
     gbufferPipelineLayout_ = createGBufferPipelineLayout("gbuffer");
     gbufferPipeline_ = gbufferPipelineBase()
@@ -337,6 +364,12 @@ void Renderer::RendererImpl::createGBufferPipeline() {
         // Tylko atrybuty czytane przez vertex shader.
         .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
         .build(device, gbufferPipelineLayout_, "gbuffer");
+    // Pełne siatki: shader bez discard (fragmentOpaqueMain).
+    gbufferOpaquePipeline_ = gbufferPipelineBase()
+        .shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
+        .shader(VK_SHADER_STAGE_FRAGMENT_BIT, opaqueFrag, "fragmentOpaqueMain")
+        .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
+        .build(device, gbufferPipelineLayout_, "gbuffer_opaque");
     // Wersja dla materiałów dwustronnych: obie strony trójkąta, shader odwraca normalną tylnej (SV_IsFrontFace).
     gbufferDoubleSidedPipeline_ = gbufferPipelineBase()
         .shaders(vert, frag)
@@ -354,13 +387,17 @@ void Renderer::RendererImpl::createGBufferSkinnedPipeline() {
     const vk::ShaderModule frag(device, shaderDir + "gbuffer_skinned.frag.spv");
 
     gbufferSkinnedPipelineLayout_ = createGBufferPipelineLayout("gbuffer_skinned");
-    gbufferSkinnedPipeline_ = gbufferPipelineBase()
-        .shaders(vert, frag)
-        .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
-        .vertexInput(SkinVertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), SkinVertex::attributeDescriptions()))
-        .cull(VK_CULL_MODE_NONE)
-        .depthBias(1.0f, 1.0f)
-        .build(device, gbufferSkinnedPipelineLayout_, "gbuffer_skinned");
+    auto build = [&](VkCullModeFlags cull, const char* name) {
+        return gbufferPipelineBase()
+            .shaders(vert, frag)
+            .vertexInput(Vertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), Vertex::attributeDescriptions()))
+            .vertexInput(SkinVertex::bindingDescription(), vk::filterVertexAttributes(vert.code(), SkinVertex::attributeDescriptions()))
+            .cull(cull)
+            .depthBias(1.0f, 1.0f)
+            .build(device, gbufferSkinnedPipelineLayout_, name);
+    };
+    gbufferSkinnedPipeline_ = build(VK_CULL_MODE_BACK_BIT, "gbuffer_skinned");
+    gbufferSkinnedDoubleSidedPipeline_ = build(VK_CULL_MODE_NONE, "gbuffer_skinned_double_sided");
 }
 
 } // namespace engine3d

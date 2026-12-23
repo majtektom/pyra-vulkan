@@ -7,8 +7,8 @@ sam coś bierze. Każda rzecz ma jedno miejsce - nie kopiować funkcji ani dekla
 | Katalog | Przeznaczenie | Moduły |
 |---|---|---|
 | `frame/` | zasoby klatki (set 0) | `globals` (UBO klatki), `bindless` (`textures[]`), `shadow_map`, `environment_map`, `instance_data`, `scene_lights`, `debug_views` (`kDebug*`) |
-| `object/` | rysowanie obiektu: push constants, instancje, LOD, teselacja | `object_push`, `shadow_push`, `instancing`, `lod_fade`, `displacement`, `terrain_height` |
-| `material/` | materiał i opis powierzchni | `material_data` (bufor materiałów), `material_sampling`, `surface` (`SurfaceData`), `gbuffer_output` (`packGBuffer`), `glass` |
+| `object/` | rysowanie obiektu: push constants, instancje, LOD, teselacja | `object_push`, `shadow_push`, `instancing`, `lod_fade`, `lod_dither`, `impostor_cards`, `displacement`, `terrain_height` |
+| `material/` | materiał i opis powierzchni | `material_data` (bufor materiałów), `material_sampling`, `surface` (`SurfaceData`), `gbuffer_output` (`packGBuffer`), `glass`, `cutout` |
 | `lighting/` | oświetlenie powierzchni | `surface_lighting` (`shadeSurface`, `applyAtmosphere`), `light_types`, `light_eval`, `light_clusters`, `pbr`, `layer_brdf`, `environment_lighting`, `surface_debug`, `fog_of_war` |
 | `shadows/` | cienie z map cieni | `shadow_pcf` (kaskady, zanikanie), `shadow_projection` (bias, rzut), `shadow_filter` (PCF), `sun_shadow` |
 | `raytracing/` | wyniki śledzenia promieni czytane przez oświetlenie | `rt_lighting`, `rt_shadow_encoding` (format maski cieni RT) |

@@ -62,7 +62,7 @@ struct GpuMaterialData {
     float terrainScaleY = 0.0f;                 // teren: skala wysokości
     float tessellationFactor = 1.0f;            // teselacja terenu: podział krawędzi blisko kamery
     float tessellationEdgePixels = 8.0f;        // teselacja terenu: docelowa długość kawałka krawędzi na ekranie [px]
-    uint32_t pad0 = 0;                          // wyrównanie tablic niżej do 16 B
+    uint32_t impostorCards = 0;                 // != 0: impostor - widać tylko prostokąt zwrócony do patrzącego
     // 12 warstw terenu: w każdym słowie indeks tekstury warstwy (młodsze 16 bitów) i maski przejścia (starsze).
     uint32_t layerTextureSets[kMaxTerrainLayers];
     // 48 liczb half (emisja, UV, szkło, triplanar, meszek, rozpraszanie, opalizacja, anizotropia, przemieszczenie)
@@ -92,8 +92,10 @@ struct ShadowPushConstants {
     uint32_t baseColorTextureSet;
     uint32_t instanceBase;                      // instancing jak w ObjectPushConstants
     uint32_t useInstances;
+    uint32_t impostorCards;                     // != 0: impostor - cień rzuca tylko prostokąt zwrócony do światła
+    uint32_t pad[3];                            // blok w shaderze ma rozmiar podzielny przez 16 B
 };
-static_assert(sizeof(ShadowPushConstants) == 144, "układ jak w shared/object/shadow_push.slang");
+static_assert(sizeof(ShadowPushConstants) == 160, "układ jak w shared/object/shadow_push.slang");
 
 /** Cień terenu teselowanego (terrain_shadow.slang) - ta sama teselacja i wysokość co na ekranie. */
 struct TerrainShadowPushConstants {
@@ -137,6 +139,7 @@ inline GpuMaterialData makeGpuMaterial(const RenderPacket& packet) {
     m.parallaxDepth = packet.parallaxDepth;
     m.clearcoat = packet.shaderParams.clearcoat;
     m.clearcoatRoughness = packet.shaderParams.clearcoatRoughness;
+    m.impostorCards = packet.shaderParams.impostorCards ? 1u : 0u;
     m.tessellationFactor = packet.tessellationFactor;
     m.tessellationEdgePixels = packet.tessellationEdgePixels;
     std::memcpy(m.pack, packet.shaderParams.packed.data(), sizeof(m.pack));
@@ -189,7 +192,7 @@ inline uint64_t materialBatchHash(const RenderPacket& packet) {
     pair(packet.metallicRoughnessTextureIndex, packet.normalTextureIndex);
     pair(packet.occlusionTextureIndex, packet.emissiveTextureIndex);
     // lodFade celowo pominięte: w serii instancji każdy obiekt ma własny (GpuInstanceData::lodFade).
-    pair(packet.material ? packet.material->getAlphaCutoff() : 0.5f, 0.0f);
+    pair(packet.material ? packet.material->getAlphaCutoff() : 0.5f, packet.shaderParams.impostorCards ? 1.0f : 0.0f);
     pair(packet.tessellationFactor, packet.tessellationEdgePixels);
     pair(packet.heightTextureIndex, packet.parallaxDepth);
     pair(packet.shaderParams.clearcoat, packet.shaderParams.clearcoatRoughness);

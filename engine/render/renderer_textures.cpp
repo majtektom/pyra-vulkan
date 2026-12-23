@@ -80,9 +80,9 @@ TextureHandle Renderer::RendererImpl::loadTextureFromMemory(const std::string& n
 
 // Tekstura z pikseli RGBA 8 bit w pamięci (np. obraz osadzony w glTF).
 TextureHandle Renderer::RendererImpl::loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
-                                                          uint32_t width, uint32_t height, bool mirroredRepeat) {
+                                                          uint32_t width, uint32_t height, bool mirroredRepeat, bool disableAlpha) {
     TextureUploadData uploadData = TextureAssetLoader::fromRgbaPixels(width, height, std::move(pixels));
-    return uploadTexture(name, uploadData, mirroredRepeat, false);
+    return uploadTexture(name, uploadData, mirroredRepeat, disableAlpha);
 }
 
 // Tekstura z gotowymi mipmapami (np. impostor - alfa poziomów dobrana na CPU): poziomy jeden za drugim w buforze
@@ -272,6 +272,12 @@ void Renderer::RendererImpl::setTextureFilter(TextureFilter filter) {
         tex.sampler = tex.samplerOwner.handle();
         queueDescriptorWrite(getTextureIndex(name), tex.imageView, tex.sampler);
     }
+    // Wspólny sampler shaderów (globalSampler) należy do domyślnej tekstury, której nie ma w textures_.
+    VulkanSampler shared(vulkanContext_, vk::createSampler(device, vulkanContext_->physicalDevice(), vk::kAllMipLevels, filter, AddressMode::Repeat));
+    retireTexture(getTextureIndex("default"), VulkanImage{}, std::move(defaultTex_.samplerOwner));
+    defaultTex_.samplerOwner = std::move(shared);
+    defaultTex_.sampler = defaultTex_.samplerOwner.handle();
+    queueDescriptorWrite(getTextureIndex("default"), defaultTex_.view, defaultTex_.sampler, vk::hostCopyLayout());
 }
 
 // Zasób tekstury do zniszczenia, gdy skończą wszystkie klatki, które mogły go używać.
@@ -514,7 +520,9 @@ void Renderer::RendererImpl::createDefaultTextures() {
     // nie dawał i chrom czy złoto z samych liczb wyglądały jak plastik.
     const uint8_t orm[4] = {255, 255, 255, 255};
     const uint8_t black[4] = {0, 0, 0, 0};
-    defaultTex_ = createSolidTexture(white, vk::createSampler(device, vulkanContext_->physicalDevice(), 1,
+    // Sampler elementu 0 czyta w shaderach WSZYSTKIE tekstury tablicy bindless (globalSampler w bindless.slang), więc nie
+    // może być ograniczony do jedynego poziomu tej tekstury 1x1 - daleki teren i liście migotałyby bez mipmap.
+    defaultTex_ = createSolidTexture(white, vk::createSampler(device, vulkanContext_->physicalDevice(), vk::kAllMipLevels,
                                                               textureFilter_, AddressMode::Repeat));
     defaultNormalTex_ = createSolidTexture(flatNormal, vk::createClampSampler(device));
     defaultOrmTex_ = createSolidTexture(orm, vk::createClampSampler(device));

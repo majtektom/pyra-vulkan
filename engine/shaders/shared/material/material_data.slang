@@ -32,7 +32,7 @@ struct MaterialData
     float terrainScaleY;                    // teren: skala wysokości
     float tessellationFactor;               // teselacja terenu: podział krawędzi blisko kamery
     float tessellationEdgePixels;           // teselacja terenu: docelowa długość kawałka krawędzi na ekranie [piksele]
-    uint pad0;
+    uint impostorCards;                     // != 0: prostokąty impostora - widać tylko zwrócony do patrzącego (impostor_cards.slang)
     // 12 warstw terenu: indeks tekstury warstwy (młodsze 16 bitów) i maski przejścia (starsze 16 bitów).
     uint4 layerTextureSets[3];
     // 48 liczb half w 24 słowach - układ w packMaterialParams (render_types.h), odczyt funkcjami niżej.

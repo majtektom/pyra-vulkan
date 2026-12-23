@@ -1,4 +1,4 @@
-// Impostory dalekich modeli (opis w impostor.h): prostokąty, wypiekanie atlasu, obróbka tekstur na CPU.
+// Impostory dalekich modeli (opis w impostor.h): prostokąty, wypiekanie atlasu, mipmapy.
 #include "object/impostor.h"
 #include "core/env.h"
 
@@ -8,6 +8,7 @@
 
 #include "app/engine.h"
 #include "core/logger.h"
+#include "core/noise.h"
 #include "render/mesh_manager.h"
 #include "object/static_model.h"
 #include "platform/image_loader.h"
@@ -19,144 +20,14 @@ namespace engine3d {
 
 namespace {
 
-constexpr uint32_t kColumns = 4;   // atlas 4 x 2: 6 widoków dookoła + widok z góry (+ jedna pusta klatka)
-constexpr uint32_t kRows = 2;
+constexpr uint32_t kColumns = 4;   // atlas 4 x 4: 6 widoków z boku, 6 z ukosa, 1 z góry (3 klatki puste)
+constexpr uint32_t kRows = 4;
+// Kierunki wypiekania - te same odstępy zna shader wybierający prostokąt (shared/object/impostor_cards.slang).
+constexpr uint32_t kViewsAround = 6;                      // co 60 stopni
+constexpr float kTiltedElevation = 3.14159265f / 4.0f;    // widoki z ukosa: 45 stopni nad poziomem
 constexpr float kFrameMargin = 1.04f;   // zapas wokół modelu w klatce - obrys nie dotyka brzegu klatki
 
-// Piksel RGBA w liczbach 0..1.
-struct Texel {
-    float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
-};
-
-// Piksele RGBA 8 bit -> float 0..1 (uśrednianie mipmap liczymy w float, bez błędów zaokrągleń).
-std::vector<Texel> toFloat(const std::vector<uint8_t>& rgba) {
-    std::vector<Texel> out(rgba.size() / 4);
-    for (size_t i = 0; i < out.size(); ++i)
-        out[i] = {rgba[i * 4] / 255.0f, rgba[i * 4 + 1] / 255.0f, rgba[i * 4 + 2] / 255.0f, rgba[i * 4 + 3] / 255.0f};
-    return out;
-}
-
-// Odwrotnie: float 0..1 -> bajty (z zaokrągleniem i obcięciem zakresu).
-std::vector<uint8_t> toBytes(const std::vector<Texel>& texels) {
-    std::vector<uint8_t> out(texels.size() * 4);
-    auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    for (size_t i = 0; i < texels.size(); ++i) {
-        out[i * 4] = byte(texels[i].r);
-        out[i * 4 + 1] = byte(texels[i].g);
-        out[i * 4 + 2] = byte(texels[i].b);
-        out[i * 4 + 3] = byte(texels[i].a);
-    }
-    return out;
-}
-
-// Zmniejszenie o połowę (blok 2x2 -> 1 piksel). Kolor ważony wagą (alfą koloru albo osobnymi wagami) - piksele tła
-// nie przyciemniają brzegu; normal = true: xyz jako wektor (dekodowanie, uśrednienie, normalizacja).
-std::vector<Texel> halve(const std::vector<Texel>& src, const std::vector<float>& weights, uint32_t w, uint32_t h,
-                         uint32_t factor, bool normal) {
-    const uint32_t nw = w / factor, nh = h / factor;
-    std::vector<Texel> out(size_t{nw} * nh);
-    for (uint32_t y = 0; y < nh; ++y) {
-        for (uint32_t x = 0; x < nw; ++x) {
-            Texel sum, plain;
-            float wsum = 0.0f;
-            for (uint32_t dy = 0; dy < factor; ++dy) {
-                for (uint32_t dx = 0; dx < factor; ++dx) {
-                    const size_t i = size_t{y * factor + dy} * w + x * factor + dx;
-                    const Texel& t = src[i];
-                    const float k = weights[i];
-                    Texel v = t;
-                    if (normal) v = {t.r * 2.0f - 1.0f, t.g * 2.0f - 1.0f, t.b * 2.0f - 1.0f, t.a};
-                    sum.r += v.r * k;
-                    sum.g += v.g * k;
-                    sum.b += v.b * k;
-                    plain.r += v.r;
-                    plain.g += v.g;
-                    plain.b += v.b;
-                    plain.a += t.a;
-                    wsum += k;
-                }
-            }
-            const float n = static_cast<float>(factor * factor);
-            Texel& o = out[size_t{y} * nw + x];
-            o = wsum > 1e-6f ? Texel{sum.r / wsum, sum.g / wsum, sum.b / wsum, 0.0f}
-                             : Texel{plain.r / n, plain.g / n, plain.b / n, 0.0f};
-            o.a = plain.a / n;
-            if (normal) {
-                const float len = std::sqrt(o.r * o.r + o.g * o.g + o.b * o.b);
-                const Vec3 v = len > 1e-4f ? Vec3{o.r / len, o.g / len, o.b / len} : Vec3{0.0f, 0.0f, 1.0f};
-                o = {v.x * 0.5f + 0.5f, v.y * 0.5f + 0.5f, v.z * 0.5f + 0.5f, 1.0f};
-            }
-        }
-    }
-    return out;
-}
-
-// Zmniejszenie mapy wag (krycia) `factor` razy: średnia z bloku factor x factor - wagi do mipmap uśrednianych wg krycia.
-std::vector<float> halveWeights(const std::vector<float>& w0, uint32_t w, uint32_t h, uint32_t factor) {
-    const uint32_t nw = w / factor, nh = h / factor;
-    std::vector<float> out(size_t{nw} * nh, 0.0f);
-    for (uint32_t y = 0; y < nh; ++y)
-        for (uint32_t x = 0; x < nw; ++x) {
-            float s = 0.0f;
-            for (uint32_t dy = 0; dy < factor; ++dy)
-                for (uint32_t dx = 0; dx < factor; ++dx) s += w0[size_t{y * factor + dy} * w + x * factor + dx];
-            out[size_t{y} * nw + x] = s / static_cast<float>(factor * factor);
-        }
-    return out;
-}
-
-// "Rozlanie" koloru poza obrys: piksele tła (waga 0) dostają średnią sąsiadów, którzy już mają kolor - kilka
-// przejść, każde poszerza obrys o piksel. Alfa się nie zmienia; filtrowanie tekstury i mipmapy przy brzegu liścia
-// mieszają wtedy kolor liścia z kolorem liścia, a nie z czarnym tłem (ciemna obwódka).
-void dilate(std::vector<Texel>& texels, const std::vector<float>& weights, uint32_t w, uint32_t h, int passes) {
-    std::vector<uint8_t> known(texels.size());
-    for (size_t i = 0; i < texels.size(); ++i) known[i] = weights[i] > 0.0f ? 1 : 0;
-    std::vector<uint8_t> next = known;
-    for (int pass = 0; pass < passes; ++pass) {
-        bool changed = false;
-        for (uint32_t y = 0; y < h; ++y) {
-            for (uint32_t x = 0; x < w; ++x) {
-                const size_t i = size_t{y} * w + x;
-                if (known[i]) continue;
-                Texel sum;
-                int n = 0;
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int nx = static_cast<int>(x) + dx, ny = static_cast<int>(y) + dy;
-                        if (nx < 0 || ny < 0 || nx >= static_cast<int>(w) || ny >= static_cast<int>(h)) continue;
-                        const size_t j = size_t(ny) * w + size_t(nx);
-                        if (!known[j]) continue;
-                        sum.r += texels[j].r;
-                        sum.g += texels[j].g;
-                        sum.b += texels[j].b;
-                        ++n;
-                    }
-                if (n == 0) continue;
-                texels[i].r = sum.r / static_cast<float>(n);
-                texels[i].g = sum.g / static_cast<float>(n);
-                texels[i].b = sum.b / static_cast<float>(n);
-                next[i] = 1;
-                changed = true;
-            }
-        }
-        known = next;
-        if (!changed) break;
-    }
-}
-
-// Krycie kafla atlasu: ułamek pikseli z alfą (razy scale) powyżej progu alpha-testu. Mipmapy dobierają skalę alfy tak,
-// żeby krycie było jak na pełnym poziomie - inaczej dalekie drzewo "łysieje" (uśrednione liście spadają pod próg).
-float coverage(const std::vector<Texel>& t, uint32_t w, uint32_t fs, uint32_t col, uint32_t row, float cutoff,
-               float scale) {
-    uint32_t hit = 0;
-    for (uint32_t y = row * fs; y < (row + 1) * fs; ++y)
-        for (uint32_t x = col * fs; x < (col + 1) * fs; ++x)
-            if (std::min(1.0f, t[size_t{y} * w + x].a * scale) >= cutoff) ++hit;
-    return static_cast<float>(hit) / static_cast<float>(fs * fs);
-}
-
-// Liczba mipmap dla kafla frameSize: aż do 1 piksela (128 -> 8 poziomów). Mipmapy liczone w obrębie kafla, nie całego
-// atlasu - kolor sąsiedniego kafla nie przecieka.
+// Liczba mipmap dla klatki frameSize: aż do 1 piksela (128 -> 8 poziomów). Mniejsze poziomy mieszałyby sąsiednie klatki.
 uint32_t mipCountForFrame(uint32_t frameSize) {
     uint32_t n = 1;
     while ((frameSize >> (n - 1)) > 1) ++n;
@@ -167,26 +38,33 @@ uint32_t mipCountForFrame(uint32_t frameSize) {
 
 std::vector<ImpostorCard> impostorCards(const Vec3& boundsMin, const Vec3& boundsMax, float radius,
                                         const ImpostorSettings& settings) {
-    const float height = boundsMax.y - boundsMin.y;
     const Vec3 axis{(boundsMin.x + boundsMax.x) * 0.5f, (boundsMin.y + boundsMax.y) * 0.5f,
                     (boundsMin.z + boundsMax.z) * 0.5f};
-    const float halfRight = radius * kFrameMargin, halfUp = height * 0.5f * kFrameMargin;
-    // Dwie strony tej samej płaszczyzny leżą o włos od siebie, każda bliżej swojego patrzącego - z przodu wygrywa
-    // test głębokości przednia (tam, gdzie jej piksele są odrzucane, tylna ma ten sam obrys - lustrzany widok).
-    const float sideOffset = 0.002f * radius;
+    const float halfHeight = (boundsMax.y - boundsMin.y) * 0.5f;
+    const float halfRight = radius * kFrameMargin;
     std::vector<ImpostorCard> cards;
-    for (uint32_t k = 0; k < 6; ++k) {
-        const float a = static_cast<float>(k) * (3.14159265f / 3.0f);   // co 60°: płaszczyzny 0..2 i ich tył 3..5
-        const Vec3 toViewer{std::sin(a), 0.0f, std::cos(a)};
-        const Vec3 right{std::cos(a), 0.0f, -std::sin(a)};               // "w prawo" dla patrzącego z toViewer
-        cards.push_back({axis + toViewer * sideOffset, right * halfRight, Vec3{0.0f, halfUp, 0.0f}, toViewer, k});
+    // Dwa pierścienie kierunków: poziomy i z ukosa z góry. Każdy prostokąt stoi prostopadle do swojego kierunku
+    // i mieści cień całego walca modelu rzucony wzdłuż tego kierunku (stąd część wysokości i część promienia).
+    for (const float elevation : {0.0f, kTiltedElevation}) {
+        const float ce = std::cos(elevation), se = std::sin(elevation);
+        const float halfUp = (halfHeight * ce + radius * se) * kFrameMargin;
+        for (uint32_t k = 0; k < kViewsAround; ++k) {
+            const float a = static_cast<float>(k) * (2.0f * 3.14159265f / static_cast<float>(kViewsAround));
+            const float s = std::sin(a), c = std::cos(a);
+            cards.push_back({.center = axis,
+                             .right = Vec3{c, 0.0f, -s} * halfRight,   // "w prawo" dla patrzącego z toViewer
+                             .up = Vec3{-s * se, ce, -c * se} * halfUp,
+                             .toViewer = {s * ce, se, c * ce},
+                             .frame = static_cast<uint32_t>(cards.size())});
+        }
     }
-    if (settings.topView) {
-        const Vec3 center{axis.x, boundsMin.y + settings.topHeight * height, axis.z};
-        // Z góry: "w prawo" = +X, "w górę" obrazu = -Z (tak, by prawo, góra i kierunek do patrzącego tworzyły
-        // ten sam układ co w widokach z boku).
-        cards.push_back({center, Vec3{halfRight, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, -halfRight}, Vec3{0.0f, 1.0f, 0.0f}, 6});
-    }
+    // Z góry: "w prawo" = +X, "w górę" obrazu = -Z (tak, by prawo, góra i kierunek do patrzącego tworzyły
+    // ten sam układ co w widokach z boku).
+    cards.push_back({.center = {axis.x, boundsMin.y + settings.topHeight * 2.0f * halfHeight, axis.z},
+                     .right = {halfRight, 0.0f, 0.0f},
+                     .up = {0.0f, 0.0f, -halfRight},
+                     .toViewer = {0.0f, 1.0f, 0.0f},
+                     .frame = static_cast<uint32_t>(cards.size())});
     return cards;
 }
 
@@ -215,65 +93,37 @@ MeshData buildImpostorMesh(const std::vector<ImpostorCard>& cards, uint32_t colu
     return mesh;
 }
 
-float impostorCoverage(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t frameSize, uint32_t column,
-                       uint32_t row, float cutoff) {
-    uint32_t hit = 0;
-    for (uint32_t y = row * frameSize; y < (row + 1) * frameSize; ++y)
-        for (uint32_t x = column * frameSize; x < (column + 1) * frameSize; ++x)
-            if (static_cast<float>(rgba[(size_t{y} * width + x) * 4 + 3]) >= cutoff * 255.0f) ++hit;
-    return static_cast<float>(hit) / static_cast<float>(frameSize * frameSize);
-}
-
 std::vector<std::vector<uint8_t>> impostorMips(const std::vector<uint8_t>& level0, uint32_t width, uint32_t height,
-                                               uint32_t frameSize, bool colorWithAlpha, float cutoff,
-                                               const std::vector<uint8_t>* weights) {
-    std::vector<std::vector<uint8_t>> out{level0};
-    std::vector<Texel> chain = toFloat(level0);   // poziom bez skalowania alfy - z niego liczymy następny
-    std::vector<float> wts(chain.size());
-    if (weights) {
-        for (size_t i = 0; i < wts.size(); ++i) wts[i] = (*weights)[i * 4 + 3] / 255.0f;
-    } else {
-        for (size_t i = 0; i < wts.size(); ++i) wts[i] = colorWithAlpha ? chain[i].a : 1.0f;
-    }
-    const uint32_t columns = width / frameSize, rows = height / frameSize;
-    // Pokrycie każdej klatki na poziomie 0 - cel dla mniejszych poziomów.
-    std::vector<float> target(size_t{columns} * rows);
-    for (uint32_t r = 0; r < rows; ++r)
-        for (uint32_t c = 0; c < columns; ++c) target[size_t{r} * columns + c] = coverage(chain, width, frameSize, c, r, cutoff, 1.0f);
-
-    uint32_t w = width, h = height, fs = frameSize;
-    const uint32_t levels = mipCountForFrame(frameSize);
-    for (uint32_t level = 1; level < levels; ++level) {
-        chain = halve(chain, wts, w, h, 2, !colorWithAlpha);
-        wts = halveWeights(wts, w, h, 2);
-        w /= 2;
-        h /= 2;
-        fs /= 2;
-        dilate(chain, wts, w, h, 2);   // brzeg obrysu na tym poziomie znów ma kolor sąsiadów, nie średnią z tłem
-        std::vector<Texel> scaled = chain;
-        if (colorWithAlpha) {
-            // Alfa razy s, gdzie s (szukane połowieniem przedziału) daje w klatce to samo pokrycie co poziom 0.
-            for (uint32_t r = 0; r < rows; ++r) {
-                for (uint32_t c = 0; c < columns; ++c) {
-                    const float goal = target[size_t{r} * columns + c];
-                    if (goal <= 0.0f) continue;
-                    float lo = 0.25f, hi = 16.0f;
-                    for (int it = 0; it < 24; ++it) {
-                        const float mid = 0.5f * (lo + hi);
-                        if (coverage(chain, w, fs, c, r, cutoff, mid) < goal) lo = mid;
-                        else hi = mid;
-                    }
-                    for (uint32_t y = r * fs; y < (r + 1) * fs; ++y)
-                        for (uint32_t x = c * fs; x < (c + 1) * fs; ++x) {
-                            float& a = scaled[size_t{y} * w + x].a;
-                            a = std::min(1.0f, a * hi);
-                        }
-                }
+                                               uint32_t frameSize) {
+    std::vector<std::vector<uint8_t>> levels{level0};
+    const uint32_t count = mipCountForFrame(frameSize);
+    for (uint32_t level = 1; level < count; ++level) {
+        const std::vector<uint8_t>& src = levels.back();
+        const uint32_t srcWidth = width >> (level - 1), w = width >> level, h = height >> level;
+        std::vector<uint8_t> dst(size_t{w} * h * 4);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                // Jeden z czterech pikseli poprzedniego poziomu. Los zależy tylko od miejsca, więc atlas koloru i atlas
+                // normalnych wybierają ten sam liść.
+                const double r = noise::random01(static_cast<int>(x), static_cast<int>(y), static_cast<int>(level), 7);
+                const uint32_t pick = std::min(3u, static_cast<uint32_t>(r * 4.0));
+                const size_t from = (size_t{y * 2 + pick / 2} * srcWidth + x * 2 + pick % 2) * 4;
+                std::copy_n(&src[from], 4, &dst[(size_t{y} * w + x) * 4]);
             }
         }
-        out.push_back(toBytes(scaled));
+        levels.push_back(std::move(dst));
     }
-    return out;
+    return levels;
+}
+
+// Granice w wysokościach drzewa: połowa liści od 5,5, impostor od 11 - drzewo ma wtedy na ekranie nie więcej pikseli
+// niż klatka atlasu.
+void addTreeLods(Engine& engine, StaticModel& model, float worldHeight) {
+    const std::vector<StaticModelLodLevel> levels = {
+        {.distance = 5.5f * worldHeight, .mesh = {.keepCards = 0.5f, .seed = 11}, .clusterCellOfHeight = 0.01f},
+    };
+    addStaticModelLods(engine, model, levels);
+    addStaticModelImpostor(engine, model, {.distance = 11.0f * worldHeight});
 }
 
 bool addStaticModelImpostor(Engine& engine, StaticModel& model, const ImpostorSettings& settings) {
@@ -315,8 +165,7 @@ bool addStaticModelImpostor(Engine& engine, StaticModel& model, const ImpostorSe
 
     // Kierunki wypiekania = kierunki prostokątów; rzut obejmuje cały model (środek w osi, głębokość z zapasem).
     const std::vector<ImpostorCard> cards = impostorCards(model.boundsMin, model.boundsMax, radius, settings);
-    const uint32_t ss = std::max(1u, settings.supersample);
-    request.frameSize = settings.frameSize * ss;
+    request.frameSize = settings.frameSize;
     request.columns = kColumns;
     request.rows = kRows;
     for (const ImpostorCard& c : cards) {
@@ -327,31 +176,17 @@ bool addStaticModelImpostor(Engine& engine, StaticModel& model, const ImpostorSe
         view.right = c.right * (1.0f / view.halfRight);
         view.up = c.up * (1.0f / view.halfUp);
         view.toViewer = c.toViewer;
-        view.halfDepth = (c.toViewer.y > 0.5f ? model.height() * 0.5f : radius) * 1.05f;
+        // Zasięg walca modelu wzdłuż kierunku patrzenia.
+        const float sinE = c.toViewer.y, cosE = std::sqrt(std::max(0.0f, 1.0f - sinE * sinE));
+        view.halfDepth = (model.height() * 0.5f * sinE + radius * cosE) * 1.05f;
         request.views.push_back(view);
     }
     ImpostorBakeResult baked;
     if (!renderer->bakeImpostor(request, baked)) return false;
 
-    // Uśrednienie supersamplingu (gładkie brzegi i pokrycie ułamkowe), rozlanie kolorów, mipmapy.
-    std::vector<Texel> albedo = toFloat(baked.albedo), normal = toFloat(baked.normal);
-    std::vector<float> coverageWeights(albedo.size());
-    for (size_t i = 0; i < albedo.size(); ++i) coverageWeights[i] = albedo[i].a;
-    uint32_t w = baked.width, h = baked.height;
-    if (ss > 1) {
-        albedo = halve(albedo, coverageWeights, w, h, ss, false);
-        normal = halve(normal, coverageWeights, w, h, ss, true);
-        w /= ss;
-        h /= ss;
-        coverageWeights.resize(albedo.size());
-        for (size_t i = 0; i < albedo.size(); ++i) coverageWeights[i] = albedo[i].a;
-    }
-    // Kilka pikseli wystarczy: mniejsze poziomy mipmap rozlewają kolor same (impostorMips).
-    dilate(albedo, coverageWeights, w, h, 4);
-    dilate(normal, coverageWeights, w, h, 4);
-    const std::vector<uint8_t> albedoBytes = toBytes(albedo);
-    const auto albedoMips = impostorMips(albedoBytes, w, h, settings.frameSize, true, settings.alphaCutoff);
-    const auto normalMips = impostorMips(toBytes(normal), w, h, settings.frameSize, false, 0.0f, &albedoBytes);
+    const uint32_t w = baked.width, h = baked.height;
+    const auto albedoMips = impostorMips(baked.albedo, w, h, settings.frameSize);
+    const auto normalMips = impostorMips(baked.normal, w, h, settings.frameSize);
 
     const std::string name = model.parts[0].meshName + "_impostor";
     // ENGINE_IMPOSTOR_DUMP=<katalog>: atlasy do plików PNG (podgląd, co wypiekł renderer).
@@ -367,7 +202,7 @@ bool addStaticModelImpostor(Engine& engine, StaticModel& model, const ImpostorSe
     material.normalMapHandle = renderer->loadTextureFromRgba8Mips(name + "_normal", normalMips, w, h);
     material.bumpIntensity = 1.0f;
     material.alphaCutoff = settings.alphaCutoff;
-    material.cullMode = CullMode::Disabled;   // każda płaszczyzna ma dwie strony (osobne prostokąty)
+    material.impostorCards = true;   // widać tylko prostokąt zwrócony do patrzącego, zawsze od przodu
     if (mainMaterial) {
         material.metallicFactor = mainMaterial->metallicFactor;
         material.roughnessFactor = mainMaterial->roughnessFactor;

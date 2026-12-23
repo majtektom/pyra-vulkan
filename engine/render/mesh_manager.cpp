@@ -1,6 +1,10 @@
 #include <algorithm>
 #include <cstring>
+#include <format>
+#include <span>
 #include <stdexcept>
+#include "core/logger.h"
+#include "core/mesh_simplify.h"
 #include "render/vulkan_util.h"
 #include "render/mesh_manager.h"
 
@@ -215,6 +219,7 @@ void MeshManager::collectFinishedUploads(bool wait) {
 void MeshManager::beginFrame() {
     completedValue_ = context_->graphicsTimeline().completedValue();
     collectFinishedUploads(false);
+    adoptDetailedIndices();
     // Gotowe bufory hosta zachowujemy do ponownego użycia, z limitem pamięci.
     // Czas CPU ani liczba pominiętych klatek nie decydują o bezpieczeństwie zwolnienia.
     constexpr VkDeviceSize cacheBudget = 64 * 1024 * 1024;
@@ -290,6 +295,59 @@ void MeshManager::loadMesh(const std::string& name, const MeshData& meshData) {
     }
 }
 
+// Praca w tle dla loadDetailedMesh (bez Vulkana): pełna siatka w dobrej kolejności, za nią uproszczone wersje na ekran,
+// a na końcu sam kształt do cieni - cała siatka ze sklejonymi szwami i jej uproszczone wersje.
+MeshManager::DetailedIndices MeshManager::buildDetailedIndices(const std::string& name, const MeshData& mesh, const std::vector<Vec3>& boneMotion) {
+    constexpr float kRatios[kMaxMeshDetailLevels] = {0.35f, 0.1f, 0.03f};
+    const auto start = std::chrono::steady_clock::now();
+    DetailedIndices out;
+    out.indices = optimizeVertexCache(mesh.indices, mesh.vertices.size());
+    const float missesBefore = vertexCacheMissRatio(mesh.indices, mesh.vertices.size());
+    const float missesAfter = vertexCacheMissRatio(out.indices, mesh.vertices.size());
+    std::string report;
+    auto append = [&](const std::vector<uint32_t>& indices, float error) {
+        const MeshDetailLevel level{static_cast<uint32_t>(out.indices.size()), static_cast<uint32_t>(indices.size()), error};
+        out.indices.insert(out.indices.end(), indices.begin(), indices.end());
+        report += std::format(" -> {} (błąd {:.4f})", indices.size() / 3, error);
+        return level;
+    };
+    MeshDetail& detail = out.detail;
+    for (const SimplifiedLevel& level : simplifyMesh(mesh, kRatios, boneMotion)) detail.look[detail.lookCount++] = append(level.indices, level.error);
+    report += "; do cieni";
+    const MeshData shape = shapeOnly(mesh);
+    detail.shape[detail.shapeCount++] = append(optimizeVertexCache(shape.indices, shape.vertices.size()), 0.0f);
+    for (const SimplifiedLevel& level : simplifyMesh(shape, kRatios, boneMotion)) detail.shape[detail.shapeCount++] = append(level.indices, level.error);
+    const std::chrono::duration<double, std::milli> ms = std::chrono::steady_clock::now() - start;
+    LOG_INFO("Siatka {}: trójkąty {}{} w {:.0f} ms (w tle); wierzchołków na trójkąt {:.2f} -> {:.2f}", name,
+             mesh.indices.size() / 3, report, ms.count(), missesBefore, missesAfter);
+    return out;
+}
+
+void MeshManager::loadDetailedMesh(const std::string& name, const MeshData& meshData, std::span<const Vec3> boneMotion) {
+    loadMesh(name, meshData);
+    const std::shared_ptr<GpuMesh>& mesh = meshes_[name];
+    mesh->closed = isClosedMesh(meshData);
+    // Mała siatka i tak kosztuje mało (sprawdzone na lesie 08_game: bez zysku także przy tysiącach roślin).
+    constexpr size_t kMinTriangles = 2000;
+    if (meshData.indices.size() / 3 < kMinTriangles) return;
+    detailJobs_.push_back({mesh, std::async(std::launch::async, &MeshManager::buildDetailedIndices, name, meshData,
+                                           std::vector<Vec3>(boneMotion.begin(), boneMotion.end()))});
+}
+
+// Gotowe wyniki z tła: nowy bufor indeksów w miejsce starego. Siatki usuniętej albo zmienionej w międzyczasie już nie dotyczą.
+void MeshManager::adoptDetailedIndices() {
+    std::erase_if(detailJobs_, [this](DetailJob& job) {
+        if (job.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        const DetailedIndices ready = job.result.get();
+        const std::shared_ptr<GpuMesh> mesh = job.mesh.lock();
+        if (!mesh || !mesh->indexBuffer) return true;
+        retire(std::move(mesh->indexBuffer));
+        mesh->indexBuffer = createStaticBuffer(ready.indices.data(), sizeof(uint32_t) * ready.indices.size(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        mesh->detail = ready.detail;
+        return true;
+    });
+}
+
 // Nowe dane siatki zmienianej w trakcie gry (pamięć hosta - bez kopii do VRAM). Nie piszemy do bufora, który może
 // czytać klatka w locie: dane idą do innego bufora z puli, a stary czeka na wartość timeline (retire).
 void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) {
@@ -322,6 +380,10 @@ void MeshManager::updateMesh(const std::string& name, const MeshData& meshData) 
         retire(std::move(gpuMesh->indexBuffer));
         gpuMesh->indexBuffer = std::move(next);
         gpuMesh->indexCount = static_cast<uint32_t>(meshData.indices.size());
+        // Uproszczone wersje (także te jeszcze liczone w tle) były ze starego kształtu.
+        for (DetailJob& job : detailJobs_) if (job.mesh.lock() == gpuMesh) job.mesh.reset();
+        gpuMesh->detail = {};
+        gpuMesh->closed = false;
     }
 }
 

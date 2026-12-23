@@ -97,6 +97,11 @@ Adresowanie (`AddressMode`): `Repeat`, `MirroredRepeat`, `ClampToEdge`.
 Sampler jest tworzony razem z obrazem; `vk::createSampler` i
 `vk::createClampSampler(device, filtr)` zwracają uchwyt, który przejmuje
 `VulkanSampler` (RAII, zwalniany po potwierdzeniu użycia przez timeline).
+Shadery czytają wszystkie tekstury jednym samplerem - `globalSampler`, czyli samplerem elementu 0 (domyślna tekstura 1x1).
+Dlatego powstaje on z `vk::kAllMipLevels`: z limitem jednego poziomu każda tekstura miałaby dostępne tylko dwie największe
+mipmapy i daleki teren by migotał. Mipmapy uśredniają też alfę, więc próg wycinania liści idzie przez `cutoutAlpha`
+(`shared/material/cutout.slang`), która podnosi alfę o 12% na poziom - korona zachowuje gęstość z daleka.
+
 Nie niszcz samplera ręcznie, jeśli należy do `TextureResources`.
 
 ---

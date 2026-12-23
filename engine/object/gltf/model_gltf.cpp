@@ -223,6 +223,8 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
         return textureIndex >= 0 ? textureSource(model, textureIndex, baseDir) : GltfTextureRef{};
     };
     out.baseColorTexture = source(pbr.baseColorTexture.index);
+    // Pliki często mają zero alfy w nieużywanych miejscach atlasu - bez tego postać szłaby wolną ścieżką obiektów z dziurami.
+    out.baseColorTexture.ignoreAlpha = out.alphaMode == "OPAQUE";
     out.ormTexture = source(pbr.metallicRoughnessTexture.index);
     out.normalTexture = source(mat.normalTexture.index);
     out.occlusionTexture = source(mat.occlusionTexture.index);
@@ -545,8 +547,8 @@ void applyGltfMaterialExtensions(const GltfPrimitive& prim, Material& material) 
 }
 
 TextureHandle GltfTextureRef::load(Renderer& renderer, const std::string& name, bool mirroredRepeat) const {
-    if (!path.empty()) return renderer.loadTexture(name, path, mirroredRepeat);
-    if (!rgba.empty()) return renderer.loadTextureFromRgba8(name, rgba, width, height, mirroredRepeat);
+    if (!path.empty()) return renderer.loadTexture(name, path, mirroredRepeat, ignoreAlpha);
+    if (!rgba.empty()) return renderer.loadTextureFromRgba8(name, rgba, width, height, mirroredRepeat, ignoreAlpha);
     return {};
 }
 
@@ -749,6 +751,53 @@ float getAnimationDuration(const GltfModel& model, int animIdx) {
     return maxTime;
 }
 
+std::vector<JointBounds> computeJointBounds(const GltfPrimitive& prim) {
+    std::vector<JointBounds> out;
+    std::array<int, 64> slot;   // kość -> miejsce w out; tyle kości czyta shader
+    slot.fill(-1);
+    for (size_t v = 0; v < prim.joints.size() && v < prim.mesh.vertices.size(); ++v) {
+        const auto& pos = prim.mesh.vertices[v].position;
+        const Vec3 p{pos[0], pos[1], pos[2]};
+        const auto& w = prim.weights[v];
+        const bool noWeights = w[0] + w[1] + w[2] + w[3] <= 0.0001f;   // shader bierze wtedy pierwszą kość
+        for (int k = 0; k < 4; ++k) {
+            if (noWeights ? k > 0 : w[k] <= 0.0f) continue;
+            const uint32_t joint = std::min<uint32_t>(static_cast<uint32_t>(prim.joints[v][k]), 63u);
+            if (slot[joint] < 0) {
+                slot[joint] = static_cast<int>(out.size());
+                out.push_back({joint, p, p});
+            }
+            JointBounds& b = out[static_cast<size_t>(slot[joint])];
+            b.min = {std::min(b.min.x, p.x), std::min(b.min.y, p.y), std::min(b.min.z, p.z)};
+            b.max = {std::max(b.max.x, p.x), std::max(b.max.y, p.y), std::max(b.max.z, p.z)};
+        }
+    }
+    return out;
+}
+
+// "Ruch kości" wierzchołków do simplifyMesh: każda kość ciągnie w inną stronę (kierunki rozłożone równo na kuli), wagi
+// mieszają te kierunki. Długość = 5% przekątnej modelu - tyle mniej więcej różni się ruch sąsiednich kości przy stawie.
+static std::vector<Vec3> computeBoneMotion(const GltfPrimitive& prim) {
+    if (prim.mesh.vertices.empty() || prim.joints.size() != prim.mesh.vertices.size()) return {};
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (const Vertex& v : prim.mesh.vertices) {
+        lo = {std::min(lo.x, v.position[0]), std::min(lo.y, v.position[1]), std::min(lo.z, v.position[2])};
+        hi = {std::max(hi.x, v.position[0]), std::max(hi.y, v.position[1]), std::max(hi.z, v.position[2])};
+    }
+    const float reach = 0.05f * length(hi - lo);
+    std::array<Vec3, 64> pull;
+    for (size_t j = 0; j < pull.size(); ++j) {   // spirala Fibonacciego
+        const float y = 1.0f - 2.0f * (static_cast<float>(j) + 0.5f) / static_cast<float>(pull.size());
+        const float ring = std::sqrt(1.0f - y * y), angle = 2.3999632f * static_cast<float>(j);
+        pull[j] = Vec3{ring * std::cos(angle), y, ring * std::sin(angle)} * reach;
+    }
+    std::vector<Vec3> motion(prim.joints.size());
+    for (size_t v = 0; v < motion.size(); ++v)
+        for (int k = 0; k < 4; ++k)
+            motion[v] = motion[v] + pull[std::min<size_t>(static_cast<size_t>(prim.joints[v][k]), 63)] * prim.weights[v][k];
+    return motion;
+}
+
 // GltfSkinnedModel implementation
 GltfSkinnedModel::~GltfSkinnedModel() {
     cleanup();
@@ -774,7 +823,8 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
     for (size_t i = 0; i < model_.primitives.size(); ++i) {
         const auto& prim = model_.primitives[i];
         std::string meshName = path + "_mesh_" + std::to_string(i);
-        meshManager->loadMesh(meshName, prim.mesh);
+        meshManager->loadDetailedMesh(meshName, prim.mesh, computeBoneMotion(prim));
+        primitives_[i].jointBounds = computeJointBounds(prim);
 
         std::string texName = path + "_prim_" + std::to_string(i) + "_tex";
 
@@ -815,11 +865,11 @@ bool GltfSkinnedModel::load(Renderer* renderer, MeshManager* meshManager, Materi
                     skinData[v].weights[k] = prim.weights[v][k];
                 }
             }
-            const size_t skinSize = skinData.size() * sizeof(SkinVertex);
-            primitives_[i].skinVertexBuffer = std::make_unique<VulkanBuffer>(
-                renderer->context(), skinSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            primitives_[i].skinVertexBuffer->upload(skinData.data(), skinSize);
+            // W pamięci karty: shader wierzchołków czyta te dane przy każdym rysowaniu postaci (G-Buffer i każda mapa cieni) -
+            // z pamięci hosta szłyby za każdym razem przez PCIe.
+            primitives_[i].skinVertexBuffer = VulkanBuffer::createDeviceLocal(
+                renderer->context(), skinData.data(), skinData.size() * sizeof(SkinVertex),
+                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         }
     }
 
@@ -917,6 +967,32 @@ void GltfSkinnedInstance::update(float dt, int animIdx, float speed) {
     setJointMatrices(jointMats);
 }
 
+namespace {
+// Granice części postaci w nowej pozie: suma pudełek kości przekształconych ich macierzami.
+void updatePoseBounds(MeshComponent& mc, const std::vector<JointBounds>& bounds, const std::vector<Matrix4>& joints) {
+    mc.hasPoseBounds = false;
+    mc.poseScale = 0.0f;
+    for (const JointBounds& b : bounds) {
+        if (b.joint >= joints.size()) {   // shader czyta macierz, której poza nie podała - granic nie znamy
+            mc.hasPoseBounds = false;
+            return;
+        }
+        const Matrix4& m = joints[b.joint];
+        Vec3 lo, hi;
+        transformBounds(m, b.min, b.max, lo, hi);
+        if (!mc.hasPoseBounds) {
+            mc.poseBoundsMin = lo;
+            mc.poseBoundsMax = hi;
+            mc.hasPoseBounds = true;
+        }
+        Vec3 &mn = mc.poseBoundsMin, &mx = mc.poseBoundsMax;
+        mn = {std::min(mn.x, lo.x), std::min(mn.y, lo.y), std::min(mn.z, lo.z)};
+        mx = {std::max(mx.x, hi.x), std::max(mx.y, hi.y), std::max(mx.z, hi.z)};
+        mc.poseScale = std::max(mc.poseScale, maxAxisScale(m));
+    }
+}
+}  // namespace
+
 void GltfSkinnedInstance::setJointMatrices(const std::vector<Matrix4>& jointMats) {
     if (!jointMats.empty() && boneBuffer_) {
         // Piszemy do kolejnego slotu — poprzednie mogą być jeszcze czytane przez klatki w locie.
@@ -925,10 +1001,11 @@ void GltfSkinnedInstance::setJointMatrices(const std::vector<Matrix4>& jointMats
         boneBuffer_->uploadAt(boneSlot_ * kSlotSize, jointMats.data(), copySize);
 
         // Paczki renderowania tej klatki muszą wskazywać na właśnie zapisany slot.
-        for (Entity* part : partEntities_) {
-            if (auto* mc = part->getComponent<MeshComponent>()) {
-                mc->boneOffset = boneSlot_ * kSlotSize;
-            }
+        for (size_t i = 0; i < partEntities_.size(); ++i) {
+            auto* mc = partEntities_[i]->getComponent<MeshComponent>();
+            if (!mc) continue;
+            mc->boneOffset = boneSlot_ * kSlotSize;
+            updatePoseBounds(*mc, model_->getPrimitives()[i].jointBounds, jointMats);
         }
     }
 }

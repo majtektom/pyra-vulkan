@@ -3,7 +3,9 @@
 // klatki - x w prawo, y w górę, z do patrzącego. Taki układ odczyta potem zwykły shader G-Buffera jako mapę normalnych
 // płaskiego prostokąta impostora (perturbNormal: styczna = kierunek rosnącego u, czyli "w prawo").
 
-[[vk::binding(0, 0)]] Texture2D<float4> baseColorTexture;   // tekstura części modelu (push descriptor)
+import shared.material.cutout;   // alfa liści poprawiona o poziom mipmapy (jak w G-Bufferze)
+
+[[vk::binding(0, 0)]] Texture2D baseColorTexture;   // tekstura części modelu (push descriptor)
 [[vk::binding(0, 0)]] SamplerState baseColorSampler;
 
 struct BakePush
@@ -56,14 +58,13 @@ VertexOutput vertexMain(VertexInput input)
 }
 
 // Kolor (alpha-test jak liście w grze) i normalna klatki do dwóch tekstur atlasu.
-BakeOutput fragmentMain(VertexOutput input)
+BakeOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
     const float4 base = baseColorTexture.Sample(baseColorSampler, input.texCoord) * float4(input.color, 1.0) * push.colorFactor;
-    if (base.a < push.alphaCutoff) discard;
-    // Liście są dwustronne: widoczna strona ma normalną zwróconą do patrzącego (jak odwracanie tylnej strony
-    // w shadeGBuffer), niezależnie od kolejności wierzchołków w pliku modelu.
-    float3 n = normalize(input.frameNormal);
-    if (n.z < 0.0) n = -n;
+    if (cutoutAlpha(baseColorTexture, baseColorSampler, input.texCoord, base.a) < push.alphaCutoff) discard;
+    // Liście są dwustronne: tylna strona trójkąta ma normalną odwróconą - dokładnie jak w shadeGBuffer. Nie "zawsze do
+    // patrzącego": korony miewają normalne ustawione od środka drzewa, a liść z normalną od nas ma zostać ciemny.
+    const float3 n = normalize(input.frameNormal) * (frontFace ? 1.0 : -1.0);
     BakeOutput output;
     output.albedo = float4(base.rgb, 1.0);
     output.normal = float4(n * 0.5 + 0.5, 1.0);

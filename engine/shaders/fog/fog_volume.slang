@@ -22,8 +22,8 @@ struct FogPushConstants
 };
 [[vk::push_constant]] ConstantBuffer<FogPushConstants> push;
 
-// RWTexture3D<float4> kompiluje się do formatu Rgba32f — obraz po stronie C++ musi mieć R32G32B32A32_SFLOAT.
-[[vk::binding(0, 1)]] RWTexture3D<float4> fogVolume;
+// Format jak obraz w C++ (R16G16B16A16_SFLOAT): połowa danych RGBA32F, a mgła jest gładka - precyzji wystarcza.
+[[vk::binding(0, 1)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> fogVolume;
 
 struct LocalFogVolume
 {

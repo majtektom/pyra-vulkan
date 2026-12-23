@@ -196,6 +196,8 @@ void transitionImageLayout(
 /**
  * @brief Tworzy sampler z konfigurowalnym filtrowaniem (TextureFilter).
  */
+// mipLevels ogranicza, jak małe poziomy mipmap wolno czytać; kAllMipLevels - bez ograniczenia (sampler wspólny dla wielu tekstur).
+inline constexpr uint32_t kAllMipLevels = 1000;   // = VK_LOD_CLAMP_NONE
 [[nodiscard]] VkSampler createSampler(VkDevice device, VkPhysicalDevice physicalDevice, uint32_t mipLevels, TextureFilter filter, AddressMode addressMode = AddressMode::Repeat);
 
 /**

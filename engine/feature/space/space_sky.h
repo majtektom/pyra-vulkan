@@ -32,7 +32,8 @@ public:
 
 protected:
     FullscreenFeature(std::string name, std::string shader) : name_(std::move(name)), shader_(std::move(shader)) {}
-    void createPipeline(Renderer* renderer, uint32_t pushSize, bool premultiplied);
+    enum class Layer { Background, Overlay };   // za sceną (tylko puste piksele) / na scenie (mieszanie)
+    void createPipeline(Renderer* renderer, uint32_t pushSize, Layer layer);
     void draw(VkCommandBuffer cmd, uint32_t frameIndex, const void* push, uint32_t size);
 
     Renderer* renderer_ = nullptr;

@@ -1,7 +1,7 @@
 import shared.frame.globals;   // UBO klatki (macierze kamery)
 import shared.sky.night_sky; // gwiazdy, droga mleczna, tarcza słońca (wspólne ze skydome)
 
-// Niebo kosmosu: gwiazdy, droga mleczna i tarcza słońca - pełnoekranowy trójkąt rysowany PRZED sceną.
+// Niebo kosmosu: gwiazdy, droga mleczna i tarcza słońca - pełnoekranowy trójkąt za sceną.
 // Wszystko jest funkcją kierunku patrzenia, więc nie ma żadnej geometrii "kopuły", w którą można by wlecieć.
 
 struct PushConstants
@@ -17,13 +17,13 @@ struct VertexOutput
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
 };
 
-// Trójkąt na cały ekran.
+// Trójkąt na cały ekran na samym końcu zakresu głębokości - niebo liczy się tylko tam, gdzie nie ma planety ani statku.
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;
     float2 uv = float2((vid << 1) & 2, vid & 2);
     o.ndc = uv * 2.0 - 1.0;
-    o.position = float4(o.ndc, 0.0, 1.0);
+    o.position = float4(o.ndc, 1.0, 1.0);
     return o;
 }
 

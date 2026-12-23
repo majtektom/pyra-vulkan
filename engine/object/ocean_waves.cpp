@@ -301,15 +301,22 @@ bool OceanWaves::mapsUpToDate(float deltaTime, float waveTime, bool newSpectrum)
     return still && (deltaTime == 0.0f || stillSeconds_ > kFoamSettleSeconds);
 }
 
-// Jedna klatka fal: nowy wiatr i widmo, mapy fal (computeWaves - gdy tafla się rusza), potem wpis obrazów do
+// Jedna klatka fal: nowy wiatr i widmo, mapy fal (computeWaves - gdy tafla się rusza i ją widać), potem wpis obrazów do
 // tablicy bindless tej klatki (numery są stałe, ale set każdej klatki w locie trzeba uzupełnić osobno).
-void OceanWaves::update(VkCommandBuffer cmd, uint32_t frameIndex, float time, float waveTime, const Vec3& camera) {
+void OceanWaves::update(VkCommandBuffer cmd, uint32_t frameIndex, float time, float waveTime, const Vec3& camera, bool needed) {
     if (!ready()) return;
     const float deltaTime = lastTime_ < 0.0f ? 0.0f : std::clamp(time - lastTime_, 0.0f, 0.1f);
     lastTime_ = time;
     followWind(deltaTime);
     const bool newSpectrum = uploadFinishedSpectrum(cmd, frameIndex);
-    if (!mapsUpToDate(deltaTime, waveTime, newSpectrum)) computeWaves(cmd, waveTime, deltaTime);
+    if (!needed && imagesInitialized_) {
+        skippedSeconds_ += deltaTime;
+        mapsSkipped_ = true;
+    } else if (!mapsUpToDate(deltaTime, waveTime, newSpectrum || mapsSkipped_)) {
+        computeWaves(cmd, waveTime, skippedSeconds_ + deltaTime);   // piana gaśnie także za czas, gdy nikt nie patrzył
+        skippedSeconds_ = 0.0f;
+        mapsSkipped_ = false;
+    }
     readSurfaceHeight(frameIndex);
     probeSurfaceHeight(cmd, frameIndex, camera);
 

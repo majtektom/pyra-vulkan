@@ -98,8 +98,8 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
 
 // Obraz 3D froxeli: w każdej komórce rozproszone światło (RGB) i przepuszczalność (A) zsumowane od kamery do niej.
 void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
-    // Musi odpowiadać formatowi storage image w fog_volume.slang (RWTexture3D<float4> -> Rgba32f).
-    const VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    // Musi odpowiadać formatowi storage image w fog_volume.slang (image_format rgba16f).
+    const VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
     volumeImage_ = VulkanImage::create3D(renderer_->context(), kFroxelX, kFroxelY, kFroxelZ, 1, format,
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
@@ -109,7 +109,7 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
 
     // Obraz od razu w układzie do odczytu w shaderze.
     vk::transitionImageLayout(device, renderer_->commandPool(), renderer_->graphicsQueue(), volumeImage_.handle(),
-                              VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_LAYOUT_UNDEFINED,
+                              format, VK_IMAGE_LAYOUT_UNDEFINED,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
 }
 

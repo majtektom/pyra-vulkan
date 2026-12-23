@@ -45,12 +45,14 @@ struct VertexOutput
  * - Wierzchołek 1: UV (2, 0), Pos (3, -1)
  * - Wierzchołek 2: UV (0, 2), Pos (-1, 3)
  * Karta graficzna automatycznie przycina trójkąt do obszaru ekranu.
+ * Trójkąt leży na końcu zakresu głębokości, a potok rysuje tylko tam, gdzie jest ona większa niż w buforze (GREATER) -
+ * piksele nieba odrzuca sprzęt, bez uruchamiania shadera.
  */
 VertexOutput vertexMain(uint vid : SV_VertexID)
 {
     VertexOutput o;
     o.uv = float2((vid << 1) & 2, vid & 2);
-    o.position = float4(o.uv * float2(2.0, 2.0) + float2(-1.0, -1.0), 0.0, 1.0);
+    o.position = float4(o.uv * float2(2.0, 2.0) + float2(-1.0, -1.0), 1.0, 1.0);
     return o;
 }
 

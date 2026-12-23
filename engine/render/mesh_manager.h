@@ -4,14 +4,17 @@
 #include <unordered_map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 #include <chrono>
 #include <functional>
+#include <future>
 #include "core/asset_registry.h"
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_resources.h"
 #include "core/types.h"
 #include "render/backend/resource_retirement.h"
+#include "render/render_types.h"
 
 namespace engine3d {
 
@@ -19,7 +22,10 @@ struct GpuMesh {
     std::unique_ptr<VulkanBuffer> vertexBuffer;
     std::unique_ptr<VulkanBuffer> indexBuffer;
     std::unique_ptr<VulkanBuffer> instanceBuffer;
-    uint32_t indexCount;
+    uint32_t indexCount;   // pełna siatka - początek bufora indeksów
+    // Uproszczone wersje (dalsze fragmenty tego samego bufora indeksów) - tylko z loadDetailedMesh.
+    MeshDetail detail;
+    bool closed = false;   // zamknięta bryła (isClosedMesh, tylko z loadDetailedMesh)
     uint32_t instanceCount = 0;
     // Prostopadłościan otaczający wierzchołki w układzie lokalnym siatki (do dopasowania cieni).
     bool hasBounds = false;
@@ -48,6 +54,11 @@ public:
     // Siatka statyczna: bufory w pamięci karty (DEVICE_LOCAL), dane idą przez bufor pośredni (staging) -
     // kopia trafia do GPU w flushUploads(). Siatki zmieniane co klatkę (updateMesh) zostają w pamięci hosta.
     void loadMesh(const std::string& name, const MeshData& meshData);
+    // Siatka z pliku (dużo trójkątów): jak loadMesh, a do tego trójkąty w kolejności dobrej dla karty i uproszczone wersje,
+    // które renderer sam bierze, gdy różnicy nie widać (core/mesh_simplify.h, render/mesh_detail.h; ENGINE_MESH_DETAIL).
+    // Liczy się to w tle (ok. 0,5 s na 100 000 trójkątów) - do tego czasu rysowana jest siatka w kolejności z pliku.
+    // boneMotion - postać z kośćmi (simplifyMesh).
+    void loadDetailedMesh(const std::string& name, const MeshData& meshData, std::span<const Vec3> boneMotion = {});
     // Wysyła zebrane kopie jako jedną partię (Engine woła to przed renderem klatki).
     void flushUploads();
     [[nodiscard]] MeshUploadStats uploadStats() const { return uploadStats_; }
@@ -89,6 +100,20 @@ private:
     std::unique_ptr<VulkanBuffer> createStaticBuffer(const void* data, VkDeviceSize size, VkBufferUsageFlags usage);
     // Zwalnia bufory pośrednie i bufory poleceń zgłoszeń, które GPU już wykonało (wait = czekaj na wszystkie).
     void collectFinishedUploads(bool wait);
+
+    // Wynik pracy w tle: bufor indeksów z pełną siatką i jej uproszczonymi wersjami.
+    struct DetailedIndices {
+        std::vector<uint32_t> indices;
+        MeshDetail detail;
+    };
+    struct DetailJob {
+        std::weak_ptr<GpuMesh> mesh;            // pusty - siatki już nie ma albo ma nowe dane
+        std::future<DetailedIndices> result;
+    };
+    static DetailedIndices buildDetailedIndices(const std::string& name, const MeshData& mesh, const std::vector<Vec3>& boneMotion);
+    // Wołane na początku klatki, zanim powstaną paczki - podmieniony bufor nie może być użyty w klatce, która go zwalnia.
+    void adoptDetailedIndices();
+    std::vector<DetailJob> detailJobs_;
 
     struct PendingCopy {
         std::unique_ptr<VulkanBuffer> staging;

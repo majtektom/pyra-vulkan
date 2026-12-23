@@ -67,6 +67,11 @@ public:
     VkBuffer boneBuffer = VK_NULL_HANDLE;
     VkDeviceSize boneOffset = 0;
     VkDeviceSize boneRange = 0;
+    // Postać z kośćmi: pudełko siatki w bieżącej pozie (układ encji) i największa skala kości. Ustawia je
+    // GltfSkinnedInstance::setJointMatrices; bez nich postać jest rysowana zawsze, także poza kadrem.
+    bool hasPoseBounds = false;
+    Vec3 poseBoundsMin{}, poseBoundsMax{};
+    float poseScale = 1.0f;
 
 private:
     // Jedna paczka poziomu `level` (0 - siatka główna; lodFade, shadows - jak w RenderPacket).

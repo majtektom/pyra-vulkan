@@ -8,6 +8,7 @@
 #include "core/entity.h"
 #include "core/logger.h"
 #include "feature/gui/gui.h"
+#include "object/impostor.h"
 #include "scene/scene.h"
 
 namespace rpg {
@@ -38,6 +39,7 @@ void RpgApp::loadVegetationModels() {
     treeModels_.push_back(plant(engine_, "assets/models/3ds/drzewko1.3DS", 22.0f, "drzewko1.3DS"));
     treeModels_.push_back(plant(engine_, "assets/models/3ds/drzewko2.3DS", 17.0f, "drzewko2.3DS"));
     treeModels_.push_back(plant(engine_, "assets/models/3ds/drzewko5.3DS", 19.0f, "drzewko5.3DS"));
+    for (PlantModel& tree : treeModels_) addTreeLods(engine_, tree.model, tree.height);
     bushModels_.push_back(plant(engine_, "assets/models/3ds/krzaczek.3DS", 6.0f, "krzaczek.3DS"));
 
     // Kolejność siatek w plants.gltf: 0 trop_shrub_05, 1 bush_01, 2 bush_02, 3 flower, 4 bush_04, 5 bush_05,

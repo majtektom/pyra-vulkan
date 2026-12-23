@@ -50,6 +50,7 @@ add_library(engine3d SHARED
     camera/rts_camera_controller.cpp
     core/mesh_builder.cpp
     core/mesh_lod.cpp
+    core/mesh_simplify.cpp
     app/game_settings.cpp
     feature/ai/nav_grid.cpp
     feature/ai/crowd.cpp
@@ -278,6 +279,7 @@ add_shader_bundle(
     gbuffer
     gbuffer.vert.slang=gbuffer.slang@vertexMain
     gbuffer.frag.slang=gbuffer.slang@fragmentMain
+    gbuffer_opaque.frag.slang=gbuffer.slang@fragmentOpaqueMain
 )
 
 add_shader_bundle(

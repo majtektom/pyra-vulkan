@@ -216,6 +216,12 @@ void OceanRenderer::init(Renderer* renderer) {
     }
     createPipelines();
 
+    VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    queryInfo.queryType = VK_QUERY_TYPE_OCCLUSION;
+    queryInfo.queryCount = kFramesInFlight;
+    vk::check(vkCreateQueryPool(renderer_->device(), &queryInfo, nullptr, &visibilityPool_), "ocean: vkCreateQueryPool");
+    visibilityAsked_ = {};
+
     waves_.create(renderer_, shaderDir_, config_);
 
     std::vector<Vertex> verts;
@@ -358,12 +364,16 @@ void OceanRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const Re
     }
 
     advanceAnimation();
-    waves_.update(cmd, frameIndex, time_, waveTime_, view.cameraPosition);
+    readVisibility(frameIndex);
+    vkCmdResetQueryPool(cmd, visibilityPool_, frameIndex, 1);
+    // Tuż nad wodą fale są potrzebne zawsze: od wysokości tafli zależy, czy kamera nie jest już pod nią.
+    const bool wavesNeeded = surfaceVisible_ || nearSurface(view.cameraPosition);
+    waves_.update(cmd, frameIndex, time_, waveTime_, view.cameraPosition, wavesNeeded);
     renderer_->setCameraUnderwater(cameraUnderwater(view.cameraPosition));
 
     // Spod wody odbić sceny w tafli nie widać (tafla od spodu odbija głębinę) - przebieg odbić odpada.
     reflectionIndex_ = 0xFFFFFFFFu;
-    if ((ssrEnabled_ || renderer_->rayTracedReflectionsActive()) && !cameraUnderwater(view.cameraPosition)) {
+    if (wavesNeeded && (ssrEnabled_ || renderer_->rayTracedReflectionsActive()) && !cameraUnderwater(view.cameraPosition)) {
         ensureReflectionTargets();
         reflectionIndex_ = renderer_->bindFeatureImage("ocean_reflection", frameIndex, reflectionView_,
             reflectionSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -443,7 +453,28 @@ void OceanRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Rende
         renderUnderwater(cmd, frameIndex, view.cameraPosition);
         return;
     }
+    // Tafla rysuje się zawsze, także gdy ostatnio nie było jej widać (zasłonięta kosztuje tylko wierzchołki) - inaczej
+    // nie byłoby wiadomo, kiedy znowu się pokaże.
+    vkCmdBeginQuery(cmd, visibilityPool_, frameIndex, 0);
     drawMesh(cmd, pipeline_, pipelineLayout_, frameIndex, makePushConstants(view.cameraPosition, kLevelHalfCells), 0, coarseFirstIndex_);
+    vkCmdEndQuery(cmd, visibilityPool_, frameIndex);
+    visibilityAsked_[frameIndex] = true;
+}
+
+// Odczytuje, czy tafla była widoczna w poprzedniej klatce tego slotu (karta już ją skończyła, więc bez czekania). Klatka
+// bez pytania (pierwsza, kamera pod wodą) - przyjmujemy, że widać.
+void OceanRenderer::readVisibility(uint32_t frameIndex) {
+    uint32_t samples = 1;
+    if (visibilityAsked_[frameIndex] &&
+        vkGetQueryPoolResults(renderer_->device(), visibilityPool_, frameIndex, 1, sizeof(samples), &samples, sizeof(samples), 0) != VK_SUCCESS)
+        samples = 1;
+    surfaceVisible_ = samples > 0;
+    visibilityAsked_[frameIndex] = false;
+}
+
+// Czy kamera jest pod wodą albo tak nisko, że grzbiet fali może do niej sięgnąć.
+bool OceanRenderer::nearSurface(const Vec3& cameraPosition) const {
+    return cameraPosition.y < config_.waterLevel + 4.0f * waves_.heightDeviation() + 2.0f;
 }
 
 // Czy kamera jest pod wodą: niżej niż tafla w tym miejscu, razem z falami. Sam poziom spokojnej wody nie wystarcza -
@@ -483,6 +514,8 @@ void OceanRenderer::cleanup(VkDevice device) {
     vk::destroyPipeline(device, pipeline_, reflectionPipeline_, reflectionRtPipeline_, underwaterSurfacePipeline_,
                         underwaterAbsorbPipeline_, underwaterScatterPipeline_);
     vk::destroyPipelineLayout(device, pipelineLayout_, reflectionRtLayout_);
+    vkDestroyQueryPool(device, visibilityPool_, nullptr);   // puste (init nie doszedł do końca) - nic nie robi
+    visibilityPool_ = VK_NULL_HANDLE;
     ready_ = false;
 }
 

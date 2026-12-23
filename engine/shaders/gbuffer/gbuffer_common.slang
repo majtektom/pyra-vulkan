@@ -17,6 +17,8 @@ struct VertexOutput
     [[vk::location(3)]] float3 worldPos : TEXCOORD4;
     // Przejście poziomów LOD (shared/object/lod_fade.slang) - stałe dla całego obiektu, więc bez interpolacji.
     [[vk::location(4)]] nointerpolation float lodFade : LODFADE;
+    // Impostor: odchylenie prostokąta od kierunku do kamery (shared/object/impostor_cards.slang), zwykłe siatki - 0.
+    [[vk::location(5)]] nointerpolation float2 impostorCard : IMPOSTORCARD;
 };
 
 import shared.material.gbuffer_output;   // GBufferOutput i packGBuffer (wspólne z terenem)
@@ -24,6 +26,7 @@ import shared.material.gbuffer_output;   // GBufferOutput i packGBuffer (wspóln
 import shared.material.material_sampling;   // triplanar, emisja materiału
 import shared.material.material_data;
 import shared.material.surface;
+import shared.material.cutout;   // alfa liści poprawiona o poziom mipmapy
 import shared.frame.bindless;
 
 /**
@@ -31,8 +34,10 @@ import shared.frame.bindless;
  * @param frontFace SV_IsFrontFace - czy widzimy przednią stronę trójkąta. Materiał dwustronny (Material::cullMode = Disabled)
  *        rysuje też tylną stronę - wtedy normalną odwracamy, żeby tylna strona była oświetlona jak przednia (spadochron od spodu,
  *        liście, kartka). Przy zwykłym materiale tylne ściany są odrzucane, więc tu zawsze przychodzi przednia.
+ * @param cutout czy odrzucać piksele o alfie poniżej progu materiału. false (stała z punktu wejścia) usuwa discard z
+ *        shadera, a wtedy karta zapisuje głębokość przed nim.
  */
-GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
+GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace, bool cutout)
 {
     // 1. Odczyt koloru podstawowego i splattingu warstw terenu (jeśli włączony)
     const MaterialData mat = material();   // rekord materiału z bufora materiałów (shared/material/material_data.slang)
@@ -58,7 +63,7 @@ GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace)
         baseColor = result * float4(input.color, 1.0) * mat.baseColorFactor;
     }
 
-    if (baseColor.a < mat.alphaMaskCutoff)
+    if (cutout && cutoutAlpha(textures[mat.baseColorTextureSet], globalSampler, uv, baseColor.a) < mat.alphaMaskCutoff)
         discard;
 
     // 2. Powierzchnia: normalna (z mapą normalnych) i parametry PBR - zapis wspólną funkcją packGBuffer.

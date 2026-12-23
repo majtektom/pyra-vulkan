@@ -26,6 +26,7 @@ struct GltfTextureRef {
     std::vector<uint8_t> rgba;    // tekstura osadzona w pliku - zdekodowane piksele RGBA8
     uint32_t width = 0;
     uint32_t height = 0;
+    bool ignoreAlpha = false;     // materiał alphaMode OPAQUE: alfa w pliku nic nie znaczy (specyfikacja glTF)
 
     bool empty() const { return path.empty() && rgba.empty(); }
     // Ładuje teksturę do renderera: z pliku albo wprost z pamięci (bez plików tymczasowych).
@@ -139,10 +140,21 @@ float getAnimationDuration(const GltfModel& model, int animIdx);
 // Indeks klipu o tej nazwie (np. "walk_loop"); -1 = brak.
 int findAnimation(const GltfModel& model, const std::string& name);
 
+// Pudełko wierzchołków, na które wpływa jedna kość (w pozie spoczynkowej).
+struct JointBounds {
+    uint32_t joint = 0;
+    Vec3 min{}, max{};
+};
+
+// Pudełka wszystkich kości części modelu. Wierzchołek to średnia ważona swoich położeń w układach kości, więc w dowolnej
+// pozie leży wewnątrz pudełka obejmującego te pudełka przekształcone macierzami kości.
+std::vector<JointBounds> computeJointBounds(const GltfPrimitive& prim);
+
 struct GltfPrimitiveInstanceInfo {
     std::string meshName;
     MaterialHandle materialHandle;
-    std::unique_ptr<VulkanBuffer> skinVertexBuffer;   // wagi i indeksy kości (host-visible, stałe)
+    std::vector<JointBounds> jointBounds;             // do granic postaci w bieżącej pozie
+    std::unique_ptr<VulkanBuffer> skinVertexBuffer;   // wagi i indeksy kości (pamięć karty, stałe)
 };
 
 class GltfSkinnedModel {

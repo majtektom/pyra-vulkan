@@ -1,3 +1,4 @@
+import shared.material.cutout;
 import shared.lighting.surface_lighting;   // wspólne oświetlenie, cienie i atmosfera
 
 import shared.frame.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
@@ -55,7 +56,7 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     // Kolor bazowy (tekstura x kolor wierzchołka x kolor materiału); poniżej progu alfy - piksel odrzucony.
     float4 baseColor = textures[material().baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * input.matColor;
-    if (baseColor.a < material().alphaMaskCutoff)
+    if (cutoutAlpha(textures[material().baseColorTextureSet], globalSampler, input.texCoord, baseColor.a) < material().alphaMaskCutoff)
         discard;
 
     // Powierzchnia: glTF trzyma metaliczność (B) i chropowatość (G) w jednej teksturze.

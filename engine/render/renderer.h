@@ -108,9 +108,9 @@ public:
     TextureHandle loadTextureFromMemory(const std::string& name, const std::vector<float>& data, uint32_t width, uint32_t height, bool mirroredRepeat = false);
     // Tekstura z gotowych pikseli RGBA8 (np. obraz osadzony w pliku glTF) - bez pliku pośredniego.
     TextureHandle loadTextureFromRgba8(const std::string& name, std::vector<uint8_t> pixels,
-                                       uint32_t width, uint32_t height, bool mirroredRepeat = false);
+                                       uint32_t width, uint32_t height, bool mirroredRepeat = false, bool disableAlpha = false);
     // Tekstura z gotowym łańcuchem mipmap (levels[0] = width x height, każdy kolejny o połowę mniejszy) - gdy
-    // zwykłe uśrednianie nie wystarcza (np. impostor: alfa liści przeskalowana tak, żeby korona nie chudła z odległością).
+    // zwykłe uśrednianie nie wystarcza (np. impostor: piksele losowane, nie uśredniane).
     TextureHandle loadTextureFromRgba8Mips(const std::string& name, const std::vector<std::vector<uint8_t>>& levels,
                                            uint32_t width, uint32_t height);
     // Wypieka widoki impostora (render/impostor_bake.h) - synchronicznie, przy wczytywaniu, nie w trakcie klatki.

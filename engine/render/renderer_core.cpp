@@ -208,7 +208,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         Profiler::get().lap("render.cienie (nagrywanie)");
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "G-Buffer");
-            recordGBufferPass(cmd, scene, imageIndex);
+            recordGBufferPass(cmd, scene, view, imageIndex);
         }
         Profiler::get().lap("render.gbuffer (nagrywanie)");
         if (!rtLightingActive()) {   // oświetlenie RT zastępuje GTAO (deferred go wtedy nie czyta)
@@ -321,13 +321,12 @@ void Renderer::RendererImpl::cleanup() {
     shadowMapView_ = VK_NULL_HANDLE;
     shadowMapImage_.reset();
     shadowSampler_.reset();
-    vk::destroyPipeline(device, shadowPipeline_, shadowSunPipeline_, terrainShadowPipeline_, terrainShadowSunPipeline_);
+    for (ShadowPipelines* p : {&shadowMesh_, &shadowSkinned_}) vk::destroyPipeline(device, p->local, p->sun, p->localCutout, p->sunCutout);
+    vk::destroyPipeline(device, terrainShadowPipeline_, terrainShadowSunPipeline_);
     vk::destroyPipelineLayout(device, terrainShadowPipelineLayout_);
     vk::destroyPipeline(device, displacementShadowPipeline_, displacementShadowSunPipeline_);
     vk::destroyPipelineLayout(device, displacementShadowPipelineLayout_);
-    vk::destroyPipeline(device, shadowSkinnedSunPipeline_);
     vk::destroyPipelineLayout(device, shadowPipelineLayout_);
-    vk::destroyPipeline(device, shadowSkinnedPipeline_);
     vk::destroyPipelineLayout(device, shadowSkinnedPipelineLayout_);
 
     textures_.clear();
@@ -394,7 +393,7 @@ void Renderer::RendererImpl::setDebugView(RenderDebugView view) {
 void Renderer::RendererImpl::rebuildGBufferPipelines() {
     waitIdle();
     VkDevice device = vulkanContext_->device();
-    vk::destroyPipeline(device, gbufferPipeline_, gbufferDoubleSidedPipeline_, gbufferSkinnedPipeline_);
+    vk::destroyPipeline(device, gbufferPipeline_, gbufferOpaquePipeline_, gbufferDoubleSidedPipeline_, gbufferSkinnedPipeline_);
     // create*Pipeline() tworzą też nowe layouty — stare trzeba zniszczyć, inaczej wyciekają.
     vk::destroyPipelineLayout(device, gbufferPipelineLayout_, gbufferSkinnedPipelineLayout_);
     createGBufferPipeline();
@@ -518,6 +517,7 @@ void Renderer::RendererImpl::createUniformBuffers() {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
     }
     instancingEnabled_ = env::flag("ENGINE_INSTANCING").value_or(true);
+    meshDetailPixels_ = static_cast<float>(env::number("ENGINE_MESH_DETAIL").value_or(0.5));
 }
 
 // Miejsce na `count` macierzy w buforze instancji tej klatki; `base` - numer pierwszej (shader czyta
@@ -774,7 +774,7 @@ VkFormat Renderer::colorFormat() const { return impl_->colorFormat(); }
 VkFormat Renderer::depthFormat() const { return impl_->depthFormat(); }
 TextureHandle Renderer::loadTexture(const std::string& n, const std::string& p, bool m, bool disableAlpha) { return impl_->loadTexture(n, p, m, disableAlpha); }
 TextureHandle Renderer::loadTextureFromMemory(const std::string& n, const std::vector<float>& d, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromMemory(n, d, w, h, m); }
-TextureHandle Renderer::loadTextureFromRgba8(const std::string& n, std::vector<uint8_t> pixels, uint32_t w, uint32_t h, bool m) { return impl_->loadTextureFromRgba8(n, std::move(pixels), w, h, m); }
+TextureHandle Renderer::loadTextureFromRgba8(const std::string& n, std::vector<uint8_t> pixels, uint32_t w, uint32_t h, bool m, bool disableAlpha) { return impl_->loadTextureFromRgba8(n, std::move(pixels), w, h, m, disableAlpha); }
 TextureHandle Renderer::loadTextureFromRgba8Mips(const std::string& n, const std::vector<std::vector<uint8_t>>& levels, uint32_t w, uint32_t h) {
     return impl_->loadTextureFromRgba8Mips(n, levels, w, h);
 }

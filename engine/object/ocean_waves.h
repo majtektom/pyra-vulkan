@@ -49,8 +49,9 @@ public:
     // Nagrywa obliczenie fal (FFT i mipmapy) i wpisuje obrazy do tablicy bindless klatki frameIndex.
     // Wołać z preRender - przed wszystkimi przebiegami, które rysują ocean.
     // time - czas gry (zanik piany, zmiana wiatru), waveTime - czas samych fal (płynie szybciej albo wolniej: waveSpeed).
-    // camera - miejsce, w którym ma być znana wysokość tafli (surfaceHeight).
-    void update(VkCommandBuffer cmd, uint32_t frameIndex, float time, float waveTime, const Vec3& camera);
+    // camera - miejsce, w którym ma być znana wysokość tafli (surfaceHeight). needed = false - wody nie widać: mapy zostają
+    // z ostatniej klatki, w której była potrzebna (wiatr i czas płyną dalej).
+    void update(VkCommandBuffer cmd, uint32_t frameIndex, float time, float waveTime, const Vec3& camera, bool needed);
 
     // Nowy wiatr: morze dochodzi do niego płynnie przez kilka sekund (widmo liczy się w tle, bez zacięcia klatki).
     void setWind(const OceanWind& wind) { targetWind_ = clampedWind(wind); }
@@ -103,6 +104,8 @@ private:
     float lastTime_ = -1.0f;
     float lastWaveTime_ = -1.0f;    // czas fal, dla którego policzone są mapy
     float stillSeconds_ = 0.0f;     // od kiedy tafla stoi (mapsUpToDate)
+    float skippedSeconds_ = 0.0f;   // ile czasu gry minęło bez liczenia map (wody nie było widać)
+    bool mapsSkipped_ = false;      // pominięto choć jedną klatkę - mapy trzeba policzyć, nawet gdy tafla stoi
     bool imagesInitialized_ = false;
 
     std::unique_ptr<VulkanBuffer> initialSpectrum_;   // h0(k) i sprzężone h0(-k) wszystkich kaskad (nowe po zmianie wiatru)

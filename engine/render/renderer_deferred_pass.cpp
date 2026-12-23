@@ -105,12 +105,12 @@ void Renderer::RendererImpl::createDeferredPipeline() {
 
     deferredPipelineLayout_ = vk::createPipelineLayout(device, {descriptorSetLayout_, deferredDescriptorSetLayout_},
                                                        0, 0, "deferred");
-    // Pełnoekranowy trójkąt bez wierzchołków, bez testu głębokości. Przebieg oświetlenia ma podpięty
-    // bufor głębokości (rysują w nim później obiekty forward), więc format głębokości musi się zgadzać.
+    // Pełnoekranowy trójkąt bez wierzchołków, na końcu zakresu głębokości (deferred.slang). Test GREATER przepuszcza
+    // tylko piksele z geometrią (głębokość < 1) - niebo odrzuca sprzęt.
     deferredPipeline_ = vk::GraphicsPipelineBuilder()
         .shaders(vert, frag)
         .cull(VK_CULL_MODE_NONE)
-        .depth(false, false)
+        .depth(true, false, VK_COMPARE_OP_GREATER)
         .colorFormat(kHdrColorFormat)
         .depthFormat(swapchain_->depthFormat())
         .build(device, deferredPipelineLayout_, "deferred");

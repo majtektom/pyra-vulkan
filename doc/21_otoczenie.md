@@ -224,6 +224,10 @@ Jak to działa (`object/ocean_renderer.cpp`, `object/ocean_waves.cpp`, shadery `
 | odbicia | `afterSceneCopy` (połowa rozdzielczości) | promień po obrazie sceny (SSR), przy odbiciach RT także w BVH, do własnego obrazu |
 | tafla | `render` (po przezroczystych) | załamanie, kolor toni, odbicia, odblask słońca, piana |
 
+Gdy wody nie widać (za wzgórzem, za plecami), pierwsze dwa kroki odpadają. Mówi o tym sama karta: wokół rysowania tafli jest
+zapytanie o widoczność (occlusion query), a jego wynik znamy po 3 klatkach. Tafla rysuje się więc zawsze - inaczej nie byłoby
+wiadomo, kiedy znowu ją widać.
+
 * **Fale FFT (metoda Tessendorfa).** Morze to suma tysięcy fal z widma JONSWAP (wzór z pomiarów na
   Morzu Północnym: fala szczytowa i wysokość wynikają z wiatru i rozbiegu, a `gamma` wyostrza szczyt - fale są
   bardziej regularne), każda z losową amplitudą i fazą. Kierunki rozkłada `cos^2s` (Hasselmann): długie fale idą
