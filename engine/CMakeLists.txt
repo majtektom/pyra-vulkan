@@ -106,9 +106,12 @@ add_library(engine3d SHARED
     object/impostor.cpp
     object/grid_renderer.cpp
     object/skybox_renderer.cpp
+    object/sky_sun.cpp
     object/skydome_renderer.cpp
     object/sky_atmosphere.cpp
     object/ocean_renderer.cpp
+    object/ocean_spectrum.cpp
+    object/ocean_waves.cpp
     object/terrain/terrain.cpp
     object/terrain/terrain_index_generator.cpp
     object/terrain/terrain_heightmap_generator.cpp
@@ -235,6 +238,16 @@ add_shader_bundle(
     ocean
     ocean.vert.slang=ocean.slang@vertexMain
     ocean.frag.slang=ocean.slang@fragmentMain
+    ocean_reflect.frag.slang=ocean.slang@reflectionMain
+    ocean_reflect_rt.frag.slang=ocean.slang@reflectionRtMain
+    ocean_underwater.frag.slang=ocean.slang@underwaterMain
+    ocean_fullscreen.vert.slang=ocean.slang@fullscreenVertexMain
+    ocean_underwater_absorb.frag.slang=ocean.slang@underwaterAbsorbMain
+    ocean_underwater_scatter.frag.slang=ocean.slang@underwaterScatterMain
+    ocean_fft_rows.comp.slang=ocean_fft.slang@mainFftRows
+    ocean_fft_columns.comp.slang=ocean_fft.slang@mainFftColumns
+    ocean_mips.comp.slang=ocean_mips.slang@mainDownsample
+    ocean_probe.comp.slang=ocean_probe.slang@mainSurfaceHeight
 )
 
 add_shader_bundle(

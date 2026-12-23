@@ -196,10 +196,10 @@ void SettlersApp::setupSkyAndWater() {
     OceanConfig oc;
     oc.enabled = true;
     oc.waterLevel = kWaterLevel;
-    oc.waveAmplitude = 0.6f;
+    oc.wind = {.speed = 10.0f, .fetchKm = 99.0f};
+    oc.waveHeightScale = 0.75f;
     oc.waveSpeed = 0.8f;
-    oc.waveFrequency = 8.0f;
-    oc.foamThreshold = 2.5f;
+    oc.breakingFoam = 0.0f;
     ocean_->configure(oc, shaderPath("ocean"), "ocean");
     ocean_->setEnabled(true);
     renderer_->addFeature(ocean_);

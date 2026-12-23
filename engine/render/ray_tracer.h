@@ -119,6 +119,10 @@ public:
     bool recordShadows(const RtFrameInputs& in);
     bool recordLighting(const RtFrameInputs& in);
     bool recordReflections(const RtFrameInputs& in);
+    // Scena RT dla shadera pikseli innego potoku (odbicia w wodzie): układ setu 1 (TLAS i opisy obiektów - rt_common.slang)
+    // i wpisanie bieżącej klatki do niego. false - w tej klatce BVH nie powstało (nie rysować tym potokiem).
+    [[nodiscard]] VkDescriptorSetLayout sceneSetLayout() const { return sceneSetLayout_; }
+    bool bindScene(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t frame) const;
     // Koniec przebiegów RT klatki: widok-rzut tej klatki do reprojekcji historii w następnej.
     void endFrame(const Matrix4& viewProj) { prevViewProj_ = viewProj; }
     // Bufor siatki wycofany przez MeshManager - zapominamy zbudowane z niego BVH.
@@ -155,9 +159,11 @@ private:
     void fillPush(RtPush& push, const RtFrameInputs& in, uint32_t outWidth, uint32_t outHeight) const;
     void prepareImages(VkCommandBuffer cmd);
     void traceRays(const RtFrameInputs& in, VkPipeline pipeline, const RtPush& push,
-                   std::initializer_list<VkImageView> outputs, uint32_t groupsX, uint32_t groupsY);
+                   std::initializer_list<VkImageView> outputs, uint32_t groupsX, uint32_t groupsY,
+                   VkBuffer dispatchOut = VK_NULL_HANDLE);
     void runDenoiseStep(VkCommandBuffer cmd, VkPipeline pipeline, const RtPush& push,
-                        std::initializer_list<ImageBinding> reads, ImageBinding output, uint32_t groupsX, uint32_t groupsY);
+                        std::initializer_list<ImageBinding> reads, ImageBinding output, uint32_t groupsX, uint32_t groupsY,
+                        VkBuffer indirect = VK_NULL_HANDLE);
     void collectRetired();
 
     std::shared_ptr<VulkanContext> context_;
@@ -226,10 +232,17 @@ private:
     std::unique_ptr<VulkanBuffer> tlasInstances_[kFrames];
     std::unique_ptr<VulkanBuffer> instanceData_[kFrames];
     std::unique_ptr<VulkanBuffer> scratch_[kFrames];
+    // Z jakich obiektów zbudowany jest TLAS slotu - gdy lista się nie zmieniła (scena stoi), budowa jest zbędna.
+    struct TlasContent {
+        bool valid = false;   // false - zbudować mimo takiej samej listy (pod tym samym adresem jest nowy BLAS)
+        std::vector<VkAccelerationStructureInstanceKHR> instances;
+    };
+    TlasContent tlasContent_[kFrames];
     std::vector<const RenderPacket*> packets_;
 
     // --- Potoki i układy (ray_tracer.cpp) ---
     VkDescriptorSetLayout traceSetLayout_ = VK_NULL_HANDLE;   // TLAS, obiekty, G-Buffer, obrazy wyjścia
+    VkDescriptorSetLayout sceneSetLayout_ = VK_NULL_HANDLE;   // sama scena dla shaderów pikseli (bindScene)
     VkDescriptorSetLayout skinSetLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout denoiseSetLayout_ = VK_NULL_HANDLE;  // kroki odszumiania oświetlenia i odbić
     VkPipelineLayout traceLayout_ = VK_NULL_HANDLE;
@@ -246,6 +259,9 @@ private:
     VkPipeline reflectPipeline_ = VK_NULL_HANDLE;           // rt_reflect.slang (układ traceLayout_)
     VkPipeline reflectTemporalPipeline_ = VK_NULL_HANDLE;   // rt_reflect_denoise.slang (układ denoiseLayout_)
     VkPipeline reflectFilterPipeline_ = VK_NULL_HANDLE;
+    // Rozmiar kroków odszumiania odbić (VkDispatchIndirectCommand): promienie wpisują 1 grupę w osi z, gdy choć jeden
+    // piksel ma odbicie z promienia - bez takich pikseli odszumianie nie robi nic.
+    std::unique_ptr<VulkanBuffer> reflectDispatch_;
     VulkanSampler pointSampler_;
     VulkanSampler linearSampler_;
 

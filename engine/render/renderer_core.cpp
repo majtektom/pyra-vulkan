@@ -162,7 +162,9 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka", false);
         uploadFogOfWarIfChanged();
 
-        // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute)
+        // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute). Znacznik "kamera pod wodą" ustawia
+        // tu od nowa dodatek wody - usunięty ocean nie zostawi go włączonego.
+        cameraUnderwater_ = false;
         for (auto& feature : features_) {
             if (feature->isActive()) {
                 auto timing = gpuProfiler_->scope(cmd, currentFrame_, feature->getName() + ".pre");
@@ -217,6 +219,13 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kafle głębokości");
             recordDepthTiles(cmd, imageIndex, view);
+        }
+        {
+            // Praca dodatków na gotowej kopii sceny (np. odbicia oceanu w połowie rozdzielczości) - jeden wpis profilu.
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "po kopii sceny (odbicia wody)");
+            for (auto& feature : features_) {
+                if (feature->isActive()) feature->afterSceneCopy(cmd, currentFrame_, view);
+            }
         }
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "przezroczystość");
@@ -1061,6 +1070,10 @@ void Renderer::setShadowQuality(ShadowQuality quality) { impl_->setShadowQuality
 ShadowQuality Renderer::shadowQuality() const { return impl_->shadowQuality(); }
 void Renderer::setWireframeEnabled(bool enabled) { impl_->setWireframeEnabled(enabled); }
 bool Renderer::isWireframeEnabled() const { return impl_->isWireframeEnabled(); }
+// Kamera pod wodą w tej klatce (ustawia ocean w preRender, czytają przebiegi mgły i chmur).
+void Renderer::setCameraUnderwater(bool underwater) { impl_->cameraUnderwater_ = underwater; }
+// Czy dodatek wody zgłosił w tej klatce kamerę pod wodą.
+bool Renderer::isCameraUnderwater() const { return impl_->cameraUnderwater_; }
 void Renderer::setTessellationEnabled(bool enabled) { impl_->setTessellationEnabled(enabled); }
 bool Renderer::isTessellationEnabled() const { return impl_->isTessellationEnabled(); }
 const ShadowCullVolumes& Renderer::shadowCullVolumes() const { return impl_->shadowCullVolumes_; }

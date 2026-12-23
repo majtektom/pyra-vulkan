@@ -602,6 +602,7 @@ public:
     // Odbudowa potoków G-Buffera zwykłych siatek po zmianie ich stanu (siatka, licznik overdrawu).
     void rebuildGBufferPipelines();
     bool isWireframeEnabled() const { return wireframeEnabled_; }
+    bool cameraUnderwater_ = false;   // Renderer::setCameraUnderwater - zerowane na początku klatki
 
     void setLightingEnabled(bool enabled) { lightingEnabled_ = enabled; }
     bool isLightingEnabled() const { return lightingEnabled_; }

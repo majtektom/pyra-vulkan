@@ -4,7 +4,8 @@
 //   1. obiekty sceny = osobna lista RT z ekstrakcji (RenderScene::gatherRayTracingPackets - niezależna od cieni),
 //   2. każda siatka dostaje BLAS (drzewo jej trójkątów) - raz; postać z kośćmi: skinning compute (rt/rt_skin.slang)
 //      i BLAS dopasowywany co klatkę (osobny na klatkę w locie, bo poprzednią mogą jeszcze czytać promienie),
-//   3. TLAS - lista obiektów (BLAS + macierz świata) - od nowa co klatkę, osobny na klatkę w locie,
+//   3. TLAS - lista obiektów (BLAS + macierz świata) - osobny na klatkę w locie, od nowa, gdy lista się zmieniła
+//      (nieruchoma scena: poprzedni TLAS tego slotu jest nadal dobry),
 //   4. RtInstanceData - dla shaderów: gdzie są wierzchołki obiektu i jaki ma materiał (barwa trafienia, test alfy).
 // Siatkę zmienioną albo usuniętą zgłasza MeshManager (forgetBuffer) - jej BLAS idzie do kolejki wycofanych i znika,
 // gdy GPU skończy klatki, które mogły go używać (wartość timeline). Przebiegi czytające TLAS: ray_tracer_passes.cpp.
@@ -17,6 +18,7 @@
 #include "render/vulkan_util.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace engine3d {
 
@@ -287,6 +289,24 @@ void RayTracer::buildScene(VkCommandBuffer cmd, uint32_t frame, const RenderScen
         tlasInstances_[f]->upload(instances.data(), count * sizeof(VkAccelerationStructureInstanceKHR));
         instanceData_[f]->upload(instanceData.data(), count * sizeof(RtInstanceData));
     }
+    Profiler::get().count("RT obiekty", static_cast<double>(count));
+    Profiler::get().count("RT nowe BLAS", static_cast<double>(infos.size() - skinnedCount));
+    Profiler::get().count("RT postacie (dopasowanie BLAS)", static_cast<double>(skinnedCount));
+
+    // Ta sama lista obiektów co w TLAS tego slotu i żadnego nowego BLAS - struktura jest aktualna, budowa zbędna (dane
+    // obiektów dla shaderów poszły wyżej - numery materiałów zmieniają się co klatkę). Nowy albo dopasowany BLAS może
+    // mieć adres poprzedniego, więc lista wygląda tak samo, a treść nie - wtedy budują się od nowa wszystkie sloty.
+    if (!infos.empty()) {
+        for (TlasContent& content : tlasContent_) content.valid = false;
+    }
+    TlasContent& content = tlasContent_[f];
+    if (content.valid && content.instances.size() == instances.size() &&
+        (count == 0 || std::memcmp(content.instances.data(), instances.data(), count * sizeof(instances[0])) == 0)) {
+        sceneBuilt_ = true;
+        return;
+    }
+    content.instances = std::move(instances);
+    content.valid = true;
 
     // TLAS: rozmiary dla tej liczby obiektów (struktura rośnie z zapasem).
     VkAccelerationStructureGeometryKHR tlasGeometry{};
@@ -349,14 +369,13 @@ void RayTracer::buildScene(VkCommandBuffer cmd, uint32_t frame, const RenderScen
     const VkAccelerationStructureBuildRangeInfoKHR tlasRange{count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* tlasRangePtr = &tlasRange;
     fn_.cmdBuild(cmd, 1, &tlasInfo, &tlasRangePtr);
-    // TLAS gotowy dla promieni w compute (cienie, oświetlenie RT).
-    vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                      VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                      VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+    // TLAS (i wierzchołki postaci po skinningu) gotowe dla promieni: w compute (cienie, oświetlenie, odbicia RT)
+    // i w shaderze pikseli wody (bindScene).
+    vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                      VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     sceneBuilt_ = true;
-    Profiler::get().count("RT obiekty", static_cast<double>(count));
-    Profiler::get().count("RT nowe BLAS", static_cast<double>(infos.size() - skinnedCount));
-    Profiler::get().count("RT postacie (dopasowanie BLAS)", static_cast<double>(skinnedCount));
 }
 
 }  // namespace engine3d

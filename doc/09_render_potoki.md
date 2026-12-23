@@ -639,6 +639,9 @@ potoku RT z tablicą shaderów. Pyta strukturę przyspieszającą sceny:
   `rtAlphaThreshold` w `rt_common.slang`): cienie RT mają próg różny w każdym pikselu okna 4 x 4 (półcień miękkich
   cieni uśrednia go do cienia o sile ~alfa), oświetlenie i odbicia - losowy co klatkę (średnia w czasie). Wcześniej
   szkło o alfie >= 0,5 było dla promieni pełną bryłą (czarny cień, nieprzezroczyste w odbiciu).
+  TLAS buduje się od nowa tylko po zmianie listy obiektów albo po budowie / dopasowaniu jakiegoś BLAS
+  (`RayTracer::TlasContent`) - w nieruchomej scenie zostaje poprzedni (0,10 -> 0 ms); wystarczy jeden ruchomy obiekt,
+  żeby wrócił pełny koszt.
   Poza kadrem do BVH trafiają komórki bliżej kamery niż zasięg cieni słońca (`ShadowCullVolumes::rayTracingReach`,
   `ENGINE_RT_REACH=<j>`) ORAZ wszystkie komórki, które i tak są odwiedzane dla cieni (ich paczki idą na obie listy) -
   `ENGINE_RT_REACH` ogranicza więc tylko geometrię spoza obszaru cieni. Zasięg liczy `updateUniformBuffer` po
@@ -732,7 +735,10 @@ w czasie daje sumę wszystkich świateł. Świecące materiały (emisja) oświet
    rzeczy (neon) trafia w danej klatce mało który promień, zakres sąsiadów jest zwykle prawie zerowy i przycinanie
    (próbowane: średnia +- 2 odchylenia z okna 5 x 5) gasiło ich poświatę. Ceną jest opóźnienie przy nagłej zmianie
    światła (do 32 klatek).
-4. `mainFilter` x 4 - rozmycie à-trous (odstępy 1, 2, 4, 8) z wagami głębokości i normalnej.
+4. `mainFilter` x 4 - rozmycie à-trous (odstępy 1, 2, 4, 8) z wagami głębokości i normalnej. To najdroższa część
+   oświetlenia RT (więcej niż same promienie), bo czyta najwięcej pamięci. Dwie rzeczy, które ją skracają: próbki
+   w rombie (13) zamiast w kwadracie 5 x 5 (25) - pominięte rogi mają razem 14% wagi - i obraz geometrii
+   w RGBA16F zamiast RGBA32F. Całe oświetlenie RT w 16_sky_ocean: 0,56 -> 0,34 ms, obraz bez widocznej różnicy.
 
 Kierunki promieni idą z ciągu R2 (niskiej rozbieżności) z przesunięciem na piksel: kolejne klatki pokrywają
 półsferę równomiernie, więc średnia w czasie zbiega się szybciej niż przy losowaniu (białym szumie).
@@ -743,11 +749,14 @@ leci promień w kierunku odbicia, rozrzucony wg rozkładu mikrościanek GGX wido
 2018; przy chropowatości 0 - dokładne lustro). Zwykłe losowanie mikrościanek przy patrzeniu pod kątem często dawało
 odbicie pod powierzchnię, zastępowane lustrem - rozjaśniało brzegi.
 Trafiona powierzchnia jest cieniowana jak w oświetleniu RT (słońce z promieniem cienia, jedno światło lokalne, niebo,
-świecenie - wspólne funkcje w `rt_common.slang`), pudło daje mapę nieba. Odbicie przesuwa się po powierzchni razem
+świecenie - `traceRadiance` w `rt_radiance_common.slang`), pudło daje mapę nieba. Teren ma kolor wszystkich swoich warstw
+i dokładne przecięcie z mapą wysokości (`terrainCrossing`). Te same promienie uzupełniają odbicia w wodzie (doc/21). Odbicie przesuwa się po powierzchni razem
 z kamerą, więc średnia w czasie jest krótka (lustro 4 klatki, chropowate do 24) i przycinana do zakresu bieżących
 wartości sąsiadów (bez smug). Rozmycie 2 x 5 x 5 rośnie z chropowatością. Wynik "przemnożony przez wagę" (waga
 gaśnie między chropowatością 0,6 a 0,7) - deferred dzieli przez nią po filtrowaniu dwuliniowym i miesza z IBL
-w `environmentSpecular`. Lakier (clearcoat) zostaje przy IBL - promień liczony jest dla chropowatości podłoża.
+w `environmentSpecular`. Gdy w kadrze nie ma ani jednej powierzchni z promieniem (sam teren, matowe ściany), odszumianie
+nie biegnie: przebieg promieni wpisuje do bufora `reflectDispatch_` liczbę grup następnych kroków
+(`vkCmdDispatchIndirect`), a zero grup to brak pracy - 0,12 -> 0,05 ms. Lakier (clearcoat) zostaje przy IBL - promień liczony jest dla chropowatości podłoża.
 
 Wynik zastępuje w `shadeSurface` światło otoczenia `ambientLight(N) x GTAO` (`s.rtIrradiance`) - GTAO nie jest
 wtedy liczone (promienie widzą też to, co poza ekranem).

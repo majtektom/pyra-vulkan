@@ -247,6 +247,7 @@ private:
     std::array<float, 4> backgroundTint_{1.0f, 1.0f, 1.0f, 1.0f};
     const GuiTheme* theme_ = nullptr;
     std::vector<GuiWidget*> widgets_;
+    bool listTookPress_ = false;   // wciśnięcie myszy zabrała rozwinięta lista (do puszczenia przycisku)
 
     static constexpr int kBorderW = 4;
 };

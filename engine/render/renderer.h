@@ -200,6 +200,11 @@ public:
     bool shadowsEnabled() const;
     void setWireframeEnabled(bool enabled);
     bool isWireframeEnabled() const;
+    // Kamera pod wodą w tej klatce: ustawia ją dodatek wody (ocean) w preRender, renderer zeruje ją na początku
+    // każdej klatki. Przebiegi "powietrzne" po scenie (mgła wolumetryczna, chmury przed terenem) wtedy się nie
+    // rysują - pod wodą obraz zamyka mgła wody.
+    void setCameraUnderwater(bool underwater);
+    [[nodiscard]] bool isCameraUnderwater() const;
     void setTessellationEnabled(bool enabled);
     bool isTessellationEnabled() const;
     // Obszary rzucania cieni z ostatniej klatki (ShadowCullVolumes).
@@ -278,9 +283,15 @@ public:
     void setRayTracedSoftShadows(bool enabled);
     [[nodiscard]] bool rayTracedSoftShadows() const;
     // Odbicia RT: gładkie i średnio chropowate powierzchnie (do chropowatości 0,7) odbijają prawdziwe otoczenie
-    // zamiast mapy nieba (IBL) - posadzka pokazuje ściany i bryły. ENGINE_RT_REFLECTIONS=0|1 - stan od startu.
+    // zamiast mapy nieba (IBL) - posadzka pokazuje ściany i bryły. Ocean uzupełnia nimi odbicia spoza ekranu. ENGINE_RT_REFLECTIONS=0|1 - stan od startu.
     void setRayTracedReflections(bool enabled);
     [[nodiscard]] bool rayTracedReflections() const;
+    // Odbicia RT w tej klatce naprawdę biegną (włączone, karta ma RT, oświetlenie sceny włączone).
+    [[nodiscard]] bool rayTracedReflectionsActive() const;
+    // Scena RT dla dodatku, którego shader pikseli sam śle promienie (woda): układ setu 1 jego potoku (VK_NULL_HANDLE bez
+    // RT) i wpisanie BVH bieżącej klatki przed rysowaniem (false - BVH nie ma, nie rysować).
+    [[nodiscard]] VkDescriptorSetLayout rayTracingSceneSetLayout() const;
+    bool bindRayTracingScene(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t frameIndex) const;
     // Czy w tej klatce potrzebne jest BVH sceny (włączony któryś przebieg RT) - ekstrakcja zbiera wtedy osobną listę
     // geometrii (RenderScene::setCollectRayTracing), niezależną od cieni.
     [[nodiscard]] bool rayTracingSceneNeeded() const;

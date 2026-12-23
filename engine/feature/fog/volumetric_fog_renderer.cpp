@@ -318,6 +318,8 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
 // Nakłada mgłę na gotowy obraz sceny (etap AfterTransparent - po obiektach przezroczystych, przed nakładkami).
 void VolumetricFogRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
+    // Pod wodą obraz zamyka mgła wody (ocean); mgła powietrza nałożona na drogę przez wodę dawałaby szare zbocza dna.
+    if (renderer_->isCameraUnderwater()) return;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline_);
 

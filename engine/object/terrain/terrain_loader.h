@@ -26,6 +26,11 @@ class TerrainComponent;
 std::shared_ptr<Terrain> spawnTerrainFromJson(Engine& engine, Scene& scene, const std::string& path,
                                               const std::string& name = "terrain", TerrainComponent** outComponent = nullptr);
 
+// To samo dla terenu zbudowanego w programie (setHeightmap/generate... + setScale + buildMesh): siatka na GPU, materiał,
+// mapa wysokości dla teselacji i encja. Tekstury: warstwy terenu albo potem applyTerrainLayers.
+void spawnTerrain(Engine& engine, Scene& scene, const std::shared_ptr<Terrain>& terrain, const std::string& name = "terrain",
+                  TerrainComponent** outComponent = nullptr);
+
 // Systemy ECS terenu: siatka LOD + materiał (TerrainSystem) i przyklejanie obiektów do terenu (TerrainPlacementSystem).
 void addTerrainSystems(Engine& engine, Scene& scene);
 

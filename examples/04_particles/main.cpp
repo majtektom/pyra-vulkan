@@ -25,6 +25,7 @@
 #include "feature/sprite/sprite.h"
 #include "object/grid_renderer.h"
 #include "object/ocean_renderer.h"
+#include "object/sky_sun.h"
 #include "object/skydome_renderer.h"
 #include "render/renderer.h"
 #include "render/shader_path.h"
@@ -68,10 +69,10 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     OceanConfig cfg;
     cfg.enabled = true;
     cfg.waterLevel = -8.0f;
-    cfg.waveAmplitude = 1.0f;
+    cfg.wind = {.speed = 15.0f, .fetchKm = 313.0f};
+    cfg.waveHeightScale = 0.47f;
     cfg.waveSpeed = 1.0f;
-    cfg.waveFrequency = 1.0f;
-    cfg.foamThreshold = 0.5f;
+    cfg.breakingFoam = 0.73f;
     ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
@@ -236,6 +237,7 @@ int main() {
     addGrid(engine.getRenderer());
     auto ocean = addOcean(engine.getRenderer());
     auto skydome = addSkydome(engine.getRenderer());
+    LightComponent* sun = addSkySun(*scene, *skydome);   // światło słońca: cienie i odblask na wodzie
 
     particles::ParticleSystem particles;
     setupParticles(engine, scene, particles);
@@ -254,6 +256,7 @@ int main() {
         skydome->setTime(animTime);
         ocean->setTime(animTime);
         weather.update(*skydome, dt);
+        updateSkySun(e, *skydome, *sun);
 
         FlyCamera::update(e, dt, 10.0f);
 

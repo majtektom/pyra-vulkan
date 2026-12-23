@@ -43,6 +43,7 @@ package "Silnik" {
 | `11_rpg` | RPG akcji: kamera z trzeciej osoby, postać glTF z animacjami zgranymi z ruchem (`GltfAnimator`), walka, misja | robisz grę akcji z jedną postacią |
 | `12_physics` | plac zabaw silnika fizyki: stosy, przeguby, ragdoll, CCD, woda, wyzwalacze, pojazd, liny i tkaniny (chwyt prawym przyciskiem), rozpad brył, debuger | uczysz się fizyki i chcesz ją przetestować; lekcja: [33_fizyka.md](33_fizyka.md) |
 | `15_lights_materials` | galeria materiałów, ToyCar, ponad 120 świateł (ruch, zmiana barwy, reflektory z cieniem) | uczysz się materiałów i świateł |
+| `16_sky_ocean` | niebo i ocean z panelem suwaków (`OceanRenderer::setConfig`), teren z szumu (`spawnTerrain`), odbicia w wodzie (SSR i śledzenie promieni), pochodnie i reflektory nad wodą (`lamps.cpp`) | dobierasz wygląd wody do swojej gry albo robisz panel z `GuiTrackBar` |
 | `13_space` | mechanika orbitalna i lot na silniku fizyki: start, orbita, przelot między planetami, lądowanie; planety LOD, atmosfera, mapa orbit, autopilot | robisz grę kosmiczną, duży świat (double + ruchomy układ fizyki) albo lot z ciągiem i oporem; równania, mapa obliczeń i podręcznik pilota: [examples/13_space/doc](../examples/13_space/doc/README.md) |
 
 ### 01 — minimalna aplikacja

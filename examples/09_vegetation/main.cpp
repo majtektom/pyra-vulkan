@@ -26,6 +26,7 @@
 #include "object/terrain/terrain_placement_system.h"
 #include "object/vegetation/vegetation_system.h"
 #include "object/ocean_renderer.h"
+#include "object/sky_sun.h"
 #include "object/skydome_renderer.h"
 #include "feature/fog/volumetric_fog_renderer.h"
 #include "render/shader_path.h"
@@ -53,10 +54,10 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     OceanConfig cfg;
     cfg.enabled = true;
     cfg.waterLevel = 30.0f;
-    cfg.waveAmplitude = 1.4f;
+    cfg.wind = {.speed = 12.0f, .fetchKm = 70.0f};
+    cfg.waveHeightScale = 1.73f;
     cfg.waveSpeed = 1.0f;
-    cfg.waveFrequency = 10.0f;
-    cfg.foamThreshold = 2.95f;
+    cfg.breakingFoam = 0.52f;
     ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
@@ -276,6 +277,7 @@ int main() {
 
     auto ocean = addOcean(engine.getRenderer());
     auto skydome = addSkydome(engine.getRenderer());
+    LightComponent* sun = addSkySun(*scene, *skydome);   // światło słońca: cienie i odblask na wodzie
     const std::shared_ptr<Terrain> terrain = createTerrain(engine, scene);
     addVegetation(engine, scene, terrain);
 
@@ -301,6 +303,7 @@ int main() {
         skydome->setTime(animTime);
         ocean->setTime(animTime);
         advanceDayCycle(*skydome, timeOfDay, dt);
+        updateSkySun(e, *skydome, *sun);
 
         // Wiatr: czas wiatru przesuwa fazę kołysania roślin w shaderze.
         if (e.keyPressed(SDL_SCANCODE_F2)) {

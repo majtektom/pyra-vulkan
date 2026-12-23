@@ -7,10 +7,12 @@
  * Sterowanie: WASD + mysz, spacja / lewy Ctrl - góra / dół, G - przy ziemi, 1/2/3/4 - nowy teren (plazma, uskoki,
  * osypywanie, szum gradientowy z core/noise.h), B - napisy debug, T - teselacja, +/- - poziom teselacji, L - siatka (linie trójkątów -
  * widać granice węzłów LOD i teselację), [ / ] - teren upraszcza się bliżej / dalej od kamery (mnożnik odległości LOD),
- * F1 - kursor, Esc - wyjście.
+ * strzałki góra / dół - siła wiatru nad wodą (fale rosną i opadają), lewo / prawo - jego kierunek, N / M - rozbieg wiatru
+ * (jezioro - ocean), F1 - kursor, Esc - wyjście.
  * Do zrzutów: TERRAIN06_GEN=1..4 - start od razu z tym generatorem, TERRAIN06_WIREFRAME=1 - siatka od startu,
- * TERRAIN06_LOD=<mnożnik> - mnożnik odległości LOD od startu.
+ * TERRAIN06_LOD=<mnożnik> - mnożnik odległości LOD od startu, TERRAIN06_CAM=x,y,z,celX,celY,celZ - kamera do zrzutów.
  */
+#include <cstdio>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -28,6 +30,7 @@
 #include "core/logger.h"
 #include "feature/fog/volumetric_fog_renderer.h"
 #include "object/ocean_renderer.h"
+#include "object/sky_sun.h"
 #include "object/skydome_renderer.h"
 #include "object/terrain/terrain.h"
 #include "object/terrain/terrain_component.h"
@@ -128,10 +131,10 @@ std::shared_ptr<OceanRenderer> addOcean(Renderer* renderer) {
     OceanConfig cfg;
     cfg.enabled = true;
     cfg.waterLevel = kWaterLevel;
-    cfg.waveAmplitude = 1.4f;
+    cfg.wind = {.speed = 12.0f, .fetchKm = 70.0f};
+    cfg.waveHeightScale = 1.73f;
     cfg.waveSpeed = 1.0f;
-    cfg.waveFrequency = 10.0f;
-    cfg.foamThreshold = 2.95f;
+    cfg.breakingFoam = 0.52f;
     ocean->configure(cfg, shaderPath("ocean"), "ocean");
     ocean->setEnabled(true);
     renderer->addFeature(ocean);
@@ -293,6 +296,14 @@ void setupCamera(Engine& engine, Scene* scene, const Terrain& terrain) {
     camera->target = {start.x + 100.0f, start.y - 25.0f, start.z + 100.0f};
     // TERRAIN06_LOOKUP=<wysokość celu> - kamera patrzy w górę (zrzuty nieba, razem z ENGINE_SKY_HOUR=<godzina>).
     if (const auto up = env::number("TERRAIN06_LOOKUP")) camera->target.y = start.y + *up;
+    // TERRAIN06_CAM=x,y,z,celX,celY,celZ - kamera dokładnie w tym miejscu (zrzuty wody przy brzegu, porównania).
+    if (const char* place = env::get("TERRAIN06_CAM")) {
+        Vec3 p{}, t{};
+        if (std::sscanf(place, "%f,%f,%f,%f,%f,%f", &p.x, &p.y, &p.z, &t.x, &t.y, &t.z) == 6) {
+            camera->getOwner()->transform().position = p;
+            camera->target = t;
+        }
+    }
     camera->fieldOfViewDegrees = 60.0f;
     camera->nearPlane = 0.5f;
     camera->farPlane = 18000.0f;
@@ -316,8 +327,18 @@ void handleTessellationKeys(Engine& e) {
     }
 }
 
+// Wiatr nad wodą: strzałki góra / dół - prędkość, lewo / prawo - kierunek, N / M - rozbieg (krótszy / dłuższy).
+void handleWindKeys(Engine& e, OceanRenderer& ocean, float dt) {
+    OceanWind wind = ocean.wind();
+    const auto held = [&](SDL_Scancode more, SDL_Scancode less) { return float(e.input().keys[more]) - float(e.input().keys[less]); };
+    wind.speed = std::clamp(wind.speed + held(SDL_SCANCODE_UP, SDL_SCANCODE_DOWN) * 5.0f * dt, 0.5f, 40.0f);
+    wind.directionDegrees = std::remainder(wind.directionDegrees + held(SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT) * 45.0f * dt, 360.0f);
+    wind.fetchKm = std::clamp(wind.fetchKm * std::exp2(held(SDL_SCANCODE_M, SDL_SCANCODE_N) * 1.5f * dt), 1.0f, 2000.0f);
+    ocean.setWind(wind);
+}
+
 // Napisy: FPS, klawisze i (w trybie debug) liczba widocznych węzłów terenu na każdym poziomie LOD.
-void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool showDebug) {
+void drawHud(Engine& e, const Terrain& terrain, const OceanWind& wind, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
     e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom | L - siatka | [ ] - odległość LOD", "ui", 10, 50,
@@ -340,6 +361,11 @@ void drawHud(Engine& e, const Terrain& terrain, TerrainGenerator generator, bool
         }
         e.setTextLabel(info.str(), "ui", 10, 72, 0.45f, lightBlue);
     }
+
+    std::ostringstream windText;
+    windText << std::fixed << std::setprecision(1) << "wiatr (strzałki): " << wind.speed << " m/s, kierunek " << std::setprecision(0)
+             << wind.directionDegrees << " st. | rozbieg (N / M): " << wind.fetchKm << " km";
+    e.setTextLabel(windText.str(), "ui", 10, 118, 0.45f, lightBlue);
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
     if (!camera) return;
@@ -373,6 +399,7 @@ int main() {
 
     auto ocean = addOcean(engine.getRenderer());
     auto skydome = addSkydome(engine.getRenderer());
+    LightComponent* sun = addSkySun(*scene, *skydome);   // światło słońca: cienie i odblask na wodzie
     const std::shared_ptr<Terrain> terrain = loadOrGenerateTerrain(engine);
     TerrainComponent* terrainComponent = createTerrainEntity(engine, scene, terrain);
 
@@ -408,6 +435,7 @@ int main() {
         skydome->setTime(animTime);
         ocean->setTime(animTime);
         weather.update(*skydome, dt);
+        updateSkySun(e, *skydome, *sun);
         // Mgła w kolorze nieba przy horyzoncie (model atmosfery skydome): teren w oddali zlewa się z niebem,
         // a w nocy mgła ciemnieje razem z nim.
         const Vec3 horizon = skydome->getHorizonColor();
@@ -422,6 +450,7 @@ int main() {
             LOG_INFO("Napisy debug terenu: {}", showDebug);
         }
         handleTessellationKeys(e);
+        handleWindKeys(e, *ocean, dt);
         // L - siatka: same krawędzie trójkątów (teren, woda, obiekty). Widać, gdzie kończy się węzeł LOD, jak gęsta jest jego
         // siatka i co dokłada teselacja - szczeliny między węzłami to miejsca, gdzie krawędzie sąsiadów się nie pokrywają.
         // [ / ] - jak szybko teren upraszcza się z odległością: mnożnik odległości przejść LOD (większy - szczegóły sięgają dalej).
@@ -451,7 +480,7 @@ int main() {
             cursorGrabbed = !cursorGrabbed;
             e.getPlatform()->grabPointer(cursorGrabbed);
         }
-        drawHud(e, *terrain, generator, showDebug);
+        drawHud(e, *terrain, ocean->wind(), generator, showDebug);
     };
 
     engine.run();

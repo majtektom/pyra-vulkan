@@ -47,8 +47,10 @@ uint32_t groupsFor(uint32_t pixels) { return (pixels + 7) / 8; }
 // (1), normalna i głębokość G-Buffera (2, 3) - i obrazy wyjściowe przebiegu pod kolejnymi bindingami od 4. Wiąże potok,
 // deskryptory i push constants i uruchamia siatkę groupsX x groupsY grup. Po powrocie deskryptory zostają związane -
 // następne potoki z tym samym layoutem (kroki miękkich cieni) wystarczy związać i uruchomić.
+// dispatchOut (opcjonalny) - bufor, do którego przebieg wpisuje rozmiar następnych kroków (binding 10).
 void RayTracer::traceRays(const RtFrameInputs& in, VkPipeline pipeline, const RtPush& push,
-                          std::initializer_list<VkImageView> outputs, uint32_t groupsX, uint32_t groupsY) {
+                          std::initializer_list<VkImageView> outputs, uint32_t groupsX, uint32_t groupsY,
+                          VkBuffer dispatchOut) {
     constexpr uint32_t kMaxOutputs = 6;
     VkWriteDescriptorSetAccelerationStructureKHR asInfo{};
     asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
@@ -58,7 +60,7 @@ void RayTracer::traceRays(const RtFrameInputs& in, VkPipeline pipeline, const Rt
     const VkDescriptorImageInfo normal{VK_NULL_HANDLE, in.gbufferNormal, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo depth{VK_NULL_HANDLE, in.gbufferDepth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo outInfos[kMaxOutputs]{};
-    VkWriteDescriptorSet writes[4 + kMaxOutputs] = {
+    VkWriteDescriptorSet writes[5 + kMaxOutputs] = {
         vk::accelerationStructureWrite(0, &asInfo),
         vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instances),
         vk::imageWrite(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
@@ -70,6 +72,9 @@ void RayTracer::traceRays(const RtFrameInputs& in, VkPipeline pipeline, const Rt
         writes[count] = vk::imageWrite(count, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &outInfos[count - 4]);
         ++count;
     }
+    const VkDescriptorBufferInfo dispatchInfo{dispatchOut, 0, VK_WHOLE_SIZE};
+    if (dispatchOut != VK_NULL_HANDLE)
+        writes[count++] = vk::bufferWrite(4 + kMaxOutputs, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &dispatchInfo);
     computeToCompute(in.cmd);   // obrazy czytał deferred poprzedniej klatki / poprzedni krok
     vkCmdBindPipeline(in.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vkCmdBindDescriptorSets(in.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, traceLayout_, 0, 1, &in.frameSet, 0, nullptr);
@@ -78,12 +83,26 @@ void RayTracer::traceRays(const RtFrameInputs& in, VkPipeline pipeline, const Rt
     vkCmdDispatch(in.cmd, groupsX, groupsY, 1);
 }
 
+// Scena RT (TLAS i opisy obiektów) w secie 1 potoku graficznego innego modułu - jego shader pikseli sam śle promienie.
+bool RayTracer::bindScene(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t frame) const {
+    if (!pipelinesReady_ || !sceneBuilt_) return false;
+    VkWriteDescriptorSetAccelerationStructureKHR asInfo{};
+    asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    asInfo.accelerationStructureCount = 1;
+    asInfo.pAccelerationStructures = &tlas_[frame].handle;
+    const VkDescriptorBufferInfo instances{instanceData_[frame]->handle(), 0, VK_WHOLE_SIZE};
+    const VkWriteDescriptorSet writes[] = {vk::accelerationStructureWrite(0, &asInfo),
+                                           vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instances)};
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 2, writes);
+    return true;
+}
+
 // Jeden krok odszumiania oświetlenia/odbić RT (layout denoiseLayout_, set klatki już związany): obrazy do odczytu
 // (binding -> widok) i obraz do zapisu, bariera po poprzednim kroku, potok i siatka grup. Tablice na stosie zamiast
-// wektorów - krok idzie kilka razy na klatkę.
+// wektorów - krok idzie kilka razy na klatkę. indirect (opcjonalny) - liczba grup z bufora GPU zamiast groupsX x groupsY.
 void RayTracer::runDenoiseStep(VkCommandBuffer cmd, VkPipeline pipeline, const RtPush& push,
                                std::initializer_list<ImageBinding> reads, ImageBinding output, uint32_t groupsX,
-                               uint32_t groupsY) {
+                               uint32_t groupsY, VkBuffer indirect) {
     constexpr uint32_t kMaxImages = 9;
     VkDescriptorImageInfo infos[kMaxImages]{};
     VkWriteDescriptorSet writes[kMaxImages]{};
@@ -101,7 +120,8 @@ void RayTracer::runDenoiseStep(VkCommandBuffer cmd, VkPipeline pipeline, const R
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, denoiseLayout_, 1, count, writes);
     vkCmdPushConstants(cmd, denoiseLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(cmd, groupsX, groupsY, 1);
+    if (indirect != VK_NULL_HANDLE) vkCmdDispatchIndirect(cmd, indirect, 0);
+    else vkCmdDispatch(cmd, groupsX, groupsY, 1);
 }
 
 // Maska cieni RT (pełna rozdzielczość) - deferred czyta ją zamiast map cieni (rt_lighting.slang); miękkie cienie
@@ -189,13 +209,26 @@ bool RayTracer::recordReflections(const RtFrameInputs& in) {
     RtPush push{};
     fillPush(push, in, halfWidth_, halfHeight_);
     push.historyValid = reflectHistoryValid_ ? 1u : 0u;
-    // 1. Promienie odbicia (ray query) - te same zasoby co promienie oświetlenia RT.
-    traceRays(in, reflectPipeline_, push, {view(kReflectRaw), view(kReflectGeometry, cur)}, groupsX, groupsY);
+    // Rozmiar odszumiania: na początek zero grup (z = 0); promienie wpiszą z = 1, gdy jakiś piksel ich potrzebuje.
+    VkBuffer dispatch = reflectDispatch_->handle();
+    const VkDispatchIndirectCommand empty{groupsX, groupsY, 0};
+    vk::memoryBarrier(in.cmd, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdUpdateBuffer(in.cmd, dispatch, 0, sizeof(empty), &empty);
+    vk::memoryBarrier(in.cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    // 1. Promienie odbicia (ray query) - te same zasoby co promienie oświetlenia RT. Piksele bez promienia od razu
+    // dostają puste wyniki (historia i obraz końcowy), więc kroki 2-3 można pominąć, gdy żaden piksel nie ma odbicia.
+    traceRays(in, reflectPipeline_, push,
+              {view(kReflectRaw), view(kReflectGeometry, cur), view(kReflectHistory, cur), view(kReflectFilter, 1)},
+              groupsX, groupsY, dispatch);
+    vk::memoryBarrier(in.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
 
     // Kroki odszumiania (rt_reflect_denoise.slang): obrazy do odczytu (binding -> widok) i obraz do zapisu (binding 8).
     vkCmdBindDescriptorSets(in.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, denoiseLayout_, 0, 1, &in.frameSet, 0, nullptr);
     auto run = [&](VkPipeline pipeline, std::initializer_list<ImageBinding> reads, VkImageView out) {
-        runDenoiseStep(in.cmd, pipeline, push, reads, {8, out}, groupsX, groupsY);
+        runDenoiseStep(in.cmd, pipeline, push, reads, {8, out}, groupsX, groupsY, dispatch);
     };
     // 2. Średnia w czasie (poprzednia klatka: geometria i historia z drugiego obrazu pary).
     run(reflectTemporalPipeline_, {{4, view(kReflectGeometry, cur)}, {5, view(kReflectGeometry, prev)},

@@ -17,7 +17,7 @@ struct SkydomePushConstants
     float time;             // Czas gry (animacja chmur)
     float domeScale;        // Skala rozciągnięcia kopuły
     float cloudCoverage;    // Zachmurzenie [0.0 (czyste niebo) - 1.0 (całkowite zachmurzenie)]
-    float cloudSpeed0;      // Prędkość wiatru warstwy chmur 1
+    float cloudDrift;       // Droga chmur z wiatrem (suma prędkość x czas, liczy CPU)
     float cloudSpeed1;      // Prędkość wiatru warstwy chmur 2
     float cloudScale0;      // Skala chmur warstwy 1
     float cloudScale1;      // Skala chmur warstwy 2
@@ -59,6 +59,7 @@ float cumulusDensity(float2 q, float coverage, float storm)
 {
     float shape = fbm2(q * 0.8, 5);                                   // duże formy
     float cov = saturate(coverage + storm * 0.3);
+    if (cov <= 0.0) return 0.0;   // czyste niebo
     float threshold = lerp(0.70, 0.32, cov);
     float gain = (1.6 + storm * 1.6) / (1.0 - threshold);
     // Kłęby i kopułki (szum komórkowy - najdroższa część) dodają do kształtu najwyżej 0,34. Gdy sam kształt przesądza
@@ -66,12 +67,13 @@ float cumulusDensity(float2 q, float coverage, float storm)
     // bez ich liczenia. W czystym niebie i we wnętrzu chmur to większość pikseli.
     float base = shape * 0.66;
     if (base + 0.34 <= threshold) return 0.0;
-    if ((base - threshold) * gain >= 1.0) return 1.0;
+    if ((base - threshold) * gain >= 1.0) return smoothstep(0.0, 0.1, cov);
     float billow = saturate(1.0 - smoothWorley2(q * 2.2 + 3.1, 6.0));  // kłęby (gładkie kopułki)
     float puffs = saturate(1.0 - smoothWorley2(q * 5.3 + 7.7, 6.0));   // drobne kopułki na brzegach
     float n = base + billow * 0.24 + puffs * 0.10;
     float d = saturate((n - threshold) * gain);
-    return d * d * (3.0 - 2.0 * d);   // miękki brzeg
+    // Sam próg przepuszcza przy zerowym zachmurzeniu pojedyncze kłęby - poniżej 0,1 chmury rzedną do zera.
+    return d * d * (3.0 - 2.0 * d) * smoothstep(0.0, 0.1, cov);   // miękki brzeg
 }
 
 // Gęstość cirrusów 0..1: smugi rozciągnięte wzdłuż wiatru (oś x), poszarpane drobniejszym szumem.
@@ -257,7 +259,7 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
     float3 sunLight = sunTransmittance(air, push.skyMisc.y, sunDir.y);
     // Światło nieba na chmurach: kolor nieba w tym kierunku plus odrobina nocnej poświaty.
     float3 skyAmbient = sky * 0.65 + float3(0.008, 0.009, 0.014);
-    float2 wind = float2(1.0, 0.35) * push.time * push.cloudSpeed0 * 6.0;   // przesunięcie warstwy [jednostki]
+    float2 wind = float2(1.0, 0.35) * push.cloudDrift * 6.0;   // przesunięcie warstwy [jednostki]
     float3 hitPos;
     float tHit, grazing;
 

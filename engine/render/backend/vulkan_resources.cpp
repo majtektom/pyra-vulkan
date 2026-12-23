@@ -61,7 +61,9 @@ VulkanBuffer::VulkanBuffer(std::shared_ptr<VulkanContext> context,
     }
 }
 
+// Oddaje bufor i jego pamięć do VMA (wołać, gdy GPU już go nie używa).
 VulkanBuffer::~VulkanBuffer() {
+    if (mappedByHand_) vmaUnmapMemory(context_->allocator(), allocation_);
     vmaDestroyBuffer(context_->allocator(), buffer_, allocation_);
 }
 
@@ -91,22 +93,20 @@ VkDeviceAddress VulkanBuffer::deviceAddress() const {
     return vkGetBufferDeviceAddress(context_->device(), &info);
 }
 
-// Wskaźnik CPU do pamięci bufora: zmapowany na stałe przy tworzeniu albo mapowany teraz (wtedy trzeba unmap).
+// Wskaźnik CPU do pamięci bufora: zmapowany na stałe przy tworzeniu, a w buforze bez flagi MAPPED - przy pierwszym
+// użyciu. Nie ma pary unmap(): VMA trzyma wiele buforów w jednym bloku pamięci, więc odmapowanie "cudzego" mapowania
+// zabierało wskaźnik innym buforom (awaria w zupełnie innym miejscu programu).
 void* VulkanBuffer::map() {
     VmaAllocationInfo info;
     vmaGetAllocationInfo(context_->allocator(), allocation_, &info);
     if (info.pMappedData) return info.pMappedData;
     void* data;
-    VkResult res = vmaMapMemory(context_->allocator(), allocation_, &data);
-    if (res != VK_SUCCESS) {
+    if (vmaMapMemory(context_->allocator(), allocation_, &data) != VK_SUCCESS) {
         LOG_ERROR("[VulkanBuffer] nie udało się zmapować pamięci");
         return nullptr;
     }
+    mappedByHand_ = true;
     return data;
-}
-
-void VulkanBuffer::unmap() {
-    vmaUnmapMemory(context_->allocator(), allocation_);
 }
 
 // Nadaje buforowi nazwę do narzędzi graficznych (np. nazwa siatki).
@@ -127,17 +127,7 @@ void VulkanBuffer::uploadAt(VkDeviceSize offset, const void* data, VkDeviceSize 
         LOG_ERROR("[VulkanBuffer] zapis poza buforem (offset {} + {} B > {} B)", offset, size, size_);
         return;
     }
-    VmaAllocationInfo info;
-    vmaGetAllocationInfo(context_->allocator(), allocation_, &info);
-    if (info.pMappedData) {
-        std::memcpy(static_cast<uint8_t*>(info.pMappedData) + offset, data, static_cast<size_t>(size));
-    } else {
-        void* mapped = map();
-        if (mapped) {
-            std::memcpy(static_cast<uint8_t*>(mapped) + offset, data, static_cast<size_t>(size));
-            unmap();
-        }
-    }
+    if (void* mapped = map()) std::memcpy(static_cast<uint8_t*>(mapped) + offset, data, static_cast<size_t>(size));
 }
 
 } // namespace engine3d

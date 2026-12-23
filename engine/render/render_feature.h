@@ -35,6 +35,10 @@ public:
     // Wstępny zapis głębi w części 1 klatki (gdy bufor głębi jest jeszcze zapisywalny).
     // Efekty czytające głębię sceny do refrakcji muszą zachować w niej geometrię za powierzchnią.
     virtual void depthPrepass(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
+    // Po oświetleniu i kopii sceny, przed częścią 2 (przezroczyste, ocean) - poza przebiegiem rysowania. Kopia koloru
+    // sceny i głębokość tej klatki są już gotowe do odczytu, więc dodatek może tu narysować coś do własnego obrazu
+    // (np. ocean liczy odbicia w połowie rozdzielczości, które potem czyta w render()).
+    virtual void afterSceneCopy(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
     virtual void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) = 0;
     virtual bool isActive() const = 0;
     virtual const std::string& getName() const = 0;

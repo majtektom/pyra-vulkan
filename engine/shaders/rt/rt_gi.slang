@@ -13,6 +13,7 @@
 // =====================================================================================
 
 import rt.rt_common;
+import rt.rt_pixel_common;
 import shared.math.noise;
 import shared.material.material_data;
 import shared.frame.globals;
@@ -22,7 +23,7 @@ import shared.frame.scene_lights;
 [[vk::binding(4, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hitAlbedo;    // rgb - kolor trafionej powierzchni, a - słońce ją widzi (0/1)
 [[vk::binding(5, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hitNormal;    // xyz - jej normalna (pudło: kierunek promienia), w - odległość (< 0 - pudło)
 [[vk::binding(6, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hitEmission;  // rgb - jej świecenie + odbite światła lokalne
-[[vk::binding(7, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> pixelGeometry; // xyz - normalna piksela, w - głębokość (0 - tło)
+[[vk::binding(7, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> pixelGeometry; // xyz - normalna piksela, w - głębokość (0 - tło)
 
 // Kierunek z rozkładu cosinusowego wokół normalnej N (u1, u2 - liczby losowe 0..1).
 float3 cosineDirection(float3 N, float u1, float u2)
@@ -95,7 +96,7 @@ void mainTrace(uint3 id : SV_DispatchThreadID)
     float3 hitN = normalize(mul(h.normal, (float3x3)rq.CommittedWorldToObject3x4()));
     if (dot(hitN, dir) > 0.0) hitN = -hitN;   // tylna strona (liście, kartki) - normalna w stronę promienia
 
-    const float3 albedo = hitAlbedoOf(inst, h);
+    const float3 albedo = hitAlbedoOf(inst, h, 4.0);
     const float3 emission = materialEmissiveFactor();   // rekord materiału ustawiony w hitAlbedoOf
 
     // Czy słońce oświetla punkt trafienia (drugi promień).

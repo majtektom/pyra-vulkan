@@ -32,8 +32,8 @@ public:
     VkDeviceAddress deviceAddress() const;
     // Pamięć widoczna dla CPU (można map/upload). Bufor DEVICE_LOCAL wypełnia się kopią z bufora pośredniego.
     bool hostVisible() const { return hostVisible_; }
+    // Wskaźnik CPU do pamięci bufora, ważny do jego zniszczenia - nie trzeba (i nie ma jak) go oddawać.
     void* map();
-    void unmap();
     void upload(const void* data, VkDeviceSize size);
     // Zapis fragmentu pamięci (np. slot kości w buforze UBO). offset i size muszą mieścić się w buforze.
     void uploadAt(VkDeviceSize offset, const void* data, VkDeviceSize size);
@@ -47,6 +47,7 @@ private:
     VkDeviceSize size_;
     VkBufferUsageFlags usage_ = 0;
     bool hostVisible_ = true;
+    bool mappedByHand_ = false;   // pamięć zmapował map(), a nie VMA przy tworzeniu - destruktor musi ją odmapować
 };
 
 } // namespace engine3d

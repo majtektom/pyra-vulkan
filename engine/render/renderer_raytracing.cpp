@@ -108,6 +108,12 @@ bool Renderer::rayTracedLighting() const { return impl_->rayTracer().lightingEna
 // Odbicia RT zamiast mapy nieba (panel F6).
 void Renderer::setRayTracedReflections(bool enabled) { impl_->rayTracer().setReflections(enabled); }
 bool Renderer::rayTracedReflections() const { return impl_->rayTracer().reflectionsEnabled(); }
+bool Renderer::rayTracedReflectionsActive() const { return impl_->rtReflectionsActive(); }
+// Scena RT w potoku dodatku (odbicia w wodzie - OceanRenderer).
+VkDescriptorSetLayout Renderer::rayTracingSceneSetLayout() const { return impl_->rayTracer().sceneSetLayout(); }
+bool Renderer::bindRayTracingScene(VkCommandBuffer cmd, VkPipelineLayout layout, uint32_t frameIndex) const {
+    return impl_->rayTracer().bindScene(cmd, layout, frameIndex);
+}
 // Któryś przebieg RT włączony (i karta go ma) - ekstrakcja zbiera geometrię do BVH.
 bool Renderer::rayTracingSceneNeeded() const { return impl_->rtAnyActive(); }
 // Cienie RT zamiast map cieni (panel F6).

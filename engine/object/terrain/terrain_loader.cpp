@@ -31,6 +31,13 @@ std::shared_ptr<Terrain> spawnTerrainFromJson(Engine& engine, Scene& scene, cons
         terrain->smoothEdges();
         terrain->buildMesh();
     }
+    spawnTerrain(engine, scene, terrain, name, outComponent);
+    return terrain;
+}
+
+// Gotowy teren (siatka już zbudowana) -> GPU i encja z materiałem, warstwami i mapą wysokości dla teselacji.
+void spawnTerrain(Engine& engine, Scene& scene, const std::shared_ptr<Terrain>& terrain, const std::string& name,
+                  TerrainComponent** outComponent) {
     terrain->uploadTo(*engine.getMeshManager());
     Renderer* renderer = engine.getRenderer();
 
@@ -65,7 +72,6 @@ std::shared_ptr<Terrain> spawnTerrainFromJson(Engine& engine, Scene& scene, cons
                                                                    terrain->getHeightmapSize(), terrain->getHeightmapSize());
     comp->heightmapEnabled = true;
     if (outComponent) *outComponent = comp;
-    return terrain;
 }
 
 void addTerrainSystems(Engine& engine, Scene& scene) {

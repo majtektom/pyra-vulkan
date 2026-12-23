@@ -95,6 +95,11 @@ add_executable(mesh_lod_tests mesh_lod_tests.cpp)
 target_link_libraries(mesh_lod_tests PRIVATE engine3d)
 add_test(NAME mesh_lod_tests COMMAND mesh_lod_tests)
 
+# Widmo fal oceanu z wiatru (JONSWAP) - bez okna i GPU.
+add_executable(ocean_spectrum_tests ocean_spectrum_tests.cpp ${PROJECT_SOURCE_DIR}/engine/object/ocean_spectrum.cpp)
+target_include_directories(ocean_spectrum_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
+add_test(NAME ocean_spectrum_tests COMMAND ocean_spectrum_tests)
+
 add_executable(impostor_tests impostor_tests.cpp)
 target_link_libraries(impostor_tests PRIVATE engine3d)
 add_test(NAME impostor_tests COMMAND impostor_tests)

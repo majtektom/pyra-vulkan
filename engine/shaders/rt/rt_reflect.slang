@@ -12,17 +12,20 @@
 // =====================================================================================
 
 import rt.rt_common;
+import rt.rt_pixel_common;
+import rt.rt_radiance_common;   // traceRadiance - trafienie i jego światło
 import shared.math.noise;
-import shared.material.material_data;
 import shared.lighting.environment_lighting;   // ambientLight (niebo w harmonikach) - bez całego shadeSurface
-import shared.lighting.light_types;
 import shared.frame.globals;
 import rt.rt_push_common;
 import shared.frame.environment_map;
-import shared.frame.scene_lights;
 
 [[vk::binding(4, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> reflectionOut;  // rgb - światło z kierunku odbicia, a - chropowatość (< 0 - bez promienia)
-[[vk::binding(5, 1)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> pixelGeometry;  // xyz - normalna piksela, w - głębokość (0 - tło)
+[[vk::binding(5, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> pixelGeometry;  // xyz - normalna piksela, w - głębokość (0 - tło)
+// Piksele bez promienia dostają tu od razu puste wyniki kroków 2-3 - gdy żaden piksel nie ma promienia, te kroki nie biegną.
+[[vk::binding(6, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> historyOut;     // średnia w czasie (mainReflectTemporal)
+[[vk::binding(7, 1)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> resultOut;      // wynik dla deferred (mainReflectFilter)
+[[vk::binding(10, 1)]] RWStructuredBuffer<uint> denoiseGroups;   // liczba grup x, y, z kroków 2-3; z = 0 - pominąć je
 
 static const float kMaxTracedRoughness = 0.7;   // = koniec przejścia RT -> IBL w rt_reflect_denoise.slang
 
@@ -68,6 +71,14 @@ float3 skyRadiance(float3 R, float roughness)
     return ambientLight(R);
 }
 
+// Piksel bez promienia (tło albo powierzchnia zbyt chropowata): puste odbicie we wszystkich obrazach, które czyta ktoś dalej.
+void writeNoReflection(uint2 q)
+{
+    reflectionOut[q] = float4(0.0, 0.0, 0.0, -1.0);
+    historyOut[q] = float4(0.0, 0.0, 0.0, 0.0);
+    resultOut[q] = float4(0.0, 0.0, 0.0, 0.0);
+}
+
 // Jeden wątek = jeden piksel obrazu odbić (połowa rozdzielczości).
 [numthreads(8, 8, 1)]
 void mainReflect(uint3 id : SV_DispatchThreadID)
@@ -80,7 +91,7 @@ void mainReflect(uint3 id : SV_DispatchThreadID)
     if (depth <= 0.0)
     {
         pixelGeometry[q] = float4(0.0, 0.0, 0.0, 0.0);
-        reflectionOut[q] = float4(0.0, 0.0, 0.0, -1.0);
+        writeNoReflection(q);
         return;
     }
     const float4 normalRoughness = gbufferNormalIn.Load(int3(p, 0));
@@ -89,9 +100,10 @@ void mainReflect(uint3 id : SV_DispatchThreadID)
     pixelGeometry[q] = float4(N, depth);
     if (roughness > kMaxTracedRoughness)
     {
-        reflectionOut[q] = float4(0.0, 0.0, 0.0, -1.0);
+        writeNoReflection(q);
         return;
     }
+    if (WaveIsFirstLane()) denoiseGroups[2] = 1u;   // jest co odszumiać (jeden zapis na grupę wątków, nie na piksel)
     const float3 pos = pixelWorldPosition(p, depth);
     const float3 V = normalize(cameraPos.xyz - pos);
 
@@ -103,54 +115,10 @@ void mainReflect(uint3 id : SV_DispatchThreadID)
     uint seed = pcgHash(q.x * 7919u + q.y * 104729u + rt.frame * 26699u);   // losowanie światła lokalnego
     rtAlphaThreshold = random01(seed);   // przezroczyste obiekty: zasłaniają z szansą = alfa (średnia w czasie)
 
-    RayDesc ray;
-    ray.Origin = pos + N * rayBias(depth);
-    ray.Direction = R;
-    ray.TMin = 0.0;
-    ray.TMax = rt.rayLength;
-    RayQuery<RAY_FLAG_NONE> rq;
-    rq.TraceRayInline(sceneTlas, RAY_FLAG_NONE, 0xFF, ray);
-    while (rq.Proceed())
-    {
-        if (rq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && acceptCurrentCandidate(rq, terrainSkipDistance(depth)))
-            rq.CommitNonOpaqueTriangleHit();
-    }
-    if (rq.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-    {
+    const RayRadiance hit = traceRadiance(pos + N * rayBias(depth), R, rt.rayLength, terrainSkipDistance(depth), 4.0,
+                                          rt.hitSkyScale, true, seed);
+    if (hit.distance < 0.0)
         reflectionOut[q] = float4(skyRadiance(R, roughness), roughness);
-        return;
-    }
-
-    // Trafienie: kolor i normalna punktu (jak w oświetleniu RT), potem jego światło.
-    const RtInstance inst = rtInstances[rq.CommittedInstanceID()];
-    const HitVertex h = fetchHit(inst, rq.CommittedPrimitiveIndex(), rq.CommittedTriangleBarycentrics());
-    const float t = rq.CommittedRayT();
-    float3 hitN = normalize(mul(h.normal, (float3x3)rq.CommittedWorldToObject3x4()));
-    if (dot(hitN, R) > 0.0) hitN = -hitN;
-    const float3 albedo = hitAlbedoOf(inst, h);
-    const float3 emission = materialEmissiveFactor();   // rekord materiału ustawiony w hitAlbedoOf
-    const float3 hitPos = ray.Origin + R * t;
-
-    float3 radiance;
-    if (lightingEnabled == 0u)
-    {
-        radiance = albedo;   // tryb bez oświetlenia: sam kolor (jak deferred)
-    }
     else
-    {
-        // Słońce (drugi promień: czy widzi punkt) i jedno światło lokalne - rozproszone (kolor / PI).
-        float3 direct = float3(0.0, 0.0, 0.0);
-        if (directionalLightCount > 0u)
-        {
-            const LightData sun = sceneLights[0];
-            const float3 L = sun.direction.xyz;   // jednostkowy (LightData)
-            const float NdotL = dot(hitN, L);
-            if (NdotL > 0.0)
-                direct = sun.color.rgb * sun.color.w * NdotL *
-                         traceVisibility(hitPos + hitN * rayBias(t), L, rt.rayLength, 0.0);
-        }
-        direct += localLightAt(hitPos, hitN, t, seed);
-        radiance = albedo * (direct / PI_RT + ambientLight(hitN) * rt.hitSkyScale) + emission;
-    }
-    reflectionOut[q] = float4(max(radiance, 0.0), roughness);
+        reflectionOut[q] = float4(hit.color, roughness);
 }

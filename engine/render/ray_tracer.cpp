@@ -20,7 +20,9 @@ namespace {
 constexpr VkFormat kShadowFormat = VK_FORMAT_R32G32B32A32_SFLOAT;    // maska świateł (bity w liczbach float)
 constexpr VkFormat kPenumbraFormat = VK_FORMAT_R32G32B32A32_SFLOAT;  // półcień do 4 świateł (rt_shadow_encoding.slang)
 constexpr VkFormat kColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;     // światło, trafienia
-constexpr VkFormat kGeometryFormat = VK_FORMAT_R32G32B32A32_SFLOAT;  // normalna + głębokość (32 bity - porównania głębokości)
+constexpr VkFormat kGeometryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // normalna + głębokość: filtry czytają
+// ją po kilkanaście razy na piksel (pół przepustowości wersji 32-bitowej), a błąd głębokości 0,05% jest dużo mniejszy
+// od ich tolerancji (2-5%)
 
 // Rozmiar obrazu RT względem ekranu.
 enum class TargetSize { Full, Half, Tiles8 };
@@ -101,8 +103,12 @@ void RayTracer::create(std::shared_ptr<VulkanContext> context, VkDescriptorSetLa
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // G-Buffer: tylko Load, bez samplera
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},   // 8-9: tylko cienie RT (przeszkoda, promień rozmycia)
+            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 8-9: tylko cienie RT (przeszkoda, promień rozmycia)
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},   // 10: rozmiar odszumiania odbić (reflectDispatch_)
             VK_SHADER_STAGE_COMPUTE_BIT, "RT: promienie");
+        sceneSetLayout_ = createPushSetLayout(device, {
+            VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+            VK_SHADER_STAGE_FRAGMENT_BIT, "RT: scena");
         skinSetLayout_ = createPushSetLayout(device, {
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, VK_SHADER_STAGE_COMPUTE_BIT, "RT: skinning");
@@ -132,6 +138,11 @@ void RayTracer::create(std::shared_ptr<VulkanContext> context, VkDescriptorSetLa
         reflectFilterPipeline_ = compute(denoiseLayout_, "rt_reflect_filter.comp.spv", "mainReflectFilter");
         pointSampler_ = VulkanSampler(context_, vk::createClampSampler(device, VK_FILTER_NEAREST));
         linearSampler_ = VulkanSampler(context_, vk::createClampSampler(device, VK_FILTER_LINEAR));
+        reflectDispatch_ = std::make_unique<VulkanBuffer>(
+            context_, sizeof(VkDispatchIndirectCommand),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        reflectDispatch_->setName("RT odbicia: rozmiar odszumiania");
         pipelinesReady_ = true;
         LOG_INFO("Śledzenie promieni gotowe (cienie RT: {}, oświetlenie RT: {}, odbicia RT: {})",
                  shadowsEnabled_ ? "tak" : "nie", lightingEnabled_ ? "tak" : "nie", reflectionsEnabled_ ? "tak" : "nie");
@@ -159,12 +170,14 @@ void RayTracer::destroy() {
         tlasInstances_[f].reset();
         instanceData_[f].reset();
         scratch_[f].reset();
+        tlasContent_[f] = {};
     }
+    reflectDispatch_.reset();
     vk::destroyPipeline(device, shadowPipeline_, shadowWindowPipeline_, shadowBlurPipeline_, giTracePipeline_,
                         skinPipeline_, giShadePipeline_, giTemporalPipeline_, giFilterPipeline_, reflectPipeline_,
                         reflectTemporalPipeline_, reflectFilterPipeline_);
     vk::destroyPipelineLayout(device, traceLayout_, skinLayout_, denoiseLayout_);
-    vk::destroyDescriptorSetLayout(device, traceSetLayout_, skinSetLayout_, denoiseSetLayout_);
+    vk::destroyDescriptorSetLayout(device, traceSetLayout_, sceneSetLayout_, skinSetLayout_, denoiseSetLayout_);
     pointSampler_.reset();
     linearSampler_.reset();
     pipelinesReady_ = false;

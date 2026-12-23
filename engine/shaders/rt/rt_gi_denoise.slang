@@ -7,8 +7,8 @@
 //                w poprzednich klatkach - jego wartość z poprzedniej klatki (reprojekcja: gdzie ten punkt był na
 //                ekranie) mieszamy z nową. Po ok. 32 klatkach to średnia z 32 promieni. Punkt, którego w poprzedniej
 //                klatce nie było (inna głębokość/normalna - odsłonięty zza obiektu), zaczyna od nowa.
-// mainFilter   - rozmycie à-trous ("z dziurami"): 5 x 5 próbek co `step` pikseli (1, 2, 4, 8 - cztery przebiegi
-//                dają zasięg ~60 pikseli przy 100 odczytach), z wagą podobieństwa głębokości i normalnej - światło nie
+// mainFilter   - rozmycie à-trous ("z dziurami"): 13 próbek w rombie co `step` pikseli (1, 2, 4, 8 - cztery przebiegi
+//                dają zasięg ~60 pikseli przy 52 odczytach), z wagą podobieństwa głębokości i normalnej - światło nie
 //                przelewa się przez krawędzie obiektów.
 // Wynik (połowa rozdzielczości) czyta deferred jako światło otoczenia zamiast ambientLight x GTAO (rt_lighting.slang).
 // =====================================================================================
@@ -139,6 +139,8 @@ void mainFilter(uint3 id : SV_DispatchThreadID)
         [unroll]
         for (int x = -2; x <= 2; ++x)
         {
+            // Romb zamiast kwadratu 5 x 5: 12 odległych rogów ma razem 14% wagi, a to prawie połowa odczytów.
+            if (abs(x) + abs(y) > 2) continue;
             const int2 s = int2(id.xy) + int2(x, y) * int(rt.filterStep);
             if (any(s < 0) || s.x >= int(rt.outWidth) || s.y >= int(rt.outHeight)) continue;
             const float4 sGeo = geometryIn.Load(int3(s, 0));

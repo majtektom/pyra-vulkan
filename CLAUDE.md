@@ -63,7 +63,8 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `FunctionRef` (`core/function_ref.h`) musi być nazwaną zmienną - tymczasowa się nie skompiluje. Nowy przebieg RT: metoda `RayTracer` z
   `traceRays` / `runDenoiseStep` (`ray_tracer_passes.cpp`); nowy obraz RT = numer w `RayTracer::TargetId` + wiersz `kTargetSpecs`.
 - Obrazy, samplery i bufory: `VulkanImage`/`VulkanSampler`/`VulkanBuffer` (`render/backend/vulkan_*.h`, RAII + VMA) -
-  nie tworzyć `VkImage`/`VkSampler`/`VkBuffer`/`VkDeviceMemory` ręcznie. Bufory hosta: konstruktor + `upload`/`uploadAt`,
+  nie tworzyć `VkImage`/`VkSampler`/`VkBuffer`/`VkDeviceMemory` ręcznie. Bufory hosta: konstruktor + `upload`/`uploadAt`, odczyt
+  przez `map()` (wskaźnik ważny do zniszczenia bufora - nie odmapowywać: blok VMA jest wspólny z innymi buforami),
   dane stałe do VRAM: `VulkanBuffer::createDeviceLocal(context, data, size, usage)`. Stara generacja tekstury idzie do
   `retireTexture` i żyje do wartości timeline oraz podmiany deskryptorów wszystkich slotów. Zwalnianie buforów siatek
   i zasobów GPU: kolejka retirement (`resource_retirement.h`) na wspólnej osi `graphicsTimeline()`, bez `vkDeviceWaitIdle`.
@@ -96,7 +97,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   własne potoki, obrazy i BVH; renderer trzyma go jako `unique_ptr` (`renderer_impl.h` tylko go zapowiada), podaje mu `RtFrameInputs`
   i wpisuje wyniki do bindless w `renderer_raytracing.cpp` - numery bindless `rtSlots_` ustala raz `createRayTracing`; poza nimi
   nie dopisywać pól RT do `RendererImpl`): `ray_tracer_scene.cpp` buduje
-  BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS co klatkę z OSOBNEJ listy
+  BVH (BLAS raz na siatkę, postacie z kośćmi: skinning `rt/rt_skin.slang` + refit, TLAS od nowa tylko po zmianie listy obiektów albo BLAS - `TlasContent`, z OSOBNEJ listy
   `RenderScene::gatherRayTracingPackets` - niezależnej od cieni i `castShadows`; poza kadrem komórki w zasięgu cieni
   słońca, `ENGINE_RT_REACH`; test `render_scene_tests`, 07 `SHADOWS_OFF=1`; test alfy w BVH i mapach cieni:
   `alphaTested` - też tekstura z przezroczystymi tekselami),
@@ -105,10 +106,12 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   promienie pikseli okna 4 x 4 do 16 kawałków tarczy światła, `mainShadowWindow` liczy półcień do 4 świateł piksela,
   `mainShadowBlur` rozmywa go z promieniem 1-3 px wg szerokości półcienia (odległość przeszkody `shadowOccluder` -> `blurRadiusFor`, wzór jak PCSS; tylko kafelki ze znacznikiem półcienia; sąsiad z innego klastra tylko dla świateł kierunkowych - ich bity są wspólne), deferred czyta `rtShadowValue`; `setRayTracedSoftShadows`, `ENGINE_RT_SOFT_SHADOWS=0`; maska bitów świateł listy klastra, deferred bierze listę
   przez `lightsInCluster`; maska 84 bity = cała lista klastra; przy cieniach RT światła lokalne nie dostają atlasu map cieni - `assignShadowSlots` - chyba że w kadrze są obiekty forward (`forwardShadedCount`), kaskady słońca zostają dla mgły) i oświetlenie RT (`rt/rt_gi.slang` promienie + `rt_gi_denoise.slang` światło/czas/à-trous,
-  zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`. Odczyt w deferred: `shared/raytracing/rt_lighting.slang` -> pola `rt*` w `SurfaceData`.
+  zastępuje `ambientLight x GTAO`) i odbicia RT (`rt/rt_reflect.slang` promień odbicia z rozrzutem GGX do chropowatości 0,7 + `rt_reflect_denoise.slang` - historia przycinana do sąsiadów, zastępuje mapę nieba w `environmentSpecular`, lakier zostaje przy IBL). Funkcje cieniowania trafienia (`hitAlbedoOf`, `localLightAt` - jedno światło lokalne losowane wg wkładu) w `rt_common.slang`, piksel G-Buffera w `rt_pixel_common.slang`, cały promień odbicia ze światłem trafienia `traceRadiance` w `rt_radiance_common.slang` (wspólne z wodą). Odczyt w deferred: `shared/raytracing/rt_lighting.slang` -> pola `rt*` w `SurfaceData`.
   Panel F6: listy "Oświetlenie"/"Cienie"/"Odbicia"; `ENGINE_RT_GI=1`, `ENGINE_RT_SHADOWS=1`, `ENGINE_RT_REFLECTIONS=1`, `ENGINE_RAYTRACING=0`. Bufory siatek
   mają przy RT adres GPU (`MeshManager::rtUsage_`), wycofany bufor kasuje BLAS (`setBufferRetiredCallback`). Teren w BVH
-  to rzadsza siatka CPU - o trafieniu terenu decyduje `acceptCandidate` (`rt_common.slang`, `terrainHeightAt`).
+  to rzadsza siatka CPU - o trafieniu terenu decyduje `acceptCandidate` (`rt_common.slang`, `terrainHeightAt`), w odbiciach `terrainCrossing` (szuka przecięcia z mapą
+  wysokości - samo odrzucanie punktów nad terenem zostawia dziury). Dodatek śledzący promienie we własnym shaderze pikseli:
+  `Renderer::rayTracingSceneSetLayout` (set 1) + `bindRayTracingScene`.
 - Etykiety Vulkan (RenderDoc/Nsight): sekcje profilera GPU (`gpuProfiler_->scope`) są też etykietami; własne -
   `vk::DebugLabel`, nazwy obiektów `VulkanImage::setName`/`VulkanBuffer::setName`/`vk::setObjectName`
   (`render/backend/debug_utils.h`, bez zależności od biblioteki Vulkana - linkują go testy). `ENGINE_DEBUG_LABELS=0` wyłącza.
@@ -164,7 +167,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 - Profiler klatki: `ENGINE_PROFILE=1` (co 3 s `[profil]` - czasy CPU sekcji: update gry, sekcje świata, nagrywanie
   cieni/G-Buffer, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
   `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Statystyki potoku przy przebiegach `[px x.., trójk. ..]` (overdraw i trójkąty; zapytania nie mogą się zagnieżdżać - sekcja "klatka" ich nie ma), `ENGINE_GPU_STATS=0` wyłącza. Czasy GPU mierzyć z `ENGINE_NOVSYNC=1` (wygrywa z
-  ustawieniami gry) - z VSync karta czeka na monitor, obniża zegary i mniej pracy często nie skraca czasu przebiegu. W kodzie CPU: `PROFILE_SCOPE("nazwa")` lub
+  ustawieniami gry) - z VSync albo limitem FPS z ustawień gry (Osadnicy: 60; `ENGINE_BENCHMARK` go zdejmuje) karta czeka, obniża zegary i mniej pracy często nie skraca czasu przebiegu. W kodzie CPU: `PROFILE_SCOPE("nazwa")` lub
   `Profiler::get().lap()`. Porównania przed/po: `ENGINE_BENCHMARK=<s>` (rozgrzewka `ENGINE_BENCHMARK_WARMUP`, domyślnie 3 s;
   sam wyłącza VSync i włącza pomiar GPU; na końcu `[benchmark]` w logu, wiersze do `bench/benchmark.csv` -
   `ENGINE_BENCHMARK_OUT`, etykieta `ENGINE_BENCHMARK_LABEL`; program się kończy), zestawienie
@@ -183,7 +186,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
 | `scene/` | `Scene` (`createEntity`, `createDirectionalLight`, `setActiveCamera`), `SceneManager` |
 | `feature/` | `ai/nav_grid` (A*, przeszkody zliczane, regiony), `ai/crowd` (rozpychanie tłumu metodą Jacobiego na drzewie AABB silnika fizyki - kule agentów, wypchnięcie wg odwrotności mas: idący 8, stojący 1, pracujący nieskończona; równolegle po agentach przez `setTaskSystem(&engine.getJobSystem())`; `forEachNear` - szukanie w pobliżu), `particle/` (`ParticleSystem` + `ParticleEmitter`; nowy emiter z kodu: `addEmitter(EmitterSettings{.name=..., .emitRate=..., ...})` - pola po nazwach, nie listy liczb; dym/pył `.additive = false`;
 opcja gracza `GameSettings::particles` + `GameSettingsWindow::onParticlesChanged` -> `ParticleSystem::setEnabled`; emisja ciągła wokół `origin`, wyrzut `burst`; emitery dodać przed `initialize`), `audio/audio_system` (SDL3 + stb_vorbis OGG, dźwięk 3D, muzyka), `space/` (`SpaceSkyFeature` gwiazdy i słońce, `AtmosphereFeature` rozpraszanie na cały ekran), `gui/` (`ShapeOverlay` - kształty 2D; okna i widgety; overlay HUD: `addOverlayRect/Frame/Line/Bar/Text/TextCentered`; `GuiToolbar` - pasek z grupami ikon i kartą `GuiCard`; `GameSettingsWindow` - gotowe okno "Ustawienia" na `GameSettings` (nowa gra: użyć go, nie pisać własnego); `PixelIcon` - ikony pixel-art z tekstu), `particle/`, `font/`, `fog/` |
-| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; jak szybko upraszcza się z odległością: `setLodDistanceScale`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę; niebo = trójkąt na cały ekran (bez siatki kopuły - nie ma dziur przy horyzoncie) z rozpraszania w atmosferze `shared/sky/atmosphere_scatter.slang` + gwiazdy `shared/sky/night_sky.slang`, wspólne z 13_space; barwy słońca/otoczenia/horyzontu z tego samego modelu na CPU - `object/sky_atmosphere.h`; `ENGINE_SKY_HOUR`, `ENGINE_SKY_CLOUDS`, `ENGINE_SKY_STORM` do zrzutów; chmury na stałej wysokości nad poziomem 0, przed terenem dorysowuje je przebieg `SkydomeClouds` (dodawany sam, czyta głębokość; `engine_map` usuwa go razem z niebem); cumulusy (3 przekroje grubości) + cirrusy na warstwach o krzywiźnie 60x wysokości chmur (prawie płaskie - gęstnieją przy horyzoncie, zasłania je kula ziemi o tej samej krzywiźnie, więc z wysoka schodzą do opuszczonego horyzontu; mapa JSON: `cloudHeight`, domyślnie 1500 nad najwyższym szczytem terenu; nocne światło otoczenia `nightAmbient`), burza `SkydomeConfig::storminess` (< 0 - z zachmurzenia), `cirrus`, `cloudHeight`), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; poziomy szczegółów: `addStaticModelLods` (siatki z `buildMeshLod`, `core/mesh_lod.h` - przerzedzanie kartek liści +
+| `object/` | teren (`Terrain::raycast/getNormal/setHeightmap`; jak szybko upraszcza się z odległością: `setLodDistanceScale`; encja terenu z terrain.json: `spawnTerrainFromJson` + `addTerrainSystems`, `terrain_loader.h`; teren zbudowany w programie: `spawnTerrain`; tekstury warstw z reguł zamiast plików masek: `applyTerrainLayers`, `terrain_layers.h`), ocean, skydome (pora dnia gry: `setTimeOfDay`, nie `setTime` - ten też przesuwa godzinę; niebo = trójkąt na cały ekran (bez siatki kopuły - nie ma dziur przy horyzoncie) z rozpraszania w atmosferze `shared/sky/atmosphere_scatter.slang` + gwiazdy `shared/sky/night_sky.slang`, wspólne z 13_space; barwy słońca/otoczenia/horyzontu z tego samego modelu na CPU - `object/sky_atmosphere.h`; `ENGINE_SKY_HOUR`, `ENGINE_SKY_CLOUDS`, `ENGINE_SKY_STORM` do zrzutów; chmury na stałej wysokości nad poziomem 0, przed terenem dorysowuje je przebieg `SkydomeClouds` (dodawany sam, czyta głębokość; `engine_map` usuwa go razem z niebem); cumulusy (3 przekroje grubości) + cirrusy na warstwach o krzywiźnie 60x wysokości chmur (prawie płaskie - gęstnieją przy horyzoncie, zasłania je kula ziemi o tej samej krzywiźnie, więc z wysoka schodzą do opuszczonego horyzontu; mapa JSON: `cloudHeight`, domyślnie 1500 nad najwyższym szczytem terenu; nocne światło otoczenia `nightAmbient`), burza `SkydomeConfig::storminess` (< 0 - z zachmurzenia), `cirrus`, `cloudHeight`, prędkość `cloudSpeed0` - droga sumowana co klatkę w `advanceClouds`), roślinność, modele 3ds/md2/gltf (modele statyczne: `static_model.h` - `loadStaticModel` + `spawnStaticModel`, skala z `height()`, środek podstawy `baseCenter()`; 3DS scala części o tym samym materiale; poziomy szczegółów: `addStaticModelLods` (siatki z `buildMeshLod`, `core/mesh_lod.h` - przerzedzanie kartek liści +
 grupowanie wierzchołków), wybór w `MeshComponent::lods` wg odległości od kamery, płynne przejście ditheringiem (`RenderPacket::lodFade`,
 `shared/object/lod_fade.slang` - nowy shader G-Buffera zwykłych siatek woła `applyLodFade`), `ENGINE_LOD=0`/`ENGINE_LOD_SCALE`/`ENGINE_LOD_FADE=0`;
 impostor jako ostatni poziom: `addStaticModelImpostor` (`object/impostor.h`, wypiekanie `Renderer::bakeImpostor`, poziom z własnym
@@ -243,6 +246,37 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   dla przebiegów RT), `layer_brdf.slang` (opalizacja, meszek), `sun_shadow.slang`, `surface_debug.slang` (podglądy F6). Obiekty nieprzezroczyste (też teren - `MaterialCompiler::writesGBuffer`) zapisują
   G-Buffer, oświetlenie liczy raz deferred; przezroczyste i woda wołają te same funkcje. NIE kopiować oświetlenia
   ani cbuffer do shaderów - nowy efekt świetlny dopisuje się w `surface_lighting.slang`.
+- Ocean (`ocean/ocean.slang`, `object/ocean_renderer.cpp`, doc/21 rozdz. 4): fale FFT Tessendorfa (`OceanWaves`,
+  `object/ocean_waves.cpp`, compute `ocean/ocean_fft.slang` + mipmapy `ocean_mips.slang` w `preRender`; 3 kaskady 256 x 256,
+  obrazy w GENERAL w bindless `ocean_displacement0..2`/`ocean_slope0..2` - shader wierzchołków czyta bindless, binding 1 ma
+  etap VERTEX). Siatka: 9 zagnieżdżonych poziomów wokół kamery (`appendOceanGrid`), węzły w stałych punktach świata i płynne
+  przejście między poziomami (`gridPoint` w shaderze) - węzły jadące z kamerą = drżenie tafli w ruchu (komórka 0,5 m pod kamerą, wysoka
+  kamera - x2^n), wierzchołek bierze mipmapę z tekselem ~2 komórek, resztę daje normalna
+  w pikselu. Tafla nie zapisuje głębokości - indeksy siatki idą pierścieniami od dalekich do kamery (też `appendOceanGrid`),
+  inna kolejność = "ząbki" na grzbietach. Łaty kaskad obrócone: `kCascadeRotationDegrees` (`ocean_spectrum.h`) = `kCascadeAxis`
+  (`ocean_common.slang`), mapy fal czytać przez `toPatch`/`toWorld`, w pikselu przez `sampleWaveMap` (ograniczona anizotropia - `Sample` z 16x to ponad połowa kosztu tafli; sampler podany w `bindFeatureImage` nie działa: `textures[]` czyta się zawsze samplerem elementu 0). Grubość wody z głębokości sceny za taflą (nie z `waterLevel` - grzbiet nad piaskiem dawał "brak dna"
+  i błękitne trójkąty), słońce = `sceneLights[0]`. Odbić sceny nie uśredniać z sąsiednich próbek (mniej migoczą w ruchu, ale użytkownik woli ostre). SSR w połowie rozdzielczości osobnym przebiegiem w
+  `IRenderFeature::afterSceneCopy` (rzadsza siatka, `reflectionMain`), tylko przy Fresnelu > ~3,5%; `ENGINE_OCEAN_SSR=0`.
+  Przy `setRayTracedReflections` ten sam przebieg idzie potokiem `reflectionRtMain`: gdzie SSR nie trafia - promień w BVH.
+  Światła lokalne na wodzie: `localLightsOnWater` (klastry, cienie, odblask `lightSpecular` wspólny ze słońcem).
+  Kamera pod wodą (niżej niż tafla z falami - `OceanWaves::surfaceHeight`, odczyt z GPU `ocean_probe.slang`, nie
+  `waterLevel`; przejrzystość `OceanConfig::waterClarity`): `renderUnderwater` - mgła wody na cały ekran (2 przebiegi: mnożenie przez
+  przepuszczalność, dodanie toni) + tafla od spodu bez odrzucania ścian (`underwaterMain`, okno Snella); ocean zgłasza
+  `Renderer::setCameraUnderwater` (zerowane co klatkę) - nowy przebieg "powietrzny" po scenie ma go sprawdzać.
+  Morze wynika z wiatru: `OceanConfig::wind` (`OceanWind`: prędkość, kierunek, rozbieg), w grze `OceanRenderer::setWind`
+  (płynnie, widmo liczone w tle), `ENGINE_OCEAN_WIND=prędkość[,kierunek[,rozbieg]]`; wiatr 0-60 m/s, 0 = gładka tafla (`calmFactor`, odbicie nieba z ekranu
+  `reflectedScreenSky`, `push.mirror`); widmo JONSWAP + `cos^2s` w
+  `object/ocean_spectrum.*` (CPU bez Vulkana, test `ocean_spectrum_tests`); `waveHeightScale` - skala świata gry.
+  Wszystkie ustawienia na żywo: `OceanRenderer::setConfig` (suwaki - 16_sky_ocean: `OCEAN_PRESET=1..10`, `OCEAN_SKY=1..11`, `OCEAN_HOUR`, `OCEAN_PANEL=0`,
+  `OCEAN_CAM=x,y,z,celX,celY,celZ`); czas fal sumuje się co klatkę (`waveTime_`), nie `czas x waveSpeed` - inaczej skok fal.
+  Odblask słońca wymaga światła kierunkowego w scenie (skydome rysuje samą tarczę): `addSkySun` + co klatkę `updateSkySun`
+  (`object/sky_sun.h`); szerokość odblasku z `OceanWaves::slopeDeviation`.
+  Piana grzbietów: `OceanConfig::breakingFoam` (0..1 przy 12 m/s, rośnie z wiatrem, od 15 m/s smugi `windStreaks`; mapa JSON `breakingFoam`, domyślnie 0 -
+  tylko przy brzegu); próg w odchyleniach ściśnięcia tafli (`crestFoamThreshold`), nie stały.
+  Nowe źródło piany daje tylko pokrycie 0..1, wzór robi wspólne `foamLace`; drobny szum (piana, iskry `sparkleSlope`) musi gasnąć z `footprint` -
+  inaczej migocze w ruchu.
+  Obrazy fal i odbić są wspólne dla klatek w locie (piana czyta poprzednią klatkę) - kolejność zapewniają bariery
+  na jednej kolejce grafiki (zakres bariery obejmuje wcześniejsze zgłoszenia), jak tablica nieba `skydome_lut`.
 - Mgła wojny czytana przez `fogOfWarVisibility()` - wspólny sampler bindless powtarza teksturę, bez sprawdzenia
   zakresu UV odkryte miejsca pojawiały się drugi raz poza mapą (ocean sięga daleko za wyspę).
 - Zmiana materiału encji: po podmianie `materialHandle` wyzerować `materialInstance`.

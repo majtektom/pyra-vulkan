@@ -5,6 +5,6 @@
     "skydome": { "enabled": true, "domeScale": 1.6, "timeOfDay": 15.0, "cloudCoverage": 0.4,
                  "cloudSpeed0": 0.25, "cloudSpeed1": 0.12, "cloudScale0": 1200.0, "cloudScale1": 820.0,
                  "sunElevation": 42.0, "enableSunLight": true },
-    "ocean": { "enabled": true, "waterLevel": 20.0, "waveAmplitude": 1.6, "waveSpeed": 0.8, "waveFrequency": 9.0, "foamThreshold": 12.0 },
+    "ocean": { "enabled": true, "waterLevel": 20.0, "windSpeed": 15.0, "windDirection": 37.0, "windFetch": 60.0, "waveHeightScale": 1.7, "waveSpeed": 0.8, "breakingFoam": 0.0 },
     "terrain": { "enabled": true, "path": "assets/teren/rpg_wyspa/terrain.json" }
 }

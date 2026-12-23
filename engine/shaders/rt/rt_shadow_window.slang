@@ -5,6 +5,7 @@
 // =====================================================================================
 
 import rt.rt_common;
+import rt.rt_pixel_common;
 import rt.rt_push_common;
 import rt.rt_shadow_common;
 import shared.lighting.light_types;

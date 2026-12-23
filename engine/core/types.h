@@ -385,9 +385,9 @@ struct SkydomeConfig {
     float cloudCoverage = 0.3f;
     float sunAzimuth = 0.0f;
     float sunElevation = 45.0f;
-    float cloudSpeed0 = 1.0f;
+    float cloudSpeed0 = 1.0f;     // prędkość chmur (1 = ok. 6 jednostek świata na sekundę)
     float cloudSpeed1 = 0.5f;
-    float cloudScale0 = 800.0f;
+    float cloudScale0 = 800.0f;   // wielkość chmur [jednostki świata]: 1200 - dużo drobnych, 3000-5000 - kilka dużych
     float cloudScale1 = 400.0f;
     bool enableSunLight = false;
     // Burza 0..1: ciemne, gęste spody chmur i błyskawice. < 0 - sama rośnie z zachmurzeniem (od ok. 0,6).
@@ -398,14 +398,28 @@ struct SkydomeConfig {
     float cloudHeight = 1500.0f;  // wysokość warstwy chmur nad poziomem 0 [jednostki świata] (stała - kamera może wlecieć ponad chmury)
 };
 
-// Konfiguracja renderingu powierzchni wody (Ocean).
+// Wiatr nad wodą - z niego wynika wysokość, długość i kierunek fal (object/ocean_spectrum.h).
+struct OceanWind {
+    float speed = 10.0f;              // prędkość 10 m nad wodą [m/s], 0-60: 0 - gładka tafla, 2 - lekki powiew, 10 - świeża bryza, 20+ - sztorm
+    float directionDegrees = 37.0f;   // dokąd wieje, w płaszczyźnie XZ: 0 = +X, 90 = +Z
+    float fetchKm = 100.0f;           // rozbieg: droga wiatru nad wodą [km] - 5 jezioro, 100 morze, 500+ otwarty ocean
+};
+
+// Konfiguracja renderingu powierzchni wody (Ocean, object/ocean_renderer.h; opis w doc/21 rozdz. 4).
 struct OceanConfig {
     bool enabled = false;
-    float waterLevel = -8.0f;
-    float waveAmplitude = 1.0f;
-    float waveSpeed = 1.0f;
-    float waveFrequency = 1.0f;
-    float foamThreshold = 0.5f;
+    float waterLevel = -8.0f;      // wysokość spokojnej wody
+    OceanWind wind;                // wiatr na starcie; w trakcie gry OceanRenderer::setWind
+    float waveHeightScale = 1.0f;  // mnożnik wysokości fal względem prawdziwego morza przy tym wietrze (skala świata gry)
+    float peakEnhancement = 3.3f;  // gamma JONSWAP: 1 - fale wymieszane, 3,3 - typowe morze, 7 - bardzo regularna długa fala
+    float waveSpeed = 1.0f;        // mnożnik prędkości fal (1 = jak na głębokiej wodzie)
+    // Piana na łamiących się grzbietach (tam, gdzie fale FFT ściskają taflę): 0 - tylko pasek przy brzegu, 1 - na każdym
+    // wyraźnym grzbiecie. To ilość przy wietrze 12 m/s: słabszy daje mniej (poniżej 3 m/s nic), sztorm do 2 x więcej
+    // i do tego smugi piany wzdłuż wiatru (od 15 m/s).
+    float breakingFoam = 0.5f;
+    // Przejrzystość wody: ile razy dalej niż typowo (1) widać w wodzie i ile razy głębiej dociera światło. 0,3 - mętna,
+    // 3 - tropikalna laguna.
+    float waterClarity = 1.0f;
 };
 
 enum class SceneLightType {

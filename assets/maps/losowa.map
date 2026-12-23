@@ -34,10 +34,12 @@
   "ocean": {
     "enabled": true,
     "waterLevel": 20.0,
-    "waveAmplitude": 2.3,
+    "windSpeed": 15.0,
+    "windDirection": 37.0,
+    "windFetch": 60.0,
+    "waveHeightScale": 2.45,
     "waveSpeed": 0.9,
-    "waveFrequency": 9.0,
-    "foamThreshold": 15.9
+    "breakingFoam": 0.0
   },
   "terrain": {
     "enabled": true,

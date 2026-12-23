@@ -346,6 +346,11 @@ void GuiWindow::handleMouse(int mx, int my, bool leftDown, bool leftUp) {
 // Wejście dla widgetów: gdy jakaś lista jest rozwinięta, tylko ona dostaje kliknięcia (inaczej klik w jej pozycję
 // trafiłby też w widget pod spodem). Współrzędne myszy względem okna.
 void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, int wheelDelta) {
+    // Klik w rozwiniętą listę ją zwija, ale przycisk myszy jest jeszcze wciśnięty - bez czekania na puszczenie złapałby
+    // go suwak leżący pod listą.
+    if (listTookPress_ && leftDown) return;
+    listTookPress_ = false;
+
     GuiWidget* openWidget = nullptr;
     for (auto* w : widgets_) {
         if (w->isVisible() && w->isOpen()) {
@@ -357,6 +362,7 @@ void GuiWindow::updateWidgets(int mx, int my, bool leftClicked, bool leftDown, i
     if (openWidget) {
         openWidget->update(mx, my, leftClicked, leftDown, wheelDelta);
         if (leftClicked) {
+            listTookPress_ = true;
             return;
         }
         if (openWidget->isInside(mx, my)) {

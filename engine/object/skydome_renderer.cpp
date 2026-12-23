@@ -112,11 +112,19 @@ void SkydomeRenderer::updateSun() {
     config_.sunAzimuth = std::atan2(std::sin(hourAngle) * std::sin(tiltRad), -std::cos(hourAngle)) * 180.0f / PI;
 }
 
+// Przesuwa chmury o drogę przebytą od poprzedniej klatki. Suma, a nie prędkość x czas gry: po zmianie prędkości w trakcie
+// gry iloczyn przeskoczyłby razem z całym niebem.
+void SkydomeRenderer::advanceClouds() {
+    cloudDrift_ += (cloudClock() - lastCloudClock_) * config_.cloudSpeed0;
+    lastCloudClock_ = cloudClock();
+}
+
 // Przed przebiegami klatki: słońce i wysokość kamery tej klatki, potem compute liczy tablicę nieba (256 x 128 tekseli
 // po 24 kroki rozpraszania - ułamek pracy w porównaniu z liczeniem każdego piksela nieba na ekranie).
 void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !ready_) return;
     updateSun();
+    advanceClouds();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     if (skyLutPipeline_ == VK_NULL_HANDLE) return;
 
@@ -137,7 +145,7 @@ void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const 
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skyLutLayout_, 1, 1, &write);
 
     const SkydomePushConstants push =
-        makePushConstants(view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, config_, -1, 0);
+        makePushConstants(view.cameraPosition, cloudClock(), config_, -1, 0);
     vkCmdPushConstants(cmd, skyLutLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     vkCmdDispatch(cmd, (kSkyLutWidth + 7) / 8, (kSkyLutHeight + 7) / 8, 1);
 
@@ -155,9 +163,10 @@ void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const 
 // Chmury przed terenem: ten sam shader nieba w trybie chmur, z głębokością sceny (chmura zakrywa tylko to, co dalej niż ona).
 void SkydomeRenderer::renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !ready_ || cloudsPipeline_ == VK_NULL_HANDLE) return;
+    if (renderer_->isCameraUnderwater()) return;   // spod wody chmur przed terenem nie widać (zakrywa je tafla)
     const int depthIndex = static_cast<int>(renderer_->getTextureIndex("ocean_scene_depth"));
     VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, set, config_, cloudsPipeline_, depthIndex);
+    recordDrawCommands(cmd, view.cameraPosition, cloudClock(), set, config_, cloudsPipeline_, depthIndex);
 }
 
 // Rysuje niebo; po przełączeniu trybu siatki odtwarza potoki.
@@ -180,7 +189,7 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     updateSun();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, view.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, cloudDescSet, config_, skyPipeline(), -1);
+    recordDrawCommands(cmd, view.cameraPosition, cloudClock(), cloudDescSet, config_, skyPipeline(), -1);
 }
 
 // Potok nieba dla tej klatki: zgrubny, gdy słońce jest nad horyzontem (gwiazd nie widać), nocą i o zmierzchu pełny.
@@ -195,7 +204,7 @@ VkPipeline SkydomeRenderer::skyPipeline() const {
 void SkydomeRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) {
     if (!enabled_ || !ready_ || !renderer_) return;
     VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, face.cameraPosition, cloudTime_ >= 0.0f ? cloudTime_ : time_, set, config_, pipeline_, -1,
+    recordDrawCommands(cmd, face.cameraPosition, cloudClock(), set, config_, pipeline_, -1,
                        face.face + 1);
 }
 
@@ -255,7 +264,7 @@ SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPositi
     push.domeScale = config.domeScale;
     push.cloudCoverage = config.cloudCoverage;
     push.cloudCoverage = cloudCoverage();
-    push.cloudSpeed0 = config.cloudSpeed0;
+    push.cloudDrift = cloudDrift_;
     push.cloudSpeed1 = config.cloudSpeed1;
     push.cloudScale0 = config.cloudScale0;
     push.cloudScale1 = config.cloudScale1;

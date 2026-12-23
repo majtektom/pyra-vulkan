@@ -149,10 +149,10 @@ void ImperiumApp::setupSkyAndWater() {
     OceanConfig oc;
     oc.enabled = true;
     oc.waterLevel = kWaterLevel;
-    oc.waveAmplitude = 0.5f;
+    oc.wind = {.speed = 10.0f, .fetchKm = 99.0f};
+    oc.waveHeightScale = 0.62f;
     oc.waveSpeed = 0.7f;
-    oc.waveFrequency = 8.0f;
-    oc.foamThreshold = 2.5f;
+    oc.breakingFoam = 0.0f;
     ocean_->configure(oc, shaderPath("ocean"), "ocean");
     ocean_->setEnabled(true);
     renderer_->addFeature(ocean_);

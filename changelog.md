@@ -1,5 +1,69 @@
 # changelog
 
+## 1.2
+- Nowy przykład `16_sky_ocean` ("Niebo i ocean"): panel suwaków ze wszystkimi ustawieniami oceanu (wiatr, rozbieg, wysokość,
+  regularność i prędkość fal, piana, poziom wody), nieba (pora dnia, zachmurzenie, burza, chmury pierzaste, wielkość, wysokość i prędkość chmur)
+  i odbić (lista: samo niebo, SSR, promienie RT), światło otoczenia RT, pochodnie i halogeny na brzegu zatoki skierowane na wodę; dwie niezależne listy gotowych ustawień: 10 mórz (od gładkiej tafli
+  po fale olbrzymy) i 11 rodzajów nieba (od bezchmurnego po burzową noc), wypis ustawień do mapy JSON (sekcja `skydome` czyta teraz też `storminess` i `cirrus`). Zmiana prędkości chmur w trakcie gry nie
+  przeskakuje całego nieba (droga chmur sumuje się co klatkę), a zachmurzenie 0 to naprawdę czyste niebo.
+- Silnik, GUI (fix): klik w pozycję rozwiniętej listy nie przesuwa już suwaka leżącego pod listą. Wyspa z zatoką z szumu odbija się w wodzie. Silnik: `spawnTerrain` (`terrain_loader.h`) - encja z terenu
+  zbudowanego w programie.
+- Silnik, RT - szybciej bez widocznej zmiany obrazu (RTX 3060 Ti, 1440 x 900, 16_sky_ocean): oświetlenie RT 0,56 -> 0,34 ms
+  (rozmycie à-trous: 13 próbek w rombie zamiast 25, geometria w RGBA16F zamiast RGBA32F); odbicia RT 0,12 -> 0,05 ms,
+  gdy żadna powierzchnia w kadrze nie potrzebuje promienia (odszumianie przez `vkCmdDispatchIndirect`); TLAS nie jest
+  budowany, gdy lista obiektów się nie zmieniła (0,10 -> 0 ms w nieruchomej scenie).
+- Silnik - nowy ocean: fale FFT (metoda Tessendorfa) sterowane wiatrem.
+  - Fale: `OceanWaves` (`object/ocean_waves.cpp`, compute `ocean/ocean_fft.slang`) co klatkę liczy odwrotną FFT widma
+    JONSWAP dla 3 kaskad 256 x 256 (fale od setek metrów do kilku cm; łaty obrócone o różne kąty, bez widocznych powtórzeń) - mapy przesunięcia
+    (ostre grzbiety, płaskie doliny) i nachylenia z mipmapami liczonymi compute (`ocean_mips.slang`). Obrazy fal są
+    w tablicy bindless, czytanej teraz także w shaderze wierzchołków. Log "Ocean FFT: kaskada ..." - wysokość
+    i nachylenie każdej kaskady.
+  - Morze steruje się wiatrem: `OceanConfig::wind` (`OceanWind`: prędkość, kierunek, rozbieg) i w trakcie gry
+    `OceanRenderer::setWind` - fale rosną i skręcają płynnie, widmo liczy się w tle. Widmo (`object/ocean_spectrum.cpp`,
+    test `ocean_spectrum_tests`): JONSWAP z `gamma` (`peakEnhancement`) i rozkładem kierunków `cos^2s`. Podgląd:
+    `ENGINE_OCEAN_WIND=prędkość[,kierunek[,rozbieg]]`, w 06_terrain strzałki (prędkość, kierunek) i `N`/`M` (rozbieg).
+  - Siatka wokół kamery zamiast stałego kwadratu 6,5 km z komórkami 12,7 m: 9 zagnieżdżonych poziomów od komórek
+    0,5 m pod kamerą do 128 m w odległości 8 km, skokami x2 większe z wysokością kamery (kamera RTS nie rysuje
+    trójkątów mniejszych od piksela). Węzły stoją w stałych punktach świata, a poziomy przechodzą w siebie płynnie -
+    tafla nie drży przy ruchu kamery. Wierzchołek bierze mipmapę fal dobraną do rozmiaru komórki, drobniejsze fale daje normalna w pikselu.
+    Trójkąty idą pierścieniami od najdalszych do kamery, więc bliższa fala zawsze zasłania dalszą.
+  - Optyka: grubość wody z głębokości sceny za taflą (koniec "błękitnych prześwitów" przy brzegu - tafla płynnie
+    przechodzi w obraz sceny), kolor toni z pochłaniania (płycizna turkusowa, głębia granatowa), oświetlenie prawdziwym
+    słońcem (`sceneLights[0]`, z cieniem) i światłem nieba, Fresnel wody, odblask GGX, niebo z IBL z ograniczoną
+    jasnością; odbicia ze spłaszczonej normalnej (strome fale nie rozrzucają promieni w białe pasy).
+  - Odblask słońca tym szerszy, im bardziej wzburzone morze. Słońce zgodne z niebem: `addSkySun` / `updateSkySun`
+    (`object/sky_sun.h`) - światło kierunkowe i otoczenie z godziny; używają ich 04, 06, 09 i 16 (trzy pierwsze nie
+    miały dotąd światła słońca).
+  - Odbicie sceny (SSR) w osobnym przebiegu w połowie rozdzielczości, na rzadszej siatce, w nowym
+    `IRenderFeature::afterSceneCopy` (po kopii sceny, przed przezroczystymi); tylko gdzie Fresnel > ok. 3,5%. Zasięg
+    promienia ok. 4,6 km.
+    `ENGINE_OCEAN_SSR=0` wyłącza.
+  - Odbicia RT obejmują wodę: gdzie SSR nie trafia (poza kadrem, za przeszkodą), promień idzie w BVH sceny
+    (`reflectionRtMain`) - odbicie nie gaśnie przy krawędzi ekranu. Trafiony teren ma wszystkie warstwy tekstur (dotąd
+    sam podkład - poprawia to też oświetlenie RT) i dokładne przecięcie z mapą wysokości (`terrainCrossing`).
+    Wspólne cieniowanie trafień: `rt_radiance_common.slang`.
+  - Nieruchoma tafla (wiatr 0, `waveSpeed` 0, pauza gry) nie liczy FFT co klatkę: 0,10 -> 0,005 ms.
+  - Mapy fal w pikselu z ograniczoną anizotropią (nachylenie 4x, wysokość i piana 2x zamiast 16x) - ponad połowa kosztu
+    tafli przypadała na to filtrowanie.
+  - Światła lokalne (pochodnie, reflektory) działają na wodę: odblask na falach, rozświetlona toń i piana, z zasięgiem,
+    stożkiem i cieniem (`localLightsOnWater`).
+  - Piana tam, gdzie tafla się ściska i łamie (wyznacznik `J` z FFT, zanika ok. 1,5 s), tym więcej, im silniejszy
+    wiatr, i przy brzegu (zwarta na krawędzi, rzednie do głębokości 2 m). Od ok. 15 m/s smugi piany wzdłuż wiatru.
+    Wspólny wzór koronki z pęcherzykami: `foamLace`.
+  - Odblask słońca i lamp blisko kamery rozpada się na ostre iskry na drobnych zmarszczkach (`sparkleSlope`).
+  - Wiatr 0 = gładka tafla: odbija teren i chmury widoczne na ekranie jak lustro.
+  - Kamera pod wodą: tafla od spodu (potok bez odrzucania ścian, `underwaterMain` - okno Snella, dalej całkowite
+    wewnętrzne odbicie toni) i mgła wody na cały ekran w dwóch przebiegach (pochłanianie osobno dla każdego kanału +
+    światło rozproszone w toni). `Renderer::setCameraUnderwater` (ustawia ocean co klatkę) wyłącza wtedy mgłę
+    wolumetryczną i chmury przed terenem. O tym, czy kamera jest pod wodą, decyduje tafla razem z falami (wysokość nad
+    kamerą liczy `ocean_probe.slang`), więc woda nie znika w grzbiecie wysokiej fali.
+  - Ustawienia `OceanConfig`: `wind`, `waveHeightScale`, `peakEnhancement`, `waveSpeed`, `breakingFoam`,
+    `waterClarity` (przejrzystość: jak daleko widać w wodzie i jak głęboko dociera światło). Mapa JSON:
+    `windSpeed`, `windDirection`, `windFetch`, `waveHeightScale`, `peakEnhancement`, `waveSpeed`, `waterClarity`,
+    `breakingFoam` (domyślnie 0 - piana tylko przy brzegu). W trakcie gry: `OceanRenderer::setConfig`, `setReflectionsEnabled`.
+  - Koszt GPU (RTX 3060 Ti): Osadnicy, kamera 700 m - fale 0,11 + odbicia 0,06 + tafla 0,27 = ok. 0,45 ms; pod wodą
+    ok. 0,2 ms. Usunięte nieużywane tekstury `assets/woda`. Opis w doc/21 (rozdz. 4).
+
 ## 1.1
 - Przykłady i testy: wszystkie zmienne środowiskowe gier (117 miejsc - `FLY_`, `TERRAIN06_`, `SHADOWS_`, `GAME08_`, `SETTLERS_`, `RPG_`, `PHYS_`, `SPACE_`, `IMP_`, `LM_`, testy `IMP_*`/`SPACE_*`) przez `core/env.h` zamiast `std::getenv` + `atof`/`atoi`/`strtoul` - `std::getenv` zostało tylko w `env.h`. Nowe `env::unsignedInteger` (ziarna map `SETTLERS_SEED`, `IMP_SEED`). Zmiana zachowania - jedna zasada jak w silniku: przełączniki sprawdzane dotąd samą obecnością (`GAME08_NOFOG`, `SETTLERS_UITEST`, `PHYS_SINGLE_THREAD`, `SPACE_AUTO`...) wyłącza teraz wartość "0", a te sprawdzane jako "1" (`*_RENDER_DEBUG`, `GAME08_CELLS`, `SHADOWS_OFF`, `LM_DAY`...) włącza każda wartość poza "0"; pusta wartość = brak zmiennej. Zmienne z wartością, których obecność coś włącza (`SETTLERS_AUTOPLAY`, `SETTLERS_PLACE=0`, `SPACE_MENU`, `IMP_SEED` w teście), dalej działają przez `env::isSet`.
 - Silnik - poprawki po przeglądzie: `FunctionRef` przyjmuje tylko nazwany obiekt (lvalue) albo zwykłą funkcję - `FunctionRef f = [] {...};` (odwołanie wiszące po średniku) to teraz błąd kompilacji; `recordRayTracingScene` trzyma lambdę w zmiennej. `RayTracer::Target::create` w Release nie nadpisuje istniejącego obrazu (błąd w logu zamiast zwolnienia obrazu, który GPU może czytać); format półcienia jako stała `kPenumbraFormat`. `benchmark.cpp`: `envSeconds` zwraca float (precyzja `env::number`). Zasada przełączników `ENGINE_*` opisana w doc/22 i przy zmiennych (każda wartość poza "0" włącza). Usunięte zbędne `<cstdlib>`/`<cstring>` po migracji `getenv`. Nowy test `core_utility_tests` (zasady `env.h`, `FunctionRef` - także sprawdzenia w czasie kompilacji, że tymczasowa lambda jest odrzucana).

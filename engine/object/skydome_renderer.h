@@ -21,7 +21,7 @@ struct SkydomePushConstants {
     float time;
     float domeScale;
     float cloudCoverage;
-    float cloudSpeed0;
+    float cloudDrift;          // droga chmur z wiatrem: suma cloudSpeed0 x czas
     float cloudSpeed1;
     float cloudScale0;
     float cloudScale1;
@@ -87,7 +87,10 @@ public:
     }
     // Czas animacji chmur i migotania gwiazd, niezależny od pory dnia (np. sekundy gry). Bez wywołania chmury
     // płyną z czasem setTime / setTimeOfDay - wtedy ich tempo zależy od tego, jak szybko mija doba.
-    void setCloudTime(float t) { cloudTime_ = t; }
+    void setCloudTime(float t) {
+        if (cloudTime_ < 0.0f) lastCloudClock_ = t;   // zmiana zegara to nie droga chmur - bez skoku nieba
+        cloudTime_ = t;
+    }
 
     bool isSunLightEnabled() const { return config_.enableSunLight; }
     Vec3 getSunDirection() const;
@@ -123,6 +126,11 @@ private:
     std::string descName_;
     float time_ = 0.0f;
     float cloudTime_ = -1.0f;   // < 0 - chmury płyną z time_ (jak dawniej)
+    // Czas animacji chmur: własny (setCloudTime) albo czas nieba.
+    float cloudClock() const { return cloudTime_ >= 0.0f ? cloudTime_ : time_; }
+    void advanceClouds();
+    float lastCloudClock_ = 0.0f;
+    float cloudDrift_ = 0.0f;   // droga chmur z wiatrem (advanceClouds)
     SkyAtmosphere atmosphere_;
     float starBrightness_ = 1.0f, milkyWay_ = 1.0f;
     float cameraHeight_ = 0.0f;   // wysokość kamery z ostatniej klatki (barwa słońca liczona z tej wysokości)

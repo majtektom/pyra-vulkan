@@ -202,6 +202,8 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
         cfg.cloudCoverage = node.value("cloudCoverage", 0.35f);
         cfg.cloudSpeed0 = node.value("cloudSpeed0", 0.25f);
         cfg.cloudSpeed1 = node.value("cloudSpeed1", 0.12f);
+        cfg.storminess = node.value("storminess", cfg.storminess);   // < 0 - burza sama rośnie z zachmurzeniem
+        cfg.cirrus = node.value("cirrus", cfg.cirrus);
         cfg.cloudScale0 = node.value("cloudScale0", 1200.0f);
         cfg.cloudScale1 = node.value("cloudScale1", 820.0f);
         cfg.sunElevation = node.value("sunElevation", 50.0f);
@@ -223,10 +225,14 @@ void Engine::loadMapSkyAndOcean(const nlohmann::json& root, Scene* scene) {
         OceanConfig cfg;
         cfg.enabled = true;
         cfg.waterLevel = node.value("waterLevel", 20.0f);
-        cfg.waveAmplitude = node.value("waveAmplitude", 2.3f);
+        cfg.wind.speed = node.value("windSpeed", 10.0f);                  // [m/s]
+        cfg.wind.directionDegrees = node.value("windDirection", 37.0f);   // dokąd wieje: 0 = +X, 90 = +Z
+        cfg.wind.fetchKm = node.value("windFetch", 100.0f);               // rozbieg [km]
+        cfg.waveHeightScale = node.value("waveHeightScale", 1.0f);
+        cfg.peakEnhancement = node.value("peakEnhancement", 3.3f);
         cfg.waveSpeed = node.value("waveSpeed", 0.9f);
-        cfg.waveFrequency = node.value("waveFrequency", 9.0f);
-        cfg.foamThreshold = node.value("foamThreshold", 15.9f);
+        cfg.breakingFoam = node.value("breakingFoam", 0.0f);   // 0..1 - piana na grzbietach; brak - tylko przy brzegu
+        cfg.waterClarity = node.value("waterClarity", 1.0f);   // 1 - typowa, 0,3 - mętna, 3 - bardzo przejrzysta
         currentOcean_ = std::make_shared<OceanRenderer>();
         currentOcean_->configure(cfg, shaderPath("ocean"), "ocean");
         currentOcean_->setEnabled(true);
