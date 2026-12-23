@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "sim/flight_sim.h"
 
 namespace engine3d {

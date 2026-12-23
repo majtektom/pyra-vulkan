@@ -4,7 +4,7 @@ Wyjaśnienie interpolacji klatek, macierzy inverse bind i ważonego skinningu:
 [29_algorytmy_silnika.md](29_algorytmy_silnika.md).
 
 Pliki: `engine/object/model_3ds.*`, `model_md2.*`, `gltf/model_gltf.*`,
-`engine/core/engine_map.cpp` (ładowanie z map).
+`engine/app/json_map.cpp` (ładowanie z map).
 
 Silnik obsługuje trzy formaty o różnych zastosowaniach:
 
@@ -219,7 +219,7 @@ Szczegóły animacji:
 
 ## 4. Ładowanie z mapy
 
-`Engine::loadMap` obsługuje sekcje:
+`JsonMap::load` obsługuje sekcje:
 
 ```json
 {
@@ -268,7 +268,7 @@ Jedna encja może mieć wiele `MeshComponent` (dzieci), albo jeden prymityw.
 * `GltfSkinnedModel::cleanup()` i `GltfSkinnedInstance::cleanup()` dla kości,
 * `Model3ds::unload()` dla danych CPU.
 
-W `Engine::clearMapFeatures` modele animowane z poprzedniej mapy są zwalniane
+W `JsonMap::clear` modele animowane z poprzedniej mapy są zwalniane
 przed wczytaniem nowej.
 
 ---

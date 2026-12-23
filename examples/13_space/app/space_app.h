@@ -29,8 +29,8 @@
 #include <vector>
 
 #include "app/planet_renderer.h"
-#include "core/engine.h"
-#include "core/game_settings.h"
+#include "app/engine.h"
+#include "app/game_settings.h"
 #include "feature/particle/system.h"
 #include "sim/autopilot.h"
 #include "sim/flight_sim.h"

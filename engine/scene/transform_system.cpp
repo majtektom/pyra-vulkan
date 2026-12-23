@@ -19,7 +19,6 @@ void TransformSystem::update(Scene& scene, float /*deltaTime*/) {
     // (encje bez aktywnego rodzica). Każda encja jest liczona dokładnie raz, a wynik idzie
     // bezpośrednio do TransformComponent. Poprzednia wersja budowała unordered_map i liczyła
     // macierze przez std::function, co przy ~2 tys. encji dawało zauważalny koszt na CPU.
-    const auto& entities = scene.getEntities();
 
     // Generic lambda zamiast std::function - rekurencja bez alokacji typu i bez cache.
     // Macierz liczymy tylko, gdy zmieniła się transformacja lokalna albo macierz rodzica (TransformComponent::WorldCache):

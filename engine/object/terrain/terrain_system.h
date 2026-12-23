@@ -1,9 +1,7 @@
 #pragma once
 
 #include "scene/scene.h"
-#include "core/mesh_manager.h"
-#include "render/material_manager.h"
-#include "render/material_system.h"
+#include "render/mesh_manager.h"
 
 namespace engine3d {
 
@@ -12,15 +10,13 @@ namespace engine3d {
  */
 class TerrainSystem : public ISceneSystem {
 public:
-    TerrainSystem(MeshManager& meshManager, MaterialManager& materialManager, MaterialSystem& materialSystem);
+    explicit TerrainSystem(MeshManager& meshManager) : meshManager_(meshManager) {}
 
     void update(Scene& scene, float deltaTime) override;
     const char* name() const override { return "TerrainSystem"; }
 
 private:
     MeshManager& meshManager_;
-    MaterialManager& materialManager_;
-    MaterialSystem& materialSystem_;
 };
 
 } // namespace engine3d

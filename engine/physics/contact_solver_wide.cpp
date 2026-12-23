@@ -272,13 +272,14 @@ void PhysicsWorld::buildWideBatches() {
 void PhysicsWorld::solveWideBatch(WideBatch& wb, int iteration, int lanes) {
 #if PHYS_WIDE_AVX2
     if (lanes == 8) {
+        static_assert(avx2::kLanes == kWideLanes, "jeden rejestr AVX2 = cała paczka");
         avx2::solveLanes(wb, wideBodies_.data()->f, iteration, 0);
         return;
     }
 #endif
     (void)lanes;
     sse::solveLanes(wb, wideBodies_.data()->f, iteration, 0);
-    if (wb.contact[4] >= 0) sse::solveLanes(wb, wideBodies_.data()->f, iteration, 4);
+    if (wb.contact[sse::kLanes] >= 0) sse::solveLanes(wb, wideBodies_.data()->f, iteration, sse::kLanes);
 }
 
 // Jedna iteracja solvera kontaktów paczkami: kolory po kolei, w kolorze paczki (równolegle na wątkach, gdy duże).

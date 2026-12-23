@@ -7,7 +7,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace engine::core {
+namespace engine3d {
 
 namespace {
     // Pierścień ostatnich wpisów logu (raport awarii). Bez std::string - odczyt w obsłudze sygnału nie może alokować.
@@ -146,4 +146,4 @@ void Logger::useBothBackends(const std::string& filename) {
     setBackend(std::move(multi));
 }
 
-} // namespace engine::core
+} // namespace engine3d

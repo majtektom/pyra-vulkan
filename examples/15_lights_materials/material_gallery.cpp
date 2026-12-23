@@ -12,10 +12,10 @@
 
 #include "camera/camera_component.h"
 #include "camera/camera_picking.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "core/noise.h"
 #include "render/material_system.h"
 #include "render/renderer.h"
@@ -985,7 +985,7 @@ void drawGalleryLabels(Engine& engine, const std::vector<GalleryLabel>& labels) 
         });
         if (overlaps) continue;
         taken.push_back(box);
-        engine.setTextLabel(label->title, "ui", x - titleWidth * 0.5f, y, scale, titleColor);
-        engine.setTextLabel(label->detail, "ui", x - detailWidth * 0.5f, y + 48.0f * scale, detailScale, detailColor);
+        engine.setTextLabel(label->title, x - titleWidth * 0.5f, y, scale, titleColor);
+        engine.setTextLabel(label->detail, x - detailWidth * 0.5f, y + 48.0f * scale, detailScale, detailColor);
     }
 }

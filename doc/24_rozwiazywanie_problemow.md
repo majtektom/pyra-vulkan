@@ -97,7 +97,7 @@ kamery. Osadnicy robią to co klatkę.
 ### Ciemne plamy przy obiektach (GTAO)
 
 Ciemne "obwódki" u podstawy budynków, drzew i w zagłębieniach to **GTAO** - zasłonięcie światła otoczenia
-liczone z bufora głębokości (`renderer_ao.cpp`, `ao/gtao.slang`, opis w [09](09_render_potoki.md) i
+liczone z bufora głębokości (`ambient_occlusion.cpp`, `ao/gtao.slang`, opis w [09](09_render_potoki.md) i
 [29](29_algorytmy_silnika.md)). Przyciemnia tylko światło otoczenia, nie słońce i nie cienie.
 
 | Objaw | Przyczyna / naprawa |

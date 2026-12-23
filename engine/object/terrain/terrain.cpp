@@ -13,7 +13,7 @@
 #include "core/env.h"
 #include "core/math.h"
 #include "core/entity.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "camera/camera_component.h"
 #include "camera/camera_picking.h"
 #include "object/terrain/terrain.h"

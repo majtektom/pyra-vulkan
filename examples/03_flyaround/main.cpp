@@ -30,11 +30,11 @@
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/logger.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/render_debug_window.h"
 #include "object/gltf/model_gltf.h"
@@ -96,15 +96,15 @@ MaterialHandle addTexturedMaterial(SceneContext& ctx, const std::string& name, T
 // Słońce, światło otoczenia i niebo (skybox).
 void setupLightingAndSky(SceneContext& ctx) {
     ctx.renderer->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    ctx.engine.setLightingEnabled(true);
-    ctx.engine.setShadowsEnabled(true);
-    ctx.engine.setAmbientStrength(0.35f);
-    ctx.engine.setAmbientColor(0.45f, 0.48f, 0.55f);
+    ctx.engine.getRenderer()->setLightingEnabled(true);
+    ctx.engine.getRenderer()->setShadowsEnabled(true);
+    ctx.engine.getRenderer()->setAmbientStrength(0.35f);
+    ctx.engine.getRenderer()->setAmbientColor(0.45f, 0.48f, 0.55f);
 
     // Słońce: kierunek świecenia, kolor (ciepła biel), intensywność.
     ctx.scene->createDirectionalLight("sun_light", Vec3{2.3f, 2.8f, 2.5f}, Vec3{0.9f, 0.9f, 0.7f}, 3.2f);
     // Zasięg cieni słońca (obszar pokryty kaskadami).
-    ctx.engine.configureDirectionalShadow(1200.0f);
+    ctx.engine.getRenderer()->configureDirectionalShadow(1200.0f);
 
     // Skybox z 3 tekstur DDS: box_12 - boki 1 i 2, box_34 - boki 3 i 4, box_5 - góra.
     const std::string dir = "assets/skybox/noc";
@@ -202,16 +202,14 @@ std::string resolveFallbackTexture(const std::string& fallback) {
 // Model 3DS: każdy obiekt w pliku to osobna encja; materiały z pliku (tekstura z pliku albo zapasowa).
 void add3dsModel(SceneContext& ctx, const std::string& path, const std::string& prefix, const Vec3& position,
                  bool disableAlpha = false, const std::string& fallbackTexture = "") {
-    Model3ds model;
-    if (!model.load(path)) {
-        LOG_ERROR("{}: nie udało się wczytać {}", prefix, path);
-        return;
-    }
-    LOG_INFO("Wczytano {}: {} siatek, {} materiałów", prefix, model.objectList.size(), model.materialList.size());
+    const std::optional<Model3ds> loaded = load3dsModel(path);
+    if (!loaded) return;   // przyczyna jest już w logu
+    const Model3ds& model = *loaded;
+    LOG_INFO("Wczytano {}: {} siatek, {} materiałów", prefix, model.objects.size(), model.materials.size());
 
-    std::vector<MaterialHandle> materials(model.materialList.size());
-    for (size_t i = 0; i < model.materialList.size(); ++i) {
-        const auto& src = *model.materialList[i];
+    std::vector<MaterialHandle> materials(model.materials.size());
+    for (size_t i = 0; i < model.materials.size(); ++i) {
+        const auto& src = model.materials[i];
         std::string name = prefix + "_mat" + std::to_string(i) + (src.name.empty() ? "" : "_" + src.name);
 
         std::string texturePath = std::filesystem::exists(src.texturePath) ? src.texturePath : std::string{};
@@ -220,7 +218,7 @@ void add3dsModel(SceneContext& ctx, const std::string& path, const std::string& 
             if (!texturePath.empty()) name += "_fb";
         }
 
-        Material material = Convert3dsMaterialToEngineMaterial(src);
+        Material material = materialFrom3ds(src);
         material.name = name;
         material.textureHandle = texturePath.empty()
             ? TextureHandle{}
@@ -228,9 +226,9 @@ void add3dsModel(SceneContext& ctx, const std::string& path, const std::string& 
         materials[i] = ctx.materials->add(material);
     }
 
-    for (size_t i = 0; i < model.objectList.size(); ++i) {
-        const auto& object = *model.objectList[i];
-        const std::string meshName = prefix + "_" + (object.strName.empty() ? std::to_string(i) : object.strName);
+    for (size_t i = 0; i < model.objects.size(); ++i) {
+        const auto& object = model.objects[i];
+        const std::string meshName = prefix + "_" + (object.name.empty() ? std::to_string(i) : object.name);
         ctx.meshes->loadMesh(meshName, object.mesh);
 
         MaterialHandle material{};
@@ -477,9 +475,9 @@ void setupCamera(SceneContext& ctx) {
 // Klawisz przełącza oświetlenie i cienie (widok samych kolorów materiałów).
 void toggleLighting(Engine& e) {
     if (!e.actionPressed(kActionToggleLighting)) return;
-    const bool enabled = !e.isLightingEnabled();
-    e.setLightingEnabled(enabled);
-    e.setShadowsEnabled(enabled);
+    const bool enabled = !e.getRenderer()->isLightingEnabled();
+    e.getRenderer()->setLightingEnabled(enabled);
+    e.getRenderer()->setShadowsEnabled(enabled);
 }
 
 // GUI tylko dla panelu debugowania: napisy przez tekst silnika, kursor rysowany przez GUI dopiero przy otwartym
@@ -487,7 +485,7 @@ void toggleLighting(Engine& e) {
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, "ui", x, y, scale, color, z); });
+                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
@@ -501,10 +499,10 @@ void drawHud(Engine& e) {
     const std::array<float, 4> red{1.0f, 0.3f, 0.3f, 1.0f};
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
 
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, yellow);
-    const bool lit = e.isLightingEnabled();
-    e.setTextLabel(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), "ui", 10.0f, 90.0f, 0.7f,
+    const bool lit = e.getRenderer()->isLightingEnabled();
+    e.setTextLabel(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), 10.0f, 90.0f, 0.7f,
                    lit ? green : red);
 
     Scene* scene = e.getSceneManager()->activeScene();
@@ -515,8 +513,8 @@ void drawHud(Engine& e) {
     std::ostringstream pos, look;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z;
     look << "dir: " << std::fixed << std::setprecision(2) << dir.x << " " << dir.y << " " << dir.z;
-    e.setTextLabel(pos.str(), "ui", 10.0f, 30.0f, 0.7f, lightBlue);
-    e.setTextLabel(look.str(), "ui", 10.0f, 60.0f, 0.7f, lightBlue);
+    e.setTextLabel(pos.str(), 10.0f, 30.0f, 0.7f, lightBlue);
+    e.setTextLabel(look.str(), 10.0f, 60.0f, 0.7f, lightBlue);
 }
 
 } // namespace
@@ -529,7 +527,7 @@ int main() {
     if (!scene) return 1;
 
     configureBindings(engine);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 48);
 
     SceneContext ctx{engine, engine.getRenderer(), engine.getMaterialManager(), engine.getMeshManager(), scene};
     setupLightingAndSky(ctx);

@@ -16,8 +16,8 @@
 #include "core/entity.h"
 #include "core/logger.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_static_text.h"
 #include "object/ocean_renderer.h"
@@ -32,7 +32,6 @@ namespace imperium {
 
 using namespace engine3d;
 
-constexpr const char* kFont = "imp_font";
 
 // Nazwy akcji klawiszy (Engine::inputActions).
 inline constexpr const char* kActRoad = "imp.road";

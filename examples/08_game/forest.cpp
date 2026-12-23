@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/logger.h"
 #include "core/math.h"
 #include "core/noise.h"

@@ -39,8 +39,7 @@ struct VegetationSpecies {
 
 class VegetationSystem : public ISceneSystem {
 public:
-    VegetationSystem(MeshManager& meshManager, MaterialManager& materialManager,
-                     MaterialSystem& materialSystem);
+    VegetationSystem();
 
     void update(Scene& scene, float deltaTime) override;
     const char* name() const override { return "VegetationSystem"; }
@@ -76,9 +75,6 @@ private:
         std::vector<float> rotations;
     };
 
-    MeshManager& meshManager_;
-    MaterialManager& materialManager_;
-    MaterialSystem& materialSystem_;
     std::vector<SpeciesInstance> speciesInstances_;
     std::mt19937 rng_;
     float windTime_ = 0.0f;

@@ -1,6 +1,6 @@
 #include "object/terrain/terrain_component.h"
 #include "core/entity.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "core/math.h"
 #include "object/terrain/terrain.h"
 

@@ -12,7 +12,7 @@ namespace settlers {
 
 // Napis HUD w pikselach ekranu (y = linia bazowa tekstu).
 void SettlersApp::text(const std::string& s, float x, float y, float scale, const Color& c, float depth) {
-    engine_.setTextLabel(s, kFont, x, y, scale, c, depth);
+    engine_.setTextLabel(s, x, y, scale, c, depth);
 }
 
 // Napis wyśrodkowany względem cx (szerokość mierzy silnik: Engine::measureText).

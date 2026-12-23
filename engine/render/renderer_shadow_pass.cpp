@@ -10,9 +10,6 @@
 
 namespace engine3d {
 
-Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range);
-
-
 // Mapy cieni: 4 kaskady słońca (warstwy 0-3) i atlas 2x2 świateł lokalnych (warstwa 4).
 void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene) {
     // Tablica map cieni (5 warstw): z odczytu w shaderze (poprzednia klatka) na cel rysowania głębokości.
@@ -33,40 +30,35 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     {
     PROFILE_SCOPE("cienie.culling");
     shadowCullTaskCount_ = 0;
-    for (const ShadowCaster& caster : shadowCasters_) {
-        if (caster.atlasSlot >= 0) continue;
-        const LightData& l = storedLights_[caster.lightIndex];
-        for (uint32_t cascade = 0; cascade < caster.cascadeCount && shadowCullTaskCount_ < shadowCullTasks_.size(); ++cascade) {
-            // Najdalsza kaskada użyta ponownie (reuseFarCascade): jej warstwa zostaje z poprzedniej klatki.
-            if (cascade + 1 == caster.cascadeCount && farCascadeReused_[caster.lightIndex]) continue;
+    if (sunLightIndex_ >= 0) {
+        for (uint32_t cascade = 0; cascade < sunCascades_.count(); ++cascade) {
+            // Najdalsza kaskada użyta ponownie: jej warstwa zostaje z poprzedniej klatki.
+            if (cascade + 1 == sunCascades_.count() && sunCascades_.farReused()) continue;
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
-            task.lightViewProj = &l.lightViewProj[cascade];
-            // ENGINE_SHADOW_RECEIVER_CULL=0 - tylko kwadrat kaskady (porównania).
-            task.receivers = shadowReceiverCullEnabled() ? &cascadeReceivers_[caster.lightIndex][cascade] : nullptr;
+            task.lightViewProj = &sunCascades_.matrix(cascade);
+            task.receivers = &sunCascades_.receivers(cascade);
             task.cullCenter = {};
             task.cullRadius = 0.0f;
             task.sun = true;
-            // Daleka kaskada rysowana z myślą o ponownym użyciu (reuseFarCascade) - casterzy z większym zapasem.
-            task.extraMargin = cascade + 1 == caster.cascadeCount && farCascade_[caster.lightIndex].valid
-                                   ? kFarCascadeReuseMargin : 0.0f;
-            task.depthSlack = task.extraMargin > 0.0f ? farCascadeDepthSlack(l.lightViewProj[cascade]) : 0.0f;
-            task.layer = caster.layer + cascade;
+            task.extraMargin = sunCascades_.reuseMargin(cascade);
+            task.depthSlack = sunCascades_.reuseDepthSlack(cascade);
+            task.layer = cascade;
             task.atlasSlot = -1;
         }
     }
-    for (const ShadowCaster& caster : shadowCasters_) {
-        if (caster.atlasSlot < 0) continue;
-        const LightData& l = storedLights_[caster.lightIndex];
+    for (uint32_t slot = 0; slot < kLocalShadowSlots; ++slot) {
+        if (!localShadowSlots_.slots()[slot].used) continue;
+        const LightData& l = storedLights_[localShadowSlots_.slots()[slot].lightIndex];
         const Vec3 pos{l.position[0], l.position[1], l.position[2]};
         const bool point = static_cast<int>(l.direction[3]) == 2;
         // Reflektor: jeden widok (stożek). Punktowe: 6 ścian kostki - cień we wszystkie strony, także poziomo
         // od nisko położonego ognia (jeden widok w dół obejmował tylko małe koło pod światłem).
-        const int faces = point ? static_cast<int>(kPointShadowFaces) : 1;
-        for (int face = 0; face < faces && shadowCullTaskCount_ < shadowCullTasks_.size(); ++face) {
+        const uint32_t faces = point ? kPointShadowFaces : 1u;
+        for (uint32_t face = 0; face < faces; ++face) {
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
             if (point) {
-                pointFaceViewProj_[caster.atlasSlot][face] = pointShadowFaceMatrix(pos, face, l.params[2] * kLightReachFactor);
-                task.lightViewProj = &pointFaceViewProj_[caster.atlasSlot][face];
+                pointFaceViewProj_[slot][face] = pointShadowFaceMatrix(pos, face, l.params[2] * kLightReachFactor);
+                task.lightViewProj = &pointFaceViewProj_[slot][face];
             } else {
                 task.lightViewProj = &l.lightViewProj[0];
             }
@@ -77,8 +69,8 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
             task.layer = kLocalShadowLayer;
             task.extraMargin = 0.0f;
             task.depthSlack = 0.0f;
-            task.atlasSlot = caster.atlasSlot;
-            task.cubeFace = point ? face : -1;
+            task.atlasSlot = static_cast<int>(slot);
+            task.cubeFace = point ? static_cast<int>(face) : -1;
         }
     }
 
@@ -219,46 +211,6 @@ bool shadowBoundsVisible(const RenderPacket& packet, const Vec3& center, const V
 constexpr float kReceiverMarginTexels = 16.0f;
 
 } // namespace
-
-// Obszar odbiorców kaskady: 8 narożników wycinka widoku [tNear, tFar] (narożniki bliskiej i dalekiej płaszczyzny
-// kamery przycięte do zasięgu cieni) rzucone na płaszczyznę mapy cieni -> otoczka wypukła (łańcuch monotoniczny).
-void Renderer::RendererImpl::buildCascadeReceivers(CascadeReceivers& out, const std::array<Vec3, 8>& frustumCorners,
-                                                   float tNear, float tFar, const Matrix4& lightViewProj,
-                                                   const Vec3& towardLight) const {
-    out.count = 0;
-    out.towardLight = normalize(towardLight);
-    out.minLightDistance = std::numeric_limits<float>::max();
-    std::array<std::pair<float, float>, 8> pts{};
-    const auto& m = lightViewProj.values;
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 2; ++j) {
-            const Vec3 p = lerp(frustumCorners[i], frustumCorners[i + 4], j == 0 ? tNear : tFar);
-            pts[i * 2 + j] = {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]};
-            out.minLightDistance = std::min(out.minLightDistance, dot(p, out.towardLight));
-        }
-    }
-    std::sort(pts.begin(), pts.end());
-    std::array<std::pair<float, float>, 16> hull{};
-    int k = 0;
-    auto turn = [](const std::pair<float, float>& o, const std::pair<float, float>& a, const std::pair<float, float>& b) {
-        return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first);
-    };
-    for (int i = 0; i < 8; ++i) {   // dolna część
-        while (k >= 2 && turn(hull[k - 2], hull[k - 1], pts[i]) <= 0.0f) --k;
-        hull[k++] = pts[i];
-    }
-    for (int i = 6, lower = k + 1; i >= 0; --i) {   // górna część
-        while (k >= lower && turn(hull[k - 2], hull[k - 1], pts[i]) <= 0.0f) --k;
-        hull[k++] = pts[i];
-    }
-    const int count = k - 1;   // ostatni punkt = pierwszy
-    if (count < 3 || count > 8) return;
-    for (int i = 0; i < count; ++i) {
-        out.hull[2 * i] = hull[i].first;
-        out.hull[2 * i + 1] = hull[i].second;
-    }
-    out.count = count;
-}
 
 // Wypełnia listę casterów widocznych w jednej kaskadzie/świetle (może działać równolegle).
 void Renderer::RendererImpl::cullShadowCasters(ShadowCullTask& task) {
@@ -424,16 +376,6 @@ void Renderer::RendererImpl::beginShadowLayer(VkCommandBuffer cmd, uint32_t laye
     vkCmdBeginRendering(cmd, &info);
 }
 
-// Ściana kostki cieni światła punktowego: widok z pozycji światła wzdłuż osi (+X, -X, +Y, -Y, +Z, -Z),
-// kąt 90 stopni, zasięg = zasięg światła. Ten sam wybór osi i wektora "góra" liczy shader (projectPointShadow w shared/shadows/shadow_projection.slang).
-Matrix4 pointShadowFaceMatrix(const Vec3& pos, int face, float range) {
-    static const Vec3 forward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    static const Vec3 up[6] = {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
-    const Matrix4 view = lookAt(pos, pos + forward[face], up[face]);
-    const Matrix4 proj = perspective(radians(90.0f), 1.0f, kPointShadowNear, std::max(range, kPointShadowNear + 1.0f));
-    return multiply(proj, view);
-}
-
 // Obszar rysowania: cała warstwa (słońce, atlasSlot < 0) albo ćwiartka atlasu (światło lokalne).
 void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlot, int cubeFace) {
     float x = 0.0f, y = 0.0f, size = static_cast<float>(kShadowMapSize);
@@ -456,222 +398,118 @@ void Renderer::RendererImpl::setShadowViewport(VkCommandBuffer cmd, int atlasSlo
 }
 
 /**
- * Podział kaskad (Practical Split Scheme): mieszanka podziału logarytmicznego (gęstsze kaskady
- * blisko kamery) i równomiernego, sterowana lambda. Kaskady obejmują głębokości widoku
- * [start, koniec], gdzie start = max(near kamery, dirShadowStart_) - kamera RTS widzi teren
- * dopiero z pewnej odległości, więc nie marnujemy rozdzielczości na pustą przestrzeń.
- * Wynik: dirShadowSplitDepths_[i] = dalsza granica kaskady i (głębokość w przestrzeni widoku).
- */
-void Renderer::RendererImpl::computeCascadeSplits(float nearDepth, float startDepth, float farDepth) {
-    const float start = std::max(nearDepth, std::min(startDepth, farDepth - 1.0f));
-    const float end = std::max(start + 1.0f, farDepth);
-    dirShadowSplitStart_ = start;
-    const uint32_t count = std::max(1u, activeShadowCascades_);
-    for (uint32_t i = 0; i < count; ++i) {
-        const float p = static_cast<float>(i + 1) / static_cast<float>(count);
-        const float logSplit = std::max(start, 0.1f) * std::pow(end / std::max(start, 0.1f), p);
-        const float uniformSplit = start + (end - start) * p;
-        dirShadowSplitDepths_[i] = dirShadowLambda_ * logSplit + (1.0f - dirShadowLambda_) * uniformSplit;
-    }
-    dirShadowSplitDepths_[count - 1] = end;
-}
-
-/**
- * Zakres głębokości (w przestrzeni widoku), w którym kamera widzi geometrię: z granic paczek
- * nieprzezroczystych (siatki, węzły terenu), które mogą być w kadrze. Pozwala rozłożyć kaskady cieni
- * tam, gdzie coś jest - np. kamera wysoko nad terenem nie marnuje kaskad na pusty odcinek między sobą
- * a ziemią, a oddalenie kamery nie "wypycha" terenu poza zasięg cieni.
- */
-void Renderer::RendererImpl::updateVisibleDepthRange(const RenderScene& scene, const RenderView& v) {
-    visDepthValid_ = false;
-    const float sx = std::abs(v.projection.values[0]), sy = std::abs(v.projection.values[5]);
-    float mn = 1e30f, mx = 0.0f;
-    for (const auto& p : scene.getOpaquePackets()) {
-        if (!p.hasBounds) continue;
-        float dmin = 1e30f, dmax = -1e30f;
-        bool behind = false;
-        int outL = 0, outR = 0, outT = 0, outB = 0;
-        for (int i = 0; i < 8; ++i) {
-            const Vec3 c{(i & 1) ? p.boundsMax.x : p.boundsMin.x, (i & 2) ? p.boundsMax.y : p.boundsMin.y,
-                         (i & 4) ? p.boundsMax.z : p.boundsMin.z};
-            const Vec3 vp = transformPoint(v.view, c);
-            const float d = -vp.z;   // głębokość przed kamerą
-            dmin = std::min(dmin, d);
-            dmax = std::max(dmax, d);
-            if (d <= 0.01f) {
-                behind = true;
-                continue;
-            }
-            outR += (vp.x * sx > d) ? 1 : 0;
-            outL += (-vp.x * sx > d) ? 1 : 0;
-            outT += (vp.y * sy > d) ? 1 : 0;
-            outB += (-vp.y * sy > d) ? 1 : 0;
-        }
-        if (dmax <= 0.0f) continue;   // cały za kamerą
-        if (!behind && (outR == 8 || outL == 8 || outT == 8 || outB == 8)) continue;   // poza kadrem
-        mn = std::min(mn, std::max(dmin, 0.0f));
-        mx = std::max(mx, dmax);
-    }
-    if (mx > 0.0f) {
-        // Wygładzanie w czasie: zakres zmienia się skokowo, gdy węzły terenu wchodzą w kadr lub zmieniają LOD -
-        // bez wygładzania kaskady (a z nimi ostrość cieni) przeskakiwałyby. Przy dużej zmianie (teleport kamery,
-        // nowa scena) przyjmujemy wartość od razu.
-        const bool jump = !visDepthSmoothed_ || std::abs(mn - visMinDepth_) > 0.5f * std::max(visMinDepth_, 50.0f) ||
-                          std::abs(mx - visMaxDepth_) > 0.5f * std::max(visMaxDepth_, 50.0f);
-        const float k = jump ? 1.0f : 0.08f;
-        visMinDepth_ += (mn - visMinDepth_) * k;
-        visMaxDepth_ += (mx - visMaxDepth_) * k;
-        visDepthSmoothed_ = true;
-        visDepthValid_ = true;
-    }
-}
-
-/**
- * Wybiera światła rzucające cień w tej klatce i przydziela im miejsce w tablicy map cieni:
- *  - pierwsze światło kierunkowe (słońce) -> kaskady w warstwach 0..kShadowCascades-1,
- *  - światła lokalne z castShadows (reflektor, punktowe), których zasięg sięga w obszar cieni: do
- *    kLocalShadowSlots o najwyższym priorytecie, a przy równym - najbliższych punktowi skupienia (bohater gry,
- *    setShadowFocus; bez niego kamera) -> ćwiartki atlasu w warstwie kLocalShadowLayer.
- * Miejsca są stałe między klatkami: światło, które traci miejsce, wygasza cień przez kShadowFadeSeconds i dopiero
- * wtedy oddaje ćwiartkę następnemu, który swój cień rozjaśnia (siła w lightViewProj[1][0][0] - dla świateł
- * lokalnych ta macierz jest wolna; shader: localShadowStrength). Pozostałe światła świecą bez cienia (position.w = -1).
- * Przy cieniach RT (rtShadowsActive) światła lokalne nie dostają ćwiartek atlasu: ich cień liczy promień do światła,
- * więc rysowanie atlasu byłoby pracą na darmo (08_game: ok. 0,7 ms GPU). Kaskady słońca zostają - czyta je mgła
- * wolumetryczna. Bez atlasu obiekty przezroczyste (forward) dostają od świateł lokalnych światło bez cienia.
+ * Wybiera światła rzucające cień w tej klatce i wpisuje do ich danych, gdzie leży ich mapa (position.w - warstwa, -1 - bez
+ * cienia):
+ *  - pierwsze światło kierunkowe (słońce) -> kaskady w warstwach 0..kShadowCascades-1 (sunLightIndex_),
+ *  - światła lokalne z castShadows -> ćwiartki atlasu; wybór i płynne przejścia: LocalShadowSlots (local_shadows.h).
+ * Przy cieniach RT światła lokalne nie dostają ćwiartek: ich cień liczy promień do światła, więc rysowanie atlasu byłoby
+ * pracą na darmo (08_game: ok. 0,7 ms GPU). Wyjątek: w kadrze są obiekty forward (szkło, przezroczyste) - nie mają piksela
+ * w masce cieni RT, więc potrzebują zwykłej mapy. Kaskady słońca zostają zawsze - czyta je mgła wolumetryczna.
  */
 void Renderer::RendererImpl::assignShadowSlots(const Vec3& cameraPos) {
-    shadowCasters_.clear();
     const auto now = std::chrono::steady_clock::now();
-    float dt = std::chrono::duration<float>(now - lastShadowAssign_).count();
+    // Pierwsza klatka / zatrzymanie w debugerze - najwyżej 0,1 s, bez skoku.
+    const float dt = std::clamp(std::chrono::duration<float>(now - lastShadowAssign_).count(), 0.0f, 0.1f);
     lastShadowAssign_ = now;
-    dt = std::clamp(dt, 0.0f, 0.1f);   // pierwsza klatka / zatrzymanie w debugerze - bez skoku
+    for (uint32_t i = 0; i < storedLightCount_; ++i) storedLights_[i].position[3] = -1.0f;
+    sunLightIndex_ = -1;
     if (!shadowsEnabled()) {
-        // Cienie wyłączone: żadne światło nie ma warstwy w mapie cieni (shader i tak sprawdza shadowsEnabled).
-        for (uint32_t i = 0; i < storedLightCount_; ++i) storedLights_[i].position[3] = -1.0f;
-        for (auto& slot : localShadowSlots_) slot = {};
+        localShadowSlots_.clear();
+        return;
+    }
+
+    // Światła kierunkowe są pierwsze na liście (setLights). Słońce pod horyzontem nie rzuca cieni - mapa "od spodu"
+    // dawałaby w nocy bezsensowne cienie terenu.
+    if (storedLightCount_ > 0 && static_cast<int>(storedLights_[0].direction[3]) == 1) {
+        LightData& sun = storedLights_[0];
+        if (!sunHorizon_ || sun.direction[1] >= -0.02f) {
+            sunLightIndex_ = 0;
+            sun.position[3] = 0.0f;
+            sun.params[2] = sunHorizon_ ? 1.0f : 0.0f;   // shader: cienie gasną przy horyzoncie (kosmos: nie)
+            sun.params[3] = static_cast<float>(sunCascades_.count());
+        }
+    }
+
+    if (rtShadowsActive() && !forwardShadedInView_) {
+        localShadowSlots_.clear();
         return;
     }
     const Vec3 focus = shadowFocusSet_ ? shadowFocus_ : cameraPos;
-    auto& candidates = shadowCandidates_;
-    candidates.clear();
-    bool sunAssigned = false;
+    localShadowLights_.clear();
     for (uint32_t i = 0; i < storedLightCount_; ++i) {
-        LightData& l = storedLights_[i];
-        l.position[3] = -1.0f;
-        const int type = static_cast<int>(l.direction[3]);
-        if (type == 1) {
-            if (!sunAssigned) {
-                sunAssigned = true;
-                // Słońce pod horyzontem (kierunek do światła skierowany w dół) nie rzuca cieni -
-                // mapa cieni "od spodu" dawałaby bezsensowne cienie terenu w nocy.
-                const float len = std::sqrt(l.direction[0] * l.direction[0] + l.direction[1] * l.direction[1] +
-                                            l.direction[2] * l.direction[2]);
-                if (sunHorizon_ && len > 1e-4f && l.direction[1] / len < -0.02f) continue;
-                l.position[3] = 0.0f;
-                l.params[2] = sunHorizon_ ? 1.0f : 0.0f;   // shader: cienie gasną przy horyzoncie (kosmos: nie)
-                l.params[3] = static_cast<float>(activeShadowCascades_);
-                shadowCasters_.push_back({i, 0u, activeShadowCascades_, -1});
-            }
-            continue;
-        }
-        const float range = l.params[2] * kLightReachFactor;   // dokąd sięga światło i jego cień
-        if (range <= 0.0f || !storedLightShadows_[i]) continue;   // drobne światła bez cienia (castShadows)
+        const LightData& l = storedLights_[i];
+        const float reach = l.params[2] * kLightReachFactor;
+        if (static_cast<int>(l.direction[3]) == 1 || reach <= 0.0f || !storedLightShadows_[i]) continue;
         const Vec3 pos{l.position[0], l.position[1], l.position[2]};
-        if (length(pos - cameraPos) - range > dirShadowHalfSize_) continue;   // za daleko od kamery - cienia nie widać
-        float score = length(pos - focus) - range;
-        for (const auto& slot : localShadowSlots_)
-            if (slot.used && slot.id == storedLightIds_[i]) score -= range * kShadowKeepBonus;
-        candidates.push_back({i, storedLightPriority_[i], score});
+        localShadowLights_.push_back({.lightIndex = i, .id = storedLightIds_[i], .priority = storedLightPriority_[i],
+                                      .distance = length(pos - focus) - reach, .reach = reach,
+                                      .visible = length(pos - cameraPos) - reach <= sunCascades_.reach()});
     }
+    localShadowSlots_.update(localShadowLights_, activeLocalShadowSlots_, dt);
 
-    // Cienie RT: atlas niepotrzebny - od razu zwalniamy ćwiartki (bez wygaszania - promienie dają cień od tej klatki).
-    // Wyjątek: w kadrze są obiekty cieniowane forward (szkło, przezroczyste) - nie mają piksela w masce cieni RT,
-    // więc światła lokalne rzucają na nie cień zwykłą mapą (powierzchnie deferred i tak biorą cień z promieni).
-    if (rtShadowsActive() && !forwardShadedInView_) {
-        for (auto& slot : localShadowSlots_) slot = {};
-        return;
-    }
-
-    // Chciane: activeLocalShadowSlots_ najważniejszych (priorytet, potem odległość) - częściowe sortowanie.
-    const size_t take = std::min<size_t>(candidates.size(), activeLocalShadowSlots_);
-    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(take), candidates.end(),
-                      [](const ShadowCandidate& a, const ShadowCandidate& b) {
-                          return a.priority != b.priority ? a.priority > b.priority : a.score < b.score;
-                      });
-    auto lightIndexOf = [&](uint64_t id) -> int {
-        for (uint32_t i = 0; i < storedLightCount_; ++i)
-            if (storedLightIds_[i] == id) return static_cast<int>(i);
-        return -1;
-    };
-    auto wanted = [&](uint64_t id) {
-        for (size_t k = 0; k < take; ++k)
-            if (storedLightIds_[candidates[k].light] == id) return true;
-        return false;
-    };
-    const float step = dt / kShadowFadeSeconds;
-    // 1. Zajęte miejsca: chciane rozjaśniają cień, pozostałe go wygaszają i po wygaszeniu zwalniają ćwiartkę.
+    // Warstwa atlasu, numer ćwiartki i siła cienia (lightViewProj[1] świateł lokalnych jest wolna - shadow_pcf.slang).
     for (uint32_t s = 0; s < kLocalShadowSlots; ++s) {
-        LocalShadowSlot& slot = localShadowSlots_[s];
+        const LocalShadowSlots::Slot& slot = localShadowSlots_.slots()[s];
         if (!slot.used) continue;
-        const int index = lightIndexOf(slot.id);
-        if (index < 0 || s >= activeLocalShadowSlots_ || !storedLightShadows_[index]) {
-            slot = {};   // światło zniknęło ze sceny albo mniej miejsc (preset) - bez wygaszania
-            continue;
-        }
-        slot.fade = wanted(slot.id) ? std::min(1.0f, slot.fade + step) : slot.fade - step;
-        if (slot.fade <= 0.0f) slot = {};
-    }
-    // 2. Chciane bez miejsca dostają wolną ćwiartkę (jeśli żadna nie jest wolna - czekają, aż któraś wygaśnie).
-    for (size_t k = 0; k < take; ++k) {
-        const uint64_t id = storedLightIds_[candidates[k].light];
-        bool has = false;
-        for (const auto& slot : localShadowSlots_) has = has || (slot.used && slot.id == id);
-        if (has) continue;
-        for (uint32_t s = 0; s < activeLocalShadowSlots_; ++s) {
-            if (localShadowSlots_[s].used) continue;
-            localShadowSlots_[s] = {id, std::min(1.0f, step), true};
-            break;
-        }
-    }
-    // 3. Wpis do danych świateł: warstwa atlasu, numer ćwiartki i siła cienia.
-    for (uint32_t s = 0; s < activeLocalShadowSlots_; ++s) {
-        const LocalShadowSlot& slot = localShadowSlots_[s];
-        if (!slot.used) continue;
-        const int index = lightIndexOf(slot.id);
-        if (index < 0) continue;
-        LightData& l = storedLights_[index];
+        LightData& l = storedLights_[slot.lightIndex];
         l.position[3] = static_cast<float>(kLocalShadowLayer);
         l.params[3] = static_cast<float>(s);
-        l.lightViewProj[1].values[0] = slot.fade;
-        shadowCasters_.push_back({static_cast<uint32_t>(index), kLocalShadowLayer, 1u, static_cast<int>(s)});
+        l.lightViewProj[1].values[0] = slot.strength;
     }
 }
 
-// 8 narożników bryły widzenia kamery w świecie: narożniki sześcianu NDC (-1..1, głębokość 0..1) przemnożone przez
-// odwrotność macierzy widok-rzut (i podzielone przez w).
-std::array<Vec3, 8> Renderer::RendererImpl::buildCameraFrustumCorners(const Matrix4& invViewProj) {
-    std::array<Vec3, 8> corners{};
-    size_t index = 0;
-    for (int z = 0; z < 2; ++z) {
-        for (int y = 0; y < 2; ++y) {
-            for (int x = 0; x < 2; ++x) {
-                const Vec3 ndc = {
-                    x == 0 ? -1.0f : 1.0f,
-                    y == 0 ? -1.0f : 1.0f,
-                    z == 0 ? 0.0f : 1.0f
-                };
-                corners[index++] = projectPoint(invViewProj, ndc);
-            }
+// Macierze map cieni tej klatki: kaskady słońca i widoki reflektorów (ściany świateł punktowych liczy recordShadowPass, a
+// w shaderze wybór ściany).
+void Renderer::RendererImpl::updateShadowMatrices(const RenderView& view, const Matrix4& invViewProj) {
+    sunCascades_.beginFrame(view, cameraFrustumCorners(invViewProj));
+    if (sunLightIndex_ >= 0) {
+        LightData& sun = storedLights_[sunLightIndex_];
+        sunCascades_.aim({sun.direction[0], sun.direction[1], sun.direction[2]});
+        for (uint32_t c = 0; c < sunCascades_.count(); ++c) sun.lightViewProj[c] = sunCascades_.matrix(c);
+        Profiler::get().count("daleka kaskada z poprzedniej klatki (procent)", sunCascades_.farReused() ? 100.0 : 0.0);
+    } else {
+        sunCascades_.skip();
+    }
+    for (const LocalShadowSlots::Slot& slot : localShadowSlots_.slots()) {
+        if (!slot.used) continue;
+        LightData& l = storedLights_[slot.lightIndex];
+        if (static_cast<int>(l.direction[3]) != 3) continue;
+        l.lightViewProj[0] = spotShadowMatrix({l.position[0], l.position[1], l.position[2]},
+                                              {l.direction[0], l.direction[1], l.direction[2]}, l.params[1],
+                                              l.params[2] * kLightReachFactor);
+    }
+}
+
+// Obszary cieni tej klatki dla ekstrakcji następnej: odrzuci nimi komórki obiektów, które nie mogą rzucić cienia w kadr.
+void Renderer::RendererImpl::updateShadowCullVolumes(const RenderView& view) {
+    ShadowCullVolumes& volumes = shadowCullVolumes_;
+    volumes.valid = true;
+    volumes.shadowsEnabled = shadowsEnabled();
+    // Geometria poza kadrem do BVH: w zasięgu cieni słońca (gra dopasowuje go do swojej skali), ENGINE_RT_REACH wygrywa.
+    static const std::optional<double> rtReach = env::number("ENGINE_RT_REACH");
+    volumes.rayTracingReach = rtAnyActive() ? static_cast<float>(rtReach.value_or(sunCascades_.reach())) : 0.0f;
+    volumes.cameraView = view.view;
+    volumes.sunCascades.clear();
+    volumes.sunReceivers.clear();
+    volumes.localLights.clear();
+    if (sunLightIndex_ >= 0) {
+        for (uint32_t c = 0; c < sunCascades_.count(); ++c) {
+            // Świeża macierz także dla kaskady użytej ponownie - następne rysowanie będzie z nowego widoku.
+            volumes.sunCascades.push_back(sunCascades_.freshMatrix(c));
+            volumes.sunReceivers.push_back(sunCascades_.receivers(c));
         }
     }
-    return corners;
+    for (const LocalShadowSlots::Slot& slot : localShadowSlots_.slots()) {
+        if (!slot.used) continue;
+        const LightData& l = storedLights_[slot.lightIndex];
+        volumes.localLights.push_back({{l.position[0], l.position[1], l.position[2]}, l.params[2] * kLightReachFactor});
+    }
 }
 
 // Tablica map cieni (warstwy: kaskady słońca + atlas świateł lokalnych), format D32, widoki na całość i na warstwy,
 // sampler z porównaniem głębokości (sprzętowy PCF).
 void Renderer::RendererImpl::createShadowResources() {
     VkDevice device = vulkanContext_->device();
-    VkPhysicalDevice pd = vulkanContext_->physicalDevice();
 
     shadowMapImage_ = VulkanImage::create2D(vulkanContext_, kShadowMapSize, kShadowMapSize, 1,
         VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -708,7 +546,7 @@ void Renderer::RendererImpl::createShadowResources() {
     registerTextureInBindless("shadow_map", shadowMapView_, shadowSampler_.handle());
 
     // Binding 2 setu 0: mapa cieni z samplerem porównującym (poza tablicą bindless).
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (uint32_t i = 0; i < kMaxFrames; i++) {
         writeBindlessImage(static_cast<uint32_t>(i), 0, shadowMapView_, shadowSampler_.handle(),
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 2);
     }

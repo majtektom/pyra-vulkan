@@ -231,10 +231,10 @@ void SettlersApp::runUiTestStep() {
         {
             // Zmiana filtra tekstur w trakcie gry: bez vkDeviceWaitIdle - nowe samplery, podmiana deskryptorów
             // klatka po klatce, stare samplery niszczone po klatkach w locie (sprawdzane walidacją Vulkan).
-            const TextureFilter was = engine_.getTextureFilter();
-            engine_.setTextureFilter(TextureFilter::Linear);
-            engine_.setTextureFilter(was);
-            uiCheck("zmiana filtra tekstur w trakcie gry", engine_.getTextureFilter() == was);
+            const TextureFilter was = engine_.getRenderer()->getTextureFilter();
+            engine_.getRenderer()->setTextureFilter(TextureFilter::Linear);
+            engine_.getRenderer()->setTextureFilter(was);
+            uiCheck("zmiana filtra tekstur w trakcie gry", engine_.getRenderer()->getTextureFilter() == was);
         }
         aiFogTest();
         staleRefTest();
@@ -304,14 +304,14 @@ void SettlersApp::runUiTestStep() {
         if (subWindow_ != settingsWindow_) openSubWindow(settingsWindow_, pauseWindow_);
         uiFogOfWarBefore_ = world_->fogOfWar;
         world_->fogOfWar = true;
-        uiCheck("mgła liniowa domyślnie włączona", settings_.linearFog && engine_.isFogEnabled());
+        uiCheck("mgła liniowa domyślnie włączona", settings_.linearFog && engine_.getRenderer()->isFogEnabled());
         pushMouseMotion(static_cast<float>(settingsWindow_->x() + 22), static_cast<float>(settingsWindow_->y() + 462));
     } else if (f == 147) {
         pushMouseButton(SDL_BUTTON_LEFT, true);
     } else if (f == 149) {
         pushMouseButton(SDL_BUTTON_LEFT, false);
     } else if (f == 152) {
-        uiCheck("checkbox wyłącza mgłę liniową", !settings_.linearFog && !engine_.isFogEnabled());
+        uiCheck("checkbox wyłącza mgłę liniową", !settings_.linearFog && !engine_.getRenderer()->isFogEnabled());
         uiCheck("przełącznik mgły liniowej nie wyłącza mgły wojny", world_->fogOfWar);
         pushMouseMotion(static_cast<float>(settingsWindow_->x() + 22), static_cast<float>(settingsWindow_->y() + 462));
     } else if (f == 154) {
@@ -319,7 +319,7 @@ void SettlersApp::runUiTestStep() {
     } else if (f == 156) {
         pushMouseButton(SDL_BUTTON_LEFT, false);
     } else if (f == 159) {
-        uiCheck("checkbox włącza mgłę liniową", settings_.linearFog && engine_.isFogEnabled());
+        uiCheck("checkbox włącza mgłę liniową", settings_.linearFog && engine_.getRenderer()->isFogEnabled());
         world_->fogOfWar = uiFogOfWarBefore_;
         // Cząsteczki: domyślnie włączone; pole "Cząsteczki" (obok mgły) wyłącza cały system efektów.
         uiCheck("cząsteczki domyślnie włączone (10 emiterów efektów pracy)",
@@ -361,7 +361,7 @@ void SettlersApp::runUiTestStep() {
         pushKey(SDL_SCANCODE_ESCAPE, false);
     } else if (f == 187) {
         uiCheck("ESC zamyka sterowanie", subWindow_ == nullptr && mode_ == Mode::Pause);
-        engine_.setWindowSize(static_cast<uint32_t>(uiOrigW_), static_cast<uint32_t>(uiOrigH_));
+        engine_.getPlatform()->setWindowSize(static_cast<uint32_t>(uiOrigW_), static_cast<uint32_t>(uiOrigH_));
         // Przycisk prędkości w pauzie
         uiSpeedBefore_ = gameSpeed_;
     } else if (f == 215) {

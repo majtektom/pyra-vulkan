@@ -2,6 +2,7 @@
 #include <type_traits>
 
 #include "render/backend/debug_utils.h"
+#include "render/backend/vk_check.h"
 
 #include <cstdint>
 #include <string>

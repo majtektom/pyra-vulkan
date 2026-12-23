@@ -7,8 +7,8 @@
 #include "camera/fly_camera.h"
 #include "core/entity.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "physics_demo.h"
 #include "scene/scene.h"
 

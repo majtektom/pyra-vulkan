@@ -166,7 +166,7 @@ Pełny przykład integracji: menu główne, pauza, ustawienia, kilka map, ECS,
 modele, teren, ocean, GUI, dźwięk. To dobry punkt wyjścia dla własnej gry
 „sandbox”.
 
-Mapy wczytuje `Engine::loadMap` (sekcje `static_models_3ds`, `characters_md2`,
+Mapy wczytuje `JsonMap::load` (sekcje `static_models_3ds`, `characters_md2`,
 `gltf_models`, `gltf_skinned_models`); każdy wpis `gltf_skinned_models` tworzy
 własny model. W `fog` klucz `volumetric` wybiera mgłę wolumetryczną (`true`)
 albo liniową (`false`).
@@ -210,10 +210,10 @@ Dopisz `add_subdirectory(14_moja_gra)` w `examples/CMakeLists.txt`.
 ```cpp
 Engine engine;
 if (!engine.initialize("Moja gra", 1440, 900)) return 1;
-engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
-engine.setLightingEnabled(true);
-engine.setShadowsEnabled(true);
-engine.configureDirectionalShadow(1200.0f);
+engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
+engine.getRenderer()->setLightingEnabled(true);
+engine.getRenderer()->setShadowsEnabled(true);
+engine.getRenderer()->configureDirectionalShadow(1200.0f);
 ```
 
 ### 3. Scena i kamera

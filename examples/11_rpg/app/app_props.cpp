@@ -6,7 +6,7 @@
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
 

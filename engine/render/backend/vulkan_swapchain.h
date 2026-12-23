@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 #include <vector>
 #include <memory>
+#include <optional>
 #include "render/backend/vulkan_context.h"
 #include "render/backend/vulkan_image.h"
 
@@ -50,15 +51,16 @@ public:
     /**
      * @brief Pobiera indeks następnego dostępnego obrazu, na którym możemy rysować w bieżącej klatce.
      * @param signalSemaphore Semafor, który zostanie zasygnalizowany przez GPU, gdy obraz będzie gotowy do zapisu.
-     * @return Indeks wolnego bufora w swapchainie.
+     * @return Indeks wolnego bufora; std::nullopt - swapchain nie pasuje już do okna (zmiana rozmiaru) i trzeba go
+     *         odtworzyć. To zwykła sytuacja, więc nie wyjątek; wyjątek oznacza prawdziwy błąd (np. utratę karty).
      */
-    uint32_t acquireNextImage(VkSemaphore signalSemaphore);
+    std::optional<uint32_t> acquireNextImage(VkSemaphore signalSemaphore);
     
     /**
      * @brief Zgłasza narysowaną klatkę do prezentacji na ekranie (wysyła do monitora).
      * @param imageIndex Indeks bufora swapchaina do wyświetlenia.
      * @param waitSemaphore Semafor, na który prezentacja musi poczekać (GPU musi skończyć rysować).
-     * @return Zwraca true w przypadku sukcesu lub false jeśli swapchain wymaga przebudowania.
+     * @return Zwraca true w przypadku sukcesu lub false jeśli swapchain wymaga przebudowania. Inny błąd - wyjątek.
      */
     bool present(uint32_t imageIndex, VkSemaphore waitSemaphore);
  

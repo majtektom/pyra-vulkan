@@ -5,11 +5,11 @@
 #include <cctype>
 #include <limits>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/logger.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "object/gltf/model_gltf.h"
 #include "object/model_3ds.h"
 #include "render/renderer.h"
@@ -35,11 +35,9 @@ void growBounds(StaticModel& m, const MeshData& mesh, bool& first) {
 
 StaticModel loadStaticModel3ds(Engine& engine, const std::string& path, const std::string& fallbackTexture, bool disableAlpha) {
     StaticModel out;
-    Model3ds model;
-    if (!model.load(path)) {
-        LOG_WARN("nie udało się wczytać 3DS: {}", path);
-        return out;
-    }
+    const std::optional<Model3ds> loaded = load3dsModel(path);
+    if (!loaded) return out;   // przyczyna jest już w logu
+    const Model3ds& model = *loaded;
     Renderer* renderer = engine.getRenderer();
     MaterialManager* materials = engine.getMaterialManager();
     auto makeOpaque = [](Material& m) {
@@ -49,9 +47,9 @@ StaticModel loadStaticModel3ds(Engine& engine, const std::string& path, const st
     };
 
     std::vector<MaterialHandle> handles;
-    for (size_t i = 0; i < model.materialList.size(); ++i) {
-        const auto& src = *model.materialList[i];
-        Material material = Convert3dsMaterialToEngineMaterial(src);
+    for (size_t i = 0; i < model.materials.size(); ++i) {
+        const auto& src = model.materials[i];
+        Material material = materialFrom3ds(src);
         material.name = "static_3ds_mat_" + std::to_string(i) + "_" + path;
         if (disableAlpha) makeOpaque(material);
         // Tekstura z alfą (liście, kępy trawy) przy nieprzezroczystym materiale: odcięcie alfy w G-Bufferze zamiast
@@ -79,8 +77,8 @@ StaticModel loadStaticModel3ds(Engine& engine, const std::string& path, const st
     // (każda gałązka osobno) - bez scalania 100 drzew to ~9000 rysowań na klatkę, po scaleniu ~200.
     std::vector<MeshData> merged(std::max<size_t>(1, handles.size()));
     bool first = true;
-    for (size_t i = 0; i < model.objectList.size(); ++i) {
-        const auto& object = *model.objectList[i];
+    for (size_t i = 0; i < model.objects.size(); ++i) {
+        const auto& object = model.objects[i];
         if (object.mesh.vertices.empty()) continue;
         const int index = object.materialIndex;
         const size_t slot = (index >= 0 && index < static_cast<int>(merged.size())) ? static_cast<size_t>(index) : 0;

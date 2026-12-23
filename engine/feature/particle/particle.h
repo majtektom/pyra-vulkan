@@ -1,13 +1,10 @@
 #pragma once
 
 #include <array>
-#include <vector>
+#include <cstddef>
 #include "core/math.h"
 
 namespace engine3d::particles {
-
-class ParticleEvent;
-class ParticleEmitter;
 
 struct Particle {
     Vec3 pos;
@@ -27,10 +24,7 @@ struct Particle {
     float mass_time = 0;
     float lifeTime = 3;
     float age = 0;
-    float ageEvent = 0;
-
-    using EventList = std::vector<ParticleEvent*>;
-    EventList::iterator iter_event;
+    std::size_t nextEvent = 0;   // numer pierwszego zdarzenia emitera, które jeszcze nie zaszło
 };
 
 } // namespace engine3d::particles

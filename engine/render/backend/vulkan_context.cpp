@@ -16,6 +16,21 @@
 namespace engine3d {
 
 namespace {
+
+// Rozszerzenia, które zna karta. Rozszerzenie opcjonalne wolno włączyć (vkCreateDevice) tylko, gdy jest na tej liście.
+std::vector<VkExtensionProperties> deviceExtensionsOf(VkPhysicalDevice device) {
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> extensions(count);
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data());
+    return extensions;
+}
+
+// Czy lista z deviceExtensionsOf zawiera rozszerzenie o tej nazwie.
+bool hasExtension(const std::vector<VkExtensionProperties>& extensions, const char* name) {
+    return std::any_of(extensions.begin(), extensions.end(),
+                       [name](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+}
     // Nazwa warstwy walidacyjnej Vulkana (Khronos Validation Layer).
     // Warstwy walidacyjne przechwytują błędy wywołań API, sprawdzają poprawność parametrów
     // i pomagają wykrywać wycieki pamięci GPU oraz naruszenia specyfikacji Vulkan.
@@ -340,7 +355,7 @@ void VulkanContext::setupDebugMessenger() {
              synchronizationValidationEnabled_ ? "WŁĄCZONA (validate_sync)" : "wyłączona");
 }
 
-// Wybór karty graficznej: tylko urządzenia z Vulkan >= 1.3, wymaganymi funkcjami (dynamic rendering, bindless,
+// Wybór karty graficznej: tylko urządzenia z Vulkan >= 1.4, wymaganymi funkcjami (dynamic rendering, bindless,
 // timeline semaphore), kolejkami rysowania i prezentacji oraz swapchainem. Z pasujących - najpierw karta dedykowana
 // (np. obok jest też programowy llvmpipe albo zintegrowane GPU), potem zintegrowana, na końcu reszta.
 void VulkanContext::pickPhysicalDevice() {
@@ -366,15 +381,9 @@ void VulkanContext::pickPhysicalDevice() {
         if (props.apiVersion < VK_API_VERSION_1_4) why = "Vulkan < 1.4";
         if (why.empty() && !findQueueFamilies(device, surface_).isComplete()) why = "brak kolejek rysowania/prezentacji";
         if (why.empty()) {
-            uint32_t extCount = 0;
-            vkEnumerateDeviceExtensionProperties(device, nullptr, &extCount, nullptr);
-            std::vector<VkExtensionProperties> exts(extCount);
-            vkEnumerateDeviceExtensionProperties(device, nullptr, &extCount, exts.data());
-            auto hasExt = [&](const char* need) {
-                return std::any_of(exts.begin(), exts.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, need) == 0; });
-            };
+            const std::vector<VkExtensionProperties> extensions = deviceExtensionsOf(device);
             for (const char* need : kDeviceExtensions) {
-                if (!hasExt(need)) why = std::string("brak rozszerzenia ") + need;
+                if (!hasExtension(extensions, need)) why = std::string("brak rozszerzenia ") + need;
             }
         }
         if (why.empty()) {
@@ -535,19 +544,10 @@ void VulkanContext::createLogicalDevice() {
     // Śledzenie promieni (opcjonalne): struktury przyspieszające (BVH trójkątów sceny budowane przez sterownik) i
     // zapytania o promień z dowolnego shadera (ray query - bez osobnego potoku RT). Potrzebne też adresy buforów
     // (budowa BVH czyta wierzchołki po adresie). ENGINE_RAYTRACING=0 - bez RT (porównanie, starsza karta).
-    bool rtExtensions = false;
-    {
-        uint32_t count = 0;
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
-        std::vector<VkExtensionProperties> available(count);
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
-        auto has = [&](const char* name) {
-            return std::any_of(available.begin(), available.end(),
-                               [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
-        };
-        rtExtensions = has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
-                       has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-    }
+    const std::vector<VkExtensionProperties> available = deviceExtensionsOf(physicalDevice_);
+    const bool rtExtensions = hasExtension(available, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+                              hasExtension(available, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+                              hasExtension(available, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedAs{};
     supportedAs.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     VkPhysicalDeviceRayQueryFeaturesKHR supportedRq{};
@@ -623,16 +623,7 @@ void VulkanContext::createLogicalDevice() {
 
     // Zgrubne cieniowanie (VRS) - opcjonalne rozszerzenie: potoki gładkich efektów (niebo, mgła) liczą shader raz na
     // blok 2 x 2 piksele (GraphicsPipelineBuilder::coarseShading). Włączamy tylko szybkość z potoku.
-    bool shadingRateExtension = false;
-    {
-        uint32_t count = 0;
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
-        std::vector<VkExtensionProperties> available(count);
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
-        for (const auto& e : available) {
-            if (std::strcmp(e.extensionName, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME) == 0) shadingRateExtension = true;
-        }
-    }
+    const bool shadingRateExtension = hasExtension(available, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     VkPhysicalDeviceFragmentShadingRateFeaturesKHR supportedRate{};
     supportedRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
     if (shadingRateExtension) {
@@ -654,21 +645,10 @@ void VulkanContext::createLogicalDevice() {
     // poza buforem daje 0, zapis jest pomijany (wymaga starego robustBufferAccess, sprawdzanie granic przy każdym
     // odczycie). ENGINE_ROBUSTNESS=0|1|2 (domyślnie 1). To siatka bezpieczeństwa, nie zamiennik poprawnego kodu.
     const int robustLevel = std::clamp(env::integer("ENGINE_ROBUSTNESS").value_or(1), 0, 2);
-    const char* robustExtension = nullptr;
-    {
-        uint32_t count = 0;
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
-        std::vector<VkExtensionProperties> available(count);
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
-        for (const auto& e : available) {
-            if (std::strcmp(e.extensionName, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME) == 0) robustExtension = VK_KHR_ROBUSTNESS_2_EXTENSION_NAME;
-        }
-        if (!robustExtension) {
-            for (const auto& e : available) {
-                if (std::strcmp(e.extensionName, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == 0) robustExtension = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
-            }
-        }
-    }
+    // Ta sama funkcja ma dwie nazwy: nowszą KHR i starszą EXT (starsze sterowniki).
+    const char* robustExtension = hasExtension(available, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME) ? VK_KHR_ROBUSTNESS_2_EXTENSION_NAME
+                                : hasExtension(available, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) ? VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
+                                                                                              : nullptr;
     VkPhysicalDeviceRobustness2FeaturesKHR supportedRobust{};
     supportedRobust.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR;
     if (robustExtension && robustLevel > 0) {
@@ -700,18 +680,8 @@ void VulkanContext::createLogicalDevice() {
     createInfo.pEnabledFeatures = &features;
     // Rozszerzenia urządzenia: wymagane + opcjonalne VK_EXT_hdr_metadata (jasność ekranu HDR dla telewizora).
     std::vector<const char*> deviceExtensions = kDeviceExtensions;
-    {
-        uint32_t count = 0;
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, nullptr);
-        std::vector<VkExtensionProperties> available(count);
-        vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &count, available.data());
-        for (const auto& e : available) {
-            if (std::strcmp(e.extensionName, VK_EXT_HDR_METADATA_EXTENSION_NAME) == 0) {
-                deviceExtensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
-                hdrMetadataEnabled_ = true;
-            }
-        }
-    }
+    hdrMetadataEnabled_ = hasExtension(available, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    if (hdrMetadataEnabled_) deviceExtensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (fragmentShadingRateEnabled_) deviceExtensions.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     if (robustEnabled) deviceExtensions.push_back(robustExtension);
     if (rayQueryEnabled_) {

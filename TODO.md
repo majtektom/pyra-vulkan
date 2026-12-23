@@ -141,7 +141,7 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   walidacji albo zły obraz; mamy już obejście tylko dla formatów
   skompresowanych. Miejsce: `engine/render/vulkan_util.cpp:340`; wzorzec:
   tutorial `29_mipmapping.cpp`.
-- [x] Prosty benchmark/CLI do regresji wydajności - zrobione: `ENGINE_BENCHMARK=<s>` (`core/benchmark.h`),
+- [x] Prosty benchmark/CLI do regresji wydajności - zrobione: `ENGINE_BENCHMARK=<s>` (`app/benchmark.h`),
   `tools/bench_compare.py`. Było: (rozgrzewka, pomiar klatek,
   zapis CSV) obok istniejącego profilera.
   Dlaczego: porównywanie „przed/po” na tej samej scenie bez ręcznego
@@ -163,13 +163,13 @@ Uwaga: persystentny `VkPipelineCache` - zrobiony (sekcja 6).
   i chropowatości z prawdziwego środowiska. Wzorzec:
   `examples/pbribl/pbribl.cpp` (generatory LUT 512, irradiance 64,
   prefilter 512 z mipmapami roughness).
-- [x] Bloom jako uzupełnienie HDR z sekcji 3 - `renderer_bloom.cpp` +
+- [x] Bloom jako uzupełnienie HDR z sekcji 3 - `bloom.cpp` +
   `post/bloom.hlsl`: próg jasności i miękkie przejście, obraz w połowie
   rozdzielczości, naprzemienne rozmycia H/V (2 pary), dodawany w
   `tonemap.hlsl` przed krzywą. `ENGINE_BLOOM=0` wyłącza.
   Zostaje: downsample/upsample z łańcuchem mip i lepsza normalizacja.
   Wzorzec do rozwoju: `examples/bloom/bloom.cpp` i `examples/hdr/hdr.cpp`.
-- [x] AO na G-Bufferze - zrobione jako GTAO (`renderer_ao.cpp`, `ao/gtao.hlsl`).
+- [x] AO na G-Bufferze - zrobione jako GTAO (`ambient_occlusion.cpp`, `ao/gtao.slang`).
   Dlaczego: mamy pozycję świata i normalną w G-Bufferze, więc AO poprawia
   kontakt obiektów bez zmiany formatu G-Buffera. Wzorzec:
   `examples/ssao/ssao.cpp` (kernel w hemisferze + szum, specialization

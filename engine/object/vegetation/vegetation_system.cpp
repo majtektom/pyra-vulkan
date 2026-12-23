@@ -1,7 +1,7 @@
 #include "object/vegetation/vegetation_system.h"
 #include "core/entity.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "object/terrain/terrain_placement_component.h"
 #include "render/material_manager.h"
 #include "render/material_system.h"
@@ -13,9 +13,7 @@
 namespace engine3d {
 
 // System roślinności (prosty - pojedyncze encje): siatki trawy/krzewów z kartek, rozmieszczanie losowe na terenie.
-VegetationSystem::VegetationSystem(MeshManager& meshManager, MaterialManager& materialManager,
-                                   MaterialSystem& materialSystem)
-    : meshManager_(meshManager), materialManager_(materialManager), materialSystem_(materialSystem) {
+VegetationSystem::VegetationSystem() {
     rng_.seed(std::random_device{}());
 }
 

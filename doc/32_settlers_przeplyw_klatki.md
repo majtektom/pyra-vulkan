@@ -7,7 +7,7 @@ a szczegóły algorytmów są w [28](28_settlers_algorytmy.md), odpowiedzialnoś
 ## 1. Od silnika do świata
 
 ```
-Engine (pętla)                       engine/core/engine.cpp
+Engine (pętla)                       engine/app/engine.cpp
  └─ onUpdate(dt)  ->  SettlersApp::update            app_core.cpp
      ├─ wejście gracza, kamera, HUD                  app_input.cpp, app_hud.cpp
      └─ advanceSimulation(dt)                        app_core.cpp

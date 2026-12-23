@@ -1,26 +1,26 @@
 #pragma once
 
+#include <array>
+
 #include "feature/particle/types.h"
 
 namespace engine3d::particles {
 
 struct Particle;
-class ParticleEmitter;
 
-class ParticleEvent {
-public:
-    ~ParticleEvent() {}
+/**
+ * @brief Zmiana parametru cząsteczki w podanej chwili jej życia (linie "at" i "fade" w pliku .particle).
+ *
+ * Wartość docelowa jest losowana osobno dla każdej cząsteczki z zakresu target[i] - liczba (rozmiar, masa, czas życia)
+ * używa jednego zakresu, wektor trzech, kolor czterech.
+ */
+struct ParticleEvent {
+    float time = 0.0f;                       // chwila życia cząsteczki [s]
+    EventType type = EventType::Size;
+    ValueRange duration;                     // czas płynnego przejścia; 0 - od razu wartość docelowa
+    std::array<ValueRange, 4> target{};
 
-    float time;
-    EventType type;
-    float min_duration = 0, max_duration = 0;
-    float min_1 = 0, max_1 = 0;
-    float min_2 = 0, max_2 = 0;
-    float min_3 = 0, max_3 = 0;
-    float min_4 = 0, max_4 = 0;
-
-    float GetTime() const { return time; }
-    void RunEvent(Particle* p);
+    void apply(Particle& particle) const;
 };
 
 } // namespace engine3d::particles

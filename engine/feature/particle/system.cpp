@@ -1,18 +1,16 @@
 #include "feature/particle/system.h"
 #include "feature/particle/particle_event.h"
-#include "feature/particle/particle.h"
 #include "core/asset_registry.h"
 #include "core/entity.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "render/material_manager.h"
 #include "render/material_system.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
 #include "core/types.h"
 #include "core/logger.h"
-#include "core/container_utils.h"
 #include "core/job_system.h"
 #include <cctype>
 #include <cmath>
@@ -67,8 +65,8 @@ std::string ParticleSystem::extractParen(const std::string& s) {
 }
 
 // Liczba z pliku: stała "2.5" (min = max) albo przedział "RealRandom(1, 3)" - losowana przy każdej cząsteczce.
-RealNumber ParticleSystem::processRealNumber(const std::string& str) {
-    RealNumber n{0, 0};
+ValueRange ParticleSystem::processRealNumber(const std::string& str) {
+    ValueRange n;
     std::string s = str;
     s.erase(0, s.find_first_not_of(" \t"));
     s.erase(s.find_last_not_of(" \t") + 1);
@@ -85,8 +83,8 @@ RealNumber ParticleSystem::processRealNumber(const std::string& str) {
 }
 
 // To samo dla liczb całkowitych ("IntRandom(a, b)").
-IntNumber ParticleSystem::processIntNumber(const std::string& str) {
-    IntNumber n{0, 0};
+IntRange ParticleSystem::processIntNumber(const std::string& str) {
+    IntRange n;
     std::string s = str;
     s.erase(0, s.find_first_not_of(" \t"));
     s.erase(s.find_last_not_of(" \t") + 1);
@@ -103,13 +101,13 @@ IntNumber ParticleSystem::processIntNumber(const std::string& str) {
 }
 
 // Wektor "XYZ(x, y, z)" - każda składowa może być stałą albo RealRandom.
-Vec3Number ParticleSystem::processVector3(const std::string& str) {
-    Vec3Number v;
+Vec3Range ParticleSystem::processVector3(const std::string& str) {
+    Vec3Range v;
     v.min = v.max = {0, 0, 0};
     std::string inside = extractParen(str);
     auto parts = splitByCommaOutsideParen(inside);
     for (size_t c = 0; c < parts.size() && c < 3; c++) {
-        RealNumber r = processRealNumber(parts[c]);
+        ValueRange r = processRealNumber(parts[c]);
         if (c == 0) { v.min.x = r.min; v.max.x = r.max; }
         else if (c == 1) { v.min.y = r.min; v.max.y = r.max; }
         else if (c == 2) { v.min.z = r.min; v.max.z = r.max; }
@@ -118,13 +116,13 @@ Vec3Number ParticleSystem::processVector3(const std::string& str) {
 }
 
 // Kolor "RGBA(r, g, b, a)" - jak wektor, 4 składowe.
-Vec4Number ParticleSystem::processVector4(const std::string& str) {
-    Vec4Number v;
+ColorRange ParticleSystem::processVector4(const std::string& str) {
+    ColorRange v;
     v.min = v.max = {0, 0, 0, 0};
     std::string inside = extractParen(str);
     auto parts = splitByCommaOutsideParen(inside);
     for (size_t c = 0; c < parts.size() && c < 4; c++) {
-        RealNumber r = processRealNumber(parts[c]);
+        ValueRange r = processRealNumber(parts[c]);
         if (c == 0) { v.min[0] = r.min; v.max[0] = r.max; }
         else if (c == 1) { v.min[1] = r.min; v.max[1] = r.max; }
         else if (c == 2) { v.min[2] = r.min; v.max[2] = r.max; }
@@ -133,47 +131,43 @@ Vec4Number ParticleSystem::processVector4(const std::string& str) {
     return v;
 }
 
-// Linia zdarzenia "czas rodzaj wartość [fade]": w chwili `czas` życia cząsteczki zmienia się jej parametr (rozmiar,
-// kolor, masa, prędkość...), płynnie przez czas przejścia.
-bool ParticleSystem::processEvent(ParticleEmitter* emitter, float fadeMin, float fadeMax, const std::string& line) {
-    ParticleEvent* e = nullptr;
-    std::string s = line;
-    s.erase(0, s.find_first_not_of(" \t"));
-
-    std::stringstream ss(s);
-    float time;
-    ss >> time;
+// Linia zdarzenia "czas parametr = wartość": w chwili `czas` życia cząsteczki zmienia się jej parametr (rozmiar,
+// kolor, masa, prędkość...), płynnie przez `fade` sekund. false - linia niezrozumiała (zdarzenie pominięte).
+bool ParticleSystem::processEvent(ParticleEmitter& emitter, float fade, const std::string& line) {
+    std::stringstream ss(line);
+    ParticleEvent event;
+    event.duration = {fade, fade};
+    if (!(ss >> event.time)) return false;
 
     std::string rest;
     std::getline(ss, rest);
-    rest.erase(0, rest.find_first_not_of(" \t"));
+    const size_t equals = rest.find('=');
+    if (equals == std::string::npos) return false;
+    std::string parameter;
+    std::stringstream(rest.substr(0, equals)) >> parameter;
+    const std::string value = rest.substr(equals + 1);
 
-    size_t eqPos = rest.find('=');
-    if (eqPos == std::string::npos) return false;
-    std::string varName = rest.substr(0, eqPos);
-    std::string varValue = rest.substr(eqPos + 1);
-    varValue.erase(0, varValue.find_first_not_of(" \t"));
+    const auto setVector = [&](EventType type) {
+        const Vec3Range range = processVector3(value);
+        event.type = type;
+        event.target = {{{range.min.x, range.max.x}, {range.min.y, range.max.y}, {range.min.z, range.max.z}}};
+    };
+    const auto setNumber = [&](EventType type) {
+        event.type = type;
+        event.target[0] = processRealNumber(value);
+    };
+    if (parameter == "size") setNumber(EventType::Size);
+    else if (parameter == "lifeTime") setNumber(EventType::LifeTime);
+    else if (parameter == "mass") setNumber(EventType::Mass);
+    else if (parameter == "position") setVector(EventType::Position);
+    else if (parameter == "velocity") setVector(EventType::Velocity);
+    else if (parameter == "color") {
+        const ColorRange range = processVector4(value);
+        event.type = EventType::Color;
+        for (size_t c = 0; c < 4; ++c) event.target[c] = {range.min[c], range.max[c]};
+    } else return false;
 
-    if (varName.empty()) return false;
-
-         if (varName == "size")     { auto n = processRealNumber(varValue); e = new ParticleEvent(); e->type = EVENT_SIZE; e->min_1 = n.min; e->max_1 = n.max; }
-    else if (varName == "lifeTime") { auto n = processRealNumber(varValue); e = new ParticleEvent(); e->type = EVENT_LIFETIME; e->min_1 = n.min; e->max_1 = n.max; }
-    else if (varName == "mass")     { auto n = processRealNumber(varValue); e = new ParticleEvent(); e->type = EVENT_MASS; e->min_1 = n.min; e->max_1 = n.max; }
-    else if (varName == "position") { auto n = processVector3(varValue); e = new ParticleEvent(); e->type = EVENT_POSITION;
-        e->min_1 = n.min.x; e->min_2 = n.min.y; e->min_3 = n.min.z;
-        e->max_1 = n.max.x; e->max_2 = n.max.y; e->max_3 = n.max.z; }
-    else if (varName == "velocity") { auto n = processVector3(varValue); e = new ParticleEvent(); e->type = EVENT_VELOCITY;
-        e->min_1 = n.min.x; e->min_2 = n.min.y; e->min_3 = n.min.z;
-        e->max_1 = n.max.x; e->max_2 = n.max.y; e->max_3 = n.max.z; }
-    else if (varName == "color")    { auto n = processVector4(varValue); e = new ParticleEvent(); e->type = EVENT_COLOR;
-        e->min_1 = n.min[0]; e->min_2 = n.min[1]; e->min_3 = n.min[2]; e->min_4 = n.min[3];
-        e->max_1 = n.max[0]; e->max_2 = n.max[1]; e->max_3 = n.max[2]; e->max_4 = n.max[3]; }
-
-    if (!e) return false;
-    e->time = time;
-    e->min_duration = fadeMin;
-    e->max_duration = fadeMax;
-    emitter->addEvent(e);
+    emitter.addEvent(event);
     return true;
 }
 
@@ -188,54 +182,49 @@ bool ParticleSystem::destroy() {
     }
     meshNames_.clear();
     initialized_ = false;
-    deleteAllPointers(emitters_);
-    emittersBegin_ = emitters_.begin();
-    emittersEnd_ = emitters_.end();
+    emitters_.clear();
     return true;
 }
 
 std::string ParticleSystem::infoParticles(int index) {
     if (emitters_.size() > static_cast<size_t>(index)) {
-        ParticleEmitter* e = *(emitters_.begin() + index);
-        return e->name() + ", maks=" + std::to_string(e->numParticles())
-            + ", aktywne=" + std::to_string(e->particles_ ? e->particles_->GetNumUsedElements() : 0);
+        const ParticleEmitter& e = *emitters_[static_cast<size_t>(index)];
+        return e.name() + ", maks=" + std::to_string(e.numParticles()) + ", aktywne=" + std::to_string(e.aliveCount());
     }
     return "";
 }
 
 void ParticleSystem::update(float time, const Vec3&, const Vec3&) {
-    for (auto* e : emitters_) e->update(time);
+    for (const auto& e : emitters_) e->update(time);
 }
 
 void ParticleSystem::updateParallel(float time) {
-    for (auto* e : emitters_) e->updateParallel(time, jobSystem_);
+    for (const auto& e : emitters_) e->updateParallel(time, jobSystem_);
 }
 
 ParticleEmitter* ParticleSystem::findEmitter(const std::string& name) {
-    for (auto* e : emitters_) {
-        if (e && e->name() == name) return e;
+    for (const auto& e : emitters_) {
+        if (e->name() == name) return e.get();
     }
     return nullptr;
 }
 
 ParticleEmitter* ParticleSystem::addEmitter(const EmitterSettings& settings) {
-    auto* e = new ParticleEmitter();
-    e->configure(settings);
-    emitters_.push_back(e);
-    return e;
+    emitters_.push_back(std::make_unique<ParticleEmitter>());
+    emitters_.back()->configure(settings);
+    return emitters_.back().get();
 }
 
 ParticleEmitter* ParticleSystem::addEmitter(const std::string& name) {
-    auto* e = new ParticleEmitter();
-    e->setName(name);
-    emitters_.push_back(e);
-    return e;
+    emitters_.push_back(std::make_unique<ParticleEmitter>());
+    emitters_.back()->setName(name);
+    return emitters_.back().get();
 }
 
 // Emiter po numerze (nullptr - poza zakresem).
 ParticleEmitter* ParticleSystem::getEmitter(int index) {
     if (index < 0 || index >= static_cast<int>(emitters_.size())) return nullptr;
-    return emitters_[index];
+    return emitters_[static_cast<size_t>(index)].get();
 }
 
 // Następna niepusta linia pliku (bez komentarzy i białych znaków na brzegach).
@@ -295,24 +284,15 @@ bool ParticleSystem::load(const std::string& file) {
             LOG_ERROR("[ParticleSystem] brak '{{' po nazwie cząsteczek w {}", file);
             return false;
         }
-        auto* emitter = new ParticleEmitter();
-        emitter->name_ = name;
-        readEmitterBlock(in, emitter);
-        if (!emitter->createParticles()) {
-            LOG_ERROR("[ParticleSystem] błąd tworzenia cząsteczek emitera {} w {}", name, file);
-            delete emitter;
-            return false;
-        }
-        emitters_.push_back(emitter);
+        ParticleEmitter* emitter = addEmitter(name);
+        readEmitterBlock(in, *emitter);
+        emitter->createParticles();
     }
-
-    emittersBegin_ = emitters_.begin();
-    emittersEnd_ = emitters_.end();
     return true;
 }
 
 // Linie emitera aż do "}": właściwości "nazwa = wartość" oraz zdarzenia "fade ... at ..." / "at ...".
-void ParticleSystem::readEmitterBlock(std::istream& in, ParticleEmitter* emitter) {
+void ParticleSystem::readEmitterBlock(std::istream& in, ParticleEmitter& emitter) {
     float fadeTime = 0.0f;   // czas przejścia z ostatniego "fade" (dla następnego "at")
     bool pendingFade = false;
     std::string line;
@@ -334,13 +314,13 @@ void ParticleSystem::readEmitterBlock(std::istream& in, ParticleEmitter* emitter
             std::stringstream(rest) >> fadeTime;
             pendingFade = true;
             if (const size_t at = rest.find("at"); at != std::string::npos) {
-                processEvent(emitter, fadeTime, fadeTime, rest.substr(at + 2));
+                processEvent(emitter, fadeTime, rest.substr(at + 2));
                 pendingFade = false;
             }
         } else if (name == "at") {
             // "at <czas> <właściwość> = ..." - zmiana w danej chwili życia cząsteczki (płynna po "fade").
             const float t = pendingFade ? fadeTime : 0.0f;
-            processEvent(emitter, t, t, line.substr(line.find("at") + 2));
+            processEvent(emitter, t, line.substr(line.find("at") + 2));
             pendingFade = false;
         } else {
             applyEmitterProperty(emitter, name, value);
@@ -349,36 +329,36 @@ void ParticleSystem::readEmitterBlock(std::istream& in, ParticleEmitter* emitter
 }
 
 // Jedno ustawienie emitera z pliku efektu ("nazwa = wartość"): liczba cząsteczek, tempo, grawitacja, tekstura...
-void ParticleSystem::applyEmitterProperty(ParticleEmitter* e, const std::string& name, const std::string& value) {
+void ParticleSystem::applyEmitterProperty(ParticleEmitter& e, const std::string& name, const std::string& value) {
     if (name == "numparticles") {
-        e->numParticles_ = processIntNumber(value).min;
+        e.numParticles_ = processIntNumber(value).min;
     } else if (name == "emitrate") {
-        e->emitRate_ = processIntNumber(value).min;
+        e.emitRate_ = processIntNumber(value).min;
     } else if (name == "gravity") {
-        e->gravity_ = processVector3(value).min;
+        e.gravity_ = processVector3(value).min;
     } else if (name == "texture") {
         std::string path = value;
         path.erase(0, path.find_first_not_of(" \t\""));
         path.erase(path.find_last_not_of(" \t\"") + 1);
-        e->texturePath_ = path;
+        e.texturePath_ = path;
     } else if (name == "size") {
         const auto n = processRealNumber(value);
-        e->setSize(n.min, n.max);
+        e.setSize(n.min, n.max);
     } else if (name == "position") {
         const auto n = processVector3(value);
-        e->setPosition(n.min, n.max);
+        e.setPosition(n.min, n.max);
     } else if (name == "velocity") {
         const auto n = processVector3(value);
-        e->setVelocity(n.min, n.max);
+        e.setVelocity(n.min, n.max);
     } else if (name == "lifeTime") {
         const auto n = processRealNumber(value);
-        e->setLifeTime(n.min, n.max);
+        e.setLifeTime(n.min, n.max);
     } else if (name == "mass") {
         const auto n = processRealNumber(value);
-        e->setMass(n.min, n.max);
+        e.setMass(n.min, n.max);
     } else if (name == "color") {
         const auto n = processVector4(value);
-        e->setColor(n.min, n.max);
+        e.setColor(n.min, n.max);
     }
 }
 
@@ -405,8 +385,7 @@ void ParticleSystem::initialize(Scene& scene,
     const std::string prefix = systemCounter++ == 0 ? std::string{} : "s" + std::to_string(systemCounter - 1) + "_";
 
     for (int ei = 0; ei < static_cast<int>(emitters_.size()); ei++) {
-        auto* e = emitters_[ei];
-        if (!e) continue;
+        ParticleEmitter* e = emitters_[static_cast<size_t>(ei)].get();
 
         int numP = e->numParticles();
         if (numP <= 0) continue;

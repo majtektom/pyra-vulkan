@@ -251,12 +251,12 @@ Zasady:
 
 Kolejność lektury dla nowej osoby:
 
-1. `engine/core/engine.h` + `engine.cpp` — pętla i orkiestracja.
+1. `engine/app/engine.h` + `engine.cpp` — pętla i orkiestracja.
 2. `engine/scene/scene.h` + `engine/core/entity.h` — model świata.
 3. `engine/scene/*_system.cpp` — co dzieje się z danymi przed renderem.
 4. `engine/render/renderer.h` + `renderer_core.cpp` — wejście renderera.
 5. `engine/render/renderer_impl.h` — komplet stanu i podział przebiegów.
-6. `engine/core/mesh_manager.*`, `engine/render/material_*` — zasoby GPU.
+6. `engine/render/mesh_manager.*`, `engine/render/material_*` — zasoby GPU.
 7. `engine/shaders/shared/*.slang` — wspólna matematyka oświetlenia.
 
 Dopiero potem przykłady (`examples/`), zaczynając od `01`, `03`, `07`, `10`.

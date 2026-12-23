@@ -149,7 +149,7 @@ constexpr float kTorchLightRange = 8.0f;          // pochodnia przy wejściu do 
 constexpr float kTorchDayIntensity = 1.0f;
 constexpr float kTorchNightIntensity = 6.0f;
 constexpr float kLampsOnDaylight = 0.45f;         // poniżej tej jasności dnia zapalają się latarnie i okna
-constexpr float kFogLightGlow = 12.0f;            // poświata lamp w mgle (Engine::setVolumetricFogLightGlow)
+constexpr float kFogLightGlow = 12.0f;            // poświata lamp w mgle (JsonMap::setVolumetricFogLightGlow)
 
 // --- Czas gry: doba i pory dnia ---
 constexpr float kDayLengthSeconds = 1200.0f;   // pełna doba (24 h gry) trwa 20 minut

@@ -1,8 +1,8 @@
 # Narzędzia core: matematyka, szum, wątki, logi, profil, awarie
 
 Pliki: `engine/core/math.h`, `engine/core/noise.h`, `engine/core/random.h`,
-`engine/core/container_utils.h`, `engine/core/job_system.h`,
-`engine/core/logger.*`, `engine/core/profiler.*`, `engine/core/crash_handler.*`.
+`engine/core/byte_reader.h`, `engine/core/job_system.h`,
+`engine/core/logger.*`, `engine/profiling/profiler.*`, `engine/core/crash_handler.*`.
 
 Te elementy nie należą do żadnego „dużego” modułu, ale są używane wszędzie.
 Warto je znać, bo pozwalają pisać krótszy i bezpieczniejszy kod.
@@ -17,7 +17,8 @@ Motywacja podziału pracy na kawałki, licznik atomowy i bufory na wątek:
 | `Vec3`, `Quaternion`, `Matrix4` | Matematyka 3D | Pozycje, obroty, macierze |
 | `ValueNoise` | Szum 2D + fbm | Teren proceduralny, rozmieszczanie |
 | `randomEngine`, `seedRandom`, `randomFloat`, `randomInt` | Wspólny generator losowy | Losowanie bez globalnego `srand/rand`; `seedRandom` dla powtarzalnych testów |
-| `deleteAllPointers` | Sprzątanie kontenera wskaźników | Usuwa wszystkie elementy i czyści kontener |
+| `ByteReader` | Odczyt pliku binarnego z kontrolą długości | Ucięty plik daje błąd wczytania, nie czytanie obcej pamięci |
+| `FrameClock` | Czas klatki | Krok czasu z ograniczeniem po zacięciu, licznik FPS |
 | `JobSystem` | Pula wątków | `submit`, `parallelFor`, `currentSlot` |
 | `Logger` / `LogLevel` | Logowanie | Komunikaty i ostatnie wpisy dla raportu awarii |
 | `Profiler` / `ProfileScope` | Pomiar czasu | Sekcje klatki (`ENGINE_PROFILE=1`) |
@@ -34,7 +35,7 @@ package "core" {
   [math.h]
   [noise.h]
   [random.h]
-  [container_utils.h]
+  [byte_reader.h]
   [job_system.h]
   [logger.*]
   [profiler.*]
@@ -129,9 +130,9 @@ float x = engine3d::randomFloat(-1.0f, 1.0f);
 int   i = engine3d::randomInt(0, 3);               // zakres domknięty
 ```
 
-`core/container_utils.h` zawiera `deleteAllPointers(container)` — usuwa każdy
-surowy wskaźnik i czyści kontener. Używane w starszych loaderach zamiast
-ręcznych pętli `for (auto* p : v) delete p;`.
+`core/byte_reader.h` (`ByteReader`) czyta pliki binarne: każdy odczyt sprawdza, czy dane się mieszczą. Loadery
+3DS, MD2, TGA i DDS dzięki temu odrzucają ucięty albo uszkodzony plik z opisem błędu zamiast czytać poza
+buforem (`tests/asset_loader_tests.cpp`).
 
 ---
 
@@ -208,8 +209,8 @@ LOG_CRITICAL("brak Vulkan 1.4: {}", reason);
 Poziomy: `Trace < Info < Warn < Error < Critical`. Domyślnie loguje `Info` i wyżej.
 
 ```cpp
-auto& log = engine::core::Logger::getInstance();
-log.setLevel(engine::core::LogLevel::Warn);
+auto& log = engine3d::Logger::getInstance();
+log.setLevel(engine3d::LogLevel::Warn);
 log.useBothBackends("engine.log");
 ```
 
@@ -217,7 +218,7 @@ Cechy:
 
 * bezpieczny wątkowo (`std::mutex` w momencie zapisu),
 * `remember` trzyma ostatnie 64 wpisy dla raportu awarii,
-* przy błędzie formatowania zapisuje surowy tekst zamiast się wywalać.
+* format sprawdza kompilator (`std::format_string`): brakujący albo zły argument to błąd budowania.
 
 W kodzie silnika używamy `LOG_*`; `std::cout` jest zarezerwowane dla wyjątków
 (np. help w przykładzie).
@@ -226,7 +227,7 @@ W kodzie silnika używamy `LOG_*`; `std::cout` jest zarezerwowane dla wyjątków
 
 ## 5. `Profiler`
 
-Plik: `engine/core/profiler.h`. Włączany `ENGINE_PROFILE=1`.
+Plik: `engine/profiling/profiler.h`. Włączany `ENGINE_PROFILE=1`.
 
 Co 3 sekundy wypisuje do logu średni czas sekcji na klatkę:
 

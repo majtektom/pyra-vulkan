@@ -227,7 +227,7 @@ void Renderer::RendererImpl::registerTextureInBindless(const std::string& name, 
         return;
     }
     // Nowy element: żadna klatka w locie go nie czyta (UPDATE_UNUSED_WHILE_PENDING) - zapis od razu.
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (uint32_t i = 0; i < kMaxFrames; i++) {
         writeBindlessImage(static_cast<uint32_t>(i), index, imageView, sampler, layout);
     }
 }

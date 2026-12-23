@@ -1,13 +1,13 @@
 # Core: `Engine` — orkiestrator aplikacji
 
-Plik: `engine/core/engine.h`, `engine/core/engine.cpp`, `engine/core/engine_map.cpp`.
+Plik: `engine/app/engine.h`, `engine/app/engine.cpp`, `engine/app/json_map.cpp`.
 
 `Engine` spina wszystkie podsystemy i prowadzi pętlę. Sam nie implementuje
 renderowania ani logiki gry — **deleguje**:
 
 * `Renderer` — komunikacja z GPU,
 * `SceneManager` — światy i encje,
-* `AssetRegistry`, `MeshManager`, `MaterialManager`, `FontManager`,
+* `AssetRegistry`, `MeshManager`, `MaterialManager`,
 * `Platform` — okno i wejście,
 * `JobSystem` — pula wątków,
 * `AudioSystem`, `TextOverlayRenderer`, `ShaderHotReload`.
@@ -49,7 +49,7 @@ Pełny słownik: [00_slownik_pojec.md](00_slownik_pojec.md).
 ## 1. Typowe użycie
 
 ```cpp
-#include "core/engine.h"
+#include "app/engine.h"
 
 int main() {
     engine3d::Engine engine;
@@ -164,37 +164,39 @@ pełne ząbki i gubi precyzję touchpadów.
 
 ## 4. Ustawienia graficzne i atmosfera
 
-Większość metod `Engine` to wygodne przekierowania do `Renderer`:
+Ustawienia jednego podsystemu woła się wprost na nim (`getRenderer()`, `getPlatform()`, `map()`). `Engine` ma
+własne metody tylko tam, gdzie zmiana dotyczy kilku części naraz (np. `setWireframeEnabled` przebudowuje też potoki
+materiałów, a `setFogColor` zmienia mgłę odległościową i wolumetryczną):
 
 ```cpp
-engine.setShadowsEnabled(true);
-engine.configureDirectionalShadow(/*halfSize*/ 1200.0f, /*start*/ 0.0f, /*lambda*/ 0.6f);
-engine.setLightingEnabled(true);
-engine.setAmbientStrength(0.3f);
-engine.setAmbientColor(0.45f, 0.48f, 0.55f);
+engine.getRenderer()->setShadowsEnabled(true);
+engine.getRenderer()->configureDirectionalShadow(/*halfSize*/ 1200.0f, /*start*/ 0.0f, /*lambda*/ 0.6f);
+engine.getRenderer()->setLightingEnabled(true);
+engine.getRenderer()->setAmbientStrength(0.3f);
+engine.getRenderer()->setAmbientColor(0.45f, 0.48f, 0.55f);
 
-engine.setFogEnabled(true);
+engine.getRenderer()->setFogEnabled(true);
 engine.setFogColor(0.7f, 0.8f, 0.9f);
-engine.setFogStart(150.0f);
-engine.setFogEnd(3500.0f);
+engine.getRenderer()->setFogStart(150.0f);
+engine.getRenderer()->setFogEnd(3500.0f);
 
-engine.setWindTime(t);
-engine.setWindStrength(0.4f);          // roślinność
+engine.getRenderer()->setWindTime(t);
+engine.getRenderer()->setWindStrength(0.4f);          // roślinność
 engine.setTessellationEnabled(true);
-engine.setTessellationLevel(4.0f);     // teren: kawałek krawędzi 48 / poziom px na ekranie (4 -> 12 px)
+engine.getRenderer()->setTessellationLevel(4.0f);     // teren: kawałek krawędzi 48 / poziom px na ekranie (4 -> 12 px)
 engine.setWireframeEnabled(false);
 
-engine.setPresentMode(PresentMode::Fifo);       // V-Sync
+engine.getRenderer()->setPresentMode(PresentMode::Fifo);       // V-Sync
 engine.setFrameRateLimit(0);                    // 0 = bez limitu
-engine.setFullscreen(true);
-engine.setWindowSize(1920, 1080);
+engine.getPlatform()->setFullscreen(true);
+engine.getPlatform()->setWindowSize(1920, 1080);
 ```
 
 ### Mgła wojny
 
 ```cpp
-engine.setFogOfWar(true, originX, originZ, worldSize, /*exploredBrightness*/ 0.45f);
-engine.updateFogOfWar(visibility);   // kFogOfWarSize * kFogOfWarSize bajtów
+engine.getRenderer()->setFogOfWar(true, originX, originZ, worldSize, /*exploredBrightness*/ 0.45f);
+engine.getRenderer()->updateFogOfWar(visibility);   // kFogOfWarSize * kFogOfWarSize bajtów
 ```
 
 Wartości komórek: `0` = nieodkryte, `128` = odkryte (widoczny teren, nie jednostki),
@@ -226,8 +228,8 @@ engine.onUpdate = [](float dt, Engine& e) {
 ```
 
 Callback dostaje `float` w **sekundach** i jest wołany **przed**
-`Scene::updateEntities` i systemami ECS. Wewnętrznie `Engine` liczy `TimeDelta`
-w milisekundach (`std::chrono::duration<double, std::milli>`) i ten typ trafia do
+`Scene::updateEntities` i systemami ECS. Czas klatki mierzy
+`FrameClock` (`core/frame_clock.h`) jako `TimeDelta` w milisekundach (`std::chrono::duration<double, std::milli>`) i ten typ trafia do
 `Component::update`; `ISceneSystem::update` nadal przyjmuje `float` w sekundach.
 Dzięki kolejności zmiany transformacji zrobione w `onUpdate` są widoczne w tej
 samej klatce w `TransformSystem` i renderze.
@@ -239,8 +241,8 @@ samej klatce w `TransformSystem` i renderze.
 ## 6. Tekst HUD i czcionki
 
 ```cpp
-engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
-engine.setTextLabel("Witaj!", "ui", 20, 40, 1.0f, {1, 1, 1, 1});
+engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
+engine.setTextLabel("Witaj!", 20, 40, 1.0f, {1, 1, 1, 1});
 float w = engine.measureText("Witaj!", 1.0f);
 ```
 
@@ -254,7 +256,6 @@ nakładki 2D na jedną klatkę (trzeba wołać co klatkę). Szczegóły:
 
 ```cpp
 engine.enableShaderHotReload(true);
-engine.reloadShader("gbuffer");
 ```
 
 Hot reload monitoruje `engine/shaders/` przez `inotify`, kompiluje zmieniony
@@ -266,7 +267,7 @@ Nie używaj w wersji wydanej graczom — to narzędzie deweloperskie.
 
 ## 8. Ładowanie mapy z JSON
 
-`Engine::loadMap(path, scene)` to gotowy loader scen demonstracyjnych.
+`JsonMap::load(path, scene)` (`engine.map().load(...)`) to gotowy loader scen demonstracyjnych.
 Każda sekcja jest opcjonalna; brak pola = wartość domyślna.
 
 ```json
@@ -293,18 +294,18 @@ Każda sekcja jest opcjonalna; brak pola = wartość domyślna.
 
 ```plantuml
 @startuml
-title Engine::loadMap
+title JsonMap::load
 start
 :wczytaj JSON;
-:clearMapFeatures()\n(usunięcie nieba, oceanu, mgły, modeli animowanych);
-:loadMapAtmosphere (ambient, fog);
-:loadMapSkyAndOcean;
-:loadMapVolumetricFog;
-:loadMapCamera;
-:loadMap3dsModels;
-:loadMapMd2Characters;
-:loadMapGltfModels;
-:loadMapSkinnedModels;
+:clear()\n(usunięcie nieba, oceanu, mgły, modeli animowanych);
+:loadAtmosphere (ambient, fog);
+:loadSky, loadOcean;
+:loadVolumetricFog;
+:loadCamera;
+:load3dsModels;
+:loadMd2Characters;
+:loadGltfModels;
+:loadSkinnedModels;
 stop
 @enduml
 ```
@@ -316,7 +317,7 @@ siatkę. Dzięki hierarchii jedna transformacja przesuwa cały model.
 
 ## 9. `GameSettings` — ustawienia gracza
 
-Plik: `engine/core/game_settings.h`.
+Plik: `engine/app/game_settings.h`.
 
 ```cpp
 engine3d::GameSettings s;
@@ -346,7 +347,7 @@ zapisywane — testy muszą być powtarzalne.
 `~Engine()` woła `cleanup()`:
 
 1. `AudioSystem::shutdown()` — **przed** `SDL_Quit`.
-2. `clearMapFeatures()` — usuwa niebo/ocean/mgłę/modele animowane.
+2. `JsonMap::clear()` — usuwa niebo/ocean/mgłę/modele animowane.
 3. `Renderer::cleanup()` — czeka na GPU i niszczy zasoby.
 4. `TextOverlayRenderer`, `MeshManager`, `AssetRegistry`, `MaterialSystem`,
    `VulkanContext`, `Platform`.

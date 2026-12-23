@@ -83,7 +83,7 @@ Wymusza pełną nieprzezroczystość (przydatne, gdy BMP/TGA ma śmieciowy kana�
 ## 3. Filtrowanie i adresowanie
 
 ```cpp
-engine.setTextureFilter(TextureFilter::Anisotropic16x);
+engine.getRenderer()->setTextureFilter(TextureFilter::Anisotropic16x);
 ```
 
 | `TextureFilter` | Efekt |

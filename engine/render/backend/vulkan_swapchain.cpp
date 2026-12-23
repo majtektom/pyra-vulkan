@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <array>
+#include <string>
 
 namespace engine3d {
 
@@ -181,7 +182,6 @@ void VulkanSwapchain::applyHdrMetadata() {
 
 // Widok koloru dla każdego obrazu swapchaina (obrazy należą do swapchaina - tworzymy tylko widoki).
 void VulkanSwapchain::createImageViews() {
-    VkDevice dev = context_->device();
     imageViews_.reserve(images_.size());
     for (size_t i = 0; i < images_.size(); ++i) {
         VkImageViewCreateInfo ci{};
@@ -198,7 +198,6 @@ void VulkanSwapchain::createImageViews() {
 
 // Bufor głębokości dla każdego obrazu swapchaina (SAMPLED - czytają go potem m.in. przebiegi przezroczystości i AO).
 void VulkanSwapchain::createDepthResources() {
-    VkDevice dev = context_->device();
     VkPhysicalDevice pd = context_->physicalDevice();
     depthFormat_ = findDepthFormat(pd);
     size_t n = images_.size();
@@ -213,16 +212,16 @@ void VulkanSwapchain::createDepthResources() {
 }
 
 
-uint32_t VulkanSwapchain::acquireNextImage(VkSemaphore s) {
+std::optional<uint32_t> VulkanSwapchain::acquireNextImage(VkSemaphore s) {
     uint32_t idx = 0;
     VkResult result = vkAcquireNextImageKHR(context_->device(), swapchain_, UINT64_MAX, s, VK_NULL_HANDLE, &idx);
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-        throw std::runtime_error("swapchain nieaktualny (zmiana rozmiaru okna)");
+        return std::nullopt;
     }
     // VK_SUBOPTIMAL_KHR: obraz JEST pozyskany, a semafor zostanie zasygnalizowany — trzeba
     // tę klatkę wyrenderować i zaprezentować. Przebudowa nastąpi po present().
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
-        throw std::runtime_error("nie udało się pobrać obrazu swapchaina");
+        throw std::runtime_error("nie udało się pobrać obrazu swapchaina (VkResult " + std::to_string(result) + ")");
     }
     return idx;
 }
@@ -238,6 +237,9 @@ bool VulkanSwapchain::present(uint32_t idx, VkSemaphore s) {
     VkResult result = vkQueuePresentKHR(context_->presentQueue(), &pi);
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         return false;
+    }
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("nie udało się pokazać klatki na ekranie (VkResult " + std::to_string(result) + ")");
     }
     return true;
 }

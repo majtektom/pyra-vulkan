@@ -44,7 +44,7 @@
 #include <string>
 #include <vector>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "feature/gui/gui.h"
 #include "physics/character_controller.h"
 #include "physics/cloth.h"

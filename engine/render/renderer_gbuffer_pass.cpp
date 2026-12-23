@@ -1,4 +1,6 @@
 #include "render/renderer_impl.h"
+#include "render/ambient_occlusion.h"
+#include "render/occlusion_culler.h"
 #include "render/ray_tracer.h"
 #include "render/shader_path.h"
 
@@ -39,7 +41,7 @@ void Renderer::RendererImpl::recordGBufferPass(VkCommandBuffer cmd, const Render
                      .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                      .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                     // + compute: GTAO czyta pozycje i normalne (renderer_ao.cpp)
+                     // + compute: GTAO czyta pozycje i normalne (ambient_occlusion.cpp)
                      .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                      .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
     }
@@ -63,7 +65,7 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
     toDraw[kGBufferAttachments] = {.image = swapchain_->depthImage(imageIndex),
                                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                    .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                                   // + compute: poprzednia klatka tego obrazu czytała głębokość do kafli (renderer_occlusion.cpp)
+                                   // + compute: poprzednia klatka tego obrazu czytała głębokość do kafli (occlusion_culler.cpp)
                                    .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
                                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                    .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -142,7 +144,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene) {
         if (packet.vertexBuffer == VK_NULL_HANDLE || packet.forwardOpaquePass) continue;
         if (packet.gbufferMaterialPass && !packet.material) continue;
         // Zasłonięte w ostatniej ukończonej klatce (hiz_occlusion.h) - nie do G-Buffera (cień rysuje osobny przebieg).
-        if (occludedInGBuffer(packet)) { ++occluded; continue; }
+        if (occlusion_->occluded(packet)) { ++occluded; continue; }
         GBufferDraw d;
         d.packet = &packet;
         d.group = packet.gbufferMaterialPass ? 2 : (packet.boneBuffer != VK_NULL_HANDLE ? 1 : 0);
@@ -253,9 +255,9 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
 // Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO i RT) - przed zmianą rozmiaru okna i przy zamknięciu.
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
-    destroyAoResources();
+    ambientOcclusion_->destroyImages();
     rayTracer_->destroyImages();
-    for (int f = 0; f < kMaxFrames; f++) {
+    for (uint32_t f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
             gbufferImages_[a][f].reset();
             gbufferViews_[a][f] = VK_NULL_HANDLE;
@@ -279,7 +281,7 @@ void Renderer::RendererImpl::createGBufferResources() {
 
     gbufferSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_NEAREST));   // piksel G-Buffera 1:1, bez mieszania
 
-    for (int f = 0; f < kMaxFrames; f++) {
+    for (uint32_t f = 0; f < kMaxFrames; f++) {
         for (int a = 0; a < kGBufferAttachments; a++) {
             gbufferImages_[a][f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1,
                 gbufferAttachmentFormat(a), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -297,7 +299,7 @@ void Renderer::RendererImpl::createGBufferResources() {
     createGBufferPipeline();
     createGBufferSkinnedPipeline();
     createDeferredPipeline();
-    createAoResources();
+    ambientOcclusion_->createImages(ext);
     rayTracer_->createImages(swapchain_->extent());
 }
 

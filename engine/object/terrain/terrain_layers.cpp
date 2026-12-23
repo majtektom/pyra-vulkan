@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/logger.h"
 #include "object/terrain/terrain.h"
 #include "object/terrain/terrain_component.h"

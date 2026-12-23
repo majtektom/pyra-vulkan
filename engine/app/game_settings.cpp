@@ -1,4 +1,4 @@
-#include "core/game_settings.h"
+#include "app/game_settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/logger.h"
 #include "feature/audio/audio_system.h"
 #include "render/renderer.h"
@@ -81,26 +81,26 @@ void GameSettings::applyAudio(AudioSystem* audio) const {
 // Tryb VSync z listy w oknie ustawień: 0 FIFO (VSync), 1 IMMEDIATE (bez czekania), 2 MAILBOX (bez rozrywania obrazu).
 void GameSettings::applyPresentMode(Engine& engine) const {
     static const PresentMode modes[] = {PresentMode::Fifo, PresentMode::Immediate, PresentMode::Mailbox};
-    engine.setPresentMode(modes[std::clamp(presentMode, 0, 2)]);
+    engine.getRenderer()->setPresentMode(modes[std::clamp(presentMode, 0, 2)]);
 }
 
 void GameSettings::applyDisplay(Engine& engine, bool startup) const {
-    engine.setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 0, 3)));
+    engine.getRenderer()->setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 0, 3)));
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
     Renderer* r = engine.getRenderer();
     if (r) r->setHdrOutput(hdr);   // bez zmiany - nic nie robi; zmiana - nowy swapchain
     if (r) r->setAntialiasing(antialiasing);
     const bool sizeDiffers = r && (static_cast<int>(r->width()) != windowW || static_cast<int>(r->height()) != windowH);
-    const bool wasFullscreen = engine.isFullscreen();
+    const bool wasFullscreen = engine.getPlatform()->isFullscreen();
     if (fullscreen) {
         // Najpierw ustawiamy rozmiar okna (preferowany tryb), potem wchodzimy w pełny ekran.
-        if (!wasFullscreen && sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
-        if (!wasFullscreen) engine.setFullscreen(true);
-        else if (sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+        if (!wasFullscreen && sizeDiffers) engine.getPlatform()->setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+        if (!wasFullscreen) engine.getPlatform()->setFullscreen(true);
+        else if (sizeDiffers) engine.getPlatform()->setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
     } else {
-        if (wasFullscreen) engine.setFullscreen(false);
-        if (sizeDiffers) engine.setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
+        if (wasFullscreen) engine.getPlatform()->setFullscreen(false);
+        if (sizeDiffers) engine.getPlatform()->setWindowSize(static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH));
     }
 }
 
@@ -111,7 +111,7 @@ std::vector<std::array<int, 2>> GameSettings::resolutionList(const Engine& engin
                                       {2560, 1440},  {3440, 1440},  {3840, 1600},  {3840, 2160}, {5120, 1440},
                                       {5120, 2160}};
     uint32_t dw = 0, dh = 0;
-    const bool known = engine.getDisplaySize(dw, dh);
+    const bool known = engine.getPlatform()->usableDisplaySize(dw, dh);
     std::vector<std::array<int, 2>> out;
     auto add = [&](int w, int h, bool fitUsableArea) {
         if (w <= 0 || h <= 0) return;
@@ -122,7 +122,7 @@ std::vector<std::array<int, 2>> GameSettings::resolutionList(const Engine& engin
     for (const auto& m : fallback) add(m[0], m[1], true);
     // Tryby SDL bez filtra: użyteczny obszar (np. 1920x1036 z panelem) jest mniejszy od ekranu,
     // a natywny tryb 1920x1080 musi zostać na liście dla pełnego ekranu.
-    for (const auto& m : engine.getFullscreenDisplayModes()) add(m[0], m[1], false);
+    for (const auto& m : engine.getPlatform()->fullscreenDisplayModes()) add(m[0], m[1], false);
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
         return a[0] == b[0] ? a[1] < b[1] : a[0] < b[0];
     });

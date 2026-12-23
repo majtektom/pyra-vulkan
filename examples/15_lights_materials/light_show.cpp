@@ -5,11 +5,11 @@
 #include <cmath>
 #include <string>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "core/noise.h"
 #include "render/material_manager.h"
 #include "scene/scene.h"

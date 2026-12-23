@@ -8,10 +8,11 @@
 
 #include "core/types.h"
 #include "core/math.h"
+#include "render/display_types.h"
 #include "render/render_pass.h"
 #include "render/gpu_profile.h"
 #include "render/shadow_quality.h"
-#include "render/shadow_receivers.h"
+#include "render/shadow_cull_volumes.h"
 
 namespace engine3d {
 
@@ -40,76 +41,6 @@ struct ImpostorBakeResult;
  * Wykorzystuje wzorzec projektowy Pimpl (Pointer to Implementation) poprzez wskaźnik impl_,
  * co ukrywa bezpośrednie zależności od wewnętrznych struktur Vulkan i przyspiesza kompilację kodu.
  */
-/**
- * Obszary, z których obiekt może rzucić cień widoczny w kadrze - z poprzedniej klatki (kaskady liczy render,
- * po ekstrakcji paczek). RenderExtractionSystem odrzuca nimi całe komórki obiektów poza kadrem.
- * valid = false (pierwsza klatka, zmiana sceny): nie wiadomo - wszystko może rzucać cień.
- */
-// Tonemapowanie (renderer_tonemap.cpp, engine/shaders/post/tonemap.slang): jak jasność sceny HDR zamienić na
-// kolor ekranu 0..1. None - samo obcięcie (wygląd jak przed wprowadzeniem HDR), Aces - filmowa krzywa ACES,
-// AgX - neutralniejsza krzywa z Blendera (jasne kolory blakną w stronę bieli).
-enum class ToneMapping : uint32_t { None = 0, Aces = 1, AgX = 2 };
-
-// Podgląd danych renderera zamiast obrazu (panel F6, Renderer::setDebugView, ENGINE_DEBUG_VIEW=<numer>).
-// Numery = stałe kDebug* w engine/shaders/shared/frame/debug_views.slang. Widoki powierzchni (Albedo..Reflections) liczy
-// shadeSurface - deferred i obiekty forward (szkło, woda) tak samo; Overdraw - G-Buffer i deferred (wymaga przebudowy
-// potoków - zmieniać przez Engine::setRenderDebugView); ShadowMap i HdrLuminance - przebieg końcowy.
-// W podglądzie tonemapowanie jest wyłączone (krzywa, ekspozycja, bloom i FXAA zmieniałyby wartości).
-enum class RenderDebugView : uint32_t {
-    None = 0,
-    Albedo,             // kolor materiału (tekstura x kolor), bez światła
-    Normals,            // normalna w świecie: x - czerwień, y - zieleń, z - błękit
-    Depth,              // odległość od kamery (logarytmicznie: blisko biało)
-    Roughness,          // chropowatość 0..1
-    Metallic,           // metaliczność 0..1
-    AmbientOcclusion,   // zasłonięcie otoczenia: mapa AO materiału x GTAO
-    Emission,           // świecenie własne
-    Clearcoat,          // siła lakieru
-    LightingOnly,       // samo światło: wszystkie powierzchnie jasnoszare i matowe
-    SunShadow,          // cień słońca (biel - oświetlone)
-    ShadowCascades,     // kaskada cieni słońca: czerwona, zielona, niebieska, żółta
-    Reflections,        // mapa otoczenia (IBL) w odbiciu lustrzanym
-    Overdraw,           // ile razy shader G-Buffera policzył piksel (mapa cieplna; przezroczyste - czarne)
-    ShadowMap,          // same mapy cieni: kaskady słońca i atlas świateł lokalnych
-    HdrLuminance,       // mapa jasności HDR: szarości do bieli, kolory - ile razy jaśniej od bieli
-    Count
-};
-// Polska nazwa podglądu (lista w panelu F6).
-[[nodiscard]] const char* renderDebugViewName(RenderDebugView view);
-
-struct ShadowCullVolumes {
-    bool valid = false;
-    bool shadowsEnabled = true;
-    std::vector<Matrix4> sunCascades;                 // widok-projekcja kaskad słońca (ortho, x/y w [-1, 1])
-    std::vector<CascadeReceivers> sunReceivers;       // obszar odbiorców każdej kaskady (shadow_receivers.h)
-    std::vector<std::pair<Vec3, float>> localLights;  // światła lokalne z cieniem: pozycja i zasięg mapy cieni
-    // Śledzenie promieni włączone: komórki poza kadrem bliżej kamery niż ten promień idą do BVH (odbicia, oświetlenie
-    // i cienie RT widzą też to, czego nie ma w kadrze). 0 - RT wyłączone.
-    float rayTracingReach = 0.0f;
-    // Kamera, dla której policzono odbiorców - po dużym ruchu (szybki obrót myszą) obszar odbiorców jest
-    // nieaktualny i ekstrakcja testuje wtedy same kwadraty kaskad (receiversUsable).
-    Matrix4 cameraView{};
-
-    // Czy obszar odbiorców z poprzedniej klatki pasuje do bieżącej kamery: obrót o najwyżej ok. 3 stopnie
-    // i przesunięcie o najwyżej 2% szerokości najmniejszej kaskady.
-    [[nodiscard]] bool receiversUsable(const Matrix4& currentView) const {
-        if (!valid || sunCascades.empty()) return false;
-        const auto& a = cameraView.values;
-        const auto& b = currentView.values;
-        // Kolumna 2 macierzy widoku (wiersz "do tyłu" kamery w świecie) - kosinus kąta między kierunkami patrzenia.
-        const float cosAngle = a[2] * b[2] + a[6] * b[6] + a[10] * b[10];
-        if (cosAngle < 0.9986f) return false;   // cos(3 stopnie)
-        // Pozycja kamery: -R^T * t z macierzy widoku.
-        auto position = [](const std::array<float, 16>& m) {
-            return Vec3{-(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]), -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]),
-                        -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14])};
-        };
-        const auto& c0 = sunCascades[0].values;
-        const float width0 = 2.0f / std::max(std::sqrt(c0[0] * c0[0] + c0[4] * c0[4] + c0[8] * c0[8]), 1e-6f);
-        return length(position(a) - position(b)) <= 0.02f * width0;
-    }
-};
-
 class Renderer {
 public:
     static constexpr uint32_t kMaxFrames = kFramesInFlight;
@@ -190,6 +121,8 @@ public:
 
     // Tryb prezentacji (V-Sync).
     void setPresentMode(PresentMode mode);
+    // Pomiar wydajności (ENGINE_BENCHMARK, ENGINE_NOVSYNC): bez VSync niezależnie od późniejszych ustawień gry.
+    void forceImmediatePresent();
     PresentMode presentMode() const;
 
     // Kontrola generowania cieni w silniku.
@@ -237,7 +170,7 @@ public:
 
     // Sterowanie oświetleniem otoczenia (Ambient light).
     void setAmbientStrength(float strength);
-    // GTAO - zasłonięcie światła otoczenia z ekranu (renderer_ao.cpp). radius - promień szukania przeszkód
+    // GTAO - zasłonięcie światła otoczenia z ekranu (ambient_occlusion.h). radius - promień szukania przeszkód
     // w jednostkach świata (domyślnie 3), strength - wykładnik (domyślnie 1,5); <= 0 - bez zmiany.
     // ENGINE_AO=0 / ENGINE_AO_RADIUS / ENGINE_AO_STRENGTH nadpisują przy starcie.
     void setAmbientOcclusion(bool enabled, float radius = 0.0f, float strength = 0.0f);

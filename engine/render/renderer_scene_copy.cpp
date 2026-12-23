@@ -92,7 +92,7 @@ void Renderer::RendererImpl::transitionDepthForSampling(VkCommandBuffer cmd, uin
                            .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                            .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                                        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
-                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,   // kafle głębokości (renderer_occlusion.cpp)
+                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,   // kafle głębokości (occlusion_culler.cpp)
                            .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
                            .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
 
@@ -108,7 +108,7 @@ void Renderer::RendererImpl::createSceneColorResources() {
 
     sceneColorSampler_ = VulkanSampler(vulkanContext_, vk::createSampler(device, pd, 1, TextureFilter::Linear, AddressMode::ClampToEdge));
 
-    for (int f = 0; f < kMaxFrames; f++) {
+    for (uint32_t f = 0; f < kMaxFrames; f++) {
         sceneColorImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, colorFmt,
             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         sceneColorViews_[f] = sceneColorImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
@@ -127,7 +127,7 @@ void Renderer::RendererImpl::registerSceneColorForFrame(uint32_t frameIndex) {
 
 // Niszczy kopie koloru sceny (zależą od rozdzielczości).
 void Renderer::RendererImpl::destroySceneColorResources() {
-    for (int f = 0; f < kMaxFrames; f++) {
+    for (uint32_t f = 0; f < kMaxFrames; f++) {
         sceneColorImages_[f].reset();
         sceneColorViews_[f] = VK_NULL_HANDLE;
     }

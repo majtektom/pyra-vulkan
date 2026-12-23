@@ -1,9 +1,9 @@
 # Zasoby: uchwyty, siatki, materiały, tekstury, rejestry
 
 Pliki: `engine/core/asset_registry.*`, `engine/core/resource_manager.h`,
-`engine/core/mesh_manager.*`, `engine/core/mesh_builder.*`,
+`engine/render/mesh_manager.*`, `engine/core/mesh_builder.*`,
 `engine/render/material_manager.*`, `engine/render/texture_asset_loader.*`,
-`engine/render/renderer.h`, `engine/feature/font/font_manager.*`.
+`engine/render/renderer.h`.
 
 Ten dokument opisuje **wspólny model zasobów**. Szczegóły potoków i tekstur GPU:
 [09_render_potoki.md](09_render_potoki.md), [10_render_materialy.md](10_render_materialy.md),
@@ -77,7 +77,6 @@ title Od nazwy do zasobu GPU
 
 package "Dane opisowe (CPU)" {
   [MaterialManager\nnazwa -> Material]
-  [FontManager\nnazwa -> plik TTF]
 }
 
 package "Identyfikacja" {
@@ -260,7 +259,7 @@ MaterialHandle h = engine.getMaterialManager()->add(m);
 
 ---
 
-## 6. Tekstury i `FontManager`
+## 6. Tekstury i czcionki
 
 Nie ma osobnego `TextureManager`. Tekstury ładuje bezpośrednio `Renderer`:
 `loadTexture` (plik BMP/TGA/DDS, opcjonalnie KTX2 — dekodowanie w
@@ -277,9 +276,8 @@ TextureHandle logo = engine.getRenderer()->loadTextureFromRgba8(
     "logo", std::move(pixels), 256, 256);
 ```
 
-`FontManager` przechowuje czcionki TTF (`name → ścieżka + pixelHeight`).
-`Engine::loadFont` dodaje wpis do menedżera i buduje atlas glifów w
-`TextOverlayRenderer`.
+Czcionka jest jedna na raz: `Engine::loadFont(ścieżka, wysokość)` buduje z pliku TTF atlas glifów w
+`TextOverlayRenderer`; następne wywołanie podmienia atlas.
 
 Shadery nie mają menedżera: `vk::ShaderModule` (RAII) wczytuje plik `.spv`
 w `MaterialCompiler` i rendererze.

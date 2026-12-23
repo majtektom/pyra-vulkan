@@ -102,7 +102,7 @@ lasach to kosztowne.
 
 ### Precyzja czasu klatki
 
-`Engine::calculateDeltaTimeMs` zwraca `TimeDelta`, czyli
+`FrameClock` (`core/frame_clock.h`) mierzy krok jako `TimeDelta`, czyli
 `std::chrono::duration<double, std::milli>` (`core/types.h`). Dzięki typowi
 zmiennoprzecinkowemu przy ponad 1000 FPS delta nie zaokrągla się do zera.
 `Component::update`, `Entity::update` i `Scene::updateEntities` przyjmują ten
@@ -112,16 +112,16 @@ przyjmuje `float dt`.
 **Obejście:** przy bardzo wysokim FPS nadal sensowny jest VSync
 (`PresentMode::Fifo`) albo `setFrameRateLimit(240)`.
 
-### `loadMap` i modele szkieletowe
+### Mapa JSON i modele szkieletowe
 
-`loadMap` trzyma **wiele** modeli szkieletowych w `currentBrainModels_`
+`JsonMap` trzyma **wiele** modeli szkieletowych w `skinnedModels_`
 (wektor), więc każdy wpis `gltf_skinned_models` ma własny model i instancje
-wskazują właściwy z nich. `clearMapFeatures` usuwa stare features i modele
-animowane, ale nie usuwa starych encji ze sceny — ponowne `loadMap` na tej samej
+wskazują właściwy z nich. `JsonMap::clear` usuwa stare features i modele
+animowane, ale nie usuwa starych encji ze sceny — ponowne `load` na tej samej
 scenie może zostawić poprzednie obiekty.
 
 **Obejście:** używaj osobnej sceny na mapę albo wyczyść encje przed ponownym
-`loadMap`.
+`load`.
 
 ### Kolejność paczek
 

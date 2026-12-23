@@ -2,7 +2,7 @@
 #include <cstring>
 #include <stdexcept>
 #include "render/vulkan_util.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 
 namespace engine3d {
 

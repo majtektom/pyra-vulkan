@@ -1,6 +1,6 @@
 // Testy upraszczania siatek (core/mesh_lod.h): przerzedzanie kartek liści i grupowanie wierzchołków.
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "core/mesh_lod.h"
 
 #include <cmath>

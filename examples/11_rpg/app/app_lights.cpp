@@ -1,7 +1,8 @@
 // Lampy wioski i obozu: latarnia przy drzwiach każdego domu (nocą świeci też okno), pochodnia przy wejściu
 // do każdego namiotu goblinów. Renderer liczy je w klastrach (piksel bierze tylko lampy, które do niego sięgają),
-// a mgła wolumetryczna świeci wokół nich (Engine::setVolumetricFogLightGlow). Cienie: atlas ma 4 miejsca -
+// a mgła wolumetryczna świeci wokół nich (JsonMap::setVolumetricFogLightGlow). Cienie: atlas ma 4 miejsca -
 // dostają je lampy najbliżej bohatera (Renderer::setShadowFocus w updateLamps), ognisko ma pierwszeństwo.
+#include "app/json_map.h"
 #include "app/rpg_app.h"
 
 #include <algorithm>
@@ -10,7 +11,7 @@
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "core/noise.h"
 #include "render/renderer.h"
 #include "scene/scene.h"
@@ -118,7 +119,7 @@ void RpgApp::createLamps(const std::string& tag) {
             lamps_.push_back(lamp);
         }
     }
-    engine_.setVolumetricFogLightGlow(kFogLightGlow);
+    engine_.map().setVolumetricFogLightGlow(kFogLightGlow);
 }
 
 // Co klatkę: cienie lamp wokół bohatera; o zmroku latarnie i okna się zapalają (szybki świecą, światło włączone), w dzień gasną.

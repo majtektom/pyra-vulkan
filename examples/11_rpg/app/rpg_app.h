@@ -26,8 +26,8 @@
 #include <string>
 #include <vector>
 
-#include "core/engine.h"
-#include "core/game_settings.h"
+#include "app/engine.h"
+#include "app/game_settings.h"
 #include "feature/gui/game_settings_window.h"
 #include "feature/particle/system.h"
 #include "object/gltf/gltf_animator.h"

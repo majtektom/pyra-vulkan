@@ -1,4 +1,4 @@
-#include "core/game_settings.h"
+#include "app/game_settings.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

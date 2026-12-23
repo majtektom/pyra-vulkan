@@ -15,9 +15,9 @@
 
 #include <cmath>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "render/material_manager.h"
 
 using namespace engine3d;

@@ -322,9 +322,9 @@ void SettlersApp::statsTest() {
     updateContextWindows();
 
     const ShadowQuality previousQuality = engine_.getRenderer()->shadowQuality();
-    engine_.setShadowQuality(ShadowQuality::Low);
+    engine_.getRenderer()->setShadowQuality(ShadowQuality::Low);
     const bool lowApplied = engine_.getRenderer()->shadowQuality() == ShadowQuality::Low;
-    engine_.setShadowQuality(previousQuality);
+    engine_.getRenderer()->setShadowQuality(previousQuality);
     uiCheck("silnik przyjmuje preset jakości cieni", lowApplied);
     mode_ = wasMode;
 }

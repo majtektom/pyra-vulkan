@@ -4,7 +4,7 @@
  *
  * Kwadrat kaskady jest opisany na kuli wokół wycinka widoku kamery, więc obejmuje też rogi i teren za kamerą.
  * Odbiorcy kaskady (CascadeReceivers) to dokładniejszy obszar: wycinek stożka widoku rzucony na płaszczyznę mapy
- * cieni (otoczka wypukła) i najdalszy od słońca odbiorca. Renderer buduje go co klatkę (buildCascadeReceivers)
+ * cieni (otoczka wypukła) i najdalszy od słońca odbiorca. SunShadowCascades buduje go co klatkę (cascadeReceivers)
  * i odrzuca nim pojedyncze paczki w cullShadowCasters; ekstrakcja - całe komórki obiektów (scene/render_cells.cpp,
  * z większym zapasem, bo ma dane z poprzedniej klatki).
  */
@@ -66,7 +66,7 @@ struct CascadeReceivers {
 // Czy odbiorcy `inner` mieszczą się w obszarze `outer` (oba w przestrzeni tej samej macierzy światła): każdy
 // wierzchołek otoczki inner leży w otoczce outer poszerzonej o margin (jednostki clip) i inner nie sięga głębiej od
 // słońca niż outer. Prawda = mapa cieni zrobiona dla outer ma już casterów wszystkich odbiorców inner - można jej
-// użyć jeszcze raz (dalekie kaskady odświeżane co kilka klatek, renderer_core.cpp).
+// użyć jeszcze raz (dalekie kaskady odświeżane co kilka klatek, sun_shadow_cascades.cpp).
 [[nodiscard]] inline bool receiversInside(const CascadeReceivers& inner, const CascadeReceivers& outer, float margin) {
     if (inner.count < 3 || outer.count < 3) return false;
     if (inner.minLightDistance < outer.minLightDistance) return false;

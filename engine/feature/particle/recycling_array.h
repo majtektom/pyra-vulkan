@@ -1,81 +1,50 @@
 #pragma once
 
+#include <cstddef>
+#include <vector>
+
 namespace engine3d::particles {
 
+/**
+ * @brief Tablica o stałym rozmiarze, w której zwolnione miejsca są używane ponownie.
+ *
+ * Cząsteczki rodzą się i giną tysiącami na sekundę. Pamięć rezerwujemy raz, a "usunięcie" tylko oznacza miejsce jako
+ * wolne - bez alokacji w trakcie gry i bez przesuwania pozostałych elementów (indeksy żywych się nie zmieniają).
+ */
 template <class T>
 class RecyclingArray {
 public:
-    RecyclingArray(int numElements);
-    virtual ~RecyclingArray();
-    T* New();
-    bool Delete(int index);
-    int GetNumFreeElements();
-    int GetNumUsedElements();
-    int GetTotalElements();
-    T& GetAt(int index);
-    bool IsAlive(int index);
+    explicit RecyclingArray(std::size_t capacity = 0) : elements_(capacity), alive_(capacity, 0) {}
 
-protected:
-    int m_iNumElements;
-    int m_iUsedElements;
-    T* m_aElements;
-    bool* m_bAlive;
-    int m_iLastNew;
-    T m_NewTemplate;
-};
+    [[nodiscard]] std::size_t capacity() const { return elements_.size(); }
+    [[nodiscard]] std::size_t aliveCount() const { return aliveCount_; }
+    [[nodiscard]] bool isAlive(std::size_t index) const { return alive_[index] != 0; }
+    [[nodiscard]] T& operator[](std::size_t index) { return elements_[index]; }
+    [[nodiscard]] const T& operator[](std::size_t index) const { return elements_[index]; }
 
-template <class T>
-RecyclingArray<T>::RecyclingArray(int numElements)
-    : m_iNumElements(numElements) {
-    m_bAlive = new bool[numElements];
-    m_aElements = new T[numElements];
-    for (int q = 0; q < numElements; q++)
-        m_bAlive[q] = false;
-    m_iUsedElements = 0;
-    m_iLastNew = 0;
-}
-
-template <class T>
-RecyclingArray<T>::~RecyclingArray() {
-    delete[] m_bAlive;
-    delete[] m_aElements;
-}
-
-template <class T>
-T* RecyclingArray<T>::New() {
-    if (GetNumFreeElements() < 1) return nullptr;
-    int i = m_iLastNew;
-    for (int q = 0; q < m_iNumElements; q++) {
-        if (!m_bAlive[i]) break;
-        i++;
-        if (i >= m_iNumElements) i = 0;
+    // Zajmuje wolne miejsce i ustawia w nim wartość domyślną; nullptr - tablica pełna. Szukanie zaczyna się od miejsca
+    // zajętego ostatnio: wolne leżą zwykle tuż za nim, więc rzadko trzeba przejrzeć całą tablicę.
+    T* create() {
+        if (aliveCount_ == elements_.size()) return nullptr;
+        while (alive_[cursor_]) cursor_ = (cursor_ + 1) % elements_.size();
+        alive_[cursor_] = 1;
+        ++aliveCount_;
+        elements_[cursor_] = T{};
+        return &elements_[cursor_];
     }
-    if (m_bAlive[i]) return nullptr;
-    m_aElements[i] = m_NewTemplate;
-    m_iUsedElements++;
-    m_bAlive[i] = true;
-    m_iLastNew = i;
-    return &m_aElements[i];
-}
 
-template <class T>
-bool RecyclingArray<T>::Delete(int index) {
-    if (index < 0 || index >= m_iNumElements || !m_bAlive[index])
-        return false;
-    m_bAlive[index] = false;
-    m_iUsedElements--;
-    return true;
-}
+    // Zwalnia miejsce (już wolne - bez zmian).
+    void remove(std::size_t index) {
+        if (!alive_[index]) return;
+        alive_[index] = 0;
+        --aliveCount_;
+    }
 
-template <class T>
-int RecyclingArray<T>::GetNumFreeElements() { return m_iNumElements - GetNumUsedElements(); }
-template <class T>
-int RecyclingArray<T>::GetNumUsedElements() { return m_iUsedElements; }
-template <class T>
-int RecyclingArray<T>::GetTotalElements() { return m_iNumElements; }
-template <class T>
-T& RecyclingArray<T>::GetAt(int index) { return m_aElements[index]; }
-template <class T>
-bool RecyclingArray<T>::IsAlive(int index) { return m_bAlive[index]; }
+private:
+    std::vector<T> elements_;
+    std::vector<unsigned char> alive_;   // nie vector<bool>: bity w jednym bajcie byłyby wspólne dla kilku wątków
+    std::size_t aliveCount_ = 0;
+    std::size_t cursor_ = 0;
+};
 
 } // namespace engine3d::particles

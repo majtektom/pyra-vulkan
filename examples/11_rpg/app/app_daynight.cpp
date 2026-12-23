@@ -1,4 +1,5 @@
 // Pora dnia: niebo (SkydomeRenderer), słońce / księżyc, światło otoczenia, mgła i ognisko - z zegara świata.
+#include "app/json_map.h"
 #include "app/rpg_app.h"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ Vec3 mix(const Vec3& a, const Vec3& b, float t) { return {a.x + (b.x - a.x) * t,
 //  3. otoczenie i mgła przechodzą między kolorami dnia i nocy (daylight 0..1 z wysokości słońca),
 //  4. ognisko w obozie świeci mocniej, gdy jest ciemno, a o zmroku zapalają się latarnie, okna i pochodnie.
 void RpgApp::updateDayNight() {
-    auto sky = engine_.getSkydome();
+    auto sky = engine_.map().skydome();
     const float hour = world_.hourOfDay();
     float elevation = 0.0f;
     Vec3 sunDir{0.0f, 1.0f, 0.0f};
@@ -42,7 +43,7 @@ void RpgApp::updateDayNight() {
         sunColor = sky->getSunColor();
         sunIntensity = sky->getSunIntensity() * 0.55f;   // model nieba daje do 4,5 - w tej scenie wystarczy ok. 2,5
     }
-    if (auto ocean = engine_.getOcean()) ocean->setTime(world_.time);
+    if (auto ocean = engine_.map().ocean()) ocean->setTime(world_.time);
 
     // 0 = głęboka noc (słońce 12 stopni pod horyzontem), 1 = dzień (słońce 10 stopni nad horyzontem).
     const float daylight = smoothstep(-12.0f, 10.0f, elevation);
@@ -65,9 +66,9 @@ void RpgApp::updateDayNight() {
 
     const Vec3 skyAmb = mix({0.22f, 0.28f, 0.50f}, {0.70f, 0.78f, 0.95f}, daylight);
     const Vec3 groundAmb = mix({0.08f, 0.08f, 0.12f}, {0.50f, 0.46f, 0.36f}, daylight);
-    engine_.setAmbientStrength(0.12f + 0.30f * daylight);
-    engine_.setAmbientColor(skyAmb.x, skyAmb.y, skyAmb.z);
-    engine_.setAmbientGroundColor(groundAmb.x, groundAmb.y, groundAmb.z);
+    engine_.getRenderer()->setAmbientStrength(0.12f + 0.30f * daylight);
+    engine_.getRenderer()->setAmbientColor(skyAmb.x, skyAmb.y, skyAmb.z);
+    engine_.getRenderer()->setAmbientGroundColor(groundAmb.x, groundAmb.y, groundAmb.z);
     const Vec3 fog = mix({0.05f, 0.07f, 0.13f}, {0.62f, 0.72f, 0.88f}, daylight);
     engine_.setFogColor(fog.x, fog.y, fog.z);
 

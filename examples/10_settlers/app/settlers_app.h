@@ -60,14 +60,14 @@
 #include "camera/camera_component.h"
 #include "camera/camera_picking.h"
 #include "camera/rts_camera_controller.h"
-#include "core/engine.h"
-#include "core/game_settings.h"
+#include "app/engine.h"
+#include "app/game_settings.h"
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/logger.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "feature/particle/system.h"
 #include "feature/audio/audio_system.h"
 #include "feature/gui/gui.h"
@@ -96,7 +96,6 @@ using namespace engine3d;
 // Stałe interfejsu
 // ======================================================================================
 
-inline constexpr const char* kFont = "ui";      // jedyna czcionka używana przez HUD
 inline constexpr float kHudDepth = 0.93f;          // głębokość napisów HUD (okna GUI leżą w 0.1..0.9)
 // Znaczniki nad obiektami świata leżą ZA panelami HUD (tła 0.96-0.97) - inaczej prześwitują przez GUI.
 inline constexpr float kWorldBarDepth = 0.982f;
@@ -221,7 +220,7 @@ inline const ControlLine kControls[] = {
 // Ustawienia gracza (zapisywane w save/settlers_settings.json)
 // ======================================================================================
 
-// Ustawienia gracza: engine3d::GameSettings (core/game_settings.h) - wspólne dla gier na silniku.
+// Ustawienia gracza: engine3d::GameSettings (app/game_settings.h) - wspólne dla gier na silniku.
 using Settings = GameSettings;
 
 // ======================================================================================
@@ -272,6 +271,8 @@ inline const char* stateText(const Unit& u, const World& w) {
         if (u.jobFlag >= 0) return "Tragarz - idzie po towar do warsztatu";
         if (u.jobOrder >= 0) return "Tragarz - idzie do magazynu po materiały";
         return "Tragarz - wraca do magazynu";
+    case UnitState::GoToBarracks: return "Idzie na szkolenie do koszar";
+    case UnitState::Training: return "Szkoli się w koszarach";
     case UnitState::CarrierWait: return "Tragarz - czeka na zlecenie";
     case UnitState::CarrierWalk: return u.jobOrder >= 0 ? "Tragarz - niesie materiały" : "Tragarz - niesie towar do magazynu";
     }

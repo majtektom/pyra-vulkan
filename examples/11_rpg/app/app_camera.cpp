@@ -73,7 +73,7 @@ void RpgApp::updateCamera(const InputSnapshot& in, float dt) {
     camera_->getOwner()->transform().position = camPos_;
     camera_->target = camTarget_;
     // Cienie tylko w okolicy kamery (ostre przy postaciach), zasięg rośnie z odległością kamery.
-    engine_.configureDirectionalShadow(std::max(200.0f, camDistance_ * 7.0f));
+    engine_.getRenderer()->configureDirectionalShadow(std::max(200.0f, camDistance_ * 7.0f));
 }
 
 // Kamera menu: powoli krąży wysoko nad wioską, patrząc w stronę obozu (świat żyje w tle menu).
@@ -89,7 +89,7 @@ void RpgApp::updateMenuCamera(float dt) {
     camInitialized_ = false;   // po wyjściu z menu kamera gry ustawi się od razu za bohaterem
     camera_->getOwner()->transform().position = pos;
     camera_->target = look;
-    engine_.configureDirectionalShadow(400.0f);
+    engine_.getRenderer()->configureDirectionalShadow(400.0f);
 }
 
 } // namespace rpg

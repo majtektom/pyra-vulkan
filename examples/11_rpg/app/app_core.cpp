@@ -1,4 +1,5 @@
 // Inicjalizacja (silnik, mapa z terenem, słońce, modele), pętla klatki, pauza, dźwięki i muzyka.
+#include "app/json_map.h"
 #include "app/rpg_app.h"
 
 #include <algorithm>
@@ -28,7 +29,6 @@ using namespace engine3d;
 
 namespace {
 constexpr const char* kMapPath = "assets/maps/rpg_dolina.map";
-constexpr const char* kFont = "ui";
 constexpr const char* kSfxDir = "assets/sound/settlers/sfx/";
 constexpr const char* kMusicPeace = "assets/sound/settlers/music/peace_market_day.ogg";
 constexpr const char* kMusicBattle = "assets/sound/settlers/music/battle.ogg";
@@ -57,17 +57,17 @@ bool RpgApp::initialize() {
     if (!engine_.initialize("engine3d: Amulet doliny (RPG)", 1440, 900)) return false;
     engine_.attachPhysics(world_.physics);   // jedna pula wątków silnika dla fizyki
     setupInput();
-    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 32);
+    engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
     engine_.getRenderer()->setClearColor(0.55f, 0.68f, 0.88f, 1.0f);
-    engine_.setLightingEnabled(true);
-    engine_.setShadowsEnabled(true);
-    engine_.configureDirectionalShadow(260.0f);   // cienie w zasięgu walki - ostre przy postaciach
+    engine_.getRenderer()->setLightingEnabled(true);
+    engine_.getRenderer()->setShadowsEnabled(true);
+    engine_.getRenderer()->configureDirectionalShadow(260.0f);   // cienie w zasięgu walki - ostre przy postaciach
     // Ambient hemisferyczny: zbocza odwrócone od słońca nie są czarne (niebo chłodne, ziemia ciepła).
-    engine_.setAmbientGroundColor(0.5f, 0.46f, 0.36f);
+    engine_.getRenderer()->setAmbientGroundColor(0.5f, 0.46f, 0.36f);
 
     gui_ = std::make_shared<GuiMgr>();
     gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(s, kFont, x, y, scale, color, z);
+        engine_.setTextLabel(s, x, y, scale, color, z);
     });
     gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
     gui_->enableCursor(false);   // mysz obraca kamerę - kursor niewidoczny
@@ -137,7 +137,7 @@ bool RpgApp::setupWorld() {
     scenes->setActiveScene("rpg");
     addTerrainSystems(engine_, *scene_);
     terrain_ = spawnTerrainFromJson(engine_, *scene_, mapTerrainPath(kMapPath), "rpg_terrain", &terrainComponent_);
-    if (!engine_.loadMap(kMapPath, scene_)) LOG_WARN("Nie udało się wczytać mapy {}", kMapPath);
+    if (!engine_.map().load(kMapPath, scene_)) LOG_WARN("Nie udało się wczytać mapy {}", kMapPath);
     waterLevel_ = mapWaterLevel(kMapPath);
 
     // Słońce: kierunek, barwę i siłę ustawia co klatkę updateDayNight (app_daynight.cpp) z zegara gry.
@@ -218,6 +218,7 @@ void RpgApp::update(float dt, Engine& e) {
     screenW_ = static_cast<float>(engine_.getRenderer()->width());
     screenH_ = static_cast<float>(engine_.getRenderer()->height());
     const InputSnapshot& in = e.input();
+    const bool wasPlaying = mode_ == Mode::Playing;   // przed obsługą okien - przycisk może zaraz zmienić tryb
     gui_->update(in, *e.getPlatform(), screenW_, screenH_);   // kliknięcia w okna menu, rozmiar ekranu dla HUD
     layoutMenus();
     handleMenuKeys();
@@ -232,7 +233,9 @@ void RpgApp::update(float dt, Engine& e) {
 
     // W menu świat żyje w tle (patrole, ognisko), ale bohater stoi; w pauzie wszystko stoi.
     if (!paused_) {
-        HeroCommand cmd = mode_ == Mode::Playing ? readHeroCommand(in) : HeroCommand{};
+        // Klatka, w której kliknięcie w menu zaczęło albo wznowiło grę, nie steruje bohaterem - to samo kliknięcie
+        // byłoby też ciosem.
+        HeroCommand cmd = wasPlaying && mode_ == Mode::Playing ? readHeroCommand(in) : HeroCommand{};
         float steps = 1.0f;
         if (autoplaySeconds_ > 0.0f) {
             cmd = autoplayCommand();

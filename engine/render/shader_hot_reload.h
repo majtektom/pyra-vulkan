@@ -11,7 +11,7 @@ namespace engine3d {
 /**
  * @brief System automatycznego przeładowywania shaderów na gorąco (Shader Hot Reload).
  *
- * Klasa monitoruje katalog z plikami źródłowymi shaderów HLSL (`shaderDir`) na dysku 
+ * Klasa monitoruje katalog z plikami źródłowymi shaderów Slang (`shaderDir`) na dysku 
  * przy użyciu mechanizmu jądra Linux **inotify**.
  * 
  * Gdy plik `.slang` zostanie zmodyfikowany i zapisany przez programistę w trakcie działania silnika:
@@ -42,12 +42,12 @@ public:
 private:
     // Skanuje i dodaje obserwowanie dla katalogu głównego i podkatalogów shaderów.
     void scanDirectory();
-    // Rekompiluje plik HLSL do binarek SPIR-V (.spv).
+    // Rekompiluje plik .slang do binarek SPIR-V (.spv).
     void recompile(const std::string& shaderName);
 
     int inotifyFd_ = -1;                              // Deskryptor pliku inotify.
     int watchFd_ = -1;                               // Deskryptor obserwacji katalogu bazowego.
-    std::string shaderDir_;                          // Ścieżka do kodu źródłowego HLSL.
+    std::string shaderDir_;                          // Ścieżka do kodu źródłowego shaderów.
     std::string outputDir_;                          // Ścieżka do skompilowanych plików binarnych SPIR-V.
     Callback onChanged_;
     std::unordered_map<int, std::string> wdToName_;  // Mapowanie: watch descriptor -> nazwa shadera.

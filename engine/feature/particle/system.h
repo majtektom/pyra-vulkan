@@ -1,6 +1,7 @@
 #pragma once
 
 #include <istream>
+#include <memory>
 #include <string>
 #include <vector>
 #include "core/math.h"
@@ -108,19 +109,17 @@ public:
 private:
     // Pomocnicze funkcje parsujące pliki definicji cząsteczek:
     static std::string extractParen(const std::string& s);
-    RealNumber processRealNumber(const std::string& str);
-    IntNumber processIntNumber(const std::string& str);
-    Vec3Number processVector3(const std::string& str);
-    Vec4Number processVector4(const std::string& str);
-    bool processEvent(ParticleEmitter* emitter, float fadeMin, float fadeMax, const std::string& line);
-    void readEmitterBlock(std::istream& in, ParticleEmitter* emitter);
-    void applyEmitterProperty(ParticleEmitter* emitter, const std::string& name, const std::string& value);
+    static ValueRange processRealNumber(const std::string& str);
+    static IntRange processIntNumber(const std::string& str);
+    static Vec3Range processVector3(const std::string& str);
+    static ColorRange processVector4(const std::string& str);
+    static bool processEvent(ParticleEmitter& emitter, float fade, const std::string& line);
+    static void readEmitterBlock(std::istream& in, ParticleEmitter& emitter);
+    static void applyEmitterProperty(ParticleEmitter& emitter, const std::string& name, const std::string& value);
 
-    std::vector<ParticleEmitter*> emitters_;
+    std::vector<std::unique_ptr<ParticleEmitter>> emitters_;
     JobSystem* jobSystem_ = nullptr;
     std::vector<ParticleInstanceData> instanceScratch_;   // dane instancji - jeden wektor na wszystkie klatki
-    using EmitterIter = std::vector<ParticleEmitter*>::iterator;
-    EmitterIter emittersBegin_, emittersEnd_;
     Vec3 position_{0, 0, 0};
     Vec3 camPos_{0, 0, 0};
     std::vector<std::string> meshNames_;

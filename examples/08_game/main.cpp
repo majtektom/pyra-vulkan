@@ -1,3 +1,4 @@
+#include "app/json_map.h"
 #include "core/logger.h"
 #include <SDL3/SDL.h>
 #include <cstdlib>
@@ -14,10 +15,10 @@
 #include <nlohmann/json.hpp>
 
 #include "camera/camera_component.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_check_box.h"
@@ -103,14 +104,14 @@ public:
         // (gobliny ~15 jednostek). Podgląd samego AO: ENGINE_AO_DEBUG=1, porównanie: ENGINE_AO=0.
         renderer->setAmbientOcclusion(true, 8.0f, 1.5f);
 
-        engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
-        engine_.setLightingEnabled(true);
-        engine_.setShadowsEnabled(true);
-        engine_.configureDirectionalShadow(1200.0f);
-        engine_.setAmbientStrength(0.28f);
-        engine_.setAmbientColor(0.35f, 0.38f, 0.45f);
+        engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
+        engine_.getRenderer()->setLightingEnabled(true);
+        engine_.getRenderer()->setShadowsEnabled(true);
+        engine_.getRenderer()->configureDirectionalShadow(1200.0f);
+        engine_.getRenderer()->setAmbientStrength(0.28f);
+        engine_.getRenderer()->setAmbientColor(0.35f, 0.38f, 0.45f);
         engine_.setTessellationEnabled(true);
-        // engine_.setTessellationLevel(6.0f);
+        // engine_.getRenderer()->setTessellationLevel(6.0f);
 
         // Załadowanie sceny Menu (osobna scena od samej gry)
         if (!setupMenuScene()) {
@@ -137,9 +138,9 @@ public:
                 }
                 enterGame();
                 // GAME08_NOLIGHT=1 / GAME08_NOFOG=1 / GAME08_NOVFOG=1 - bez oświetlenia / mgły odległościowej / wolumetrycznej
-                if (env::flag("GAME08_NOLIGHT").value_or(false)) engine_.setLightingEnabled(false);
-                if (env::flag("GAME08_NOFOG").value_or(false)) engine_.setFogEnabled(false);
-                if (env::flag("GAME08_NOVFOG").value_or(false)) engine_.setVolumetricFogEnabled(false);   // bez mgły wolumetrycznej
+                if (env::flag("GAME08_NOLIGHT").value_or(false)) engine_.getRenderer()->setLightingEnabled(false);
+                if (env::flag("GAME08_NOFOG").value_or(false)) engine_.getRenderer()->setFogEnabled(false);
+                if (env::flag("GAME08_NOVFOG").value_or(false)) engine_.map().setVolumetricFogEnabled(false);   // bez mgły wolumetrycznej
                 // GAME08_CAMY=<wysokość> - kamera wyżej nad terenem (test cieni przy oddaleniu)
                 if (const auto camY = env::number("GAME08_CAMY"); camY && gameCamera_) {
                     Vec3 pos = gameCamera_->getOwner()->transform().position;
@@ -230,7 +231,7 @@ private:
     bool setupGui() {
         guiMgr_ = std::make_shared<GuiMgr>();
         guiMgr_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-            engine_.setTextLabel(text, "ui", x, y, scale, color, z);
+            engine_.setTextLabel(text, x, y, scale, color, z);
         });
         renderer_->addFeature(guiMgr_);
 
@@ -299,28 +300,28 @@ private:
 
         checkFullscreen_ = new GuiCheckBox(settingsWindow_, "fullscreen", 10, 254);
         checkFullscreen_->setText("Pelny ekran");
-        checkFullscreen_->setChecked(engine_.isFullscreen());
+        checkFullscreen_->setChecked(engine_.getPlatform()->isFullscreen());
 
         checkWireframe_ = new GuiCheckBox(settingsWindow_, "wireframe", 10, 284);
         checkWireframe_->setText("Wyswietlaj siatke (Wireframe)");
-        checkWireframe_->setChecked(engine_.isWireframeEnabled());
+        checkWireframe_->setChecked(engine_.getRenderer()->isWireframeEnabled());
 
         checkFog_ = new GuiCheckBox(settingsWindow_, "fog", 10, 314);
         checkFog_->setText("Mgla odleglosciowa (Fog)");
-        checkFog_->setChecked(engine_.isFogEnabled());
+        checkFog_->setChecked(engine_.getRenderer()->isFogEnabled());
 
         // Druga, osobna mgła: wolumetryczna z mapy (pas przy ziemi, doliny) - osobne ptaszki, żeby porównywać.
         checkVolumetricFog_ = new GuiCheckBox(settingsWindow_, "volumetric_fog", 10, 344);
         checkVolumetricFog_->setText("Mgla wolumetryczna (przy ziemi)");
-        checkVolumetricFog_->setChecked(engine_.isVolumetricFogEnabled());
+        checkVolumetricFog_->setChecked(engine_.map().isVolumetricFogEnabled());
 
         checkLighting_ = new GuiCheckBox(settingsWindow_, "lighting", 10, 374);
         checkLighting_->setText("Wlacz oswietlenie (Lighting)");
-        checkLighting_->setChecked(engine_.isLightingEnabled());
+        checkLighting_->setChecked(engine_.getRenderer()->isLightingEnabled());
 
         checkShadows_ = new GuiCheckBox(settingsWindow_, "shadows", 10, 404);
         checkShadows_->setText("Wlacz cienie (Shadows)");
-        checkShadows_->setChecked(engine_.shadowsEnabled());
+        checkShadows_->setChecked(engine_.getRenderer()->shadowsEnabled());
 
         auto* timeSpeedLabel = new GuiStaticText(settingsWindow_, "time_speed_label", 10, 428);
         timeSpeedLabel->setText("Szybkosc uplywu czasu (mnoznik)");
@@ -451,30 +452,30 @@ private:
         });
         comboPresent_->setOnSelect([this](const std::string& value) {
             if (value == "Immediate (OFF)") {
-                engine_.setPresentMode(PresentMode::Immediate);
+                engine_.getRenderer()->setPresentMode(PresentMode::Immediate);
             } else if (value == "Mailbox (OFF)") {
-                engine_.setPresentMode(PresentMode::Mailbox);
+                engine_.getRenderer()->setPresentMode(PresentMode::Mailbox);
             } else {
-                engine_.setPresentMode(PresentMode::Fifo);
+                engine_.getRenderer()->setPresentMode(PresentMode::Fifo);
             }
         });
         checkFullscreen_->setOnToggle([this](bool on) {
-            engine_.setFullscreen(on);
+            engine_.getPlatform()->setFullscreen(on);
         });
         checkWireframe_->setOnToggle([this](bool on) {
             engine_.setWireframeEnabled(on);
         });
         checkFog_->setOnToggle([this](bool on) {
-            engine_.setFogEnabled(on);
+            engine_.getRenderer()->setFogEnabled(on);
         });
         checkVolumetricFog_->setOnToggle([this](bool on) {
-            engine_.setVolumetricFogEnabled(on);
+            engine_.map().setVolumetricFogEnabled(on);
         });
         checkLighting_->setOnToggle([this](bool on) {
-            engine_.setLightingEnabled(on);
+            engine_.getRenderer()->setLightingEnabled(on);
         });
         checkShadows_->setOnToggle([this](bool on) {
-            engine_.setShadowsEnabled(on);
+            engine_.getRenderer()->setShadowsEnabled(on);
         });
     }
 
@@ -483,19 +484,19 @@ private:
      */
     void applyGraphicsPreset(const std::string& preset) {
         if (preset == "Niska") {
-            engine_.setShadowsEnabled(false);
+            engine_.getRenderer()->setShadowsEnabled(false);
             if (checkShadows_) checkShadows_->setChecked(false);
-            engine_.setAmbientStrength(0.55f);
+            engine_.getRenderer()->setAmbientStrength(0.55f);
         } else if (preset == "Srednia") {
-            engine_.setShadowsEnabled(true);
+            engine_.getRenderer()->setShadowsEnabled(true);
             if (checkShadows_) checkShadows_->setChecked(true);
-            engine_.configureDirectionalShadow(650.0f);
-            engine_.setAmbientStrength(0.40f);
+            engine_.getRenderer()->configureDirectionalShadow(650.0f);
+            engine_.getRenderer()->setAmbientStrength(0.40f);
         } else {
-            engine_.setShadowsEnabled(true);
+            engine_.getRenderer()->setShadowsEnabled(true);
             if (checkShadows_) checkShadows_->setChecked(true);
-            engine_.configureDirectionalShadow(1200.0f);
-            engine_.setAmbientStrength(0.28f);
+            engine_.getRenderer()->configureDirectionalShadow(1200.0f);
+            engine_.getRenderer()->setAmbientStrength(0.28f);
         }
     }
 
@@ -524,17 +525,15 @@ private:
             gameTerrain_ = spawnTerrainFromJson(engine_, *gameScene_, terrainPath, "map_terrain");
         }
 
-        if (!engine_.loadMap(mapPath, gameScene_)) {
+        if (!engine_.map().load(mapPath, gameScene_)) {
             LOG_ERROR("Nie udało się wczytać mapy: {}", mapPath);
             return false;
         }
         // Gęsty las (drzewa, krzewy, trawa z modeli 11_rpg) - forest.cpp; GAME08_FOREST=0 wyłącza.
         if (gameTerrain_) game08::spawnForest(engine_, *gameScene_, *gameTerrain_, game08::forestSettingsFromEnv());
 
-        skydome_ = engine_.getSkydome();
-        ocean_ = engine_.getOcean();
-        md2Model_ = engine_.getMd2Model();
-        md2Anim_ = engine_.getMd2Anim();
+        skydome_ = engine_.map().skydome();
+        ocean_ = engine_.map().ocean();
         gameCamera_ = gameScene_->activeCamera();
 
         gameSceneReady_ = true;
@@ -733,8 +732,8 @@ private:
                 // Dynamic ambient light adjusted by skydome
                 float ambientStrength = skydome_->getAmbientStrength();
                 Vec3 ambientColor = skydome_->getAmbientColor();
-                engine_.setAmbientStrength(ambientStrength);
-                engine_.setAmbientColor(ambientColor.x, ambientColor.y, ambientColor.z);
+                engine_.getRenderer()->setAmbientStrength(ambientStrength);
+                engine_.getRenderer()->setAmbientColor(ambientColor.x, ambientColor.y, ambientColor.z);
 
                 // Kolor mgły zależy od światła otoczenia (w nocy ciemny, księżycowy)
                 const float night = skydome_->getConfig().nightAmbient;
@@ -805,8 +804,8 @@ private:
         text << "F4 komorki" << (cellsFrozen_ ? " (ZAMROZONE - F5)" : " (F5 zamroz)")
              << " | bloki: kadr " << counts[0][0] << ", cienie " << counts[0][1] << ", zasloniete " << counts[0][2]
              << " | komorki: kadr " << counts[1][0] << ", cienie " << counts[1][1] << ", zasloniete " << counts[1][2];
-        e.setTextLabel(text.str(), "ui", 12.0f, h - 70.0f, 0.46f, {1.0f, 0.85f, 0.4f, 1.0f});
-        e.setTextLabel("zielony - w kadrze, niebieski - tylko cienie, czerwony - zasloniete (grube: bloki 8x8)", "ui",
+        e.setTextLabel(text.str(), 12.0f, h - 70.0f, 0.46f, {1.0f, 0.85f, 0.4f, 1.0f});
+        e.setTextLabel("zielony - w kadrze, niebieski - tylko cienie, czerwony - zasloniete (grube: bloki 8x8)",
                        12.0f, h - 50.0f, 0.42f, {0.85f, 0.85f, 0.85f, 1.0f});
     }
 
@@ -818,17 +817,17 @@ private:
         guiMgr_->renderGui();
 
         if (statusMessageTimer_ > 0.0f) {
-            e.setTextLabel(statusMessage_, "ui", 12.0f, static_cast<float>(e.getRenderer()->height() - 40), 0.6f, {0.2f, 1.0f, 0.2f, 1.0f});
+            e.setTextLabel(statusMessage_, 12.0f, static_cast<float>(e.getRenderer()->height() - 40), 0.6f, {0.2f, 1.0f, 0.2f, 1.0f});
         }
 
         std::ostringstream fps;
         fps << "FPS: " << static_cast<int>(e.getCurrentFPS());
-        e.setTextLabel(fps.str(), "ui", 12.0f, 20.0f, 0.6f, {1.0f, 0.95f, 0.3f, 1.0f});
+        e.setTextLabel(fps.str(), 12.0f, 20.0f, 0.6f, {1.0f, 0.95f, 0.3f, 1.0f});
 
         if (uiMode_ == UiMode::Game) {
-            e.setTextLabel("ESC: menu", "ui", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
+            e.setTextLabel("ESC: menu", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
         } else {
-            e.setTextLabel("ESC: wyjscie", "ui", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
+            e.setTextLabel("ESC: wyjscie", 12.0f, 46.0f, 0.52f, {0.8f, 0.9f, 1.0f, 1.0f});
         }
 
         // Wyświetlanie godziny ze skydome oraz czasu do zachodu/wschodu
@@ -856,11 +855,11 @@ private:
         } else {
             hudTime << "Czas gry: --:--";
         }
-        e.setTextLabel(hudTime.str(), "ui", 12.0f, 72.0f, 0.52f, {0.3f, 1.0f, 0.3f, 1.0f});
+        e.setTextLabel(hudTime.str(), 12.0f, 72.0f, 0.52f, {0.3f, 1.0f, 0.3f, 1.0f});
 
         drawRenderCellsDebug(e);
         if (!debugOverlayEnabled_) {
-            e.setTextLabel("F2: debug  F6: renderer", "ui", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
+            e.setTextLabel("F2: debug  F6: renderer", 12.0f, 98.0f, 0.46f, {0.65f, 0.75f, 0.9f, 1.0f});
             return;
         }
 
@@ -874,14 +873,14 @@ private:
         const std::size_t activeEntities = active ? active->getEntities().size() : 0;
         const std::size_t gameEntities = gameScene_ ? gameScene_->getEntities().size() : 0;
 
-        e.setTextLabel("F2: debug ON  F6: renderer", "ui", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
+        e.setTextLabel("F2: debug ON  F6: renderer", 12.0f, 98.0f, 0.50f, {0.95f, 0.82f, 0.35f, 1.0f});
 
         std::ostringstream line1;
         line1 << "mode=" << modeText
               << " scene=" << (active ? "active" : "none")
               << " scene_entities=" << activeEntities
               << " game_entities=" << gameEntities;
-        e.setTextLabel(line1.str(), "ui", 12.0f, 120.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+        e.setTextLabel(line1.str(), 12.0f, 120.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
 
         std::ostringstream line2;
         line2 << "terrain=" << (gameTerrain_ ? "yes" : "no");
@@ -890,7 +889,7 @@ private:
         }
         line2 << " skydome=" << (skydome_ ? "yes" : "no")
               << " ocean=" << (ocean_ ? "yes" : "no");
-        e.setTextLabel(line2.str(), "ui", 12.0f, 142.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+        e.setTextLabel(line2.str(), 12.0f, 142.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
 
         if(gameTerrain_) {
             // Obliczamy liczbę węzłów na każdym poziomie LOD
@@ -906,7 +905,7 @@ private:
                     << " (LOD0:" << lodCounts[0] << " LOD1:" << lodCounts[1]
                     << " LOD2:" << lodCounts[2] << " LOD3:" << lodCounts[3]
                     << " LOD4:" << lodCounts[4] << ")";
-            e.setTextLabel(mode.str(), "ui", 10, 180, 0.45f, {0.7f, 0.7f, 1.0f, 1.0f});
+            e.setTextLabel(mode.str(), 10, 180, 0.45f, {0.7f, 0.7f, 1.0f, 1.0f});
         }
 
         if (gameCamera_) {
@@ -917,7 +916,7 @@ private:
                 const float h = gameTerrain_->getHeight(pos.x, pos.z);
                 line3 << " terrain_h=" << static_cast<int>(h);
             }
-            e.setTextLabel(line3.str(), "ui", 12.0f, 164.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
+            e.setTextLabel(line3.str(), 12.0f, 164.0f, 0.46f, {0.7f, 0.85f, 1.0f, 1.0f});
         }
 
     }
@@ -944,10 +943,10 @@ private:
         nlohmann::json root;
         root["worldTime"] = worldTime_;
         root["mapPath"] = currentMapPath_;
-        root["fogEnabled"] = engine_.isFogEnabled();
-        root["volumetricFogEnabled"] = engine_.isVolumetricFogEnabled();
-        root["lightingEnabled"] = engine_.isLightingEnabled();
-        root["shadowsEnabled"] = engine_.shadowsEnabled();
+        root["fogEnabled"] = engine_.getRenderer()->isFogEnabled();
+        root["volumetricFogEnabled"] = engine_.map().isVolumetricFogEnabled();
+        root["lightingEnabled"] = engine_.getRenderer()->isLightingEnabled();
+        root["shadowsEnabled"] = engine_.getRenderer()->shadowsEnabled();
 
         if (gameCamera_) {
             root["camera"] = {
@@ -1007,18 +1006,18 @@ private:
         if (ocean_) ocean_->setTime(worldTime_);
 
         bool fogOn = root.value("fogEnabled", true);
-        engine_.setFogEnabled(fogOn);
+        engine_.getRenderer()->setFogEnabled(fogOn);
         if (checkFog_) checkFog_->setChecked(fogOn);
         const bool volumetricOn = root.value("volumetricFogEnabled", true);
-        engine_.setVolumetricFogEnabled(volumetricOn);
+        engine_.map().setVolumetricFogEnabled(volumetricOn);
         if (checkVolumetricFog_) checkVolumetricFog_->setChecked(volumetricOn);
 
         bool lightOn = root.value("lightingEnabled", true);
-        engine_.setLightingEnabled(lightOn);
+        engine_.getRenderer()->setLightingEnabled(lightOn);
         if (checkLighting_) checkLighting_->setChecked(lightOn);
 
         bool shadowsOn = root.value("shadowsEnabled", true);
-        engine_.setShadowsEnabled(shadowsOn);
+        engine_.getRenderer()->setShadowsEnabled(shadowsOn);
         if (checkShadows_) checkShadows_->setChecked(shadowsOn);
 
         if (root.contains("camera") && root["camera"].is_object()) {
@@ -1096,8 +1095,6 @@ private:
     std::shared_ptr<SkydomeRenderer> skydome_;
     std::shared_ptr<OceanRenderer> ocean_;
 
-    std::shared_ptr<Md2ModelData> md2Model_;
-    std::shared_ptr<Md2AnimationState> md2Anim_;
     GltfSkinnedModel brainModel_;
     std::vector<GltfSkinnedInstance> brainInstances_;
     std::vector<Entity*> terrainRoots_;

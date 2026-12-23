@@ -6,6 +6,10 @@
 #include "core/hierarchy_component.h"
 #include "scene/transform_system.h"
 
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
 namespace engine3d {
 
 namespace {
@@ -92,6 +96,7 @@ Entity* Scene::createEntity(const std::string& name) {
 }
 
 Entity* Scene::createEntity(EntityId id, const std::string& name) {
+    if (entityIdMap_.contains(id)) throw std::invalid_argument("scena ma już encję o tym ID: " + name);
     // Tworzymy encję (pojemnik na komponenty). Właścicielem pamięci staje się std::unique_ptr
     // przechowywany w wektorze entities_. Scena zarządza cyklem życia tego obiektu.
     auto entity = std::make_unique<Entity>(id, name);
@@ -134,41 +139,24 @@ const Entity* Scene::getEntity(const std::string& name) const {
     return it != entityMap_.end() ? it->second : nullptr;
 }
 
-bool Scene::removeEntity(Entity* entity) {
-    if (!entity) return false;
-    return removeEntity(entity->id(), HierarchyRemovalPolicy::RemoveSubtree);
-}
-
-bool Scene::removeEntity(EntityId id) {
-    auto idIt = entityIdMap_.find(id);
-    if (idIt == entityIdMap_.end()) return false;
-    return removeEntity(idIt->second->getName(), HierarchyRemovalPolicy::RemoveSubtree);
-}
-
-bool Scene::removeEntity(const std::string& name) {
-    return removeEntity(name, HierarchyRemovalPolicy::RemoveSubtree);
-}
+bool Scene::removeEntity(Entity* entity) { return removeEntity(entity, HierarchyRemovalPolicy::RemoveSubtree); }
+bool Scene::removeEntity(EntityId id) { return removeEntity(id, HierarchyRemovalPolicy::RemoveSubtree); }
+bool Scene::removeEntity(const std::string& name) { return removeEntity(name, HierarchyRemovalPolicy::RemoveSubtree); }
 
 bool Scene::removeEntity(Entity* entity, HierarchyRemovalPolicy policy) {
-    if (!entity) {
-        return false;
-    }
-    return removeEntity(entity->id(), policy);
+    return entity && removeEntity(entity->id(), policy);
 }
 
-bool Scene::removeEntity(EntityId id, HierarchyRemovalPolicy policy) {
-    auto idIt = entityIdMap_.find(id);
-    if (idIt == entityIdMap_.end()) {
-        return false;
-    }
-    return removeEntity(idIt->second->getName(), policy);
-}
-
+// Po nazwie usuwamy tę encję, którą zwraca getEntity(name) - przy powtórzonej nazwie ostatnio utworzoną.
 bool Scene::removeEntity(const std::string& name, HierarchyRemovalPolicy policy) {
-    auto it = entityMap_.find(name);
-    if (it == entityMap_.end()) return false;
+    const Entity* entity = getEntity(name);
+    return entity && removeEntity(entity->id(), policy);
+}
 
-    Entity* target = it->second;
+// Właściwe usuwanie. Encję wskazuje ID, bo tylko ono jest niepowtarzalne - dwie encje mogą mieć tę samą nazwę.
+bool Scene::removeEntity(EntityId id, HierarchyRemovalPolicy policy) {
+    Entity* target = getEntity(id);
+    if (!target) return false;
 
     // Pobieramy listę dzieci usuwanej encji.
     std::vector<Entity*> children;
@@ -220,19 +208,22 @@ bool Scene::removeEntity(const std::string& name, HierarchyRemovalPolicy policy)
         activeCamera_ = nullptr;
     }
 
-    // Usuwamy obiekt z głównego kontenera pamięci sceny i z rejestrów wyszukiwania.
-    for (auto eit = entities_.begin(); eit != entities_.end(); ++eit) {
-        if (eit->get() == target) {
-            entityIdMap_.erase(target->id());
-            entities_.erase(eit);
-            entityMap_.erase(it);
-            ++structureVersion_;
-            ++layoutVersion_;
-            return true;
-        }
+    // Usuwamy obiekt z rejestrów wyszukiwania. Wpis nazwy może już należeć do innej encji o tej samej nazwie.
+    entityIdMap_.erase(id);
+    if (const auto byName = entityMap_.find(target->getName()); byName != entityMap_.end() && byName->second == target) {
+        entityMap_.erase(byName);
     }
-
-    return false;
+    const auto owned = std::find_if(entities_.begin(), entities_.end(), [&](const auto& e) { return e.get() == target; });
+    if (updatingEntities_) {
+        // Trwa updateEntities: lista encji do wywołania i sam komponent, który nas woła, mogą wskazywać na ten obiekt.
+        // Skreślamy go z listy, a pamięć zwalniamy po pętli.
+        std::replace(updating_.begin(), updating_.end(), target, static_cast<Entity*>(nullptr));
+        removedDuringUpdate_.push_back(std::move(*owned));
+    }
+    entities_.erase(owned);
+    ++structureVersion_;
+    ++layoutVersion_;
+    return true;
 }
 
 bool Scene::setParent(Entity* child, Entity* parent) {
@@ -434,11 +425,25 @@ void Scene::updateSystems(float deltaTime) {
 
 void Scene::updateEntities(TimeDelta deltaTime) {
     // Logika komponentów - tylko encje, które mają komponent z własnym update (Entity::hasUpdate). Kopia listy:
-    // update może dodać komponent albo encję (zmiana układu przebudowuje indeks).
+    // update może dodać albo usunąć encję lub komponent (zmiana układu przebudowuje indeks).
     updating_ = entitiesWithUpdate();
-    for (Entity* entity : updating_) {
-        entity->update(deltaTime);
+    updatingEntities_ = true;
+    try {
+        // Indeks zamiast iteratora: removeEntity zeruje w updating_ encje usunięte w trakcie pętli.
+        for (size_t i = 0; i < updating_.size(); ++i) {
+            if (updating_[i]) updating_[i]->update(deltaTime);
+        }
+    } catch (...) {
+        finishEntityUpdate();
+        throw;
     }
+    finishEntityUpdate();
+}
+
+// Koniec updateEntities: teraz nikt już nie wskazuje na encje usunięte w trakcie - można zwolnić ich pamięć.
+void Scene::finishEntityUpdate() {
+    updatingEntities_ = false;
+    removedDuringUpdate_.clear();
 }
 
 void Scene::refreshComponentIndex() {

@@ -1,5 +1,13 @@
+#ifdef __clang__   // ostrzeżenia Clanga z obcej biblioteki (VMA) - nie z kodu silnika
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+#pragma clang diagnostic ignored "-Wunused-private-field"
+#endif
 #define VMA_IMPLEMENTATION
 #include "render/backend/vulkan_resources.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 #include "render/vulkan_util.h"
 #include "core/logger.h"
 #include <cstring>

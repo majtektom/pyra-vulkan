@@ -7,8 +7,8 @@
 #include <limits>
 
 #include "core/entity.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "object/terrain/terrain_component.h"
 #include "render/renderer.h"
 #include "scene/scene.h"

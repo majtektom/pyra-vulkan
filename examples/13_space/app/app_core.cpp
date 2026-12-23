@@ -44,13 +44,13 @@ bool SpaceApp::initialize() {
     autopilot_.asyncPlanning = !test_;
     tutorialTest_ = env::string("SPACE_TEST") == "tutorial";
     if (!test_) settings_.load(kSettingsPath);
-    engine_.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 32);
+    engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
     Renderer* r = engine_.getRenderer();
     r->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    engine_.setLightingEnabled(true);
-    engine_.setShadowsEnabled(true);
+    engine_.getRenderer()->setLightingEnabled(true);
+    engine_.getRenderer()->setShadowsEnabled(true);
     engine_.getRenderer()->setSunHorizonEnabled(false);   // w kosmosie oś Y nie jest "górą"
-    engine_.setFogEnabled(false);
+    engine_.getRenderer()->setFogEnabled(false);
 
     sky_ = std::make_shared<SpaceSkyFeature>();
     r->addFeature(sky_);
@@ -58,7 +58,7 @@ bool SpaceApp::initialize() {
     r->addFeature(air_);
     gui_ = std::make_shared<GuiMgr>();
     gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, Color color, float z) {
-        engine_.setTextLabel(s, "ui", x, y, scale, color, z);
+        engine_.setTextLabel(s, x, y, scale, color, z);
     });
     gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
     gui_->setCursorMode(GuiMgr::CursorMode::System);
@@ -79,7 +79,7 @@ bool SpaceApp::initialize() {
     planets_.initialize(engine_, *scene_, sim_);
     setupMenus();
     settingsUi_->applyAll(true);
-    engine_.setFogEnabled(false);   // mgłę odległości zastępuje atmosfera (rozpraszanie)
+    engine_.getRenderer()->setFogEnabled(false);   // mgłę odległości zastępuje atmosfera (rozpraszanie)
 
     AudioSystem* a = engine_.getAudio();
     for (const char* s : {"engine", "wind", "stage", "explosion", "beep", "good", "click", "touchdown", "chute"}) {
@@ -355,11 +355,11 @@ void SpaceApp::updateSun() {
     l->intensity = intensity;
     // Otoczenie: w kosmosie prawie ciemno (światło odbite od planety), w dziennej atmosferze - światło nieba.
     const float air = b.atmosphere.height > 0.0 ? static_cast<float>(std::exp(-alt / (b.atmosphere.scaleHeight * 1.6)) * std::min(1.0, b.atmosphere.seaDensity * 2.0 + 0.35)) : 0.0f;
-    engine_.setAmbientStrength(0.06f + (0.05f + 0.30f * air) * day);
+    engine_.getRenderer()->setAmbientStrength(0.06f + (0.05f + 0.30f * air) * day);
     const Vec3 skyColor = b.terrain == TerrainKind::Rust ? Vec3{0.95f, 0.75f, 0.6f} : b.terrain == TerrainKind::Storm ? Vec3{0.5f, 0.85f, 0.85f} : Vec3{0.65f, 0.8f, 1.0f};
     const Vec3 amb = lerp(Vec3{0.75f, 0.8f, 0.9f}, skyColor, air);
-    engine_.setAmbientColor(amb.x, amb.y, amb.z);
-    engine_.setAmbientGroundColor(amb.x * 0.92f, amb.y * 0.92f, amb.z * 0.92f);
+    engine_.getRenderer()->setAmbientColor(amb.x, amb.y, amb.z);
+    engine_.getRenderer()->setAmbientGroundColor(amb.x * 0.92f, amb.y * 0.92f, amb.z * 0.92f);
 }
 
 // Zdarzenia zgłoszone przez symulację w tym kroku (zapłon, odłączenie stopnia, lądowanie, katastrofa...)

@@ -7,7 +7,7 @@
 
 #include "core/asset_registry.h"
 #include "core/math.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "core/mesh_lod.h"
 
 namespace engine3d {

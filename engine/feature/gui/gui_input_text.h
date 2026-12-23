@@ -26,7 +26,6 @@ private:
     std::string name_;
     int x_, y_, w_, h_;
     std::array<std::string, 10> history_;
-    int historyIdx_ = 0;
     bool hovered_ = false;
 };
 

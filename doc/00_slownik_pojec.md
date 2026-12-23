@@ -18,19 +18,21 @@ Legenda:
 
 | Nazwa | Co to jest | Rola w silniku | Plik |
 |---|---|---|---|
-| `Engine` | Fasada i orkiestrator całego silnika | Tworzy podsystemy, prowadzi pętlę `run()`, woła `onUpdate`, aktualizuje scenę i renderuje klatkę | `core/engine.h` |
+| `Engine` | Fasada i orkiestrator całego silnika | Tworzy podsystemy, prowadzi pętlę `run()`, woła `onUpdate`, aktualizuje scenę i renderuje klatkę | `app/engine.h` |
 | `Platform` | Warstwa nad SDL3 | Okno, zdarzenia, migawka wejścia, pełny ekran, przechwytywanie kursora | `platform/platform.h` |
 | `InputSnapshot` | Zamrożony stan klawiszy i myszy na jedną klatkę | Logika czyta spójny stan przez całą klatkę; `previousInput_` pozwala wykryć „wciśnięto teraz” | `platform/platform.h` |
-| `InputActionMap` | Mapa nazwa akcji → lista scancodów | Gra pyta o intencję (`move.forward`), a nie o konkretny klawisz | `core/input_actions.h` |
-| `GameSettings` | Ustawienia gracza (dźwięk, okno, VSync, FPS, cienie) | Zapis/odczyt JSON i zastosowanie do `Engine`/`AudioSystem` | `core/game_settings.h` |
+| `InputActionMap` | Mapa nazwa akcji → lista scancodów | Gra pyta o intencję (`move.forward`), a nie o konkretny klawisz | `platform/input_actions.h` |
+| `GameSettings` | Ustawienia gracza (dźwięk, okno, VSync, FPS, cienie) | Zapis/odczyt JSON i zastosowanie do `Engine`/`AudioSystem` | `app/game_settings.h` |
 | `JobSystem` | Pula wątków roboczych | `parallelFor` dzieli pracę (ekstrakcja paczek, animacje, cząsteczki); `currentSlot()` daje indeks bufora „na wątek” | `core/job_system.h` |
 | `TimeDelta` | Czas między klatkami w milisekundach (`std::chrono::duration<double, std::milli>`) | Nie zaokrągla się do zera przy >1000 FPS; `Engine::TimeDelta` to alias, a `Component::update`, `Entity::update` i `Scene::updateEntities` przyjmują ten typ | `core/types.h` |
-| `Profiler` / `ProfileScope` | Licznik czasu sekcji klatki | `ENGINE_PROFILE=1` pokazuje, gdzie idzie czas CPU | `core/profiler.h` |
+| `Profiler` / `ProfileScope` | Licznik czasu sekcji klatki | `ENGINE_PROFILE=1` pokazuje, gdzie idzie czas CPU | `profiling/profiler.h` |
 | `GpuProfiler` / `GpuProfileSnapshot` | Zapytania timestamp GPU na sloty klatek | `ENGINE_GPU_PROFILE=1` daje `[profil GPU]`; `Renderer::gpuProfile()` zwraca ostatnią próbkę | `render/backend/gpu_profiler.h` |
 | `Logger` / `LogLevel` | System logowania z backendem | Komunikaty `INFO/WARN/ERROR`; ostatnie wpisy trafiają do raportu awarii | `core/logger.h` |
 | `ValueNoise` | Szum wartości 2D + fbm | Proceduralny teren, rozmieszczanie lasów, chmury; ten sam seed = ten sam wynik | `core/noise.h` |
 | `randomEngine`, `seedRandom`, `randomFloat`, `randomInt` | Wspólny generator losowy (`thread_local std::mt19937`) | Powtarzalne testy przez `seedRandom`; losowanie w grach i systemach cząstek bez globalnego `srand/rand` | `core/random.h` |
-| `deleteAllPointers` | Usuwa wszystkie wskaźniki z kontenera i czyści go | Sprzątanie kontenerów surowych wskaźników w starszych loaderach | `core/container_utils.h` |
+| `ByteReader` | Odczyt pliku binarnego z kontrolą długości | Ucięty plik daje błąd wczytania, nie czytanie obcej pamięci | `core/byte_reader.h` |
+| `FrameClock` | Zegar klatki | Czas klatki z ograniczeniem po zacięciu, FPS | `core/frame_clock.h` |
+| `JsonMap` | Mapa z pliku JSON | Wczytuje scenę oraz niebo, ocean, mgłę i modele animowane (`Engine::map()`) | `app/json_map.h` |
 | `ImageRgba`, `loadImageRgba`, `decodeImageRgba` | Zdekodowany obraz RGBA8 (SDL3_image) | Wczytywanie PNG/JPG/BMP/TGA z pliku lub pamięci (teren, glTF, GUI) | `platform/image_loader.h` |
 | `Ref<T>` / `SlotFreeList` / `SlotRegistry` | Stabilne uchwyty z generacją i ponowne użycie slotów | Stare odwołanie po zwolnieniu obiektu daje `-1`; brak wiedzy o grach i rendererze | `core/slot_ref.h` |
 | `StatsTracker<Sample>` | Generyczna historia próbek statystyk | Pełna historia w czasie, interwał próbkowania, zapis/odtworzenie; sampler dostarcza gra | `core/stats_tracker.h` |
@@ -46,7 +48,7 @@ Legenda:
 | `Entity` | Pojemnik na komponenty + nazwa + ID | Sam nie ma logiki; jest „haczykiem” na dane i komponenty | `core/entity.h` |
 | `Component` | Bazowa klasa komponentu | `initialize/update`, właściciel (`owner`), flaga `active`; kompozycja zamiast dziedziczenia | `core/component.h` |
 | `TransformComponent` | Pozycja, rotacja, skala + macierz świata | `TransformSystem` liczy `world = parent.world * local` | `core/transform_component.h` |
-| `MeshComponent` | Siatka + materiał + warstwy terenu | Mówi rendererowi, co narysować; przechowuje `MaterialInstance` i bufory kości | `core/mesh_component.h` |
+| `MeshComponent` | Siatka + materiał + warstwy terenu | Mówi rendererowi, co narysować; przechowuje `MaterialInstance` i bufory kości | `scene/mesh_component.h` |
 | `LightComponent` | Typ, kolor, intensywność, zasięg, kąty | `LightSystem` zamienia go na `SceneLight` dla renderera | `core/light_component.h` |
 | `CameraComponent` | FOV, near/far, target, up, aspect | `CameraExtractionSystem` liczy z niego `RenderView` | `camera/camera_component.h` |
 | `HierarchyComponent` | `parent` + `children` | Relacja rodzic-dziecko; transformacje i usuwanie drzewa | `core/hierarchy_component.h` |
@@ -84,14 +86,13 @@ Legenda:
 | `Material` | Dane materiału (kolor, mapy, blending, głębokość) | Opis wyglądu powierzchni; `MaterialSystem` zamienia go na potok | `core/types.h` |
 | `MaterialManager` | Rejestr materiałów | `add`, `get`, `require`, `handle`; przechowuje `Material` po nazwie i uchwycie | `render/material_manager.h` |
 | `Renderer` (tekstury) | Ładowanie tekstur GPU bez osobnego menedżera | `loadTexture`, `loadTextureFromMemory`, `loadTextureFromRgba8`; tworzy obraz/sampler, rejestruje `TextureHandle` i miejsce bindless | `render/renderer.h` |
-| `FontManager` | Rejestr czcionek | Nazwa → `FontAsset` (ścieżka, wysokość) | `feature/font/font_manager.h` |
 | `ResourceManager<T>` | Cache `shared_ptr` z `weak_ptr` | Współdzielenie zasobów; `load(name, loader)` tworzy raz | `core/resource_manager.h` |
 | `MeshData` | Wektory `Vertex` i indeksów w RAM | Wynik loaderów/`MeshBuilder`; wejście `MeshManager::loadMesh` | `core/types.h` |
 | `Vertex` | Pozycja, normalna, kolor, UV | Format wierzchołka siatek statycznych (binding 0) | `core/types.h` |
 | `SkinVertex` | 4 indeksy kości + 4 wagi | Drugi bufor wierzchołków (binding 1) dla animacji szkieletowej | `core/types.h` |
-| `GpuMesh` | Bufory GPU + liczniki + granice | To, co `MeshManager` zwraca do rysowania; dane są `DEVICE_LOCAL` | `core/mesh_manager.h` |
-| `MeshManager` | Właściciel siatek GPU | `loadMesh`, `updateMesh`, `flushUploads`, `removeMesh`, bufory instancji | `core/mesh_manager.h` |
-| `MeshUploadStats` | Liczniki partii uploadów | Czy jest osobna kolejka transferowa, wysłane partie/bajty i opóźnienie hosta | `core/mesh_manager.h` |
+| `GpuMesh` | Bufory GPU + liczniki + granice | To, co `MeshManager` zwraca do rysowania; dane są `DEVICE_LOCAL` | `render/mesh_manager.h` |
+| `MeshManager` | Właściciel siatek GPU | `loadMesh`, `updateMesh`, `flushUploads`, `removeMesh`, bufory instancji | `render/mesh_manager.h` |
+| `MeshUploadStats` | Liczniki partii uploadów | Czy jest osobna kolejka transferowa, wysłane partie/bajty i opóźnienie hosta | `render/mesh_manager.h` |
 | `MeshBuilder` | Helper do składania siatek z brył | Box, walec, stożek, sfera, dach, pierścień; kolor w wierzchołkach | `core/mesh_builder.h` |
 
 ---
@@ -115,7 +116,7 @@ Legenda:
 | `BaseMaterialInstance` | Konkretna instancja materiału | Trzyma `Material` i pyta `MaterialCompiler` o potok | `render/base_material_instance.h` |
 | `MaterialSystem` | Cache instancji materiałów | `getOrCreateMaterialInstance`, unieważnianie potoków przy hot reload | `render/material_system.h` |
 | `MaterialCompiler` | Kompilator i cache potoków | Klucz `PipelineKey` → `VulkanPipeline`; tworzy potoki przez builder | `render/material_compiler.h` |
-| GTAO (`renderer_ao.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.slang` |
+| GTAO (`ambient_occlusion.cpp`) | Zasłonięcie światła otoczenia liczone z głębokości (Ground Truth Ambient Occlusion) | Compute po G-Bufferze; wynik "gtao" w bindless mnoży tylko światło otoczenia w deferred | `render/renderer_ao.cpp`, `ao/gtao.slang` |
 | HDR i tonemapowanie (`renderer_tonemap.cpp`) | Scena liczona w R16G16B16A16_SFLOAT (jasność > 1), na końcu krzywa zamienia ją na kolor ekranu 0..1 | `Renderer::setToneMapping(None/Aces/AgX)`; nakładki GUI rysują do osobnej warstwy (`overlayColorFormat`) | `render/renderer_tonemap.cpp`, `post/tonemap.slang` |
 | Wyjście HDR (scRGB, HDR10, PQ, biel papieru) | Obraz dla ekranu HDR: scRGB = liniowy FP16 (1,0 = 80 nitów, biel pulpitu = 203), HDR10 = 10 bitów, barwy BT.2020 i krzywa PQ (jasność bezwzględna). Biel papieru = jasność zwykłej bieli i GUI w nitach, szczyt = najjaśniejsze, co pokaże ekran | `Renderer::setHdrOutput`, `setHdrLuminance`, `ENGINE_HDR=1` | `render/backend/vulkan_swapchain.cpp`, `post/tonemap.slang` |
 | `PipelineKey` (wewnętrzna) | Klucz cache potoku | Shader + blend + depth test/write + cull + colorWrite | `render/material_compiler.h` |

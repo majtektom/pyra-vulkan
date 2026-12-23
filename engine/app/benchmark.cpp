@@ -1,4 +1,4 @@
-#include "core/benchmark.h"
+#include "app/benchmark.h"
 #include "core/env.h"
 
 #include <algorithm>
@@ -27,9 +27,6 @@ std::string number(double value) {
 // Zapamiętuje czasy rozgrzewki i pomiaru (ujemne traktujemy jak 0).
 Benchmark::Benchmark(double warmupSeconds, double measureSeconds, std::string label)
     : warmup_(std::max(0.0, warmupSeconds)), duration_(std::max(0.0, measureSeconds)), label_(std::move(label)) {}
-
-// ENGINE_BENCHMARK ustawione na liczbę > 0.
-bool Benchmark::requested() { return envSeconds("ENGINE_BENCHMARK", 0.0f) > 0.0f; }
 
 // Tworzy pomiar z ENGINE_BENCHMARK* (opis zmiennych w benchmark.h).
 std::unique_ptr<Benchmark> Benchmark::fromEnvironment(const std::string& defaultLabel) {

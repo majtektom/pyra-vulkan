@@ -283,6 +283,7 @@ void RpgApp::runUiTest(float dt) {
         uiCheck("przycisk 'Nowa gra' zaczyna grę", mode_ == Mode::Playing && !menuWindow_->isVisible());
         // Kliknięcie mogła zakłócić prawdziwa mysz - błąd jest już zgłoszony, ale reszta testu ma działać na grze.
         if (mode_ != Mode::Playing) startNewGame();
+        uiCheck("kliknięcie w menu nie jest ciosem bohatera", world_.hero.state != ActorState::Attack);
     } else if (f == 40) {
         // Kamera: punkt na prawo od bohatera (wektor "w prawo" sterowania) musi być po prawej stronie ekranu.
         const Vec3 r = cross(cameraForward(), Vec3{0.0f, 1.0f, 0.0f});

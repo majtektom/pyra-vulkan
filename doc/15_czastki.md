@@ -113,8 +113,8 @@ Tokeny:
 Wartości bez `at` ustawiają stan początkowy.
 
 W kodzie losowanie idzie przez wspólne `randomFloat` / `randomInt`
-(`core/random.h`, generator `thread_local`), a emitery i zdarzenia zwalnia
-`deleteAllPointers` (`core/container_utils.h`) — bez lokalnych kopii tych funkcji.
+(`core/random.h`, generator `thread_local`). Emitery i zdarzenia są wartościami w wektorach — nie ma czego
+zwalniać ręcznie.
 
 ---
 

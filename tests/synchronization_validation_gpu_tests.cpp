@@ -5,9 +5,9 @@
 #include "feature/fog/volumetric_fog_renderer.h"
 #include <iostream>
 #include <stdexcept>
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "camera/camera_component.h"
 #include "platform/platform.h"
 #include "render/renderer.h"
@@ -42,7 +42,7 @@ void reloadResources(Engine& engine, const MeshData& mesh, unsigned iteration) {
     meshes->removeMesh("upload-only");
     const auto handle = engine.getRenderer()->loadTextureFromMemory("sync-texture", std::vector<float>(16, float(iteration % 256)), 4, 4);
     require(handle.isValid(), "texture reload failed");
-    engine.setTextureFilter(iteration % 2 ? TextureFilter::Linear : TextureFilter::Nearest);
+    engine.getRenderer()->setTextureFilter(iteration % 2 ? TextureFilter::Linear : TextureFilter::Nearest);
 }
 }
 
@@ -59,7 +59,7 @@ int main() {
             report = engine.validationDiagnostics();
             require(report && engine.synchronizationValidationEnabled(), "run with ENGINE_SYNC_VALIDATION=1 and ENGINE_VALIDATION=1");
             engine.setFrameRateLimit(120);
-            engine.setShadowsEnabled(true);
+            engine.getRenderer()->setShadowsEnabled(true);
             auto fog = std::make_shared<VolumetricFogRenderer>();
             fog->configure(shaderPath("fog"));
             fog->setEnabled(true);
@@ -93,7 +93,7 @@ int main() {
                 if (ticks == 1) e.getPlatform()->grabPointer(false);
                 auto* window = e.getPlatform()->nativeWindow();
                 if (phase == Phase::Warmup && phaseTicks >= 8) {
-                    e.setWindowSize(384, 256);
+                    e.getPlatform()->setWindowSize(384, 256);
                     phase = Phase::Resize; phaseTicks = 0;
                 } else if (phase == Phase::Resize && e.getRenderer()->width() == 384 && e.getRenderer()->height() == 256) {
                     resized = true; phase = Phase::Reload; phaseTicks = 0;

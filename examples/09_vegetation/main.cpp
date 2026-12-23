@@ -12,11 +12,11 @@
 #include <memory>
 #include <sstream>
 #include <iomanip>
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "render/renderer.h"
 #include "core/types.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
 #include "object/terrain/terrain.h"
@@ -167,7 +167,7 @@ void addVegetation(Engine& engine, Scene* scene, const std::shared_ptr<Terrain>&
     Renderer* renderer = engine.getRenderer();
     MaterialManager* materials = engine.getMaterialManager();
     MeshManager* meshes = engine.getMeshManager();
-    auto vegetation = std::make_unique<VegetationSystem>(*meshes, *materials, *engine.getMaterialSystem());
+    auto vegetation = std::make_unique<VegetationSystem>();
 
     const TextureHandle leafTex = renderer->loadTexture("veg_leaf", "assets/textures/tliscie.dds");
     const TextureHandle barkTex = renderer->loadTexture("veg_bark", "assets/textures/tkora.dds");
@@ -240,10 +240,9 @@ void advanceDayCycle(SkydomeRenderer& skydome, float& timeOfDay, float dt) {
 
 // Napisy: FPS, klawisze, stan wiatru i wysokość kamery nad terenem.
 void drawHud(Engine& e, const Terrain& terrain, bool windEnabled) {
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), 10, 20, 0.7f, {1, 1, 0.3f, 1});
     e.setTextLabel(std::string("WASD - ruch, spacja/Ctrl - góra/dół, G - przy ziemi, F1 - kursor, F2 - wiatr: ") +
-                       (windEnabled ? "WŁ" : "WYŁ"),
-                   "ui", 10, 50, 0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
+                       (windEnabled ? "WŁ" : "WYŁ"), 10, 50, 0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
     if (!camera) return;
@@ -251,7 +250,7 @@ void drawHud(Engine& e, const Terrain& terrain, bool windEnabled) {
     std::ostringstream pos;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z
         << "  h: " << std::setprecision(1) << terrain.getHeight(p.x, p.z);
-    e.setTextLabel(pos.str(), "ui", 10, 95, 0.5f, {0.7f, 0.7f, 1.0f, 1.0f});
+    e.setTextLabel(pos.str(), 10, 95, 0.5f, {0.7f, 0.7f, 1.0f, 1.0f});
 }
 
 } // namespace
@@ -266,13 +265,12 @@ int main() {
     configureBindings(engine);
     engine.setWireframeEnabled(false);
     engine.setTessellationEnabled(true);
-    engine.setTessellationLevel(2.0f);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
+    engine.getRenderer()->setTessellationLevel(2.0f);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
     engine.getRenderer()->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
     // Systemy terenu: siatki węzłów LOD i przyklejanie obiektów do powierzchni.
-    scene->addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager(), *engine.getMaterialManager(),
-                                                     *engine.getMaterialSystem()));
+    scene->addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager()));
     scene->addSystem(std::make_unique<TerrainPlacementSystem>());
 
     auto ocean = addOcean(engine.getRenderer());
@@ -308,9 +306,9 @@ int main() {
         // Wiatr: czas wiatru przesuwa fazę kołysania roślin w shaderze.
         if (e.keyPressed(SDL_SCANCODE_F2)) {
             windEnabled = !windEnabled;
-            if (!windEnabled) e.setWindTime(0.0f);
+            if (!windEnabled) e.getRenderer()->setWindTime(0.0f);
         }
-        if (windEnabled) e.setWindTime(e.getWindTime() + dt * 0.5f);
+        if (windEnabled) e.getRenderer()->setWindTime(e.getRenderer()->getWindTime() + dt * 0.5f);
 
         FlyCamera::update(e, dt, 150.0f);
         CameraComponent* camera = scene->activeCamera();

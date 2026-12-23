@@ -27,12 +27,12 @@
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/render_debug_window.h"
 #include "render/renderer.h"
@@ -119,8 +119,8 @@ void animateLights(SceneLights& lights, float time) {
 // 1/2/3 - poszczególne światła.
 // Bez śledzenia promieni w karcie R, G i T nic nie zmieniają (HUD pokazuje "brak RT w karcie").
 void handleToggleKeys(Engine& e, SceneLights& lights) {
-    if (e.keyPressed(SDL_SCANCODE_L)) e.setLightingEnabled(!e.isLightingEnabled());
-    if (e.keyPressed(SDL_SCANCODE_K)) e.setShadowsEnabled(!e.shadowsEnabled());
+    if (e.keyPressed(SDL_SCANCODE_L)) e.getRenderer()->setLightingEnabled(!e.getRenderer()->isLightingEnabled());
+    if (e.keyPressed(SDL_SCANCODE_K)) e.getRenderer()->setShadowsEnabled(!e.getRenderer()->shadowsEnabled());
     if (e.keyPressed(SDL_SCANCODE_P)) lights.paused = !lights.paused;
     Renderer* r = e.getRenderer();
     if (r->rayTracingSupported()) {
@@ -138,16 +138,16 @@ void handleToggleKeys(Engine& e, SceneLights& lights) {
 void drawHud(Engine& e, const SceneLights& lights) {
     using Color = std::array<float, 4>;
     const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.6f, 0.6f, 0.6f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
 
     float y = 30.0f;
     auto line = [&](const std::string& text, const Color& color) {
-        e.setTextLabel(text, "ui", 10.0f, y, 0.6f, color);
+        e.setTextLabel(text, 10.0f, y, 0.6f, color);
         y += 23.0f;
     };
-    const bool lit = e.isLightingEnabled();
-    const bool shadows = e.shadowsEnabled();
+    const bool lit = e.getRenderer()->isLightingEnabled();
+    const bool shadows = e.getRenderer()->shadowsEnabled();
     line(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), lit ? green : red);
     line(std::string("Cienie     [K]: ") + (shadows ? "WŁĄCZONE" : "WYŁĄCZONE"), shadows ? green : red);
     const Renderer* r = e.getRenderer();
@@ -182,7 +182,7 @@ void drawHud(Engine& e, const SceneLights& lights) {
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, "ui", x, y, scale, color, z); });
+                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
@@ -200,11 +200,11 @@ int main() {
 
     engine.getRenderer()->setClearColor(0.30f, 0.42f, 0.62f, 1.0f);   // niebo widoczne przez okno i świetlik
     engine.getRenderer()->setShadowsEnabled(true);
-    engine.configureDirectionalShadow(30.0f);   // zasięg cieni słońca: 30 jednostek
-    engine.setLightingEnabled(true);
-    engine.setAmbientStrength(0.12f);           // słabe światło otoczenia - klimat ciemności
-    engine.setAmbientColor(0.25f, 0.25f, 0.35f);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
+    engine.getRenderer()->configureDirectionalShadow(30.0f);   // zasięg cieni słońca: 30 jednostek
+    engine.getRenderer()->setLightingEnabled(true);
+    engine.getRenderer()->setAmbientStrength(0.12f);           // słabe światło otoczenia - klimat ciemności
+    engine.getRenderer()->setAmbientColor(0.25f, 0.25f, 0.35f);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 48);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
     loadMarkerMeshes(engine.getMeshManager());
@@ -243,7 +243,7 @@ int main() {
         for (int i = 0; i < 3 && v[i]; ++i) lights.enabled[i] = v[i] == '1';
     }
     // SHADOWS_OFF=1 - start z wyłączonymi cieniami (jak klawisz K): oświetlenie i odbicia RT muszą nadal widzieć scenę.
-    if (env::flag("SHADOWS_OFF").value_or(false)) engine.setShadowsEnabled(false);
+    if (env::flag("SHADOWS_OFF").value_or(false)) engine.getRenderer()->setShadowsEnabled(false);
     float time = 0.0f;
     if (const auto t = env::number("SHADOWS_TIME")) {
         time = *t;

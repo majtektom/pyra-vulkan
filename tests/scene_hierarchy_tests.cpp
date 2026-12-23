@@ -203,6 +203,60 @@ bool testDetachChildrenPolicy() {
     return true;
 }
 
+// Dwie encje o tej samej nazwie: usunięcie po wskaźniku albo ID dotyczy tej wskazanej, nie jej imienniczki.
+bool testRemoveWithDuplicateNames() {
+    Scene scene("duplicates");
+    Entity* first = scene.createEntity("same");
+    Entity* second = scene.createEntity("same");
+    const EntityId firstId = first->id(), secondId = second->id();
+    if (!expect(scene.removeEntity(first), "removing the first duplicate should succeed")) return false;
+    if (!expect(!scene.getEntity(firstId) && scene.getEntity(secondId) == second, "only the pointed entity is removed") ||
+        !expect(scene.getEntity("same") == second, "name lookup should still find the other duplicate")) return false;
+
+    Entity* child = scene.createEntity("same");   // dziecko o nazwie rodzica
+    const EntityId childId = child->id();
+    scene.setParent(child, second);
+    return expect(scene.removeEntity(secondId), "removing a parent named like its child should succeed") &&
+           expect(!scene.getEntity(secondId) && !scene.getEntity(childId), "the whole subtree should be gone") &&
+           expect(scene.getEntities().empty(), "no entity should remain");
+}
+
+// Liczy swoje wywołania update.
+struct CountingComponent : Component {
+    int* calls = nullptr;
+    void update(TimeDelta) override { ++*calls; }
+};
+
+// W swoim update usuwa ze sceny podaną encję (także tę, do której sam należy).
+struct RemovingComponent : Component {
+    Scene* scene = nullptr;
+    Entity* victim = nullptr;
+    // Usuwa encję raz, przy pierwszej aktualizacji.
+    void update(TimeDelta) override {
+        if (victim) scene->removeEntity(victim);
+        victim = nullptr;   // zapis do pola po usunięciu właściciela - pamięć musi jeszcze istnieć
+    }
+};
+
+// Encja usunięta w trakcie updateEntities nie dostaje już update, a usunięcie samej siebie jest bezpieczne.
+bool testRemoveDuringUpdate() {
+    Scene scene("update");
+    int calls = 0;
+    Entity* killer = scene.createEntity("killer");
+    Entity* victim = scene.createEntity("victim");
+    Entity* suicidal = scene.createEntity("suicidal");
+    victim->addComponent<CountingComponent>()->calls = &calls;
+    auto* removing = killer->addComponent<RemovingComponent>();
+    removing->scene = &scene;
+    removing->victim = victim;
+    auto* self = suicidal->addComponent<RemovingComponent>();
+    self->scene = &scene;
+    self->victim = suicidal;
+    scene.updateEntities(TimeDelta(16));
+    return expect(calls == 0, "a removed entity should not be updated") &&
+           expect(scene.getEntities().size() == 1 && scene.getEntity("killer") == killer, "only the killer should remain");
+}
+
 } // namespace
 
 // Testy hierarchii sceny; kod wyjścia != 0 przy błędzie.
@@ -213,6 +267,8 @@ int main() {
     ok = testRemoveSubtreePolicy() && ok;
     ok = testReparentChildrenToParentPolicy() && ok;
     ok = testDetachChildrenPolicy() && ok;
+    ok = testRemoveWithDuplicateNames() && ok;
+    ok = testRemoveDuringUpdate() && ok;
     ok = testLocalFogVolumesAreBoundedAndSanitized() && ok;
 
     if (!ok) {

@@ -73,12 +73,32 @@ void skyTest() {
     check(!hizOccluded(s.frame, Vec3{6.0f, -0.5f, -42}, Vec3{7.0f, 0.5f, -40}, 0.0f), "kafel z niebem - widoczne");
 }
 
+// Wynik nie może zależeć od obrotu kamery: pudełko wystające zza ściany na tle nieba jest widoczne w każdym kierunku
+// patrzenia, a schowane w całości - zasłonięte. (Rozmiar na ekranie liczony z jednego elementu macierzy malał do zera
+// przy kamerze patrzącej wzdłuż osi X i widoczne obiekty znikały.)
+void rotatedCameraTest() {
+    for (const float degrees : {0.0f, 45.0f, 80.0f, 90.0f, 135.0f, 180.0f, 270.0f}) {
+        const float yaw = radians(degrees);
+        const Vec3 forward{std::sin(yaw), 0, -std::cos(yaw)};
+        const auto boxOccluded = [&](uint32_t skyFrom, float halfSize) {
+            Setup s(20.0f, skyFrom);
+            s.frame.viewProj = multiply(s.proj, lookAt(Vec3{0, 0, 0}, forward, Vec3{0, 1, 0}));
+            const Vec3 center = forward * 45.0f, half{halfSize, halfSize, halfSize};
+            return hizOccluded(s.frame, center - half, center + half, 0.0f);
+        };
+        // Środek ekranu to kolumna 10, pudełko o boku 10 sięga ok. 1,5 kafla dalej; niebo od kolumny 11.
+        check(!boxOccluded(11, 5.0f), "obrócona kamera: pudełko wystające zza ściany jest widoczne");
+        check(boxOccluded(1000, 5.0f), "obrócona kamera: pudełko schowane za ścianą jest zasłonięte");
+    }
+}
+
 } // namespace
 
 // Testy zasłaniania obiektów kaflami głębokości (render/hiz_occlusion.h) bez GPU.
 int main() {
     occlusionTest();
     skyTest();
+    rotatedCameraTest();
     std::printf("occlusion_tests: %s (błędów: %d)\n", failures == 0 ? "OK" : "BŁĘDY", failures);
     return failures == 0 ? 0 : 1;
 }

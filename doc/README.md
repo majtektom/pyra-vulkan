@@ -301,9 +301,9 @@ Minimalna aplikacja to inicjalizacja `Engine`, jedna siatka, materiał, kamera
 i callback `onUpdate`.
 
 ```cpp
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "camera/camera_component.h"
 
 using namespace engine3d;

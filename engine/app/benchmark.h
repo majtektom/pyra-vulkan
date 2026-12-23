@@ -45,8 +45,6 @@ public:
 
     // Benchmark z ENGINE_BENCHMARK* albo nullptr (zmienna nie ustawiona / 0). defaultLabel - gdy brak ENGINE_BENCHMARK_LABEL.
     static std::unique_ptr<Benchmark> fromEnvironment(const std::string& defaultLabel);
-    // Czy ENGINE_BENCHMARK jest ustawione (renderer włącza wtedy pomiar GPU i wyłącza VSync).
-    static bool requested();
 
     // Jedna klatka: czas od poprzedniej klatki [ms] i ostatnia próbka GPU. Zwraca true, gdy pomiar się skończył.
     bool frame(double frameMs, const GpuProfileSnapshot& gpu);

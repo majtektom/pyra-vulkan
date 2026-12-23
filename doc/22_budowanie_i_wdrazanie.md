@@ -265,14 +265,16 @@ znajdź wąskie gardło, potem optymalizuj.
 Po crashu zajrzyj do `crash/<program>_<data>.log`. Zawiera miejsce awarii,
 stos i ostatnie wpisy logu. Test: `ENGINE_CRASH_TEST=segv`.
 
-### Build z asercjami
+### Build z sanitizerami
 
 ```bash
-cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -D_GLIBCXX_ASSERTIONS"
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DENGINE3D_SANITIZE=address -DENGINE3D_OUTPUT_DIR=$PWD/build-asan/bin
+cmake --build build-asan -j11 && ctest --test-dir build-asan --output-on-failure
 ```
 
-ASan + UBSan pomagają złapać wyjścia poza tablicę i UB. ThreadSanitizer nie
+`address` (ASan + UBSan) łapie wyjścia poza tablicę, użycie zwolnionej pamięci i niezdefiniowane zachowanie.
+`thread` (ThreadSanitizer, osobny katalog budowania) łapie wyścigi wątków - tylko w testach bez okna, bo nie
 współpracuje ze sterownikiem NVIDIA (wewnętrzny błąd przy starcie).
 
 ---
@@ -303,7 +305,7 @@ pokazać nie to. Sprawdź czas/stan.
 
 ## 9. Checklist przed commitem
 
-1. `cmake --build build -j11` — bez błędów i nowych ostrzeżeń.
+1. `cmake --build build -j11` — bez błędów i ostrzeżeń (`-Wall -Wextra`), `ctest --test-dir build -j6`.
 2. `SETTLERS_UITEST=1 ./bin/10_settlers_example` — kilka razy (mapy losowe).
 3. `SETTLERS_AUTOPLAY=900 SETTLERS_SPEED=24` — AI kończy partię.
 4. `ENGINE_VALIDATION=1` na przykładzie, którego dotyczy zmiana.

@@ -28,7 +28,7 @@ GuiButton* SettlersApp::makeButton(GuiWindow* w, const std::string& name, int x,
 void SettlersApp::setupGui() {
     gui_ = std::make_shared<GuiMgr>();
     gui_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(text, kFont, x, y, scale, color, z);
+        engine_.setTextLabel(text, x, y, scale, color, z);
     });
     gui_->setTextMeasureFn([this](const std::string& text, float scale) { return engine_.measureText(text, scale); });
     renderer_->addFeature(gui_);
@@ -242,7 +242,7 @@ void SettlersApp::setupControlsWindow() {
     w->setVisible(false);
 }
 
-// Ustawienia gracza to engine3d::GameSettings (core/game_settings.h): zapis/odczyt JSON i stosowanie
+// Ustawienia gracza to engine3d::GameSettings (app/game_settings.h): zapis/odczyt JSON i stosowanie
 // w silniku są wspólne dla gier; tutaj tylko dopięcie do stanu aplikacji (muzyka, tryby testowe).
 
 void SettlersApp::applyAudioSettings() {
@@ -258,7 +258,7 @@ void SettlersApp::applyPresentMode() {
 void SettlersApp::applySettings(bool startup) {
     applyAudioSettings();
     settings_.applyDisplay(engine_, startup);
-    engine_.setFogEnabled(settings_.linearFog);
+    engine_.getRenderer()->setFogEnabled(settings_.linearFog);
 }
 
 // Testy automatyczne startują zawsze na ustawieniach domyślnych (niezależnie od pliku gracza).
@@ -270,7 +270,7 @@ void SettlersApp::loadSettings() {
 // Zapis do pliku JSON (nie w trybach testowych - testy nie nadpisują ustawień gracza).
 void SettlersApp::saveSettings() {
     if (uiTest_ || autoplaySeconds_ > 0.0f) return;
-    settings_.fullscreen = engine_.isFullscreen();
+    settings_.fullscreen = engine_.getPlatform()->isFullscreen();
     settings_.save(kSettingsPath);
 }
 

@@ -14,9 +14,9 @@
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_check_box.h"
@@ -65,7 +65,7 @@ CameraComponent* createBackgroundScene(Engine& engine, Scene* scene) {
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine.setTextLabel(text, "ui", x, y, scale, color, z);
+        engine.setTextLabel(text, x, y, scale, color, z);
     });
     // Pomiar szerokości napisów (wyśrodkowanie tekstu, rozmiar kart informacji na pasku narzędzi).
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
@@ -152,14 +152,14 @@ void createSyncWindow(Engine& engine, GuiMgr& gui) {
     present->addItem("Immediate (OFF)");
     present->addItem("Mailbox (OFF)");
     present->setOnSelect([&engine](const std::string& s) {
-        if (s == "FIFO (ON)") engine.setPresentMode(PresentMode::Fifo);
-        else if (s == "Immediate (OFF)") engine.setPresentMode(PresentMode::Immediate);
-        else if (s == "Mailbox (OFF)") engine.setPresentMode(PresentMode::Mailbox);
+        if (s == "FIFO (ON)") engine.getRenderer()->setPresentMode(PresentMode::Fifo);
+        else if (s == "Immediate (OFF)") engine.getRenderer()->setPresentMode(PresentMode::Immediate);
+        else if (s == "Mailbox (OFF)") engine.getRenderer()->setPresentMode(PresentMode::Mailbox);
     });
 
     auto* fullscreen = new GuiCheckBox(win, "Fullscreen", 155, 28);
     fullscreen->setText("Pełny ekran");
-    fullscreen->setOnToggle([&engine](bool on) { engine.setFullscreen(on); });
+    fullscreen->setOnToggle([&engine](bool on) { engine.getPlatform()->setFullscreen(on); });
 }
 
 // Pozostałe okna: lista rozwijana, pasek przewijania, notatnik i okno bez belki.
@@ -254,7 +254,7 @@ int main() {
     if (!scene) return 1;
 
     engine.getRenderer()->setClearColor(0.05f, 0.05f, 0.1f, 1.0f);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
     FlyCamera::bindDefaultKeys(engine.inputActions());
 
     CameraComponent* camera = createBackgroundScene(engine, scene);
@@ -309,7 +309,7 @@ int main() {
         gui->addOverlayLine(sw * 0.5f - 100.0f, 52.0f, sw * 0.5f + 100.0f, 52.0f, 2.0f, {1.0f, 0.8f, 0.3f, 0.9f});
 
         if (widgets.showFps) {
-            e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.6f, {1, 1, 0.3f, 1});
+            e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), 10, 20, 0.6f, {1, 1, 0.3f, 1});
         }
         gui->renderGui();
     };

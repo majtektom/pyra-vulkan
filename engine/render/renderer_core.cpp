@@ -1,11 +1,14 @@
-#include "core/benchmark.h"
 #include "core/env.h"
 #include "render/renderer_impl.h"
 #include "render/descriptor_layouts.h"
+#include "render/ambient_occlusion.h"
+#include "render/bloom.h"
+#include "render/final_pass.h"
+#include "render/fog_of_war.h"
 #include "render/image_based_lighting.h"
+#include "render/occlusion_culler.h"
 #include "render/ray_tracer.h"
-#include "platform/image_loader.h"
-#include <SDL3/SDL_timer.h>
+#include "render/screenshot_writer.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -13,8 +16,8 @@
 
 namespace engine3d {
 
-// Zapamiętuje zależności renderera; zasoby GPU powstają dopiero w initialize. RayTracer istnieje od razu (bez potoków),
-// podobnie IBL - gra może ustawić ich przełączniki jeszcze przed initialize.
+// Zapamiętuje zależności renderera; zasoby GPU powstają dopiero w initialize. Podsystemy (RT, IBL, GTAO, bloom...)
+// istnieją od razu, jeszcze bez potoków - gra może ustawić ich przełączniki przed initialize.
 Renderer::RendererImpl::RendererImpl(Platform* platform, MaterialManager* materialManager,
                                      std::shared_ptr<VulkanContext> context, AssetRegistry* assetRegistry)
     : platform_(platform),
@@ -22,7 +25,13 @@ Renderer::RendererImpl::RendererImpl(Platform* platform, MaterialManager* materi
       vulkanContext_(std::move(context)),
       assetRegistry_(assetRegistry),
       ibl_(std::make_unique<ImageBasedLighting>()),
-      rayTracer_(std::make_unique<RayTracer>()) {}
+      ambientOcclusion_(std::make_unique<AmbientOcclusion>()),
+      bloom_(std::make_unique<Bloom>()),
+      occlusion_(std::make_unique<OcclusionCuller>()),
+      fogOfWar_(std::make_unique<FogOfWar>()),
+      screenshot_(std::make_unique<ScreenshotWriter>()),
+      rayTracer_(std::make_unique<RayTracer>()),
+      finalPass_(std::make_unique<FinalPass>()) {}
 
 // Zamknięcie renderera: zwalnia zasoby GPU (cleanup sprawdza, co już zwolniono).
 Renderer::RendererImpl::~RendererImpl() { cleanup(); }
@@ -38,8 +47,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         // ENGINE_NOVSYNC=1: bez synchronizacji pionowej niezależnie od ustawień gry - do pomiarów wydajności GPU.
         // Z VSync karta czeka na monitor i obniża zegary, więc czasy przebiegów (ENGINE_PROFILE) są zawyżone, a mniej
         // pracy często w ogóle nie skraca ich czasu (karta zwalnia jeszcze bardziej).
-        // ENGINE_BENCHMARK (core/benchmark.h) - tak samo, i włącza też pomiar GPU.
-        if (env::isSet("ENGINE_NOVSYNC") || Benchmark::requested()) presentMode_ = PresentMode::Immediate;
+        if (env::isSet("ENGINE_NOVSYNC")) forceImmediatePresent();
         swapchain_ = std::make_unique<VulkanSwapchain>(vulkanContext_, platform_->width(), platform_->height(),
                                                        presentMode_ == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                                        presentMode_ == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
@@ -68,8 +76,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         // 256 B, więc nie sprawdzamy limitu. Parametry materiału leżą w buforze materiałów (binding 5), nie w push.
         gpuProfiler_ = std::make_unique<vk::GpuProfiler>(vulkanContext_->device(), properties.limits.timestampPeriod,
             vulkanContext_->graphicsTimestampValidBits(), kMaxFrames,
-            Benchmark::requested() ||
-                vk::GpuProfiler::requested(env::get("ENGINE_GPU_PROFILE"), env::get("ENGINE_PROFILE")));
+            vk::GpuProfiler::requested(env::get("ENGINE_GPU_PROFILE"), env::get("ENGINE_PROFILE")));
         // Statystyki potoku (piksele = overdraw, trójkąty) razem z czasami; ENGINE_GPU_STATS=0 - same czasy.
         if (env::flag("ENGINE_GPU_STATS").value_or(true))
             gpuProfiler_->enableStatistics(vulkanContext_->pipelineStatisticsSupported());
@@ -80,14 +87,16 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createShadowSkinnedPipeline();
         createTerrainShadowPipeline();
         createDisplacementShadowPipeline();
-        createFogOfWarResources();
-        createGBufferResources();
+        createFogOfWar();
+        ambientOcclusion_->create(vulkanContext_);
+        createGBufferResources();   // razem z obrazami GTAO i RT - zależą od tego samego rozmiaru
         createHdrTargets();
-        createBloomResources();
-        createBloomTargets();
+        bloom_->create(vulkanContext_);
+        bloom_->createImages(swapchain_->extent());
         createSceneColorResources();
-        createTonemapResources();
-        createOcclusionResources();
+        createFinalPass();
+        occlusion_->create(vulkanContext_);
+        screenshot_->create(vulkanContext_);
         LOG_INFO("Renderer deferred PBR gotowy");
         return true;
     } catch (const std::exception& e) {
@@ -129,30 +138,29 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     applyDescriptorWrites();   // timeline potwierdza zakończenie użycia setu tej klatki - zaległe podmiany tekstur
 
     // Obraz swapchaina do rysowania; nieaktualny swapchain (zmiana okna) - odtwarzamy go i pomijamy klatkę.
-    uint32_t imageIndex = 0;
-    try {
-        imageIndex = swapchain_->acquireNextImage(imageAvailableSemaphores_[currentFrame_]);
-    } catch (const std::runtime_error&) {
+    const std::optional<uint32_t> acquiredImage = swapchain_->acquireNextImage(imageAvailableSemaphores_[currentFrame_]);
+    if (!acquiredImage) {
         recreateSwapChain();
         currentFrame_ = (currentFrame_ + 1) % kMaxFrames;
         return;
     }
+    const uint32_t imageIndex = *acquiredImage;
     Profiler::get().lap("render.acquire");
     resolveTerrainSurfaces(scene);
     assignMaterialRecords(scene);   // po numerach tekstur terenu - rekord terenu je zawiera
     updateSceneColorNeeded(scene);
     forwardShadedInView_ = scene.forwardShadedCount() > 0;
-    if (shadowsEnabled()) updateVisibleDepthRange(scene, view);   // służy tylko do rozłożenia kaskad cieni
+    if (shadowsEnabled()) sunCascades_.setVisibleRange(visibleDepthRange(scene.getOpaquePackets(), view));
     updateUniformBuffer(view);
-    prepareOcclusion(view);
+    occlusion_->beginFrame(view.cameraPosition);
     Profiler::get().lap("render.przygotowanie");
 
     VkCommandBuffer cmd = commandBuffers_[currentFrame_];
-    vkResetCommandBuffer(cmd, 0);
+    vk::check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
 
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    vkBeginCommandBuffer(cmd, &beginInfo);
+    vk::check(vkBeginCommandBuffer(cmd, &beginInfo), "vkBeginCommandBuffer");
 
     gpuProfiler_->beginFrame(cmd, currentFrame_);
     {
@@ -160,7 +168,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         const VkExtent2D screen = swapchain_->extent();
         gpuProfiler_->setScreenPixels(static_cast<uint64_t>(screen.width) * screen.height);
         auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka", false);
-        uploadFogOfWarIfChanged();
+        fogOfWar_->uploadIfChanged(currentFrame_);
 
         // Etap przed rysowaniem (poza przebiegami, np. obliczenia compute). Znacznik "kamera pod wodą" ustawia
         // tu od nowa dodatek wody - usunięty ocean nie zostawi go włączonego.
@@ -218,7 +226,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         }
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kafle głębokości");
-            recordDepthTiles(cmd, imageIndex, view);
+            occlusion_->recordTiles(cmd, currentFrame_, swapchain_->depthImageView(imageIndex), swapchain_->extent(), view);
         }
         {
             // Praca dodatków na gotowej kopii sceny (np. odbicia oceanu w połowie rozdzielczości) - jeden wpis profilu.
@@ -244,11 +252,11 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         {
             // Scena HDR (krzywa / kodowanie HDR) + warstwa GUI -> obraz ekranu (swapchain).
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "tonemapowanie");
-            recordTonemapPass(cmd, imageIndex, uiDrawn);
+            recordFinalPass(cmd, imageIndex, uiDrawn);
         }
 
-        const bool screenshot = screenshotDue();
-        if (screenshot) recordScreenshotCopy(cmd, imageIndex);   // zostawia obraz w COLOR_ATTACHMENT_OPTIMAL
+        if (screenshot_->due())   // zostawia obraz w COLOR_ATTACHMENT_OPTIMAL
+            screenshot_->recordCopy(cmd, swapchain_->images()[imageIndex], swapchain_->extent(), swapchain_->imageFormat());
         // Gotowy obraz do prezentacji (dalej czeka semafor submit -> present, więc dst bez etapów).
         vk::imageBarrier(cmd, {.image = swapchain_->images()[imageIndex],
                                .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -258,7 +266,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
 
     } // Timestamp końca klatki, przed vkEndCommandBuffer.
 
-    vkEndCommandBuffer(cmd);
+    vk::check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     Profiler::get().lap("render.deferred+przezr.+GUI (nagrywanie)");
 
     // Wysłanie: GPU czeka na semafor "obraz pobrany" dopiero przed zapisem koloru (wcześniejsze przebiegi - cienie,
@@ -271,7 +279,8 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     presentReady.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     timelineCounters_[currentFrame_] = vulkanContext_->graphicsTimeline().submit(cmd, {&acquired, 1}, {&presentReady, 1});
     gpuProfiler_->submitted(currentFrame_, timelineCounters_[currentFrame_]);
-    if (screenshotBuffer_ && !screenshotDone_) saveScreenshot(timelineCounters_[currentFrame_]);
+    occlusion_->submitted(currentFrame_, timelineCounters_[currentFrame_]);
+    if (screenshot_->pending()) screenshot_->save(timelineCounters_[currentFrame_], hdrLuminance_.paperWhiteNits(hdrDisplay()));
     Profiler::get().lap("render.submit");
     if (!swapchain_->present(imageIndex, presentReadySemaphores_[imageIndex]))
         recreateSwapChain();
@@ -300,12 +309,14 @@ void Renderer::RendererImpl::cleanup() {
     destroyIblResources();
     destroyLightClusterResources();
     destroyRayTracing();
-    destroyTonemapPipeline();
-    destroyBloomResources();
+    finalPass_->destroy();
+    bloom_->destroy();
     destroyHdrTargets();
-    destroyOcclusionResources();
+    occlusion_->destroy();
     cleanupGBuffer();
-    destroyFogOfWarResources();
+    ambientOcclusion_->destroy();
+    fogOfWar_->destroy();
+    screenshot_->destroy();
     shadowMapLayerViews_.clear();
     shadowMapView_ = VK_NULL_HANDLE;
     shadowMapImage_.reset();
@@ -321,7 +332,7 @@ void Renderer::RendererImpl::cleanup() {
 
     textures_.clear();
     destroyPresentSemaphores();
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (uint32_t i = 0; i < kMaxFrames; i++) {
         if (imageAvailableSemaphores_[i]) { vkDestroySemaphore(device, imageAvailableSemaphores_[i], nullptr); imageAvailableSemaphores_[i] = VK_NULL_HANDLE; }
     }
     uniformBuffers_.clear();
@@ -338,10 +349,16 @@ void Renderer::RendererImpl::cleanup() {
     cleanedUp_ = true;
 }
 
+// Pomiar wydajności: od teraz bez VSync, a setPresentMode gry (i jej ustawień) nic nie zmienia.
+void Renderer::RendererImpl::forceImmediatePresent() {
+    immediateForced_ = true;
+    setPresentMode(PresentMode::Immediate);
+}
+
 // VSync: FIFO (czeka na odświeżenie monitora), Mailbox (bez rwania obrazu, najnowsza klatka), Immediate (bez
 // czekania - może rwać obraz). Zmiana wymaga nowego swapchaina.
 void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
-    if (env::isSet("ENGINE_NOVSYNC") || Benchmark::requested()) mode = PresentMode::Immediate;   // pomiary: wygrywa z grą
+    if (immediateForced_) mode = PresentMode::Immediate;
     if (presentMode_ == mode) return;
     presentMode_ = mode;
     if (swapchain_ && vulkanContext_) {
@@ -390,7 +407,7 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
     // Renderer otrzymuje gotowy batch swiatel z ECS i konwertuje go
     // do formatu UBO wykorzystywanego przez deferred/PBR pass.
     storedLightCount_ = 0;
-    memset(storedLights_, 0, sizeof(storedLights_));
+    std::fill(std::begin(storedLights_), std::end(storedLights_), LightData{});
 
     // Kierunkowe najpierw (shadery liczą je zawsze: numery 0..directionalLightCount-1), potem lokalne - te trafiają
     // do list klastrów. Kolejność w obrębie grupy - jak w scenie (pierwsze słońce dostaje kaskady cieni).
@@ -480,7 +497,7 @@ void Renderer::RendererImpl::createUniformBuffers() {
     uniformBuffers_.resize(kMaxFrames);
     instanceBuffers_.resize(kMaxFrames);
     materialBuffers_.resize(kMaxFrames);
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (uint32_t i = 0; i < kMaxFrames; i++) {
         uniformBuffers_[i] = std::make_unique<VulkanBuffer>(
             vulkanContext_, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -501,121 +518,6 @@ void Renderer::RendererImpl::createUniformBuffers() {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
     }
     instancingEnabled_ = env::flag("ENGINE_INSTANCING").value_or(true);
-    if (auto shot = env::string("ENGINE_SCREENSHOT")) screenshotPath_ = *shot;
-    screenshotTime_ = env::number("ENGINE_SCREENSHOT_TIME").value_or(screenshotTime_);
-    screenshotStartTicks_ = SDL_GetTicks();
-}
-
-// Czy w tej klatce zrobić zrzut ekranu (ENGINE_SCREENSHOT): ścieżka podana, jeszcze nie zrobiony, minął czas startu.
-bool Renderer::RendererImpl::screenshotDue() const {
-    if (screenshotPath_.empty() || screenshotDone_ || screenshotBuffer_) return false;
-    return static_cast<double>(SDL_GetTicks() - screenshotStartTicks_) / 1000.0 >= screenshotTime_;
-}
-
-// Kopia gotowego obrazu swapchaina do bufora hosta (przed przejściem do prezentacji).
-void Renderer::RendererImpl::recordScreenshotCopy(VkCommandBuffer cmd, uint32_t imageIndex) {
-    const VkExtent2D ext = swapchain_->extent();
-    const VkDeviceSize bytesPerPixel = swapchain_->imageFormat() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;   // scRGB: 4 x 16 bit
-    screenshotBuffer_ = std::make_unique<VulkanBuffer>(vulkanContext_, VkDeviceSize{ext.width} * ext.height * bytesPerPixel,
-                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-    const VkImage image = swapchain_->images()[imageIndex];
-    vk::imageBarrier(cmd, {.image = image,
-                           .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                           .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT});
-    VkBufferImageCopy region{};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent = {ext.width, ext.height, 1};
-    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, screenshotBuffer_->handle(), 1, &region);
-    vk::imageBarrier(cmd, {.image = image,
-                           .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .srcAccess = VK_ACCESS_2_NONE,
-                           .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, .dstAccess = VK_ACCESS_2_NONE});
-    vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                      VK_ACCESS_2_HOST_READ_BIT);
-}
-
-namespace {
-// Liczba zmiennoprzecinkowa połówkowej precyzji (16 bit: znak, 5 bitów wykładnika, 10 bitów mantysy) -> float.
-float halfToFloat(uint16_t h) {
-    const uint32_t sign = (h >> 15) & 1u, exponent = (h >> 10) & 31u, mantissa = h & 1023u;
-    float v;
-    if (exponent == 0) v = std::ldexp(static_cast<float>(mantissa), -24);              // liczby bardzo małe
-    else if (exponent == 31) v = mantissa ? 0.0f : 65504.0f;                          // nieskończoność/NaN - obcięte
-    else v = std::ldexp(static_cast<float>(mantissa + 1024u), static_cast<int>(exponent) - 25);
-    return sign ? -v : v;
-}
-
-// Kolor liniowy 0..1 -> bajt sRGB (krzywa jak w swapchainie *_SRGB), wartości spoza zakresu obcięte.
-uint8_t linearToSrgb8(float c) {
-    c = std::clamp(c, 0.0f, 1.0f);
-    const float s = c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
-    return static_cast<uint8_t>(s * 255.0f + 0.5f);
-}
-
-// Odwrotność krzywej PQ (HDR10): wartość 0..1 -> jasność względna 0..1 (1 = 10 000 nitów).
-float decodePq(float e) {
-    const float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;
-    const float p = std::pow(std::max(e, 0.0f), 1.0f / m2);
-    return std::pow(std::max(p - c1, 0.0f) / (c2 - c3 * p), 1.0f / m1);
-}
-} // namespace
-
-// Czeka na koniec klatki ze zrzutem (jednorazowo - tylko wtedy CPU stoi) i zapisuje PNG. Obraz HDR (scRGB, HDR10)
-// zamieniamy na zwykły sRGB: biel papieru = biel PNG, jaśniejsze miejsca są obcinane (PNG nie ma jasności > 1).
-void Renderer::RendererImpl::saveScreenshot(uint64_t timelineValue) {
-    screenshotDone_ = true;
-    vulkanContext_->graphicsTimeline().wait(timelineValue);
-    const VkExtent2D ext = swapchain_->extent();
-    ImageRgba img;
-    img.width = ext.width;
-    img.height = ext.height;
-    img.pixels.resize(size_t{ext.width} * ext.height * 4);
-    const auto* src = static_cast<const uint8_t*>(screenshotBuffer_->map());
-    const VkFormat format = swapchain_->imageFormat();
-    const size_t pixelCount = size_t{ext.width} * ext.height;
-    const float paperWhite = effectiveHdrPaperWhiteNits();   // ta sama biel, którą dostał przebieg końcowy
-    if (format == VK_FORMAT_R16G16B16A16_SFLOAT) {
-        // scRGB: liniowy, 1,0 = 80 nitów -> dzielimy przez biel papieru (w jednostkach 80 nitów).
-        const float scale = 80.0f / paperWhite;
-        for (size_t i = 0; i < pixelCount; i++) {
-            uint16_t h[4];
-            std::memcpy(h, src + i * 8, sizeof(h));
-            for (int c = 0; c < 3; c++) img.pixels[i * 4 + c] = linearToSrgb8(halfToFloat(h[c]) * scale);
-            img.pixels[i * 4 + 3] = 255;
-        }
-    } else if (format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) {
-        // HDR10: PQ -> nity -> względem bieli papieru, barwy BT.2020 -> sRGB/BT.709 (odwrotna macierz z tonemap.slang).
-        const bool redLow = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;   // A2B10G10R10: czerwony w najniższych bitach
-        const float m[3][3] = {{1.6605f, -0.5876f, -0.0728f}, {-0.1246f, 1.1329f, -0.0083f}, {-0.0182f, -0.1006f, 1.1187f}};
-        const float scale = 10000.0f / paperWhite;
-        for (size_t i = 0; i < pixelCount; i++) {
-            uint32_t v;
-            std::memcpy(&v, src + i * 4, sizeof(v));
-            const float lo = decodePq(static_cast<float>(v & 1023u) / 1023.0f) * scale;
-            const float g = decodePq(static_cast<float>((v >> 10) & 1023u) / 1023.0f) * scale;
-            const float hi = decodePq(static_cast<float>((v >> 20) & 1023u) / 1023.0f) * scale;
-            const float rgb2020[3] = {redLow ? lo : hi, g, redLow ? hi : lo};
-            for (int c = 0; c < 3; c++)
-                img.pixels[i * 4 + c] = linearToSrgb8(m[c][0] * rgb2020[0] + m[c][1] * rgb2020[1] + m[c][2] * rgb2020[2]);
-            img.pixels[i * 4 + 3] = 255;
-        }
-    } else {
-        const bool bgra = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_B8G8R8A8_UNORM;
-        for (size_t i = 0; i < img.pixels.size(); i += 4) {
-            img.pixels[i + 0] = src[i + (bgra ? 2 : 0)];
-            img.pixels[i + 1] = src[i + 1];
-            img.pixels[i + 2] = src[i + (bgra ? 0 : 2)];
-            img.pixels[i + 3] = 255;
-        }
-    }
-    if (saveImageRgbaPng(screenshotPath_, img)) LOG_INFO("Zrzut ekranu zapisany: {} ({}x{})", screenshotPath_, ext.width, ext.height);
-    else LOG_ERROR("Nie udało się zapisać zrzutu ekranu: {}", screenshotPath_);
-    screenshotBuffer_.reset();
 }
 
 // Miejsce na `count` macierzy w buforze instancji tej klatki; `base` - numer pierwszej (shader czyta
@@ -636,25 +538,14 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.view = view.view;
     ubo.proj = view.projection;
     ubo.invViewProj = inverse(multiply(ubo.proj, ubo.view));
-    // Narożniki bryły widzenia raz na klatkę (z tej samej odwrotności co UBO) - potrzebne do podziału kaskad
-    // i do macierzy każdego światła kierunkowego.
-    const std::array<Vec3, 8> cameraCorners = buildCameraFrustumCorners(ubo.invViewProj);
     std::memcpy(ubo.camRight, &view.cameraRight, sizeof(Vec3));
     std::memcpy(ubo.camUp, &view.cameraUp, sizeof(Vec3));
     std::memcpy(ubo.cameraPos, &view.cameraPosition, sizeof(Vec3));
     
     ubo.lightingEnabled = lightingEnabled_ ? 1u : 0u;
-    ubo.fowEnabled = fowEnabled_ ? 1u : 0u;
-    ubo.fowOriginX = fowOriginX_;
-    ubo.fowOriginZ = fowOriginZ_;
-    ubo.fowSize = fowSize_;
-    ubo.fowExplored = fowExplored_;
-    ubo.fowTextureIndex = fowBindless_[currentFrame_];
-    ubo.aoEnabled = aoActive() && (lightingEnabled_ || debugView_ == RenderDebugView::AmbientOcclusion) ? 1u : 0u;
+    fillFogOfWarUbo(ubo);
+    fillAmbientOcclusionUbo(ubo);
     ubo.debugView = static_cast<uint32_t>(debugView_);
-    ubo.aoTextureIndex = aoActive() ? ensureBindlessIndex("gtao") : 0u;
-    ubo.aoTexelX = aoWidth_ ? 1.0f / static_cast<float>(aoWidth_) : 0.0f;
-    ubo.aoTexelY = aoHeight_ ? 1.0f / static_cast<float>(aoHeight_) : 0.0f;
     // Szkło czyta kopię sceny tylko w klatkach, w których jest robiona (copySceneColor).
     ubo.sceneColorTextureIndex = sceneColorNeeded_ ? ensureBindlessIndex("ocean_scene_color") : 0u;
     ubo.screenTexelX = 1.0f / static_cast<float>(std::max(1u, swapchain_->extent().width));
@@ -667,29 +558,11 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
     assignShadowSlots(view.cameraPosition);
-    ubo.directionalShadowCascadeCount = activeShadowCascades_;
+    ubo.directionalShadowCascadeCount = sunCascades_.count();
     ubo.shadowFilterQuality = shadowPcfLevel_;
     ubo.shadowMapSize = static_cast<float>(kShadowMapSize);
-    {
-        // Głębokości bliskiej i dalekiej płaszczyzny kamery (do podziału kaskad).
-        const auto& corners = cameraCorners;
-        const float nearDepth = std::abs(transformPoint(view.view, corners[0]).z);
-        const float cameraFar = std::abs(transformPoint(view.view, corners[4]).z);
-        float start = dirShadowStart_;
-        float far = std::min(cameraFar, dirShadowHalfSize_);
-        if (dirShadowStart_ <= 0.0f && visDepthValid_) {
-            // Gra nie ustawiła początku kaskad - dopasowanie automatyczne: kaskady od najbliższej widocznej
-            // geometrii, a zasięg (halfSize) liczony od niej, a nie od kamery.
-            start = std::max(nearDepth, visMinDepth_);
-            far = std::min({cameraFar, visMaxDepth_, start + dirShadowHalfSize_});
-            far = std::max(far, start + 1.0f);
-        }
-        shadowFarDepth_ = far;
-        computeCascadeSplits(nearDepth, start, far);
-    }
-    for (uint32_t i = 0; i < activeShadowCascades_; ++i) {
-        ubo.directionalShadowSplits[i] = dirShadowSplitDepths_[i];
-    }
+    updateShadowMatrices(view, ubo.invViewProj);
+    for (uint32_t i = 0; i < sunCascades_.count(); ++i) ubo.directionalShadowSplits[i] = sunCascades_.splitDepth(i);
     std::memcpy(ubo.ambientColor, ambientColor_, sizeof(ambientColor_));
     ubo.ambientColor[3] = 1.0f;
     std::memcpy(ubo.ambientGroundColor, hemisphereAmbient_ ? ambientGroundColor_ : ambientColor_, sizeof(ambientGroundColor_));
@@ -706,152 +579,13 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.windTime = windTime_;
     ubo.windStrength = windStrength_;
 
-    for (uint32_t i = 0; i < ubo.lightCount; i++) {
-        LightData& l = storedLights_[i];
-        uint32_t type = (uint32_t)l.direction[3];
-        Vec3 lPos = {l.position[0], l.position[1], l.position[2]};
-        Vec3 lDir = {l.direction[0], l.direction[1], l.direction[2]};
-        
-        if (type == 1) { // Directional
-            auto frustumCorners = cameraCorners;   // kopia - niżej przycinana do zasięgu cieni
-            const float nearDepth = std::abs(transformPoint(view.view, frustumCorners[0]).z);
-            for (int corner = 4; corner < 8; ++corner) {
-                const Vec3 ray = frustumCorners[corner] - view.cameraPosition;
-                const Vec3 farViewPosition = transformPoint(view.view, frustumCorners[corner]);
-                const float farViewDepth = std::abs(farViewPosition.z);
-                if (farViewDepth > shadowFarDepth_) {
-                    // Kaskady i shader wybierają zakres według głębokości widoku,
-                    // więc również narożniki frustum muszą być przycinane tą miarą.
-                    frustumCorners[corner] = view.cameraPosition + ray * (shadowFarDepth_ / farViewDepth);
-                }
-            }
-            // Narożniki dalekiej płaszczyzny leżą teraz na głębokości farUsed; punkt na promieniu
-            // z parametrem t ma głębokość nearDepth + t * (farUsed - nearDepth).
-            const float farUsed = std::abs(transformPoint(view.view, frustumCorners[4]).z);
-            auto depthToT = [&](float depth) {
-                return std::clamp((depth - nearDepth) / std::max(farUsed - nearDepth, 0.001f), 0.0f, 1.0f);
-            };
-            // Kierunek mapy cieni = bieżący kierunek światła (płynny ruch cieni razem ze słońcem).
-            const Vec3 shadowDir = normalize(lDir);
-            float previousSplit = depthToT(dirShadowSplitStart_);
-            float lastReceiverNear = 0.0f, lastSplitFar = 1.0f;
-            for (uint32_t cascade = 0; cascade < activeShadowCascades_; ++cascade) {
-                const float splitFar = depthToT(dirShadowSplitDepths_[cascade]);
-                l.lightViewProj[cascade] = buildDirectionalCascadeMatrix(frustumCorners, shadowDir, previousSplit, splitFar);
-                // Odbiorcy tej kaskady (shadow_pcf.slang): kaskada 0 - od kamery (bliżej niż start też jej używa),
-                // dalsze - od 90% poprzedniej (tam shader miesza obie).
-                float receiverNear = 0.0f;
-                if (cascade > 0) {
-                    const float prevNear = cascade >= 2 ? dirShadowSplitDepths_[cascade - 2] : 0.0f;
-                    receiverNear = depthToT(prevNear + (dirShadowSplitDepths_[cascade - 1] - prevNear) * 0.9f);
-                }
-                buildCascadeReceivers(cascadeReceivers_[i][cascade], frustumCorners, receiverNear, splitFar,
-                                      l.lightViewProj[cascade], shadowDir);
-                lastReceiverNear = receiverNear;
-                lastSplitFar = splitFar;
-                previousSplit = splitFar;
-            }
-            reuseFarCascade(i, l, frustumCorners, lastReceiverNear, lastSplitFar, shadowDir);
-            Profiler::get().count("daleka kaskada z poprzedniej klatki (procent)", farCascadeReused_[i] ? 100.0 : 0.0);
-        } else if (type == 3) { // Spot
-            Vec3 target = lPos + lDir;
-            Vec3 up = std::abs(lDir.y) > 0.99f ? Vec3{1,0,0} : Vec3{0,1,0};
-            Matrix4 lView = lookAt(lPos, target, up);
-            float outerAngle = std::acos(l.params[1]) * 2.0f;
-            Matrix4 lProj = perspective(outerAngle, 1.0f, 0.1f, l.params[2] * kLightReachFactor);
-            l.lightViewProj[0] = multiply(lProj, lView);
-        } else if (type == 2) { // Point
-            // Cień światła punktowego to kostka 6 widoków (pointShadowFaceMatrix w renderer_shadow_pass.cpp,
-            // shader sam wybiera ścianę). Ta macierz zostaje tylko dla zgodności układu LightData.
-            Vec3 target = {lPos.x, 0.0f, lPos.z};
-            Matrix4 lView = lookAt(lPos, target, Vec3{0, 0, 1});
-            Matrix4 lProj = perspective(radians(120.0f), 1.0f, 0.1f, l.params[2] * kLightReachFactor);
-            l.lightViewProj[0] = multiply(lProj, lView);
-        } else {
-            l.lightViewProj[0] = Matrix4::identity();
-        }
-    }
-
     uploadLights(ubo, view);
     // Śledzenie promieni: które wyniki RT czyta deferred (rt_lighting.slang) i gdzie leżą w tablicy bindless.
     fillRayTracingUbo(ubo);
     uniformBuffers_[currentFrame_]->upload(&ubo, sizeof(ubo));
     frameUbo_ = ubo;
 
-    // Obszary cieni tej klatki - w następnej ekstrakcja odrzuci nimi komórki obiektów, które nie mogą rzucić
-    // cienia w kadr (ShadowCullVolumes).
-    shadowCullVolumes_.valid = true;
-    shadowCullVolumes_.shadowsEnabled = shadowsEnabled();
-    // Geometria poza kadrem do BVH: w zasięgu cieni słońca (gra dopasowuje go do swojej skali), ENGINE_RT_REACH wygrywa.
-    static const float rtReachOverride = env::number("ENGINE_RT_REACH").value_or(-1.0f);
-    shadowCullVolumes_.rayTracingReach = rtAnyActive() ? (rtReachOverride >= 0.0f ? rtReachOverride : dirShadowHalfSize_) : 0.0f;
-    shadowCullVolumes_.cameraView = view.view;
-    shadowCullVolumes_.sunCascades.clear();
-    shadowCullVolumes_.sunReceivers.clear();
-    shadowCullVolumes_.localLights.clear();
-    for (const ShadowCaster& caster : shadowCasters_) {
-        const LightData& l = storedLights_[caster.lightIndex];
-        if (caster.atlasSlot < 0) {
-            for (uint32_t c = 0; c < caster.cascadeCount; ++c) {
-                // Kaskada użyta ponownie: komórki dostają macierz, jaką miałaby w tej klatce (następne rysowanie
-                // będzie z nowego widoku), nie starą z mapy.
-                const bool reused = c + 1 == caster.cascadeCount && farCascadeReused_[caster.lightIndex];
-                shadowCullVolumes_.sunCascades.push_back(reused ? farCascadeFresh_[caster.lightIndex] : l.lightViewProj[c]);
-                // ENGINE_SHADOW_RECEIVER_CULL=0 - bez odbiorców także w komórkach.
-                shadowCullVolumes_.sunReceivers.push_back(shadowReceiverCullEnabled() ? cascadeReceivers_[caster.lightIndex][c]
-                                                                       : CascadeReceivers{});
-            }
-        } else {
-            shadowCullVolumes_.localLights.push_back({{l.position[0], l.position[1], l.position[2]}, l.params[2] * kLightReachFactor});
-        }
-    }
-}
-
-// Najdalsza kaskada słońca co farCascadeInterval_ klatek (FarCascadeCache w renderer_impl.h). Daleka kaskada
-// obejmuje duży obszar w małej rozdzielczości: przesunięcie kamery albo słońca o klatkę zmienia w niej mniej niż
-// teksel, a jej rysowanie (wszystkie dalekie drzewa) to sporo pracy GPU. Ponownie używamy mapy tylko, gdy wszyscy
-// odbiorcy tej kaskady z nowego widoku leżą w obszarze, dla którego ją rysowano - inaczej na jej skraju zabrakłoby
-// casterów. l.lightViewProj[ostatnia] dostaje wtedy starą macierz (shader czyta mapę tak, jak ją narysowano).
-void Renderer::RendererImpl::reuseFarCascade(uint32_t lightIndex, LightData& l, const std::array<Vec3, 8>& frustumCorners,
-                                             float receiverNear, float splitFar, const Vec3& shadowDir) {
-    static const uint32_t interval = static_cast<uint32_t>(std::max(1, env::integer("ENGINE_SHADOW_FAR_INTERVAL").value_or(2)));
-    const uint32_t last = activeShadowCascades_ - 1;
-    FarCascadeCache& cache = farCascade_[lightIndex];
-    farCascadeReused_[lightIndex] = false;
-    farCascadeFresh_[lightIndex] = l.lightViewProj[last];
-    if (interval <= 1 || activeShadowCascades_ < 2 || !shadowsEnabled()) {
-        cache.valid = false;
-        return;
-    }
-    // Słońce przesunięte o więcej niż 0,1 stopnia (przyspieszony czas) - cienie zmieniłyby kierunek skokiem.
-    constexpr float kMaxSunTurnCos = 0.9999985f;
-    if (cache.valid && cache.cascadeCount == activeShadowCascades_ && cache.age + 1 < interval &&
-        dot(cache.direction, shadowDir) > kMaxSunTurnCos) {
-        // Odbiorcy z nowego widoku w przestrzeni starej mapy: w obszarze, dla którego zebrano casterów (zapas
-        // kFarCascadeReuseMargin + połowa zwykłego marginesu 16 tekseli), i w kwadracie mapy.
-        CascadeReceivers now;
-        buildCascadeReceivers(now, frustumCorners, receiverNear, splitFar, cache.matrix, shadowDir);
-        const float texel = 2.0f / static_cast<float>(kShadowMapSize);
-        bool inSquare = now.count >= 3;
-        for (int k = 0; k < now.count; ++k)
-            inSquare = inSquare && std::abs(now.hull[2 * k]) <= 1.0f - 2.0f * texel && std::abs(now.hull[2 * k + 1]) <= 1.0f - 2.0f * texel;
-        // Głębokość: casterów zebrano z zapasem farCascadeDepthSlack (cullShadowCasters) - nowi odbiorcy mogą
-        // sięgać o połowę tego zapasu dalej od słońca.
-        CascadeReceivers deeper = cache.receivers;
-        deeper.minLightDistance -= 0.5f * farCascadeDepthSlack(cache.matrix);
-        if (inSquare && receiversInside(now, deeper, kFarCascadeReuseMargin + 8.0f * texel)) {
-            l.lightViewProj[last] = cache.matrix;
-            ++cache.age;
-            farCascadeReused_[lightIndex] = true;
-            return;
-        }
-    }
-    cache.valid = true;
-    cache.cascadeCount = activeShadowCascades_;
-    cache.age = 0;
-    cache.matrix = l.lightViewProj[last];
-    cache.receivers = cascadeReceivers_[lightIndex][last];
-    cache.direction = shadowDir;
+    updateShadowCullVolumes(view);
 }
 
 // Pula i zestawy deskryptorów klatki (set 0): UBO, tablica tekstur bindless (UPDATE_AFTER_BIND - wolno podmieniać
@@ -891,7 +625,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
 
     // Bufory klatki w secie 0: UBO (0), dane instancji (3), rekordy materiałów (5), światła (6), klastry świateł (7).
     constexpr VkDescriptorType kStorage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    for (int i = 0; i < kMaxFrames; i++) {
+    for (uint32_t i = 0; i < kMaxFrames; i++) {
         const VkDescriptorBufferInfo uboInfo{uniformBuffers_[i]->handle(), 0, sizeof(GlobalUBO)};
         const VkDescriptorBufferInfo instanceInfo{instanceBuffers_[i]->handle(), 0, VK_WHOLE_SIZE};
         const VkDescriptorBufferInfo materialInfo{materialBuffers_[i]->handle(), 0, VK_WHOLE_SIZE};
@@ -914,17 +648,17 @@ void Renderer::RendererImpl::recreateSwapChain() {
     vkDeviceWaitIdle(device);
     destroySceneColorResources();
     destroyHdrTargets();
-    destroyBloomTargets();
+    bloom_->destroyImages();
     cleanupGBuffer();
     swapchain_->recreate(platform_->width(), platform_->height());
     destroyPresentSemaphores();
     createPresentSemaphores();
     createGBufferResources();
     createHdrTargets();
-    createBloomTargets();
+    bloom_->createImages(swapchain_->extent());
     createSceneColorResources();
     // Włączenie/wyłączenie HDR zmienia format obrazów swapchaina - potok końcowy musi pisać w nowym formacie.
-    if (tonemapLayout_ && swapchain_->imageFormat() != tonemapPipelineFormat_) createTonemapPipeline();
+    finalPass_->setTargetFormat(swapchain_->imageFormat());
 }
 
 VkCommandBuffer Renderer::RendererImpl::beginSingleTimeCommands() {
@@ -1016,8 +750,6 @@ void Renderer::RendererImpl::enableGpuProfiling() {
 void Renderer::enableGpuProfiling() { impl_->enableGpuProfiling(); }
 void Renderer::setShadowFocus(const Vec3& focus) { impl_->setShadowFocus(focus); }
 void Renderer::clearShadowFocus() { impl_->clearShadowFocus(); }
-void Renderer::setBloomEnabled(bool enabled) { impl_->setBloomEnabled(enabled); }
-bool Renderer::bloomEnabled() const { return impl_->bloomEnabled(); }
 void Renderer::render(RenderScene& s, const RenderView& v) {
     impl_->render(s, v);
 }
@@ -1063,6 +795,7 @@ uint32_t Renderer::bindFeatureImage(const std::string& name, uint32_t frameIndex
 }
 void Renderer::setClearColor(float r, float g, float b, float a) { impl_->clearColor_ = {{r,g,b,a}}; }
 void Renderer::setPresentMode(PresentMode mode) { impl_->setPresentMode(mode); }
+void Renderer::forceImmediatePresent() { impl_->forceImmediatePresent(); }
 PresentMode Renderer::presentMode() const { return impl_->presentMode(); }
 void Renderer::setShadowsEnabled(bool enabled) { impl_->setShadowsEnabled(enabled); }
 bool Renderer::shadowsEnabled() const { return impl_->shadowsEnabled(); }
@@ -1077,9 +810,6 @@ bool Renderer::isCameraUnderwater() const { return impl_->cameraUnderwater_; }
 void Renderer::setTessellationEnabled(bool enabled) { impl_->setTessellationEnabled(enabled); }
 bool Renderer::isTessellationEnabled() const { return impl_->isTessellationEnabled(); }
 const ShadowCullVolumes& Renderer::shadowCullVolumes() const { return impl_->shadowCullVolumes_; }
-bool Renderer::depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const {
-    return impl_->depthTilesSnapshot(frame, tiles);
-}
 bool Renderer::isTessellationSupported() const { return impl_->isTessellationSupported(); }
 void Renderer::setTessellationLevel(float level) { impl_->setTessellationLevel(level); }
 float Renderer::getTessellationLevel() const { return impl_->getTessellationLevel(); }
@@ -1097,12 +827,6 @@ void Renderer::setAmbientGroundColor(float r, float g, float b) { impl_->setAmbi
 void Renderer::setLights(const std::vector<SceneLight>& lights) { impl_->setLights(lights); }
 
 void Renderer::setFogEnabled(bool enabled) { if (impl_) impl_->setFogEnabled(enabled); }
-void Renderer::setFogOfWar(bool enabled, float originX, float originZ, float worldSize, float exploredBrightness) {
-    if (impl_) impl_->setFogOfWar(enabled, originX, originZ, worldSize, exploredBrightness);
-}
-void Renderer::updateFogOfWar(const std::vector<uint8_t>& visibility) {
-    if (impl_) impl_->updateFogOfWar(visibility);
-}
 bool Renderer::isFogEnabled() const { return impl_ ? impl_->isFogEnabled() : false; }
 void Renderer::setFogColor(float r, float g, float b) { if (impl_) impl_->setFogColor(r, g, b); }
 void Renderer::setFogStart(float start) { if (impl_) impl_->setFogStart(start); }

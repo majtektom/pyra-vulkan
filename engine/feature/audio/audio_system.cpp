@@ -52,6 +52,7 @@ struct AudioSystem::MusicTrack {
     SDL_AudioStream* converter = nullptr;
     int channels = 2;
     bool loop = true;
+    bool decodedSinceRewind = false;   // pętla: czy od początku pliku zdekodowano choć jedną ramkę
     bool flushed = false;
     std::string path;
     SampleRing ring;                         // ~1 s zdekodowanej muzyki stereo w częstotliwości urządzenia
@@ -424,11 +425,15 @@ void AudioSystem::fillTrack(MusicTrack& t) {
         const int frames = stb_vorbis_get_samples_float_interleaved(t.vorbis, t.channels, decodeScratch_.data(),
                                                                     static_cast<int>(decodeScratch_.size()));
         if (frames > 0) {
+            t.decodedSinceRewind = true;
             SDL_PutAudioStreamData(t.converter, decodeScratch_.data(), frames * t.channels * static_cast<int>(sizeof(float)));
             continue;
         }
-        if (t.loop) {
+        // Pętla: od początku - ale tylko gdy od ostatniego przewinięcia coś się zdekodowało. Pusty albo uszkodzony plik
+        // nie daje ani jednej ramki i kręciłby wątkiem strumienia bez końca.
+        if (t.loop && t.decodedSinceRewind) {
             stb_vorbis_seek_start(t.vorbis);
+            t.decodedSinceRewind = false;
             continue;
         }
         if (!t.flushed) {   // koniec pliku: wypychamy resztę z konwertera

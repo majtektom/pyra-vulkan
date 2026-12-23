@@ -8,8 +8,8 @@
 #include "camera/camera_component.h"
 #include "core/entity.h"
 #include "core/mesh_builder.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "physics/compound_shape.h"
 #include "physics/convex_hull.h"
 #include "physics/triangle_mesh.h"
@@ -494,7 +494,6 @@ void PhysicsDemo::createNewtonsCradle() {
 void PhysicsDemo::createSecondNewtonsCradle() {
     const Vec3 c{-2.0f, 0.0f, 34.0f};
     const float barY = 4.0f, r = 0.5f, swingR = 2.0f, beamHalf = 1.4f;
-    constexpr float kPi = 3.14159265f;
     const float ropeLength = std::sqrt(swingR * swingR + beamHalf * beamHalf);
     // Dwie belki równoległe do rzędu (wzdłuż X) i po dwa słupki na końcach.
     BodyId beams[2];

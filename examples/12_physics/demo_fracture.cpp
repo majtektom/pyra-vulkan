@@ -12,8 +12,8 @@
 
 #include "core/entity.h"
 #include "core/logger.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "physics/convex_hull.h"
 #include "physics_demo.h"
 #include "scene/scene.h"

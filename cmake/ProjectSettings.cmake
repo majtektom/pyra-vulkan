@@ -12,6 +12,25 @@ set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
 # printf/snprintf: argumenty przez "..." nie mają sprawdzanych typów - obiekt zamiast int dla %d kompiluje się bez
 # słowa, a w grze kończy wywaleniem (tak było z Ref<T> w widoku debug). -Werror=format robi z tego błąd kompilacji.
 add_compile_options(-Wformat -Werror=format)
+# Zwykły zestaw ostrzeżeń: nieużyte zmienne, porównania liczb ze znakiem i bez, brak zwracanej wartości... Build ma być
+# bez ostrzeżeń, inaczej nowe giną wśród starych. Pominięte: nieużyte parametry (puste metody interfejsów) i pola
+# struktur bez wartości (struktury Vulkana wypełniamy tylko częściowo, reszta jest zerem).
+add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+
+# Sanitizery - program sam zgłasza błędy pamięci (address + undefined) albo wyścigi wątków (thread). 2-10x wolniej, więc
+# w osobnym katalogu: cmake -S . -B build-asan -DENGINE3D_SANITIZE=address -DENGINE3D_OUTPUT_DIR=$PWD/build-asan/bin
+# (GCC potrzebuje pakietu libasan/libubsan/libtsan, Clang ma je w compiler-rt: -DCMAKE_CXX_COMPILER=clang++).
+set(ENGINE3D_SANITIZE "" CACHE STRING "Sanitizer: puste (wyłączony), address albo thread")
+set_property(CACHE ENGINE3D_SANITIZE PROPERTY STRINGS "" address thread)
+if(ENGINE3D_SANITIZE STREQUAL "address")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+elseif(ENGINE3D_SANITIZE STREQUAL "thread")
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+elseif(ENGINE3D_SANITIZE)
+    message(FATAL_ERROR "ENGINE3D_SANITIZE=${ENGINE3D_SANITIZE} - dozwolone: address, thread albo puste")
+endif()
 # Nazwy funkcji binarki w zrzucie stosu po awarii (crash_handler: backtrace_symbols) - eksport symboli wykonywalnych.
 set(CMAKE_ENABLE_EXPORTS ON)
 

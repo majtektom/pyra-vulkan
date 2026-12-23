@@ -22,8 +22,8 @@
 
 #include "ai/rival_ai.h"
 #include "camera/rts_camera_controller.h"
-#include "core/engine.h"
-#include "core/game_settings.h"
+#include "app/engine.h"
+#include "app/game_settings.h"
 #include "feature/gui/game_settings_window.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_toolbar.h"

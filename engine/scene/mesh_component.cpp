@@ -1,9 +1,9 @@
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 
 #include <algorithm>
 #include <cmath>
 #include "core/entity.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 
 namespace engine3d {
 

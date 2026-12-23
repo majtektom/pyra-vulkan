@@ -29,10 +29,10 @@
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/render_debug_window.h"
 #include "object/skybox_renderer.h"
@@ -94,8 +94,8 @@ void applyDayNight(Engine& e, Sky& sky, bool night) {
     sky.night = night;
     sky.sun->intensity = night ? 0.12f : 3.2f;
     sky.sun->color = night ? Vec3{0.55f, 0.65f, 1.0f} : Vec3{0.9f, 0.9f, 0.7f};
-    e.setAmbientStrength(night ? 0.05f : 0.35f);
-    e.setAmbientColor(night ? 0.25f : 0.45f, night ? 0.3f : 0.48f, night ? 0.5f : 0.55f);
+    e.getRenderer()->setAmbientStrength(night ? 0.05f : 0.35f);
+    e.getRenderer()->setAmbientColor(night ? 0.25f : 0.45f, night ? 0.3f : 0.48f, night ? 0.5f : 0.55f);
     sky.skybox->setExposure(night ? 0.12f : 0.5f);
 }
 
@@ -105,15 +105,15 @@ void applyDayNight(Engine& e, Sky& sky, bool night) {
 Sky setupSky(Engine& engine, Scene* scene) {
     Renderer* renderer = engine.getRenderer();
     renderer->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    engine.setLightingEnabled(true);
-    engine.setShadowsEnabled(true);
+    engine.getRenderer()->setLightingEnabled(true);
+    engine.getRenderer()->setShadowsEnabled(true);
     // Odcięcie na poświatę - kulki z emisją > 1 i jasne odblaski dostają bloom.
     renderer->setToneMapping(ToneMapping::Aces, 1.0f);
 
     Sky sky;
     sky.sun = scene->createDirectionalLight("sun_light", Vec3{2.3f, 2.8f, 2.5f}, Vec3{0.9f, 0.9f, 0.7f}, 3.2f)
                   ->getComponent<LightComponent>();
-    engine.configureDirectionalShadow(160.0f);
+    engine.getRenderer()->configureDirectionalShadow(160.0f);
 
     // Skybox z 3 tekstur DDS (boki 1-2, boki 3-4, góra).
     const std::string dir = "assets/skybox/noc";
@@ -199,7 +199,7 @@ CameraComponent* setupCamera(Engine& engine, Scene* scene) {
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, "ui", x, y, scale, color, z); });
+                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
@@ -211,15 +211,13 @@ void drawHud(Engine& e, const LightShow& show, const Sky& sky, bool paused) {
     const std::array<float, 4> yellow{1.0f, 1.0f, 0.2f, 1.0f};
     const std::array<float, 4> white{0.9f, 0.92f, 1.0f, 1.0f};
     const std::array<float, 4> grey{0.65f, 0.68f, 0.75f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui",
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
                    e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, yellow);
-    e.setTextLabel("Światła i materiały - świateł w scenie: " + std::to_string(show.lightCount() + 1), "ui", 10.0f,
+    e.setTextLabel("Światła i materiały - świateł w scenie: " + std::to_string(show.lightCount() + 1), 10.0f,
                    30.0f, 0.75f, white);
     e.setTextLabel(std::string("Pora [N]: ") + (sky.night ? "noc" : "dzień") + "   Oświetlenie [L]: " +
-                       (e.isLightingEnabled() ? "wł." : "wył.") + "   Pokaz [P]: " + (paused ? "pauza" : "gra"),
-                   "ui", 10.0f, 60.0f, 0.65f, white);
-    e.setTextLabel("WASD + mysz - lot,  1-4 - widoki (całość, galeria, samochód, parkiet),  F6 - panel renderera",
-                   "ui", 10.0f, 88.0f, 0.55f, grey);
+                       (e.getRenderer()->isLightingEnabled() ? "wł." : "wył.") + "   Pokaz [P]: " + (paused ? "pauza" : "gra"), 10.0f, 60.0f, 0.65f, white);
+    e.setTextLabel("WASD + mysz - lot,  1-4 - widoki (całość, galeria, samochód, parkiet),  F6 - panel renderera", 10.0f, 88.0f, 0.55f, grey);
 }
 
 } // namespace
@@ -231,7 +229,7 @@ int main() {
     Scene* scene = engine.getSceneManager()->activeScene();
     if (!scene) return 1;
     configureBindings(engine);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 48);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 48);
 
     Sky sky = setupSky(engine, scene);
     createFloor(engine, scene);
@@ -258,9 +256,9 @@ int main() {
         if (e.keyPressed(SDL_SCANCODE_ESCAPE)) e.requestQuit();
         if (e.actionPressed(kActionToggleNight)) applyDayNight(e, sky, !sky.night);
         if (e.actionPressed(kActionToggleLighting)) {
-            const bool enabled = !e.isLightingEnabled();
-            e.setLightingEnabled(enabled);
-            e.setShadowsEnabled(enabled);
+            const bool enabled = !e.getRenderer()->isLightingEnabled();
+            e.getRenderer()->setLightingEnabled(enabled);
+            e.getRenderer()->setShadowsEnabled(enabled);
         }
         if (e.actionPressed(kActionPause)) paused = !paused;
         for (int i = 0; i < static_cast<int>(kViews.size()); ++i) {

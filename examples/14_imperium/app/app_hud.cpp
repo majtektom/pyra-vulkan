@@ -100,7 +100,7 @@ std::string recipeText(B t) {
 void ImperiumApp::setupGui() {
     gui_ = std::make_shared<GuiMgr>();
     gui_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(text, kFont, x, y, scale, color, z);
+        engine_.setTextLabel(text, x, y, scale, color, z);
     });
     gui_->setTextMeasureFn([this](const std::string& text, float scale) { return engine_.measureText(text, scale); });
     renderer_->addFeature(gui_);

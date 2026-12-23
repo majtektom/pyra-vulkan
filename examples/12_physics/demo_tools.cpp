@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 
@@ -20,7 +19,6 @@
 namespace physdemo {
 
 namespace {
-constexpr const char* kFont = "ui";
 constexpr float kBallSpeed = 45.0f;     // m/s - zwykły strzał
 // Pocisk (F): mała kula 200 m/s = 83 cm na podkrok fizyki (1/240 s) - dużo więcej niż pocisk (10 cm)
 // i cienka ściana (10 cm) razem, więc bez CCD zwykle przelatuje przez ścianę na wylot (żadne położenie
@@ -36,18 +34,18 @@ constexpr float kWalkSpeed = 5.0f, kJumpSpeed = 5.5f;
 // Start: silnik z fizyką na wspólnej puli wątków, czcionka, światło, kamera, materiały, scena.
 bool PhysicsDemo::initialize() {
     if (!engine_.initialize("engine3d: fizyka - plac zabaw", 1440, 900)) return false;
-    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 32);
+    engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
     engine_.getRenderer()->setClearColor(0.55f, 0.68f, 0.88f, 1.0f);
-    engine_.setLightingEnabled(true);
-    engine_.setShadowsEnabled(true);
-    engine_.configureDirectionalShadow(80.0f);
-    engine_.setAmbientStrength(0.4f);
-    engine_.setAmbientGroundColor(0.5f, 0.46f, 0.36f);
+    engine_.getRenderer()->setLightingEnabled(true);
+    engine_.getRenderer()->setShadowsEnabled(true);
+    engine_.getRenderer()->configureDirectionalShadow(80.0f);
+    engine_.getRenderer()->setAmbientStrength(0.4f);
+    engine_.getRenderer()->setAmbientGroundColor(0.5f, 0.46f, 0.36f);
     FlyCamera::bindDefaultKeys(engine_.inputActions());
 
     gui_ = std::make_shared<GuiMgr>();
     gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(s, kFont, x, y, scale, color, z);
+        engine_.setTextLabel(s, x, y, scale, color, z);
     });
     gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
     gui_->enableCursor(false);
@@ -173,13 +171,12 @@ void PhysicsDemo::update(float dt) {
     gui_->renderGui();
 }
 
-// Krok fizyki (z pomiarem czasu): pauza, pojedynczy krok (N), zwolnione tempo (T).
+// Krok fizyki: pauza, pojedynczy krok (N), zwolnione tempo (T).
 void PhysicsDemo::stepPhysics(float dt) {
     float simDt = std::min(dt, 0.1f) * (slowMotion_ ? 0.25f : 1.0f);
     if (paused_) simDt = stepOnce_ ? PhysicsWorld::kFixedStep : 0.0f;
     stepOnce_ = false;
     if (simDt <= 0.0f) return;
-    const auto t0 = std::chrono::steady_clock::now();
     car_.update(physics_, simDt);   // siły zawieszenia i opon na ten krok
     updateCloths(simDt);            // liny i tkaniny przed światem - ich impulsy zmieniają prędkości ciał
     physics_.step(simDt);

@@ -35,7 +35,7 @@ weryfikacji każdej linijki dokumentacji i każdego przykładu kodu.
 
 | Obszar kodu | Użycie / organizacja | Wyjaśnienie mechanizmów |
 |---|---|---|
-| `core/engine*`, `platform/`, `camera/` | 01, 02, 06, 07, 23 | pętla i wejście w 01/06, transformacje i ekstrakcja w 03/29 |
+| `app/`, `platform/`, `camera/` | 01, 02, 06, 07, 23 | pętla i wejście w 01/06, transformacje i ekstrakcja w 03/29 |
 | `core/entity*`, komponenty, `scene/` | 03 | hierarchia, kolejność systemów i paczki w 03/29 |
 | rejestry, zasoby, siatki | 04, słownik 00 | uchwyty i ładowanie w 04, transfer/czas życia GPU w 27 |
 | matematyka, szum, zadania, logi, profiler | 05 | zakresy równoległe i sloty w 29, użycie narzędzi w 05 |
@@ -55,7 +55,7 @@ weryfikacji każdej linijki dokumentacji i każdego przykładu kodu.
 | ograniczenia | 26 | aktualne ograniczenia oddzielone od propozycji rozwoju |
 | `10_settlers` | 25 | algorytmy, motywacje, przykłady, koszty i testy w 28 |
 | `physics/` (biblioteka `engine3d_physics`), `12_physics` | 23, 33 | lekcja od podstaw (ciało, krok, kolizje, impulsy, XPBD, Voronoi) w 33; implementacja i pomiary w 29 rozdz. 11 |
-| GTAO (`renderer_ao.cpp`) | 09, 24 | opis przebiegów w 09, diagnostyka plam w 24 |
+| GTAO (`ambient_occlusion.cpp`) | 09, 24 | opis przebiegów w 09, diagnostyka plam w 24 |
 | `13_space` | 23, `examples/13_space/doc/` | wzory orbitalne, planista, podręcznik pilota w dokumentacji przykładu |
 
 Proponowana ścieżka nauki:
@@ -95,7 +95,7 @@ odróżnić poznanie nazwy API od zrozumienia algorytmu.
 | DDS/BC bez mipmap dostaje mipmapy z GPU | skompresowane BC bez mipmap zostają na poziomie 0 z ostrzeżeniem; nieskompresowane generują mipmapy na GPU |
 | tekstury tylko BMP/TGA/DDS | `Renderer::loadTexture` obsługuje BMP/TGA/DDS i `.ktx2`; PNG/JPG (glTF, mapy wysokości) dekoduje SDL3_image (`platform/image_loader`) |
 | delta time w całkowitych milisekundach zaokrągla się do 0 | `TimeDelta = std::chrono::duration<double, std::milli>`; `kFramesInFlight = 3`, a `Renderer::kMaxFrames` to alias |
-| mapa glTF trzyma jeden model szkieletowy | `currentBrainModels_` trzyma wszystkie modele z mapy, instancje wskazują właściwy |
+| mapa glTF trzyma jeden model szkieletowy | `JsonMap::skinnedModels_` trzyma wszystkie modele z mapy, instancje wskazują właściwy |
 |
 
 ## 4. Granice kompletności

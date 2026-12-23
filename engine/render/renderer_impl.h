@@ -6,14 +6,18 @@
  * Renderer (renderer.h) to fasada; całą pracę wykonuje Renderer::RendererImpl. Klasa jest jedna, bo przebiegi
  * dzielą zasoby (obrazy G-Buffera, mapę cieni, descriptor sety, UBO klatki), ale jej metody są rozłożone
  * po plikach według przebiegów klatki:
- *   renderer_core.cpp          - inicjalizacja, pętla klatki (render), UBO, światła, synchronizacja, fasada
- *   renderer_shadow_pass.cpp   - mapy cieni: kaskady słońca, atlas świateł lokalnych, potoki cieni
+ *   renderer_core.cpp          - inicjalizacja, pętla klatki (render), UBO, synchronizacja, fasada
+ *   renderer_lights.cpp        - światła klatki i ich podział na klastry
+ *   renderer_shadow_pass.cpp   - mapy cieni: rysowanie i potoki; matematyka bez Vulkana w osobnych klasach -
+ *                                SunShadowCascades (kaskady słońca), LocalShadowSlots (miejsca świateł lokalnych)
  *   renderer_gbuffer_pass.cpp  - G-Buffer: zasoby, potoki, sortowanie i rysowanie obiektów nieprzezroczystych
  *   renderer_deferred_pass.cpp - oświetlenie deferred (pełny ekran) + obiekty forward
  *   renderer_scene_copy.cpp    - kopia koloru/głębokości sceny dla oceanu (odbicia, załamania)
+ *   renderer_tonemap.cpp       - cele HDR, wyjście HDR na ekran i przebieg końcowy (FinalPass, HdrLuminance)
  *   renderer_overlay_pass.cpp  - przezroczyste, nakładka GUI, wywołania IRenderFeature
  *   renderer_textures.cpp      - tekstury, tablica bindless, indeksy tekstur paczek
- *   renderer_fog_of_war.cpp    - tekstura mgły wojny
+ *   renderer_effects.cpp       - połączenie z podsystemami: Bloom, AmbientOcclusion (GTAO), OcclusionCuller (test
+ *                                zasłonięcia), FogOfWar, ScreenshotWriter
  *   renderer_raytracing.cpp    - połączenie z podsystemem śledzenia promieni (RayTracer, ray_tracer.h)
  *   renderer_ibl.cpp           - połączenie z odbiciami i światłem otoczenia z nieba (ImageBasedLighting,
  *                                image_based_lighting.h)
@@ -26,13 +30,14 @@
 #include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
 #include "render/descriptor_layouts.h"
-#include "render/hiz_occlusion.h"
 #include "render/material_compiler.h"
 #include "render/packet_draw.h"
 #include "render/pipeline_builder.h"
 #include "render/push_constants.h"
 #include "core/radix_sort.h"
 #include "render/shadow_quality.h"
+#include "render/local_shadows.h"
+#include "render/sun_shadow_cascades.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -45,9 +50,7 @@
 #include "render/backend/vulkan_swapchain.h"
 #include "render/standard_passes.h"
 #include "platform/platform.h"
-#include "core/entity.h"
-#include "core/mesh_component.h"
-#include "camera/camera_component.h"
+#include "render/hdr_luminance.h"
 #include "render/render_pass.h"
 #include "render/vulkan_util.h"
 #include "render/backend/resource_retirement.h"
@@ -62,6 +65,12 @@ namespace engine3d {
 
 class RayTracer;            // render/ray_tracer.h - pełne definicje tylko w plikach .cpp, które z nich korzystają
 class ImageBasedLighting;   // render/image_based_lighting.h
+class AmbientOcclusion;     // render/ambient_occlusion.h
+class Bloom;                // render/bloom.h
+class FinalPass;            // render/final_pass.h
+class FogOfWar;             // render/fog_of_war.h
+class OcclusionCuller;      // render/occlusion_culler.h
+class ScreenshotWriter;     // render/screenshot_writer.h
 
 // Triple buffering: CPU może przygotowywać klatkę N+2 gdy GPU renderuje N.
 // Slot klatki wraca do CPU po osiągnięciu jego wartości timeline.
@@ -75,24 +84,6 @@ constexpr int kMaxLights = 256;
 // świateł) - te same stałe w shared/lighting/light_clusters.slang.
 constexpr uint32_t kLightClusterCount = 16 * 9 * 24;
 constexpr uint32_t kLightClusterStride = 64;
-constexpr int kShadowCascades = 4;
-
-// --- Układ pamięci map cieni (jedna tablica tekstur głębokości kShadowMapSize x kShadowMapSize) ---
-// Warstwy 0..kShadowCascades-1: kaskady słońca (tylko pierwsze światło kierunkowe - cień na całej mapie).
-// Warstwa kLocalShadowLayer: atlas 2x2 dla świateł o ograniczonym zasięgu (reflektory, punktowe),
-// każde dostaje ćwiartkę (kShadowMapSize/2). Cień dostają tylko najbliższe kamerze światła lokalne.
-// Wcześniej każde z 16 świateł miało 4 warstwy (64 warstwy = ok. 1 GB VRAM), dziś 5 warstw (ok. 80 MB).
-constexpr uint32_t kLocalShadowSlots = 4;
-// Cień światła lokalnego pojawia się / znika przez tyle sekund, gdy światło dostaje albo traci miejsce w atlasie.
-constexpr float kShadowFadeSeconds = 0.3f;
-// Światło, które ma już miejsce, liczy się tyle zasięgu bliżej - drobne ruchy bohatera nie przerzucają cienia
-// między dwiema podobnie odległymi lampami w tę i z powrotem.
-constexpr float kShadowKeepBonus = 0.25f;
-constexpr uint32_t kLocalShadowLayer = kShadowCascades;
-// Światło punktowe ma kostkę cieni: 6 widoków po 90 stopni w kafelkach 3x2 swojej ćwiartki atlasu
-// (shader: shared/shadows/shadow_projection.slang, ta sama bliska płaszczyzna kPointShadowNear w light_types.slang).
-constexpr uint32_t kPointShadowFaces = 6;
-constexpr float kPointShadowNear = 0.5f;
 // Światło lokalne sięga do range * kLightReachFactor (range = połowa jasności; shader light_eval.slang wygasza
 // je do zera na tej odległości). Na tyle samo sięgają mapy cieni - inaczej cienie urywałyby się wcześniej
 // niż światło (= kLightReachFactor w light_types.slang).
@@ -102,7 +93,6 @@ constexpr float kLightReachFactor = 2.5f;
 // żeby półcień był widoczny także przy niskich obiektach).
 constexpr float kDefaultLightSourceRadius = 0.1f;
 constexpr float kDefaultSunAngularRadiusDeg = 0.5f;
-constexpr uint32_t kShadowLayerCount = kShadowCascades + 1;
 
 struct LightData {
     Matrix4 lightViewProj[kShadowCascades];
@@ -110,21 +100,6 @@ struct LightData {
     float direction[4];   // xyz = normalized direction OF light rays, w = type: 1=dir, 2=point, 3=spot
     float color[4];       // rgb = color, w = intensity multiplier
     float params[4];      // spot: innerCutoffCos, outerCutoffCos, range; w = liczba kaskad (słońce) / ćwiartka atlasu (lokalne)
-};
-
-// Światło rzucające cień w bieżącej klatce (wynik assignShadowSlots).
-// Obszar odbiorców kaskady słońca (do odrzucania casterów): wycinek widoku kamery, który ta kaskada naprawdę
-// oświetla (z mieszaniem 10% poprzedniej), rzucony na płaszczyznę mapy cieni - otoczka wypukła w x/y przestrzeni
-// światła (clip) - oraz najdalsza od słońca odległość odbiorcy. Kwadrat kaskady jest opisany na kuli wokół
-// wycinka, więc jego rogi (i część za kamerą) nie oświetlają niczego widocznego; caster, którego cień nie może
-// trafić w wycinek, nie musi być rysowany. Liczone w updateUniformBuffer, używane w cullShadowCasters.
-// Struktura CascadeReceivers i test shadowReachesReceivers: render/shadow_receivers.h.
-
-struct ShadowCaster {
-    uint32_t lightIndex;
-    uint32_t layer;
-    uint32_t cascadeCount;   // słońce: kShadowCascades, lokalne: 1
-    int atlasSlot;           // -1 dla słońca, 0..3 dla świateł lokalnych
 };
 
 struct GlobalUBO {
@@ -159,7 +134,7 @@ struct GlobalUBO {
     float fowExplored;     // jasność terenu odkrytego, ale nie widzianego teraz
     uint32_t fowEnabled;
     uint32_t fowTextureIndex;   // indeks tekstury widoczności bieżącej klatki w tablicy bindless (shader terenu)
-    uint32_t aoEnabled;         // GTAO (renderer_ao.cpp)
+    uint32_t aoEnabled;         // GTAO (ambient_occlusion.h)
     uint32_t aoTextureIndex;    // wynik GTAO bieżącej klatki w tablicy bindless
     float aoTexelX;             // 1 / rozmiar obrazu AO
     float aoTexelY;
@@ -235,52 +210,7 @@ public:
     };
     void recordShadowPass(VkCommandBuffer cmd, const RenderScene& scene);
     void sortShadowDraws(const RenderScene& scene);
-    void reuseFarCascade(uint32_t lightIndex, LightData& l, const std::array<Vec3, 8>& frustumCorners, float receiverNear,
-                         float splitFar, const Vec3& shadowDir);
-    void buildCascadeReceivers(CascadeReceivers& out, const std::array<Vec3, 8>& frustumCorners, float tNear, float tFar,
-                               const Matrix4& lightViewProj, const Vec3& towardLight) const;
-    std::array<std::array<CascadeReceivers, kShadowCascades>, kMaxLights> cascadeReceivers_{};
-    // ENGINE_SHADOW_RECEIVER_CULL=0 - casterzy kaskad bez odrzucania względem odbiorców (porównania); czytane raz,
-    // wspólne dla przebiegu cieni i komórek ekstrakcji (oba muszą odrzucać tak samo).
-    static bool shadowReceiverCullEnabled() {
-        static const bool enabled = env::flag("ENGINE_SHADOW_RECEIVER_CULL").value_or(true);
-        return enabled;
-    }
-    // Najdalsza kaskada słońca odświeżana co farCascadeInterval_ klatek (ENGINE_SHADOW_FAR_INTERVAL, 1 - co klatkę):
-    // w pozostałych klatkach jej warstwa mapy cieni zostaje z poprzedniego rysowania, a shader dostaje starą macierz -
-    // tylko gdy obszar odbiorców nowego widoku mieści się w starym (receiversInside), inaczej rysujemy od nowa.
-    struct FarCascadeCache {
-        bool valid = false;
-        uint32_t cascadeCount = 0;
-        uint32_t age = 0;                 // ile klatek z rzędu użyto tej mapy ponownie
-        Matrix4 matrix{};
-        CascadeReceivers receivers;
-        Vec3 direction{};
-    };
-    // Zapas casterów świeżo rysowanej dalekiej kaskady (clip; 0,04 = ok. 40 tekseli): kamera może się trochę
-    // przesunąć, a mapa dalej obejmuje wszystkich odbiorców (bez niego przy ruchu kamery prawie nigdy się nie mieściła).
-    static constexpr float kFarCascadeReuseMargin = 0.04f;
-    // Ten sam zapas w głębokości (jednostki świata): ułamek szerokości kaskady (wiersz x macierzy ortho = 2/szerokość).
-    static float farCascadeDepthSlack(const Matrix4& m) {
-        const float width = 2.0f / std::max(length(Vec3{m.values[0], m.values[4], m.values[8]}), 1e-6f);
-        return 0.5f * kFarCascadeReuseMargin * width;
-    }
-    std::array<FarCascadeCache, kMaxLights> farCascade_{};
-    std::array<bool, kMaxLights> farCascadeReused_{};       // w tej klatce bez rysowania
-    std::array<Matrix4, kMaxLights> farCascadeFresh_{};     // macierz, jaką kaskada miałaby dziś (dla komórek renderu)
-    ShadowCullVolumes shadowCullVolumes_;   // Renderer::shadowCullVolumes - wypełniane w updateUniformBuffer
-
-    // Zrzut ekranu z poziomu silnika (ENGINE_SCREENSHOT=plik.png, ENGINE_SCREENSHOT_TIME=<s>, domyślnie 8 s):
-    // gotowy obraz swapchaina kopiowany do bufora hosta i zapisywany jako PNG - niezależnie od tego, które okno
-    // jest aktywne (spectacle -a łapie okno, na którym akurat pracuje użytkownik).
-    std::string screenshotPath_;
-    double screenshotTime_ = 8.0;
-    uint64_t screenshotStartTicks_ = 0;
-    bool screenshotDone_ = false;
-    std::unique_ptr<VulkanBuffer> screenshotBuffer_;
-    bool screenshotDue() const;
-    void recordScreenshotCopy(VkCommandBuffer cmd, uint32_t imageIndex);
-    void saveScreenshot(uint64_t timelineValue);
+    ShadowCullVolumes shadowCullVolumes_;   // Renderer::shadowCullVolumes - wypełnia updateShadowCullVolumes
 
     struct ShadowCullTask {
         const Matrix4* lightViewProj = nullptr;
@@ -325,32 +255,17 @@ public:
     void copySceneColorImage(VkCommandBuffer cmd);
     void transitionDepthForSampling(VkCommandBuffer cmd, uint32_t imageIndex);
 
-    // Test zasłonięcia (renderer_occlusion.cpp, hiz_occlusion.h): po G-Bufferze compute shader zapisuje najdalszą
-    // i najbliższą głębokość w kaflach 16 x 16 px do bufora slotu klatki; kolejne klatki pomijają w G-Bufferze
-    // paczki, które ta głębokość na pewno zasłania; ekstrakcja (RenderCells) robi ten sam test dla całych komórek.
-    // ENGINE_OCCLUSION=0 - wyłączone.
-    void createOcclusionResources();
-    void destroyOcclusionResources();
-    void prepareOcclusion(const RenderView& view);   // przed G-Bufferem: najnowsza ukończona klatka z kaflami
-    void recordDepthTiles(VkCommandBuffer cmd, uint32_t imageIndex, const RenderView& view);
-    [[nodiscard]] bool occludedInGBuffer(const RenderPacket& packet) const;
-    // Najnowszy ukończony slot z kaflami (-1 - brak) i jego kopia dla ekstrakcji (Renderer::depthTilesSnapshot).
-    [[nodiscard]] int latestDepthTilesSlot() const;
-    bool depthTilesSnapshot(HiZFrame& frame, std::vector<float>& tiles) const;
-
-    // GTAO (renderer_ao.cpp, ao/gtao.slang): po G-Bufferze zasłonięcie światła otoczenia w połowie rozdzielczości
-    // + rozmycie; deferred mnoży przez nie światło otoczenia (surface_lighting.slang). ENGINE_AO=0 - wyłączone.
-    void createAoResources();
-    void destroyAoResources();
+    // Podsystemy z własnymi klasami (połączenie z klatką: renderer_effects.cpp). Klasy nie znają renderera - dostają
+    // obrazy klatki, a ich wyniki wpisujemy do tablicy bindless i UBO.
+    [[nodiscard]] Bloom& bloom() { return *bloom_; }
+    [[nodiscard]] AmbientOcclusion& ambientOcclusion() { return *ambientOcclusion_; }
+    [[nodiscard]] OcclusionCuller& occlusion() { return *occlusion_; }
+    [[nodiscard]] FogOfWar& fogOfWar() { return *fogOfWar_; }
+    void recordBloomPass(VkCommandBuffer cmd);
     void recordAmbientOcclusion(VkCommandBuffer cmd, const RenderView& view);
-    // GTAO: włączenie, promień w jednostkach świata (dopasować do skali gry) i siła przyciemnienia światła otoczenia.
-    [[nodiscard]] bool aoActive() const { return aoEnabled_ && aoPipeline_ != VK_NULL_HANDLE; }
-    void setAmbientOcclusion(bool enabled, float radius, float strength) {
-        // Zmienne ENGINE_AO_* (porównania, strojenie) wygrywają z ustawieniem gry.
-        if (!env::isSet("ENGINE_AO")) aoEnabled_ = enabled;
-        if (radius > 0.0f && !env::isSet("ENGINE_AO_RADIUS")) aoRadius_ = radius;
-        if (strength > 0.0f && !env::isSet("ENGINE_AO_STRENGTH")) aoStrength_ = strength;
-    }
+    void fillAmbientOcclusionUbo(GlobalUBO& ubo);
+    void createFogOfWar();
+    void fillFogOfWarUbo(GlobalUBO& ubo) const;
 
     // Śledzenie promieni: cały podsystem to RayTracer (ray_tracer.h - BVH, potoki, obrazy, przebiegi). Renderer
     // tylko podaje mu dane klatki i wpisuje jego wyniki do bindless (renderer_raytracing.cpp). Cienie RT zastępują
@@ -396,8 +311,6 @@ public:
     void recordEnvironmentCapture(VkCommandBuffer cmd, const RenderView& view);
     // Stan IBL do UBO klatki (updateUniformBuffer).
     void fillIblUbo(GlobalUBO& ubo) const;
-    void setBloomEnabled(bool enabled) { bloomEnabled_ = enabled; }
-    [[nodiscard]] bool bloomEnabled() const { return bloomEnabled_; }
     void enableGpuProfiling();
 
     // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
@@ -458,15 +371,12 @@ public:
     // Kolor sceny: HDR (cel hdrColorImages_), nakładki: warstwa GUI (uiImages_, stały format niezależny od HDR).
     VkFormat colorFormat() const { return kHdrColorFormat; }
     VkFormat overlayColorFormat() const { return kUiColorFormat; }
-    void setToneMapping(ToneMapping mode, float exposure);    // renderer_tonemap.cpp
-    void setAntialiasing(bool enabled);                       // renderer_tonemap.cpp (FXAA)
-    [[nodiscard]] bool antialiasing() const { return antialiasing_; }
+    [[nodiscard]] FinalPass& finalPass() { return *finalPass_; }
+    [[nodiscard]] HdrLuminance& hdrLuminance() { return hdrLuminance_; }
     void setHdrOutput(bool enabled);                          // renderer_tonemap.cpp
-    void setHdrLuminance(float peakNits, float paperWhiteNits);
     [[nodiscard]] bool hdrOutputActive() const;
     [[nodiscard]] bool hdrOutputSupported() const;
     [[nodiscard]] float hdrHeadroom() const;
-    [[nodiscard]] ToneMapping toneMapping() const { return toneMapping_; }
     void setDebugView(RenderDebugView view);
     [[nodiscard]] RenderDebugView debugView() const { return debugView_; }
     VkFormat depthFormat() const { return swapchain_ ? swapchain_->depthFormat() : VK_FORMAT_UNDEFINED; }
@@ -528,39 +438,6 @@ public:
 
     void cleanupGBuffer();
 
-    // ---------------------------------------------------------------------------------
-    // Mgła wojny: tekstura widoczności R8 kFogOfWarSize^2, osobna na każdą klatkę w locie (na początku klatki, po jej
-    // timeline, CPU kopiuje dane prosto do jej obrazu - hostImageCopy; bez wyścigu z klatką, która jeszcze czyta
-    // poprzednią wersję). Shadery czytają ją z tablicy bindless
-    // (indeks bieżącej klatki w UBO: fowTextureIndex) - shared/lighting/surface_lighting.slang, applyAtmosphere().
-    // ---------------------------------------------------------------------------------
-    static constexpr uint32_t kFowSize = Renderer::kFogOfWarSize;
-    VulkanImage fowImage_[kMaxFrames];
-    VkImageView fowView_[kMaxFrames]{};
-    VulkanSampler fowSampler_;
-    std::vector<uint8_t> fowData_ = std::vector<uint8_t>(kFowSize * kFowSize, 255);
-    uint64_t fowVersion_ = 1;
-    uint64_t fowUploaded_[kMaxFrames]{};
-    uint32_t fowBindless_[kMaxFrames]{};   // indeksy w tablicy bindless (teren czyta mgłę stamtąd)
-    bool fowEnabled_ = false;
-    float fowOriginX_ = 0.0f, fowOriginZ_ = 0.0f, fowSize_ = 1.0f, fowExplored_ = 0.45f;
-
-    void createFogOfWarResources();
-
-
-    // Na początku klatki: gdy dane widoczności się zmieniły, przesyłamy je do obrazu tej klatki.
-    void uploadFogOfWarIfChanged();
-
-    void setFogOfWar(bool enabled, float originX, float originZ, float worldSize, float exploredBrightness);
-    // Nowa mapa widoczności mgły wojny (1 bajt na komórkę); wersja +1 - wyślemy ją na GPU przy najbliższej klatce.
-    void updateFogOfWar(const std::vector<uint8_t>& visibility) {
-        if (visibility.size() != fowData_.size()) return;
-        fowData_ = visibility;
-        ++fowVersion_;
-    }
-
-    void destroyFogOfWarResources();
-
     void cleanup();
 
     uint32_t width() const { return platform_->width(); }
@@ -576,6 +453,7 @@ public:
 
 
     void setPresentMode(PresentMode mode);
+    void forceImmediatePresent();
 
     PresentMode presentMode() const { return presentMode_; }
 
@@ -591,10 +469,10 @@ public:
         const ShadowQualityPreset preset = shadowQualityPreset(quality);
         shadowQuality_ = quality;
         if (quality != ShadowQuality::Off) lastShadowQuality_ = quality;
-        activeShadowCascades_ = std::max(1u, preset.cascades);
+        sunCascades_.setCount(preset.cascades);
         activeLocalShadowSlots_ = preset.localLights;
         shadowPcfLevel_ = preset.pcfLevel;
-        LOG_INFO("[cienie] preset={} kaskady={} lokalne={} pcf={}", static_cast<int>(quality), activeShadowCascades_,
+        LOG_INFO("[cienie] preset={} kaskady={} lokalne={} pcf={}", static_cast<int>(quality), sunCascades_.count(),
                  activeLocalShadowSlots_, shadowPcfLevel_);
     }
     [[nodiscard]] ShadowQuality shadowQuality() const { return shadowQuality_; }
@@ -627,27 +505,8 @@ public:
     // Zasięg cieni słońca: halfSize - połowa długości obszaru z cieniami, startDistance - od jakiej odległości zaczynają się
     // kaskady (0 - renderer sam ustali), splitLambda - podział kaskad (0 równy, 1 logarytmiczny).
     void setDirectionalShadowConfig(float halfSize, float startDistance, float splitLambda) {
-        dirShadowHalfSize_ = std::max(1.0f, halfSize);
-        dirShadowStart_ = std::max(0.0f, startDistance);
-        dirShadowLambda_ = std::clamp(splitLambda, 0.0f, 1.0f);
+        sunCascades_.configure(halfSize, startDistance, splitLambda);
     }
-
-    /**
-     * Podział kaskad (Practical Split Scheme): mieszanka podziału logarytmicznego (gęstsze kaskady
-     * blisko kamery) i równomiernego, sterowana lambda. Kaskady obejmują głębokości widoku
-     * [start, koniec], gdzie start = max(near kamery, dirShadowStart_) - kamera RTS widzi teren
-     * dopiero z pewnej odległości, więc nie marnujemy rozdzielczości na pustą przestrzeń.
-     * Wynik: dirShadowSplitDepths_[i] = dalsza granica kaskady i (głębokość w przestrzeni widoku).
-     */
-    void computeCascadeSplits(float nearDepth, float startDepth, float farDepth);
-
-    /**
-     * Zakres głębokości (w przestrzeni widoku), w którym kamera widzi geometrię: z granic paczek
-     * nieprzezroczystych (siatki, węzły terenu), które mogą być w kadrze. Pozwala rozłożyć kaskady cieni
-     * tam, gdzie coś jest - np. kamera wysoko nad terenem nie marnuje kaskad na pusty odcinek między sobą
-     * a ziemią, a oddalenie kamery nie "wypycha" terenu poza zasięg cieni.
-     */
-    void updateVisibleDepthRange(const RenderScene& scene, const RenderView& v);
 
     void setAmbientColor(float r, float g, float b) {
         ambientColor_[0] = r; ambientColor_[1] = g; ambientColor_[2] = b;
@@ -660,14 +519,10 @@ public:
 
     void setLights(const std::vector<SceneLight>& lights);
 
-    /**
-     * Wybiera światła rzucające cień w tej klatce i przydziela im miejsce w tablicy map cieni:
-     *  - pierwsze światło kierunkowe (słońce) -> kaskady w warstwach 0..kShadowCascades-1,
-     *  - światła lokalne (reflektor, punktowe): do kLocalShadowSlots najbliższych kamerze, których zasięg
-     *    sięga w obszar cieni (odległość - zasięg < zasięg cieni) -> ćwiartki atlasu w warstwie kLocalShadowLayer.
-     * Pozostałe światła oświetlają scenę normalnie, ale bez cienia (position.w = -1).
-     */
+    // Które światła rzucają cień w tej klatce, macierze ich map i obszary cieni dla ekstrakcji (renderer_shadow_pass.cpp).
     void assignShadowSlots(const Vec3& cameraPos);
+    void updateShadowMatrices(const RenderView& view, const Matrix4& invViewProj);
+    void updateShadowCullVolumes(const RenderView& view);
     bool forwardShadedInView_ = false;   // w kadrze są obiekty forward (RenderScene::forwardShadedCount) - atlas przy cieniach RT
     // Czy obiekt ma dziury z alfy tekstury (G-Buffer wycina piksele poniżej progu materiału): przezroczysty materiał,
     // siatka dwustronna (liście, impostory) albo tekstura koloru z przezroczystymi miejscami. Mapy cieni i BVH
@@ -683,79 +538,6 @@ public:
 
 private:
     void createUniformBuffers();
-
-    // invViewProj = inverse(projekcja * widok) - liczona raz w updateUniformBuffer (ta sama trafia do UBO).
-    static std::array<Vec3, 8> buildCameraFrustumCorners(const Matrix4& invViewProj);
-
-    // Macierz widok-rzut jednej kaskady słońca: projekcja ortogonalna (promienie równoległe) obejmująca kulę wokół
-    // wycinka widoku kamery. Kroki opisane w środku.
-    Matrix4 buildDirectionalCascadeMatrix(const std::array<Vec3, 8>& frustumCorners,
-                                          const Vec3& lightDirection,
-                                          float splitNear,
-                                          float splitFar) const {
-        // 8 narożników wycinka widoku kamery między splitNear a splitFar (ułamki głębokości): interpolacja wzdłuż 4 krawędzi
-        // bryły widzenia od płaszczyzny bliskiej do dalekiej.
-        std::array<Vec3, 8> cascadeCorners{};
-        for (int i = 0; i < 4; ++i) {
-            const Vec3 nearCorner = frustumCorners[i];
-            const Vec3 farCorner = frustumCorners[i + 4];
-            cascadeCorners[i] = lerp(nearCorner, farCorner, splitNear);
-            cascadeCorners[i + 4] = lerp(nearCorner, farCorner, splitFar);
-        }
-
-        // Środek wycinka = średnia 8 narożników.
-        Vec3 center{0.0f, 0.0f, 0.0f};
-        for (const Vec3& corner : cascadeCorners) {
-            center = center + corner;
-        }
-        center = center * (1.0f / static_cast<float>(cascadeCorners.size()));
-
-        // Promień kuli opisanej na wycinku - kula nie zmienia rozmiaru przy obrocie kamery, więc skala mapy cieni jest
-        // stała (zaokrąglenie do 1/16 - drobne zmiany promienia też nie zmieniają skali).
-        float radius = 0.0f;
-        for (const Vec3& corner : cascadeCorners) {
-            const Vec3 delta = corner - center;
-            radius = std::max(radius, std::sqrt(dot(delta, delta)));
-        }
-        radius = std::max(radius, 8.0f);
-        radius = std::ceil(radius * 16.0f) / 16.0f;
-
-        // Osie układu światła: przód = kierunek padania promieni, prawo i góra prostopadłe (gdy słońce prawie w zenicie,
-        // pomocnicza oś "góra" musi być inna niż Y, inaczej iloczyn wektorowy da zero).
-        Vec3 up = std::abs(lightDirection.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
-        const Vec3 lightForward = normalize(lightDirection * -1.0f);
-        const Vec3 lightRight = normalize(cross(lightForward, up));
-        const Vec3 lightUp = cross(lightRight, lightForward);
-        // Stabilizacja: środek kaskady przesuwamy tylko o całe teksele mapy cieni. Bez tego przy każdym ruchu kamery
-        // krawędzie cieni padałyby na inne teksele i "pełzały" (migotanie schodków).
-        const float texelSize = (radius * 2.0f) / static_cast<float>(kShadowMapSize);
-        const float snappedX = std::round(dot(center, lightRight) / texelSize) * texelSize;
-        const float snappedY = std::round(dot(center, lightUp) / texelSize) * texelSize;
-        center = center + (lightRight * (snappedX - dot(center, lightRight)) + lightUp * (snappedY - dot(center, lightUp)));
-
-        // "Kamera" słońca: cofnięta od środka kaskady w stronę słońca i patrząca na środek.
-        const Vec3 lightPosition = center + lightDirection * (radius * 2.0f);
-        const Matrix4 lightView = lookAt(lightPosition, center, up);
-
-        // Zakres głębokości w układzie światła: od najbliższego do najdalszego narożnika kaskady (plus zapas niżej -
-        // casterzy przed kaskadą, np. góra między słońcem a kamerą, też muszą trafić do mapy).
-        float minZ = std::numeric_limits<float>::max();
-        float maxZ = std::numeric_limits<float>::lowest();
-
-        for (const Vec3& corner : cascadeCorners) {
-            const Vec3 lightSpace = transformPoint(lightView, corner);
-            minZ = std::min(minZ, lightSpace.z);
-            maxZ = std::max(maxZ, lightSpace.z);
-        }
-
-        // Stały, symetryczny obszar XY zachowuje stabilizację do siatki tekseli.
-        // Ciasne min/max zmieniało skalę projekcji przy każdym obrocie kamery,
-        // przez co krawędzie cieni migotały mimo zaokrąglania środka.
-        const float zPadding = std::max(80.0f, radius);
-        const float nearPlane = std::max(0.5f, -maxZ - zPadding);
-        const float farPlane = std::max(nearPlane + 1.0f, -minZ + zPadding);
-        return multiply(ortho(-radius, radius, -radius, radius, nearPlane, farPlane), lightView);
-    }
 
     void updateUniformBuffer(const RenderView& view);
 
@@ -816,49 +598,11 @@ private:
     // (sRGB, kolor przemnożony przez alfę). Przebieg końcowy łączy obie i koduje wynik dla ekranu SDR albo HDR.
     static constexpr VkFormat kHdrColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kUiColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
-    static constexpr VkFormat kBloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    // Push constants przebiegu końcowego - ten sam układ co struktura TonemapPush w post/tonemap.slang.
-    struct TonemapPush {
-        float exposure;
-        uint32_t mode;            // ToneMapping
-        uint32_t outputMode;      // OutputColorSpace
-        uint32_t uiPresent;
-        float paperWhiteNits;
-        float peakNits;
-        uint32_t debugView;       // 1 - mapa jasności HDR, 2 - mapy cieni (RenderDebugView)
-        float bloomIntensity;     // ile poświaty dodać (0 = bloom wyłączony)
-        uint32_t antialiasing;    // 1 - FXAA (shared/post/fxaa.slang)
-        uint32_t shadowCascades;  // podgląd map cieni: kaskady słońca w użyciu
-        uint32_t shadowLocalLayer; // podgląd map cieni: warstwa atlasu świateł lokalnych
-        uint32_t pad;
-    };
-    static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.slang");
-    // Push constants przebiegu bloom (post/bloom.slang): próg jasności, rozmycie i ekspozycja.
-    struct BloomPush {
-        float invSizeX;   // 1 / szerokość obrazu bloom
-        float invSizeY;   // 1 / wysokość obrazu bloom
-        float dirX;       // kierunek rozmycia (1,0 / 0,1); prefilter: 0,0
-        float dirY;
-        float threshold;  // jasność, od której zaczyna się poświata (1,0 = biel papieru)
-        float knee;       // miękkość progu
-        float exposure;   // ekspozycja sceny (próg na tych samych wartościach co tonemapowanie)
-        float pad;
-    };
-    static_assert(sizeof(BloomPush) == 32, "BloomPush musi odpowiadać blokowi w bloom.slang");
     void createHdrTargets();          // zależne od rozdzielczości - przy starcie i zmianie okna
     void destroyHdrTargets();
-    void createTonemapResources();    // raz przy starcie: układ, ustawienia z ENGINE_*, potok
-    void createTonemapPipeline();     // przy starcie i po zmianie formatu swapchaina (HDR wł./wył.)
-    void destroyTonemapPipeline();
-    void createBloomResources();      // raz przy starcie: sampler, układy i potoki bloom
-    void destroyBloomResources();
-    void createBloomTargets();        // obrazy zależne od rozdzielczości (przy starcie i zmianie okna)
-    void destroyBloomTargets();
-    void recordBloomPass(VkCommandBuffer cmd);
-    void setHdrOutputNow(bool enabled);
-    [[nodiscard]] float effectiveHdrPaperWhiteNits() const;
-    [[nodiscard]] float effectiveHdrPeakNits() const;
-    void recordTonemapPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn);
+    void createFinalPass();           // raz przy starcie
+    [[nodiscard]] HdrDisplay hdrDisplay() const;
+    void recordFinalPass(VkCommandBuffer cmd, uint32_t imageIndex, bool uiDrawn);
 
     void registerSceneDepthForFrame(uint32_t frameIndex, uint32_t imageIndex);
 
@@ -953,6 +697,7 @@ private:
     std::vector<VkCommandBuffer> commandBuffers_;
     uint32_t currentFrame_ = 0;
     PresentMode presentMode_ = PresentMode::Fifo;
+    bool immediateForced_ = false;   // pomiar bez VSync - wygrywa z ustawieniami gry
     bool lightingEnabled_ = false;
     float ambientStrength_ = 0.3f;
     float ambientColor_[3] = {1.0f, 1.0f, 1.0f};
@@ -962,20 +707,12 @@ private:
     bool tessellationEnabled_ = true;
     float tessellationLevel_ = 4.0f;
     TextureFilter textureFilter_ = TextureFilter::Anisotropic16x;
-    float dirShadowHalfSize_ = 100.0f;
-    std::array<float, kShadowCascades> dirShadowSplitDepths_ = {50.0f, 150.0f, 400.0f, 1000.0f};
-    float shadowFarDepth_ = 1000.0f;                  // koniec zasięgu kaskad w bieżącej klatce
-    bool visDepthValid_ = false;
-    bool visDepthSmoothed_ = false;                      // zakres głębokości widocznej geometrii (updateVisibleDepthRange)
-    float visMinDepth_ = 0.0f, visMaxDepth_ = 0.0f;   // ustabilizowany kierunek świateł kierunkowych dla map cieni
-    float dirShadowSplitStart_ = 0.0f;
-    uint32_t activeShadowCascades_ = 4;
+    SunShadowCascades sunCascades_;                // gdzie patrzą kaskady słońca (sun_shadow_cascades.h)
+    int sunLightIndex_ = -1;                       // słońce z cieniem w tej klatce (-1 - brak)
     uint32_t activeLocalShadowSlots_ = 4;
     uint32_t shadowPcfLevel_ = 2;
     ShadowQuality shadowQuality_ = ShadowQuality::Off;       // domyślnie bez cieni - włącza gra
     ShadowQuality lastShadowQuality_ = ShadowQuality::High;  // preset przywracany przez setShadowsEnabled(true)
-    float dirShadowStart_ = 0.0f;     // od jakiej głębokości widoku zaczynają się kaskady
-    float dirShadowLambda_ = 0.6f;    // 0 = podział równomierny, 1 = logarytmiczny
     bool sunHorizon_ = true;               // światło kierunkowe z dołu (y < 0) nie rzuca cieni
     bool cleanedUp_ = false;
     bool fogEnabled_ = false;
@@ -991,18 +728,11 @@ private:
     bool storedLightShadows_[kMaxLights] = {};   // SceneLight::castShadows dla świateł z storedLights_
     int storedLightPriority_[kMaxLights] = {};    // SceneLight::shadowPriority
     uint64_t storedLightIds_[kMaxLights] = {};    // SceneLight::id (albo numer na liście + 1)
-    // Miejsce w atlasie cieni świateł lokalnych: które światło je ma i jak mocny jest jego cień (0..1 - cień
-    // pojawia się i znika płynnie przez kShadowFadeSeconds zamiast przeskakiwać między lampami).
-    struct LocalShadowSlot {
-        uint64_t id = 0;
-        float fade = 0.0f;
-        bool used = false;
-    };
-    std::array<LocalShadowSlot, kLocalShadowSlots> localShadowSlots_{};
+    LocalShadowSlots localShadowSlots_;                   // miejsca w atlasie cieni (local_shadows.h)
+    std::vector<LocalShadowLight> localShadowLights_;     // światła lokalne z cieniem (pole - bez alokacji co klatkę)
     Vec3 shadowFocus_{};
     bool shadowFocusSet_ = false;                 // false - wybór świateł z cieniem względem kamery
     std::chrono::steady_clock::time_point lastShadowAssign_{};
-    std::vector<ShadowCaster> shadowCasters_;   // światła rzucające cień w bieżącej klatce
     uint32_t storedLightCount_ = 0;
     JobSystem* jobSystem_ = nullptr;
     std::array<ShadowCullTask, kShadowCascades + kLocalShadowSlots * kPointShadowFaces> shadowCullTasks_{};
@@ -1010,7 +740,6 @@ private:
     std::array<std::array<Matrix4, kPointShadowFaces>, kLocalShadowSlots> pointFaceViewProj_{};
     size_t shadowCullTaskCount_ = 0;
 
-    static constexpr uint32_t kShadowMapSize = 2048;
     VulkanImage shadowMapImage_;
     VkImageView shadowMapView_ = VK_NULL_HANDLE;
     std::vector<VkImageView> shadowMapLayerViews_;
@@ -1065,21 +794,13 @@ private:
     std::unique_ptr<ImageBasedLighting> ibl_;
     uint32_t iblShSlot_ = 0;
 
-    // GTAO: surowe (zasłonięcie, odległość) i rozmyte - osobne obrazy dla każdej klatki w locie, układ GENERAL.
-    VulkanImage aoRawImage_[kMaxFrames];
-    VulkanImage aoImage_[kMaxFrames];
-    VkImageView aoRawView_[kMaxFrames] = {};
-    VkImageView aoView_[kMaxFrames] = {};
-    bool aoImageReady_[kMaxFrames] = {};   // po pierwszym użyciu (bariera z UNDEFINED)
-    uint32_t aoWidth_ = 0, aoHeight_ = 0;
-    VulkanSampler aoSampler_;
-    VkDescriptorSetLayout aoSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout aoLayout_ = VK_NULL_HANDLE;
-    VkPipeline aoPipeline_ = VK_NULL_HANDLE;
-    VkPipeline aoBlurPipeline_ = VK_NULL_HANDLE;
-    bool aoEnabled_ = true;
-    float aoRadius_ = 3.0f;      // jednostki świata
-    float aoStrength_ = 1.5f;    // wykładnik (więcej = ciemniej)
+    // Podsystemy z renderer_effects.cpp.
+    std::unique_ptr<AmbientOcclusion> ambientOcclusion_;
+    std::unique_ptr<Bloom> bloom_;
+    std::unique_ptr<OcclusionCuller> occlusion_;
+    std::unique_ptr<FogOfWar> fogOfWar_;
+    std::array<uint32_t, kMaxFrames> fogOfWarSlots_{};   // numery obrazów mgły wojny w tablicy bindless
+    std::unique_ptr<ScreenshotWriter> screenshot_;
 
     // --- Śledzenie promieni (ray_tracer.h; połączenie z rendererem: renderer_raytracing.cpp) ---
     std::unique_ptr<RayTracer> rayTracer_;
@@ -1091,31 +812,10 @@ private:
     std::vector<const SceneLight*> orderedLights_;   // setLights: kierunkowe, potem lokalne (pamięć wielokrotnego użytku)
     GlobalUBO frameUbo_{};              // kopia UBO tej klatki (kamera, klastry) - push constants przebiegów RT
 
-    // Kafle głębokości klatki zapisane w slocie (bufor czytany przez CPU) i kamera, z którą je narysowano.
-    struct OcclusionSlot {
-        std::unique_ptr<VulkanBuffer> buffer;
-        HiZFrame frame;          // frame.tiles - wskaźnik do zmapowanego bufora
-        bool written = false;    // klatka tego slotu zapisała kafle (po ukończeniu - dane gotowe)
-    };
-    std::array<OcclusionSlot, kMaxFrames> occlusion_;
-    bool occlusionEnabled_ = true;   // ENGINE_OCCLUSION=0 - wyłączone (porównania)
-    bool occlusionReady_ = false;       // w tej klatce jest z czym porównywać (occlusionFrame_)
-    HiZFrame occlusionFrame_;
-    std::vector<float> occlusionTiles_;   // kopia kafli occlusionFrame_ w zwykłej pamięci
-    float occlusionCameraMove_ = 0.0f;  // przesunięcie kamery od klatki occlusionFrame_
-    VkDescriptorSetLayout depthTilesSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout depthTilesLayout_ = VK_NULL_HANDLE;
-    VkPipeline depthTilesPipeline_ = VK_NULL_HANDLE;
     std::vector<ShadowDraw> shadowOrder_;
     std::vector<ShadowDraw> shadowUnsorted_;       // paczki cieni przed sortowaniem (sortujemy klucze)
     std::vector<SortKey64> shadowSortKeys_;
     std::vector<const RenderPacket*> shadowPacketPtrs_;
-    struct ShadowCandidate {
-        uint32_t light;
-        int priority;
-        float score;   // odległość punktu skupienia od zasięgu światła (mniej = ważniejsze)
-    };
-    std::vector<ShadowCandidate> shadowCandidates_;   // assignShadowSlots - bez alokacji co klatkę
     VkPipeline gbufferPipeline_ = VK_NULL_HANDLE;
 
     // GBuffer skinned pipeline
@@ -1130,45 +830,18 @@ private:
 
     VulkanImage hdrColorImages_[kMaxFrames];          // kolor sceny HDR (jeden na klatkę w locie)
     VkImageView hdrColorViews_[kMaxFrames] = {};
-    VkDescriptorSetLayout tonemapSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout tonemapLayout_ = VK_NULL_HANDLE;
-    VkPipeline tonemapPipeline_ = VK_NULL_HANDLE;
-    VkFormat tonemapPipelineFormat_ = VK_FORMAT_UNDEFINED;   // format swapchaina, dla którego zbudowano potok
-    ToneMapping toneMapping_ = ToneMapping::None;
-    float exposure_ = 1.0f;
-
-    // Bloom (renderer_bloom.cpp): poświata jasnych miejsc sceny HDR. Dwa obrazy w połowie rozdzielczości
-    // na klatkę w locie - jasny obraz po progu i wynik naprzemiennych rozmyć H/V.
-    VulkanImage bloomImages_[kMaxFrames][2];
-    VkImageView bloomViews_[kMaxFrames][2] = {};
-    VulkanSampler bloomSampler_;
-    VkDescriptorSetLayout bloomSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout bloomLayout_ = VK_NULL_HANDLE;
-    VkPipeline bloomPrefilterPipeline_ = VK_NULL_HANDLE;
-    VkPipeline bloomBlurPipeline_ = VK_NULL_HANDLE;
-    bool bloomEnabled_ = true;                        // ENGINE_BLOOM=0 wyłącza
-    bool antialiasing_ = true;                        // FXAA w przebiegu końcowym (ENGINE_FXAA=0|1 wygrywa z grą)
-    float bloomThreshold_ = 1.0f;                     // jasność, od której zaczyna się poświata (biel papieru)
-    float bloomKnee_ = 0.5f;                          // miękkie przejście progu
-    float bloomIntensity_ = 0.35f;                    // ile poświaty dodać do sceny (ENGINE_BLOOM_INTENSITY)
     VulkanImage uiImages_[kMaxFrames];                // warstwa GUI (jedna na klatkę w locie)
     VkImageView uiViews_[kMaxFrames] = {};
-    bool hdrPeakFixed_ = false;                       // szczyt z ENGINE_HDR_PEAK / gry, nie z ekranu
-    bool hdrPaperWhiteFixed_ = false;                 // biel papieru z ENGINE_HDR_PAPER_WHITE / gry
+    std::unique_ptr<FinalPass> finalPass_;            // przebieg końcowy i ustawienia obrazu (final_pass.h)
+    HdrLuminance hdrLuminance_;                       // biel papieru i szczyt jasności na ekranie HDR
     float hdrMetadataPeakNits_ = 0.0f;                // szczyt ostatnio wysłany w metadanych swapchaina
     RenderDebugView debugView_ = RenderDebugView::None;   // podgląd danych (panel F6, ENGINE_DEBUG_VIEW)
     bool hdrRequested_ = false;                       // gra/ENGINE_HDR prosi o wyjście HDR
-    float hdrPeakNits_ = 1000.0f;                     // jasność szczytowa ekranu HDR
-    // Biel papieru (1,0 sceny i GUI) w nitach. Domyślnie trochę jaśniejsza od bieli SDR (203 nity), żeby
-    // HDR było wyraźnie jaśniejsze od zwykłego obrazu; ENGINE_HDR_PAPER_WHITE / setHdrLuminance zmieniają.
-    float hdrPaperWhiteNits_ = 260.0f;
 
     // Ocean scene color (captured scene before ocean renders)
     VulkanImage sceneColorImages_[kMaxFrames];
     VkImageView sceneColorViews_[kMaxFrames] = {};
     VulkanSampler sceneColorSampler_;
-    VulkanSampler shadowPreviewSampler_;   // mapy cieni bez porównania - podgląd w przebiegu końcowym
-
 };
 
 } // namespace engine3d

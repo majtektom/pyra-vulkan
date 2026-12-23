@@ -1,7 +1,7 @@
 # Platforma: SDL3, okno i wejście
 
 Pliki: `engine/platform/platform.h`, `platform.cpp`, `image_loader.h/.cpp`,
-`engine/core/input_actions.h`.
+`engine/platform/input_actions.h`.
 
 `engine/platform/image_loader.*` to jedyne miejsce dekodujące PNG/JPG/BMP/TGA przez
 SDL3_image. Zwraca `ImageRgba` (`width`, `height`, `pixels` w RGBA8):
@@ -125,14 +125,14 @@ Nie ma akcji na mysz — do myszy używaj `mouseDown/Pressed/Released`.
 ## 4. Okno i tryby wyświetlania
 
 ```cpp
-engine.setFullscreen(true);
-bool fs = engine.isFullscreen();
+engine.getPlatform()->setFullscreen(true);
+bool fs = engine.getPlatform()->isFullscreen();
 
-engine.setWindowSize(1920, 1080);      // okno wyśrodkowane albo tryb fullscreen
+engine.getPlatform()->setWindowSize(1920, 1080);      // okno wyśrodkowane albo tryb fullscreen
 uint32_t dw, dh;
-engine.getDisplaySize(dw, dh);         // użyteczny obszar ekranu (bez paska zadań)
+engine.getPlatform()->usableDisplaySize(dw, dh);         // użyteczny obszar ekranu (bez paska zadań)
 
-engine.setPresentMode(PresentMode::Mailbox);
+engine.getRenderer()->setPresentMode(PresentMode::Mailbox);
 engine.setFrameRateLimit(144);
 ```
 

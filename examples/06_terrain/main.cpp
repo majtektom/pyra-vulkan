@@ -25,7 +25,7 @@
 
 #include "camera/camera_component.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/logger.h"
 #include "feature/fog/volumetric_fog_renderer.h"
@@ -314,15 +314,15 @@ void setupCamera(Engine& engine, Scene* scene, const Terrain& terrain) {
 // Klawisze teselacji: T - włącz/wyłącz, +/- - poziom (0..32, krok 2).
 void handleTessellationKeys(Engine& e) {
     if (e.keyPressed(SDL_SCANCODE_T)) {
-        const bool enabled = !e.isTessellationEnabled();
+        const bool enabled = !e.getRenderer()->isTessellationEnabled();
         e.setTessellationEnabled(enabled);
         LOG_INFO("Teselacja terenu: {}", enabled ? "WŁĄCZONA" : "WYŁĄCZONA");
     }
-    float level = e.getTessellationLevel();
+    float level = e.getRenderer()->getTessellationLevel();
     if (e.keyPressed(SDL_SCANCODE_EQUALS)) level = std::min(level + 2.0f, 32.0f);
     if (e.keyPressed(SDL_SCANCODE_MINUS)) level = std::max(level - 2.0f, 0.0f);
-    if (level != e.getTessellationLevel()) {
-        e.setTessellationLevel(level);
+    if (level != e.getRenderer()->getTessellationLevel()) {
+        e.getRenderer()->setTessellationLevel(level);
         LOG_INFO("Poziom teselacji: {}", level);
     }
 }
@@ -340,8 +340,8 @@ void handleWindKeys(Engine& e, OceanRenderer& ocean, float dt) {
 // Napisy: FPS, klawisze i (w trybie debug) liczba widocznych węzłów terenu na każdym poziomie LOD.
 void drawHud(Engine& e, const Terrain& terrain, const OceanWind& wind, TerrainGenerator generator, bool showDebug) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 20, 0.7f, {1, 1, 0.3f, 1});
-    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom | L - siatka | [ ] - odległość LOD", "ui", 10, 50,
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), 10, 20, 0.7f, {1, 1, 0.3f, 1});
+    e.setTextLabel("1 - plazma, 2 - uskoki, 3 - osypywanie, 4 - szum | B - debug | T - teselacja | +/- - poziom | L - siatka | [ ] - odległość LOD", 10, 50,
                    0.45f, {0.5f, 0.9f, 0.5f, 1.0f});
 
     if (showDebug) {
@@ -353,19 +353,19 @@ void drawHud(Engine& e, const Terrain& terrain, const OceanWind& wind, TerrainGe
              << "  widocznych: " << terrain.visibleCount << " (";
         for (int lod = 0; lod < 6; ++lod) info << (lod ? " " : "") << "LOD" << lod << ":" << lodCounts[lod];
         info << ") | odległość LOD: x" << std::fixed << std::setprecision(2) << terrain.lodDistanceScale() << " | teselacja: ";
-        if (!e.isTessellationSupported()) {
+        if (!e.getRenderer()->isTessellationSupported()) {
             info << "BRAK";
         } else {
-            info << (e.isTessellationEnabled() ? "WŁ" : "WYŁ") << " (poziom " << std::fixed << std::setprecision(1)
-                 << e.getTessellationLevel() << ")";
+            info << (e.getRenderer()->isTessellationEnabled() ? "WŁ" : "WYŁ") << " (poziom " << std::fixed << std::setprecision(1)
+                 << e.getRenderer()->getTessellationLevel() << ")";
         }
-        e.setTextLabel(info.str(), "ui", 10, 72, 0.45f, lightBlue);
+        e.setTextLabel(info.str(), 10, 72, 0.45f, lightBlue);
     }
 
     std::ostringstream windText;
     windText << std::fixed << std::setprecision(1) << "wiatr (strzałki): " << wind.speed << " m/s, kierunek " << std::setprecision(0)
              << wind.directionDegrees << " st. | rozbieg (N / M): " << wind.fetchKm << " km";
-    e.setTextLabel(windText.str(), "ui", 10, 118, 0.45f, lightBlue);
+    e.setTextLabel(windText.str(), 10, 118, 0.45f, lightBlue);
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
     if (!camera) return;
@@ -373,7 +373,7 @@ void drawHud(Engine& e, const Terrain& terrain, const OceanWind& wind, TerrainGe
     std::ostringstream pos;
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z << "  h: "
         << std::setprecision(1) << terrain.getHeight(p.x, p.z);
-    e.setTextLabel(pos.str(), "ui", 10, 95, 0.5f, lightBlue);
+    e.setTextLabel(pos.str(), 10, 95, 0.5f, lightBlue);
 }
 
 } // namespace
@@ -388,13 +388,12 @@ int main() {
     configureBindings(engine);
     engine.setWireframeEnabled(false);
     engine.setTessellationEnabled(true);
-    engine.setTessellationLevel(2.0f);
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 28);
+    engine.getRenderer()->setTessellationLevel(2.0f);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
     engine.getRenderer()->setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
     // Systemy terenu: siatki węzłów LOD i przyklejanie obiektów do powierzchni.
-    scene->addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager(), *engine.getMaterialManager(),
-                                                     *engine.getMaterialSystem()));
+    scene->addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager()));
     scene->addSystem(std::make_unique<TerrainPlacementSystem>());
 
     auto ocean = addOcean(engine.getRenderer());
@@ -460,8 +459,8 @@ int main() {
             LOG_INFO("Odległość LOD terenu: x{:.2f}", terrain->lodDistanceScale());
         }
         if (e.keyPressed(SDL_SCANCODE_L)) {
-            e.setWireframeEnabled(!e.isWireframeEnabled());
-            LOG_INFO("Siatka terenu: {}", e.isWireframeEnabled() ? "WŁĄCZONA" : "WYŁĄCZONA");
+            e.setWireframeEnabled(!e.getRenderer()->isWireframeEnabled());
+            LOG_INFO("Siatka terenu: {}", e.getRenderer()->isWireframeEnabled() ? "WŁĄCZONA" : "WYŁĄCZONA");
         }
 
         // Klawisze 1/2/3/4: nowy teren wybranym algorytmem, kamera ląduje na jego powierzchni.

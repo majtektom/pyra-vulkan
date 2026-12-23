@@ -13,16 +13,16 @@ bool ImperiumApp::initialize() {
     if (!engine_.initialize("engine3d: Imperium Przekładni", 1440, 900)) return false;
     renderer_ = engine_.getRenderer();
     renderer_->setClearColor(0.55f, 0.68f, 0.85f, 1.0f);
-    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 28);
-    engine_.setLightingEnabled(true);
-    engine_.setShadowsEnabled(true);
-    engine_.configureDirectionalShadow(420.0f);
-    engine_.setAmbientStrength(0.4f);
-    engine_.setAmbientColor(0.42f, 0.46f, 0.54f);
+    engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
+    engine_.getRenderer()->setLightingEnabled(true);
+    engine_.getRenderer()->setShadowsEnabled(true);
+    engine_.getRenderer()->configureDirectionalShadow(420.0f);
+    engine_.getRenderer()->setAmbientStrength(0.4f);
+    engine_.getRenderer()->setAmbientColor(0.42f, 0.46f, 0.54f);
     engine_.setTessellationEnabled(false);
-    engine_.setFogEnabled(true);
-    engine_.setFogStart(700.0f);
-    engine_.setFogEnd(2200.0f);
+    engine_.getRenderer()->setFogEnabled(true);
+    engine_.getRenderer()->setFogStart(700.0f);
+    engine_.getRenderer()->setFogEnd(2200.0f);
     renderer_->setAmbientOcclusion(true, 4.0f, 1.2f);
     setupInput();
     setupSkyAndWater();
@@ -170,8 +170,7 @@ void ImperiumApp::newGame(uint32_t seed) {
     }
     scene_ = engine_.getSceneManager()->createScene("game");
     engine_.configureScene(*scene_);
-    scene_->addSystem(std::make_unique<TerrainSystem>(*engine_.getMeshManager(), *engine_.getMaterialManager(),
-                                                      *engine_.getMaterialSystem()));
+    scene_->addSystem(std::make_unique<TerrainSystem>(*engine_.getMeshManager()));
     auto* camEntity = scene_->createEntity("rts_camera");
     camera_ = camEntity->addComponent<CameraComponent>();
     camera_->fieldOfViewDegrees = 45.0f;

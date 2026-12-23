@@ -101,7 +101,7 @@ engine.getMeshManager()->loadMesh("nazwa", b.build());
   karta `GuiCard` po najechaniu (tytuł, opis, żetony kosztu, ostrzeżenie, stopka). Co klatkę: `layout`,
   `update(mx, my, klik)` (zwraca KLIKNIĘTY id, najechany: `hoveredId()`), `draw(gui)`; kliknięcia w pasek
   blokuj dla świata przez `contains(mx, my)`. Wzory: `05_gui_demo` i `10_settlers/app/app_buildbar.cpp`.
-- Ustawienia gracza: `GameSettings` (`core/game_settings.h`) - `load/save` JSON, `applyDisplay(engine, startup)`,
+- Ustawienia gracza: `GameSettings` (`app/game_settings.h`) - `load/save` JSON, `applyDisplay(engine, startup)`,
   `applyAudio(audio)`, `resolutionList(engine)`, nazwy trybów do list wyboru. Nie pisz tego od nowa w grze.
 - Zasada: kod przydatny wielu grom (widgety, ustawienia, szum, matematyka) dodawaj do `engine/`, nie do przykładu.
 
@@ -126,7 +126,7 @@ dopisz autorów do `CREDITS.md` obok plików.
 - `NavGrid`: `init`, `setStaticBlocked` (woda, strome zbocza), `addObstacle/removeObstacle` (zliczane!),
   `findPath(from, to, out, allowPartial, maxNodes)`, `lineWalkable`, `computeRegions` + `sameRegion`
   (szybki test "czy w ogóle da się dojść" zanim wyślesz jednostkę).
-- Cienie: `engine.configureDirectionalShadow(halfSize, start, lambda)` dopasuj do widocznego zakresu kamery;
+- Cienie: `engine.getRenderer()->configureDirectionalShadow(halfSize, start, lambda)` dopasuj do widocznego zakresu kamery;
   kwantyzuj kierunek słońca (np. co 0,5°), inaczej cienie migają przy ruchu słońca.
 
 ## 9. Testowalność i weryfikacja (obowiązkowo przy każdej zmianie)
@@ -156,7 +156,7 @@ i obejrzenie go. Wyniki raportuj uczciwie (także niestabilne/nieodtworzone bł�
 - `ENGINE_PROFILE=1`: co 3 s `[profil]` z czasem sekcji klatki (update gry, sekcje symulacji, nagrywanie cieni i
   G-Buffera, czekanie na GPU, liczba paczek) oraz `[profil GPU]` z timestamp queries. Samo GPU:
   `ENGINE_GPU_PROFILE=1`; ostatnia próbka w `Renderer::gpuProfile()`. Własne sekcje CPU: `PROFILE_SCOPE("nazwa")`
-  (blok) albo `Profiler::get().lap("nazwa")` (od poprzedniego punktu) - `core/profiler.h`.
+  (blok) albo `Profiler::get().lap("nazwa")` (od poprzedniego punktu) - `profiling/profiler.h`.
 - Walidacja Vulkana (`ENGINE_VALIDATION=1`) kosztuje kilka µs na KAŻDE polecenie - nie mierz z nią wydajności
   (w Release jest domyślnie wyłączona; przy 1000 rysowań zjadała ~90% klatki, a GPU czekało na CPU).
   Debug domyślnie włącza też `validate_sync`; w Release wymuszasz ją przez `ENGINE_SYNC_VALIDATION=1`, a samą

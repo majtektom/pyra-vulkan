@@ -185,7 +185,7 @@ void writeReport(int fd, const char* reason, const siginfo_t* info, void* faultP
 
     // 3. Ostatnie wpisy logu - co program robił tuż przed awarią.
     put(fd, "\n--- Ostatnie wpisy logu ---\n");
-    engine::core::Logger::writeRecentLines(fd);
+    engine3d::Logger::writeRecentLines(fd);
     put(fd, "\nJak czytać: pierwsza ramka spoza libc/obsługi awarii to zwykle miejsce błędu w naszym kodzie.\n");
 }
 

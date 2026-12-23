@@ -315,7 +315,7 @@ Gdy `tessellationActive` i LOD > 0, CPU LOD jest redukowane o 1, aby GPU mogło 
 ### API Engine
 
 ```cpp
-// engine/core/engine.h
+// engine/app/engine.h
 void setTessellationEnabled(bool enabled);
 bool isTessellationEnabled() const;
 bool isTessellationSupported() const;
@@ -357,7 +357,7 @@ enum class TextureFilter {
 ```
 
 ```cpp
-// engine/core/engine.h
+// engine/app/engine.h
 void setTextureFilter(TextureFilter filter);
 TextureFilter getTextureFilter() const;
 ```
@@ -373,7 +373,7 @@ TextureFilter getTextureFilter() const;
 
 **Przykład:**
 ```cpp
-engine.setTextureFilter(TextureFilter::Anisotropic16x);
+engine.getRenderer()->setTextureFilter(TextureFilter::Anisotropic16x);
 ```
 
 ### Sampler per-tekstura
@@ -534,8 +534,8 @@ player.position.y = h;
 
 // 7. Konfiguracja teselacji i filtrowania
 engine.setTessellationEnabled(true);
-engine.setTessellationLevel(6.0f);  // wyższa gęstość
-engine.setTextureFilter(TextureFilter::Anisotropic16x);
+engine.getRenderer()->setTessellationLevel(6.0f);  // wyższa gęstość
+engine.getRenderer()->setTextureFilter(TextureFilter::Anisotropic16x);
 ```
 
 ---
@@ -578,14 +578,14 @@ Przełączanie wireframe lub teselacji (`Engine::setWireframeEnabled` / `Engine:
 
 ### Rozwiązanie
 
-`Engine::reloadShader("")` iteruje także `TerrainComponent`:
+`Engine::rebuildMaterialInstances` iteruje także `TerrainComponent`:
 1. Resetuje `tc->materialInstance.reset()`
 2. Tworzy nową instancję przez `materialSystem->getOrCreateMaterialInstance(*mat)`
 3. Nowa instancja zawiera pipeline skompilowany z aktualnymi flagami (wireframe, tessellation)
 
-Metody wywołujące `reloadShader("")`:
-- `Engine::setWireframeEnabled(bool)` — już wywoływała
-- `Engine::setTessellationEnabled(bool)` — dodano
+Metody wywołujące `rebuildMaterialInstances`:
+- `Engine::setWireframeEnabled(bool)` — krawędzie trójkątów
+- `Engine::setTessellationEnabled(bool)` — potoki z teselacją albo bez
 
 ---
 
@@ -623,10 +623,10 @@ Teren jest renderowany w forward opaque pass (nie w GBuffer), więc `VK_CULL_MOD
 | 2025 | Dodanie teselacji GPU (hull + domain shader) | - |
 | 2025 | Zmiana triangle winding na CW + `triangle_cw` w hull shaderze | - |
 | 2025 | `VK_CULL_MODE_NONE` w shadow/GBuffer pipeline | - |
-| 2025 | `Engine::setTessellationLevel(float)` — API do zmiany gęstości teselacji | - |
+| 2025 | `Renderer::setTessellationLevel(float)` — API do zmiany gęstości teselacji | - |
 | 2025 | Obsługa `+`/`-` w przykładzie 06 do zmiany poziomu teselacji | - |
 | 2025 | Dystansowa redukcja tessFactor: `tessellationLevel / (1 << lodLevel)` | - |
 | 2025 | Depth bias w shadow pipeline | - |
-| 2025 | Anisotropic filtering 4x domyślnie + `Engine::setTextureFilter()` | - |
+| 2025 | Anisotropic filtering 4x domyślnie + `Renderer::setTextureFilter()` | - |
 | 2025 | MaterialInstance TerrainComponent odświeżany przy `reloadShader` | - |
 | 2025 | `Engine::setTessellationEnabled` wywołuje `reloadShader("")` | - |

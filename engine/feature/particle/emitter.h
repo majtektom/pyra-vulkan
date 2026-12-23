@@ -9,6 +9,7 @@
 #include "core/types.h"
 #include "feature/particle/types.h"
 #include "feature/particle/particle.h"
+#include "feature/particle/particle_event.h"
 #include "feature/particle/recycling_array.h"
 
 namespace engine3d {
@@ -20,20 +21,7 @@ namespace engine3d::particles {
 class ParticleSystem;
 
 // --- Ustawienia emitera jako jedna struktura (czytelna konfiguracja z kodu) ---
-// Każdy parametr losowany jest z zakresu min..max osobno dla każdej cząsteczki.
-struct ValueRange {
-    float min = 0.0f;
-    float max = 0.0f;
-};
-struct Vec3Range {
-    Vec3 min{};
-    Vec3 max{};
-};
-using ParticleColor = std::array<float, 4>;   // RGBA 0..1 (alfa ~ siła świecenia przy mieszaniu addytywnym)
-struct ColorRange {
-    ParticleColor min{1, 1, 1, 1};
-    ParticleColor max{1, 1, 1, 1};
-};
+// Każdy parametr losowany jest z zakresu min..max osobno dla każdej cząsteczki (typy zakresów - types.h).
 
 /**
  * Opis emitera. Pola wypełnia się po nazwach (C++20, w kolejności deklaracji; pominięte = domyślne):
@@ -74,22 +62,16 @@ struct EmitterSettings {
 
 class ParticleEmitter {
 public:
-    using EventList = std::vector<ParticleEvent*>;
-    using EventIter = EventList::iterator;
-
-    ParticleEmitter();
-    ~ParticleEmitter();
-
-    bool createParticles();
+    // Rezerwuje bufor na numParticles cząsteczek (ponowne wywołanie zaczyna od pustego).
+    void createParticles();
     // Wszystkie ustawienia naraz (EmitterSettings) i utworzenie bufora cząsteczek.
     void configure(const EmitterSettings& settings);
-    bool destroy();
     void update(float time);
     void updateParallel(float time, JobSystem* jobs);   // jobs == nullptr: jednowątkowo
     void fillInstanceData(std::vector<ParticleInstanceData>& out);
     void fillInstanceDataParallel(std::vector<ParticleInstanceData>& out, JobSystem* jobs);
-    void sortEvents();
-    void addEvent(ParticleEvent* e) { events_.push_back(e); }
+    // Dopisuje zdarzenie (lista jest posortowana wg czasu). Dodawać przed pierwszą cząsteczką - żywe pamiętają numer.
+    void addEvent(const ParticleEvent& event);
 
     void setName(const std::string& n) { name_ = n; }
     void setTextureHandle(TextureHandle handle) { textureHandle_ = handle; }
@@ -139,8 +121,7 @@ public:
 private:
     friend class ParticleSystem;
 
-    EventList events_;
-    EventIter beginEvents_, endEvents_;
+    std::vector<ParticleEvent> events_;   // zmiany w trakcie życia, posortowane wg czasu
     std::string name_;
     std::string texturePath_;
     TextureHandle textureHandle_{};
@@ -154,10 +135,9 @@ private:
     Vec3 minVel_{0, 0, 0}, maxVel_{0, 0, 0};
     std::array<float, 4> minColor_{1, 1, 1, 1}, maxColor_{1, 1, 1, 1};
     float minMass_ = 1, maxMass_ = 1;
-    RecyclingArray<Particle>* particles_ = nullptr;
-    int lastActiveCount_ = -1;
-    std::vector<int> activeIdx_;   // indeksy żywych cząsteczek (fillInstanceDataParallel)
-    void stepParticle(Particle* par, float time, const Vec3& grav) const;
+    RecyclingArray<Particle> particles_;
+    std::vector<size_t> activeIdx_;   // indeksy żywych cząsteczek (fillInstanceDataParallel)
+    void stepParticle(Particle& p, float time) const;
     void stepRange(size_t begin, size_t end, float time);
     void removeExpired();
     void spawn(float time);

@@ -61,7 +61,10 @@ struct HiZFrame {
     const float ndcX = cx * invT, ndcY = cy * invT;
     // Promień obrazu kuli na ekranie (z zapasem): punkt kuli najdalej od środka obrazu leży najwyżej o
     // r * f / (t - r) * (1 + |X/t|) pikseli od obrazu środka (f - ogniskowa w pikselach, X/t - odchylenie od osi).
-    const float sx = std::abs(m[0]), sy = std::abs(m[5]);   // ogniskowe w jednostkach NDC (rzut perspektywiczny)
+    // Ogniskowe w jednostkach NDC to DŁUGOŚCI wierszy x i y macierzy: obrót kamery rozkłada je na trzy elementy, więc sam
+    // m[0] malałby do zera przy kamerze patrzącej wzdłuż osi X, a widoczne obiekty wychodziłyby za małe i "zasłonięte".
+    const float sx = std::sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+    const float sy = std::sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
     const float halfW = 0.5f * static_cast<float>(f.width), halfH = 0.5f * static_cast<float>(f.height);
     const float grow = r / tNear;
     const float radiusX = grow * sx * halfW * (1.0f + std::abs(ndcX) / sx);

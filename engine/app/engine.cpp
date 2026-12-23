@@ -1,51 +1,49 @@
-#include "core/benchmark.h"
-#include "core/env.h"
-#include <ctime>
-#include "core/engine.h"
-#include "render/backend/validation_config.h"
-#include "core/crash_handler.h"
+/**
+ * engine.cpp - główna klasa silnika: tworzy podsystemy, prowadzi pętlę gry (wejście -> update -> render) i sprząta.
+ */
+#include "app/engine.h"
+
+#include "app/benchmark.h"
+#include "app/json_map.h"
 #include "core/cpu_features.h"
+#include "core/crash_handler.h"
+#include "core/entity.h"
+#include "core/env.h"
+#include "core/logger.h"
 #include "feature/audio/audio_system.h"
-#include "render/renderer.h"
-#include "feature/font/font_manager.h"
-#include "core/mesh_component.h"
+#include "object/terrain/terrain_component.h"
+#include "physics/physics_world.h"
+#include "profiling/profiler.h"
+#include "render/backend/validation_config.h"
 #include "render/backend/vulkan_context.h"
 #include "render/material_system.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
+#include "render/renderer.h"
 #include "render/shader_hot_reload.h"
+#include "render/shader_path.h"
 #include "scene/camera_extraction_system.h"
 #include "scene/light_system.h"
-#include "scene/transform_system.h"
-#include "scene/render_frame_prep_system.h"
+#include "scene/mesh_component.h"
 #include "scene/render_extraction_system.h"
+#include "scene/render_frame_prep_system.h"
 #include "scene/scene.h"
-#include "core/entity.h"
-#include "core/logger.h"
-#include "object/model_md2.h"
-#include "object/gltf/model_gltf.h"
-#include "object/skydome_renderer.h"
-#include "object/ocean_renderer.h"
-#include "object/terrain/terrain.h"
-#include "object/terrain/terrain_component.h"
-
-#include "profiling/profiler.h"
-#include "physics/physics_world.h"
-#include "render/shader_path.h"
-#include <cstdlib>
+#include "scene/transform_system.h"
 
 #include <chrono>
-#include <cmath>
+#include <cstdlib>
+#include <ctime>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
 namespace engine3d {
 
-Engine::Engine() = default;
+Engine::Engine() : map_(std::make_unique<JsonMap>(*this)) {}
+Engine::~Engine() { cleanup(); }
 
 void Engine::attachPhysics(physics::PhysicsWorld& world) {
     world.setTaskSystem(&jobSystem_);
 }
-Engine::~Engine() { cleanup(); }
 
 bool Engine::initialize(const std::string& appName, int width, int height, bool enableValidationLayers) {
     Profiler::get().setLogSink([](const std::string& report) { LOG_INFO("[profil] {}", report); });
@@ -62,10 +60,6 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
             env::get("ENGINE_VALIDATION"), env::get("ENGINE_SYNC_VALIDATION"));
         enableValidationLayers = validation.enabled;
         platform = std::make_unique<Platform>(appName, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-        if (!platform) {
-            LOG_ERROR("nie udało się utworzyć okna (platformy)");
-            return false;
-        }
 
         // Dźwięk jest opcjonalny - brak urządzenia audio nie blokuje startu silnika.
         audio_ = std::make_unique<AudioSystem>();
@@ -84,7 +78,6 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
 
         renderer = std::make_unique<Renderer>(platform.get(), &materialManager, vulkanContext, assetRegistry.get());
         renderer->setJobSystem(&jobSystem_);
-        fontManager = std::make_unique<FontManager>();
 
         materialManager.setAssetRegistry(assetRegistry.get());
         meshManager->setAssetRegistry(assetRegistry.get());
@@ -118,8 +111,11 @@ bool Engine::initialize(const std::string& appName, int width, int height, bool 
             char stamp[32];
             std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M", std::localtime(&now));
             benchmark_ = Benchmark::fromEnvironment(appName + " " + stamp);
-            if (benchmark_)
+            if (benchmark_) {
+                renderer->forceImmediatePresent();   // z VSync karta czeka na monitor - czasy nic by nie mówiły
+                renderer->enableGpuProfiling();
                 LOG_INFO("[benchmark] pomiar: rozgrzewka, potem zbieranie klatek -> {}", benchmark_->outputPath);
+            }
         }
         return true;
     } catch (const std::exception& e) {
@@ -147,7 +143,7 @@ void Engine::run() {
     previousInput_ = currentInput_;
     platform->grabPointer(true);
     running = true;
-    lastFrameTime_ = std::chrono::steady_clock::now();
+    clock_.start();
 
     // Główna pętla gry (Main Game Loop)
     // Jest to serce każdego silnika. Jej zadaniem jest synchronizacja 
@@ -167,16 +163,16 @@ void Engine::run() {
         // Delta Time (dt) to czas, jaki upłynął od poprzedniej klatki.
         // Używamy go, aby ruch obiektów był niezależny od liczby FPS.
         // Bez dt, na szybszym komputerze postać poruszałaby się szybciej.
-        TimeDelta dt = calculateDeltaTimeMs();
-        
+        clock_.tick();
+
         // 3. Aktualizacja logiki (Update)
-        update(dt);
+        update(clock_.step());
         Profiler::get().lap("update");
 
         // 4. Renderowanie (Draw)
         renderFrame();
         // ENGINE_BENCHMARK: czas klatki i przebiegów GPU do statystyki; po pomiarze zapis i koniec programu.
-        if (benchmark_ && benchmark_->frame(dt.count(), renderer->gpuProfile())) {
+        if (benchmark_ && benchmark_->frame(clock_.delta().count(), renderer->gpuProfile())) {
             finishBenchmark();
             break;
         }
@@ -217,7 +213,7 @@ void Engine::cleanup() {
     if (audio_) audio_->shutdown();
 
     // Zwolnienie zasobów mapy przed zniszczeniem renderera i kontekstu Vulkan
-    clearMapFeatures();
+    map_->clear();
 
     if (meshManager) meshManager->setBufferRetiredCallback({});   // renderer znika przed MeshManagerem
     if (renderer) {
@@ -266,6 +262,28 @@ void Engine::configureScene(Scene& scene) {
     }
 }
 
+// Przełączniki diagnostyczne ze zmiennych środowiskowych, które działają dopiero w trakcie gry: gra zdążyła zbudować
+// scenę i zastosować swoje ustawienia, więc zmienna wygrywa z grą.
+void Engine::applyDebugEnvironment() {
+    // Teselacja terenu wymuszona (ENGINE_TESSELLATION=0 - podgląd ścieżki kart bez teselacji: sama siatka CPU z mapy
+    // wysokości upraszczana z odległością) i tryb siatki do zrzutów (ENGINE_WIREFRAME=1).
+    if (clock_.frame() == 30) {
+        if (const std::optional<bool> tessellation = env::flag("ENGINE_TESSELLATION")) setTessellationEnabled(*tessellation);
+        if (env::flag("ENGINE_WIREFRAME").value_or(false)) setWireframeEnabled(true);
+    }
+
+    // ENGINE_CRASH_TEST=segv|abort|throw: celowa awaria - sprawdzenie raportu w crash/.
+    if (clock_.frame() == 60) {
+        if (const std::optional<std::string> crash = env::string("ENGINE_CRASH_TEST")) {
+            LOG_WARN("ENGINE_CRASH_TEST={} - celowa awaria (test raportu awarii)", *crash);
+            if (*crash == "abort") std::abort();
+            if (*crash == "throw") throw std::runtime_error("test nieobsłużonego wyjątku");
+            volatile int* nothing = nullptr;
+            *nothing = 42;   // segv
+        }
+    }
+}
+
 // Logika jednej klatki (przed rysowaniem): sprzątanie zasobów GPU, które GPU już skończyło używać, proporcje kamer,
 // callback gry (onUpdate), animacje modeli (równolegle), komponenty encji i systemy sceny.
 void Engine::update(TimeDelta deltaTime) {
@@ -286,27 +304,7 @@ void Engine::update(TimeDelta deltaTime) {
         }
     }
 
-    // ENGINE_TESSELLATION=0|1 (jak każdy przełącznik env::flag: "0" wyłącza, inna wartość włącza): teselacja terenu wymuszona od 30. klatki (wygrywa z grą) - podgląd ścieżki kart bez
-    // teselacji: sama siatka CPU z mapy wysokości upraszczana z odległością (drzewo LOD w Terrain).
-    if (frameCount == 30) {
-        if (const std::optional<bool> tess = env::flag("ENGINE_TESSELLATION")) setTessellationEnabled(*tess);
-    }
-
-    // ENGINE_WIREFRAME=1 (każda wartość poza "0"): tryb siatki od 30. klatki (gra zdążyła zbudować scenę) - zrzuty gęstości siatki terenu i modeli.
-    if (frameCount == 30) {
-        if (env::flag("ENGINE_WIREFRAME").value_or(false)) setWireframeEnabled(true);
-    }
-
-    // ENGINE_CRASH_TEST=segv|abort|throw: celowa awaria po 60 klatkach - sprawdzenie raportu w crash/.
-    if (frameCount == 60) {
-        if (const std::optional<std::string> crash = env::string("ENGINE_CRASH_TEST")) {
-            LOG_WARN("ENGINE_CRASH_TEST={} - celowa awaria (test raportu awarii)", *crash);
-            if (*crash == "abort") std::abort();
-            if (*crash == "throw") throw std::runtime_error("test nieobsłużonego wyjątku");
-            volatile int* nothing = nullptr;
-            *nothing = 42;   // segv
-        }
-    }
+    applyDebugEnvironment();
 
     // Callback użytkownika (np. skryptowanie w pętli głównej)
     if (onUpdate) {
@@ -316,31 +314,7 @@ void Engine::update(TimeDelta deltaTime) {
 
     if (shaderHotReload_) shaderHotReload_->check();
 
-    // Aktualizacja animacji szkieletowych GLTF + morphingowych MD2 równolegle (jeden parallelFor po obu listach).
-    // GLTF i MD2 działają na niezależnych danych (różne bufory GPU) - brak wyścigów. Wyniki MD2 trafiają do
-    // md2Results_ (pole silnika - pamięć wierzchołków zostaje między klatkami), a do GPU wysyła je wątek główny.
-    {
-        const size_t gltfCount = currentBrainInstances_.size();
-        const size_t total = gltfCount + md2Instances_.size();
-        md2Results_.resize(md2Instances_.size());
-        jobSystem_.parallelFor(total, [&](size_t begin, size_t end) {
-            for (size_t i = begin; i < end; ++i) {
-                if (i < gltfCount) {
-                    // Każda instancja GLTF posiada własną pamięć GPU (boneMemory_) - thread-safe.
-                    if (auto& inst = currentBrainInstances_[i]) inst->update(dtSeconds, 0, 1.0f);
-                    continue;
-                }
-                auto& inst = md2Instances_[i - gltfCount];
-                MeshData& out = md2Results_[i - gltfCount];
-                out.vertices.clear();
-                if (inst.model && inst.anim) animateMd2(*inst.model, *inst.anim, dtSeconds, out);
-            }
-        }, 1);
-        // updateMesh tylko z jednego wątku (Vulkan).
-        for (size_t i = 0; i < md2Instances_.size(); ++i) {
-            if (!md2Results_[i].vertices.empty()) meshManager->updateMesh(md2Instances_[i].meshName, md2Results_[i]);
-        }
-    }
+    map_->animate(dtSeconds);
 
     if (auto* scene = activeScene()) {
         // Logika ECS (Entity-Component-System):
@@ -370,19 +344,17 @@ void Engine::renderFrame() {
         // W nowoczesnych silnikach faza renderowania nie odczytuje danych bezpośrednio z komponentów gry
         // w trakcie rysowania. Zamiast tego "ekstrahuje" niezbędne informacje (paczki renderowania)
         // do oddzielnej struktury (renderScene).
-        // Dlaczego to robimy? Pozwala to na renderowanie poprzedniej klatki podczas obliczania następnej (Multithreading).
+        // Dlaczego to robimy? Paczki tworzą równolegle wątki robocze, a renderer dostaje gotową, niezmienną listę -
+        // nie musi znać encji ani pilnować, żeby nikt ich w tym czasie nie zmienił.
 
         // Renderer otrzymuje komplet swiatel przygotowany przez ECS.
         renderer->setLights(scene->frameLights());
 
         // Mgła wolumetryczna rozprasza światło słońca — kierunek z pierwszego światła kierunkowego.
-        if (volumetricFogRenderer_) {
-            for (const auto& light : scene->frameLights()) {
-                if (light.type == SceneLightType::Directional) {
-                    volumetricFogRenderer_->setSunDirection(light.direction);
-                    break;
-                }
-            }
+        for (const auto& light : scene->frameLights()) {
+            if (light.type != SceneLightType::Directional) continue;
+            map_->setSunDirection(light.direction);
+            break;
         }
         hasRenderView = scene->hasFrameView();
         if (hasRenderView) {
@@ -400,46 +372,25 @@ void Engine::renderFrame() {
 
     // Nowe siatki statyczne: kopie z buforów pośrednich do pamięci karty - przed renderem, na tej samej kolejce.
     if (meshManager) meshManager->flushUploads();
-    // Wywołanie niskopoziomowych komend rysujących (Vulkan/DirectX/OpenGL).
+    // Nagranie poleceń Vulkana dla tej klatki i wysłanie ich do karty.
     renderer->render(*renderScene, renderView);
 }
 
-// Czas od poprzedniej klatki (zegar monotoniczny steady_clock - nie cofa się przy zmianie czasu systemu) i licznik
-// FPS uśredniany co pół sekundy.
-Engine::TimeDelta Engine::calculateDeltaTimeMs() {
-    const auto now = std::chrono::steady_clock::now();
-    deltaTimeMs = std::chrono::duration<double, std::milli>(now - lastFrameTime_);
-    lastFrameTime_ = now;
-    frameCount++;
-
-    float dtSec = static_cast<float>(deltaTimeMs.count()) / 1000.0f;
-    fpsUpdateTimer += dtSec;
-    if (fpsUpdateTimer >= 0.5f) {
-        currentFPS = static_cast<float>(frameCount - lastFPSUpdateFrame) / fpsUpdateTimer;
-        lastFPSUpdateFrame = frameCount;
-        fpsUpdateTimer = 0.0f;
-    }
-
-    return deltaTimeMs;
-}
-
-// Wczytuje czcionkę do atlasu glifów (po utworzeniu potoku tekstu) i zapamiętuje ją w menedżerze czcionek.
-void Engine::loadFont(const std::string& name, const std::string& path, uint32_t pixelHeight) {
+// Wczytuje czcionkę napisów HUD do atlasu glifów (po utworzeniu potoku tekstu); następna zastępuje poprzednią.
+void Engine::loadFont(const std::string& path, uint32_t pixelHeight) {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isPipelineReady()) return;
-    FontAsset asset{name, path, pixelHeight};
-    textOverlayRenderer_->loadFont(asset);
-    if (fontManager) fontManager->add(asset);
+    textOverlayRenderer_->loadFont(FontAsset{"hud", path, pixelHeight});
 }
 
 // Dodaje napis HUD na tę klatkę (pozycja w pikselach, skala, kolor RGBA, głębokość - mniejsza = bliżej).
-void Engine::setTextLabel(const std::string& text, const std::string&, float x, float y, float scale,
-                          const std::array<float, 4>& color, float depth) {
+void Engine::setTextLabel(const std::string& text, float x, float y, float scale, const std::array<float, 4>& color,
+                          float depth) {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isReady()) return;
-    float sw = renderer ? static_cast<float>(renderer->width()) : 1024.0f;
-    float sh = renderer ? static_cast<float>(renderer->height()) : 768.0f;
-    textOverlayRenderer_->addText(text, x, y, scale, color, sw, sh, depth);
+    textOverlayRenderer_->addText(text, x, y, scale, color, static_cast<float>(renderer->width()),
+                                  static_cast<float>(renderer->height()), depth);
 }
 
+// Szerokość napisu w pikselach (0, dopóki nie ma czcionki).
 float Engine::measureText(const std::string& text, float scale) const {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isReady()) return 0.0f;
     return textOverlayRenderer_->measureText(text, scale);
@@ -447,7 +398,7 @@ float Engine::measureText(const std::string& text, float scale) const {
 
 // Po zmianie shadera (hot reload, tryb siatki, teselacja): każdej encji odbudowujemy instancję materiału - dostanie
 // nowy potok GPU.
-void Engine::reloadShader(const std::string&) {
+void Engine::rebuildMaterialInstances() {
     if (!materialSystem) return;
 
     for (const auto& [name, scene] : sceneManager.scenes()) {
@@ -481,62 +432,22 @@ void Engine::enableShaderHotReload(bool enable) {
             std::string(kShaderSourceDir), shaderPath());
         shaderHotReload_->setOnChanged([this](const std::string& shaderName) {
             if (materialSystem) materialSystem->invalidatePipelinesForShader(shaderName);
-            reloadShader(shaderName);
+            rebuildMaterialInstances();
         });
     } else {
         shaderHotReload_.reset();
     }
 }
 
-void Engine::setPresentMode(PresentMode mode) {
-    if (renderer) renderer->setPresentMode(mode);
-}
-
 void Engine::setFrameRateLimit(int fps) {
     frameRateLimit_ = fps > 0 ? fps : 0;
-}
-
-PresentMode Engine::presentMode() const {
-    return renderer ? renderer->presentMode() : PresentMode::Fifo;
-}
-
-void Engine::setFullscreen(bool fullscreen) {
-    if (platform) platform->setFullscreen(fullscreen);
-}
-
-bool Engine::isFullscreen() const {
-    return platform ? platform->isFullscreen() : false;
-}
-
-void Engine::setWindowSize(uint32_t width, uint32_t height) {
-    if (platform) platform->setWindowSize(width, height);
-}
-
-bool Engine::getDisplaySize(uint32_t& width, uint32_t& height) const {
-    return platform && platform->usableDisplaySize(width, height);
-}
-
-std::vector<std::array<int, 2>> Engine::getFullscreenDisplayModes() const {
-    return platform ? platform->fullscreenDisplayModes() : std::vector<std::array<int, 2>>{};
-}
-
-void Engine::setShadowsEnabled(bool enabled) {
-    if (renderer) renderer->setShadowsEnabled(enabled);
-}
-
-void Engine::setShadowQuality(ShadowQuality quality) {
-    if (renderer) renderer->setShadowQuality(quality);
-}
-
-bool Engine::shadowsEnabled() const {
-    return renderer ? renderer->shadowsEnabled() : false;
 }
 
 // Tryb siatki (wireframe): potoki z rysowaniem samych krawędzi trójkątów.
 void Engine::setWireframeEnabled(bool enabled) {
     if (renderer) renderer->setWireframeEnabled(enabled);
     if (materialSystem) materialSystem->setWireframe(enabled);
-    reloadShader("");
+    rebuildMaterialInstances();
 }
 
 // Podgląd danych: renderer przełącza widok (i swoje potoki G-Buffera), a potoki materiałów (teren, roślinność
@@ -548,116 +459,23 @@ void Engine::setRenderDebugView(RenderDebugView view) {
     const bool overdraw = renderer->debugView() == RenderDebugView::Overdraw;
     if (overdraw != before && materialSystem) {
         materialSystem->setOverdrawCount(overdraw);
-        reloadShader("");
+        rebuildMaterialInstances();
     }
-}
-
-bool Engine::isWireframeEnabled() const {
-    return materialSystem ? materialSystem->isWireframe() : false;
 }
 
 // Teselacja terenu wł./wył. (potoki terenu z shaderami teselacji albo bez).
 void Engine::setTessellationEnabled(bool enabled) {
     if (renderer) renderer->setTessellationEnabled(enabled);
     if (materialSystem) materialSystem->setTessellationEnabled(enabled);
-    reloadShader("");
+    rebuildMaterialInstances();
 }
 
-bool Engine::isTessellationEnabled() const {
-    return renderer ? renderer->isTessellationEnabled() : true;
-}
-
-bool Engine::isTessellationSupported() const {
-    return renderer ? renderer->isTessellationSupported() : false;
-}
-
-// Gęstość teselacji terenu (mnożnik podziału krawędzi).
-void Engine::setTessellationLevel(float level) {
-    tessellationLevel_ = level;
-    if (renderer) {
-        renderer->setTessellationLevel(level);
-    }
-}
-
-float Engine::getTessellationLevel() const {
-    return tessellationLevel_;
-}
-
-void Engine::setTextureFilter(TextureFilter filter) {
-    if (renderer) renderer->setTextureFilter(filter);
-}
-
-TextureFilter Engine::getTextureFilter() const {
-    return renderer ? renderer->getTextureFilter() : TextureFilter::Anisotropic16x;
-}
-
-void Engine::configureDirectionalShadow(float halfSize, float startDistance, float splitLambda) {
-    if (renderer) renderer->configureDirectionalShadow(halfSize, startDistance, splitLambda);
-}
-
-void Engine::setLightingEnabled(bool enabled) {
-    if (renderer) renderer->setLightingEnabled(enabled);
-}
-
-bool Engine::isLightingEnabled() const {
-    return renderer ? renderer->isLightingEnabled() : false;
-}
-
-void Engine::setAmbientStrength(float strength) {
-    if (renderer) renderer->setAmbientStrength(strength);
-}
-
-void Engine::setAmbientColor(float r, float g, float b) {
-    if (renderer) renderer->setAmbientColor(r, g, b);
-}
-
-void Engine::setAmbientGroundColor(float r, float g, float b) {
-    if (renderer) renderer->setAmbientGroundColor(r, g, b);
-}
-
-void Engine::setFogEnabled(bool enabled) {
-    if (renderer) renderer->setFogEnabled(enabled);
-}
-
-// Siła poświaty świateł lokalnych w mgle - zapamiętana dla następnych map i podana bieżącej mgle.
-void Engine::setVolumetricFogLightGlow(float strength) {
-    volumetricFogLightGlow_ = strength;
-    if (volumetricFogRenderer_) volumetricFogRenderer_->setLocalLightGlow(strength);
-}
-
-void Engine::setVolumetricFogEnabled(bool enabled) {
-    volumetricFogEnabled_ = enabled;
-    if (volumetricFogRenderer_) volumetricFogRenderer_->setEnabled(enabled);
-}
-
-bool Engine::isFogEnabled() const {
-    return renderer ? renderer->isFogEnabled() : false;
-}
-
-// Kolor mgły odległościowej i wolumetrycznej (ta sama barwa - inaczej obie mgły nie pasowałyby do siebie).
+// Kolor mgły odległościowej i wolumetrycznej (ta sama barwa - inaczej obie mgły nie pasowałyby do siebie). Gra
+// przyciemnia go w nocy - pas mgły przy ziemi z dziennym kolorem świeciłby w ciemności.
 void Engine::setFogColor(float r, float g, float b) {
     if (renderer) renderer->setFogColor(r, g, b);
-    // Mgła wolumetryczna z mapy ma ten sam kolor co mgła sceny - gra przyciemnia go w nocy (08_game: z siły światła otoczenia),
-    // inaczej pas mgły przy ziemi świecił w ciemności stałym, dziennym kolorem i wyglądał na dużo gęstszy niż w dzień.
-    if (volumetricFogRenderer_) volumetricFogRenderer_->setFogColor({r, g, b});
+    map_->setVolumetricFogColor({r, g, b});
 }
-
-void Engine::setFogStart(float start) {
-    if (renderer) renderer->setFogStart(start);
-}
-
-void Engine::setFogEnd(float end) {
-    if (renderer) renderer->setFogEnd(end);
-}
-
-void Engine::setFogDensity(float density) {
-    if (renderer) renderer->setFogDensity(density);
-}
-
-void Engine::setWindTime(float time) { if (renderer) renderer->setWindTime(time); }
-float Engine::getWindTime() const { return renderer ? renderer->getWindTime() : 0.0f; }
-void Engine::setWindStrength(float strength) { if (renderer) renderer->setWindStrength(strength); }
-float Engine::getWindStrength() const { return renderer ? renderer->getWindStrength() : 0.3f; }
 
 bool Engine::actionDown(std::string_view action) const {
     return inputActions_.isDown(currentInput_, action);

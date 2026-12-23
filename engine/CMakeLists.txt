@@ -34,15 +34,15 @@ target_link_libraries(engine3d_physics PUBLIC engine3d_threading engine3d_profil
 
 add_library(engine3d SHARED
     core/logger.cpp
-    core/benchmark.cpp
-    core/engine.cpp
-    core/engine_map.cpp
+    app/benchmark.cpp
+    app/engine.cpp
+    app/json_map.cpp
     core/asset_registry.cpp
     core/component.cpp
     core/entity.cpp
     # Komponenty ECS (dane)
-    core/mesh_component.cpp
-    core/mesh_manager.cpp
+    scene/mesh_component.cpp
+    render/mesh_manager.cpp
     camera/camera_component.cpp
     camera/camera_controller.cpp
     camera/fly_camera.cpp
@@ -50,7 +50,7 @@ add_library(engine3d SHARED
     camera/rts_camera_controller.cpp
     core/mesh_builder.cpp
     core/mesh_lod.cpp
-    core/game_settings.cpp
+    app/game_settings.cpp
     feature/ai/nav_grid.cpp
     feature/ai/crowd.cpp
     feature/audio/audio_system.cpp
@@ -60,16 +60,22 @@ add_library(engine3d SHARED
     core/crash_handler.cpp
     render/renderer_core.cpp
     render/renderer_shadow_pass.cpp
+    render/sun_shadow_cascades.cpp
+    render/local_shadows.cpp
     render/renderer_gbuffer_pass.cpp
     render/renderer_deferred_pass.cpp
     render/renderer_tonemap.cpp
-    render/renderer_bloom.cpp
+    render/bloom.cpp
+    render/final_pass.cpp
+    render/ambient_occlusion.cpp
+    render/occlusion_culler.cpp
+    render/fog_of_war.cpp
+    render/screenshot_writer.cpp
+    render/renderer_effects.cpp
     render/renderer_scene_copy.cpp
     render/renderer_overlay_pass.cpp
     render/renderer_textures.cpp
     render/renderer_impostor_bake.cpp
-    render/renderer_occlusion.cpp
-    render/renderer_ao.cpp
     render/renderer_raytracing.cpp
     render/ray_tracer.cpp
     render/ray_tracer_scene.cpp
@@ -77,7 +83,6 @@ add_library(engine3d SHARED
     render/renderer_ibl.cpp
     render/image_based_lighting.cpp
     render/renderer_lights.cpp
-    render/renderer_fog_of_war.cpp
     render/vulkan_util.cpp
     render/descriptor_layouts.cpp
     render/pipeline_builder.cpp
@@ -124,7 +129,6 @@ add_library(engine3d SHARED
     feature/particle/emitter.cpp
     feature/particle/system.cpp
     feature/sprite/sprite.cpp
-    feature/font/font_manager.cpp
     feature/font/font_atlas_loader.cpp
     feature/font/text_overlay_renderer.cpp
     feature/gui/gui.cpp

@@ -36,7 +36,7 @@ float shadowRangeFraction(LightData light, float3 worldPos)
 /**
  * @brief Rzutuje punkt na ścianę kostki cieni światła punktowego.
  *
- * Kostka cieni: 6 widoków po 90 stopni (ten sam układ co pointShadowFace w renderer_core.cpp).
+ * Kostka cieni: 6 widoków po 90 stopni (ten sam układ co pointShadowFaceMatrix w render/local_shadows.cpp).
  * Ściana = oś, wzdłuż której kierunek od światła do punktu jest najdłuższy; współrzędne jak w lookAt
  * (bok, góra, -przód) i perspective(90 st., near, far): głębokość = F/(F-n) - F*n / ((F-n) * d).
  * @param cubeFace Wyjście: numer ściany 0..5 (+X, -X, +Y, -Y, +Z, -Z) - wybiera kafelek atlasu.

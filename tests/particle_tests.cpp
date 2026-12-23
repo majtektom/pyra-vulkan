@@ -115,6 +115,27 @@ int main() {
         check(!d.empty() && std::abs(d[0].size - 2.0f) < 0.02f && std::abs(d[0].a - 0.5f) < 0.02f && d[0].posY < -4.8f,
               "configure: rozmiar, kolor i przyspieszenie zmieniają się zgodnie z opisem");
     }
+    {   // Zdarzenie zachodzi raz: płynna zmiana kończy się o czasie dokładnie na celu, a skok nie losuje się co klatkę.
+        ParticleEmitter e;
+        e.setNumParticles(1);
+        e.setEmitRate(0);
+        e.setLifeTime(100.0f, 100.0f);
+        e.setSize(10.0f, 10.0f);
+        e.addEvent({.time = 3.0f, .type = EventType::Size, .target = {{{1.0f, 9.0f}}}});
+        e.addEvent({.time = 1.0f, .type = EventType::Size, .duration = {1.0f, 1.0f}});   // dodane później, zachodzi wcześniej
+        e.createParticles();
+        e.burst(1, {0, 0, 0});
+        const auto sizeAfter = [&](int steps) {
+            for (int i = 0; i < steps; ++i) e.update(0.01f);
+            std::vector<ParticleInstanceData> d;
+            e.fillInstanceData(d);
+            return d.empty() ? -1.0f : d[0].size;
+        };
+        check(std::abs(sizeAfter(150) - 5.0f) < 0.2f, "zdarzenie z przejściem: w połowie czasu połowa drogi");
+        check(std::abs(sizeAfter(100)) < 0.001f, "zdarzenie z przejściem: po czasie dokładnie wartość docelowa");
+        const float jumped = sizeAfter(60);
+        check(jumped >= 1.0f && jumped <= 9.0f && sizeAfter(50) == jumped, "zdarzenie bez przejścia losuje wartość raz");
+    }
     std::printf("particle_tests: błędów %d\n", failures);
     return failures == 0 ? 0 : 1;
 }

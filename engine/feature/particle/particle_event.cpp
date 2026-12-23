@@ -1,84 +1,59 @@
 #include "feature/particle/particle_event.h"
-#include "feature/particle/particle.h"
+
 #include "core/random.h"
-#include <cmath>
+#include "feature/particle/particle.h"
 
 namespace engine3d::particles {
 
-// Zdarzenie zaczyna się w cząsteczce: zamiast skoku wartości liczymy krok na sekundę (cel - obecna) / czas trwania,
-// a cząsteczka dodaje go co klatkę przez ten czas (płynne przejście rozmiaru, koloru, prędkości...). Czas bliski 0 - od razu wartość docelowa.
-void ParticleEvent::RunEvent(Particle* p) {
-    float d = randomFloat(min_duration, max_duration);
-    if (d > 0.001f) {
-        switch (type) {
-        case EVENT_SIZE:
-            p->size_step = (randomFloat(min_1, max_1) - p->size) / d;
-            p->size_time = d;
-            break;
-        case EVENT_MASS:
-            p->mass_step = (randomFloat(min_1, max_1) - p->mass) / d;
-            p->mass_time = d;
-            break;
-        case EVENT_COLOR: {
-            std::array<float, 4> target;
-            target[0] = randomFloat(min_1, max_1);
-            target[1] = randomFloat(min_2, max_2);
-            target[2] = randomFloat(min_3, max_3);
-            target[3] = randomFloat(min_4, max_4);
-            p->color_step[0] = (target[0] - p->color[0]) / d;
-            p->color_step[1] = (target[1] - p->color[1]) / d;
-            p->color_step[2] = (target[2] - p->color[2]) / d;
-            p->color_step[3] = (target[3] - p->color[3]) / d;
-            p->color_time = d;
-            break;
-        }
-        case EVENT_POSITION: {
-            Vec3 target;
-            target.x = randomFloat(min_1, max_1);
-            target.y = randomFloat(min_2, max_2);
-            target.z = randomFloat(min_3, max_3);
-            p->pos_step.x = (target.x - p->pos.x) / d;
-            p->pos_step.y = (target.y - p->pos.y) / d;
-            p->pos_step.z = (target.z - p->pos.z) / d;
-            p->pos_time = d;
-            break;
-        }
-        case EVENT_VELOCITY: {
-            Vec3 target;
-            target.x = randomFloat(min_1, max_1);
-            target.y = randomFloat(min_2, max_2);
-            target.z = randomFloat(min_3, max_3);
-            p->velocity_step.x = (target.x - p->velocity.x) / d;
-            p->velocity_step.y = (target.y - p->velocity.y) / d;
-            p->velocity_step.z = (target.z - p->velocity.z) / d;
-            p->velocity_time = d;
-            break;
-        }
-        default: break;
-        }
-    } else {
-        switch (type) {
-        case EVENT_SIZE:   p->size = randomFloat(min_1, max_1); break;
-        case EVENT_MASS:   p->mass = randomFloat(min_1, max_1); break;
-        case EVENT_LIFETIME: p->lifeTime = randomFloat(min_1, max_1); break;
-        case EVENT_COLOR:
-            p->color[0] = randomFloat(min_1, max_1);
-            p->color[1] = randomFloat(min_2, max_2);
-            p->color[2] = randomFloat(min_3, max_3);
-            p->color[3] = randomFloat(min_4, max_4);
-            break;
-        case EVENT_POSITION:
-            p->pos.x = randomFloat(min_1, max_1);
-            p->pos.y = randomFloat(min_2, max_2);
-            p->pos.z = randomFloat(min_3, max_3);
-            break;
-        case EVENT_VELOCITY:
-            p->velocity.x = randomFloat(min_1, max_1);
-            p->velocity.y = randomFloat(min_2, max_2);
-            p->velocity.z = randomFloat(min_3, max_3);
-            break;
-        default: break;
-        }
+namespace {
+
+// Liczba losowa z zakresu.
+float pick(const ValueRange& range) { return randomFloat(range.min, range.max); }
+
+// Parametr będący jedną liczbą: przy d > 0 ustawia krok na sekundę (cel - obecna) / d na czas d, inaczej od razu cel.
+// Cząsteczka dodaje krok co klatkę (ParticleEmitter::stepParticle).
+void startChange(float& value, float& step, float& time, float target, float d) {
+    if (d <= 0.0f) {
+        value = target;
+        time = 0.0f;   // skok przerywa trwającą jeszcze płynną zmianę
+        return;
+    }
+    step = (target - value) / d;
+    time = d;
+}
+
+// To samo dla wektora (położenie, prędkość).
+void startChange(Vec3& value, Vec3& step, float& time, const Vec3& target, float d) {
+    if (d <= 0.0f) {
+        value = target;
+        time = 0.0f;   // skok przerywa trwającą jeszcze płynną zmianę
+        return;
+    }
+    step = (target - value) / d;
+    time = d;
+}
+
+} // namespace
+
+// Zdarzenie zaczyna się w cząsteczce: losujemy wartość docelową i czas dojścia do niej. Przejście krótsze niż 1 ms
+// traktujemy jak skok - dzielenie przez prawie zero dałoby ogromny krok.
+void ParticleEvent::apply(Particle& p) const {
+    const float picked = pick(duration);
+    const float d = picked > 0.001f ? picked : 0.0f;
+    switch (type) {
+    case EventType::Size: startChange(p.size, p.size_step, p.size_time, pick(target[0]), d); break;
+    case EventType::Mass: startChange(p.mass, p.mass_step, p.mass_time, pick(target[0]), d); break;
+    case EventType::LifeTime: p.lifeTime = pick(target[0]); break;   // czas życia nie ma stanów pośrednich - zawsze skok
+    case EventType::Position:
+        startChange(p.pos, p.pos_step, p.pos_time, {pick(target[0]), pick(target[1]), pick(target[2])}, d);
+        break;
+    case EventType::Velocity:
+        startChange(p.velocity, p.velocity_step, p.velocity_time, {pick(target[0]), pick(target[1]), pick(target[2])}, d);
+        break;
+    case EventType::Color:
+        // Wszystkie kanały dzielą jeden licznik czasu.
+        for (int c = 0; c < 4; ++c) startChange(p.color[c], p.color_step[c], p.color_time, pick(target[c]), d);
+        break;
     }
 }
 

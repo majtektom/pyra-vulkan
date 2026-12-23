@@ -63,6 +63,32 @@
     `breakingFoam` (domyślnie 0 - piana tylko przy brzegu). W trakcie gry: `OceanRenderer::setConfig`, `setReflectionsEnabled`.
   - Koszt GPU (RTX 3060 Ti): Osadnicy, kamera 700 m - fale 0,11 + odbicia 0,06 + tafla 0,27 = ok. 0,45 ms; pod wodą
     ok. 0,2 ms. Usunięte nieużywane tekstury `assets/woda`. Opis w doc/21 (rozdz. 4).
+- Silnik, poprawione błędy (każdy z testem, jeśli da się go sprawdzić bez okna):
+  - Test zasłonięcia mógł ukryć widoczny obiekt, gdy kamera patrzyła prawie w bok (ogniskowa liczona była z jednego
+    elementu macierzy, zależnego od obrotu).
+  - Cząsteczki: ostatnie zdarzenie wykonywało się co klatkę (zły rozmiar, migotanie losowanych wartości).
+  - Scena: usunięcie encji po wskaźniku albo ID mogło usunąć inną o tej samej nazwie; usuwanie encji z `Component::update`
+    czytało zwolnioną pamięć.
+  - `JobSystem::parallelFor`: wyjątek z zadania trafia do wołającego, zamiast kończyć program.
+  - Mgła wolumetryczna wyłączona przez gracza nie wraca po wczytaniu następnej mapy.
+  - Uszkodzone i ucięte pliki 3DS, MD2, TGA i DDS dają błąd wczytania zamiast czytania poza pamięcią (`ByteReader`,
+    `tests/asset_loader_tests.cpp`); zły typ pola w mapie JSON nie kończy programu.
+  - Swapchain: błędy inne niż zmiana rozmiaru okna (np. utrata karty) są zgłaszane, nie pomijane.
+  - 11_rpg: kliknięcie "Nowa gra" albo "Wróć do gry" nie jest już jednocześnie ciosem bohatera.
+  - Po zacięciu gra dostaje najwyżej 0,25 s jednym krokiem (`FrameClock`), a nie całą przerwę.
+  - Daleka kaskada cieni słońca nie używa mapy sprzed nocy, gdy słońce znów zaczyna rzucać cienie.
+- Silnik, przebudowa:
+  - Nowy katalog `engine/app/` (`Engine`, `JsonMap`, `GameSettings`, `Benchmark`); `engine/core/` nie zależy już od reszty
+    silnika, a `render/` od gry. Pilnuje tego test `layers_check` (`tools/check_layers.py`). Siatki GPU są w `render/`, `MeshComponent`
+    w `scene/`, `InputActionMap` w `platform/`.
+  - `Engine` nie powtarza metod podsystemów: `engine.getRenderer()->setShadowsEnabled(...)`,
+    `engine.getPlatform()->setFullscreen(...)`, `engine.map().load(...)`. `loadFont(ścieżka, wysokość)` i `setTextLabel(tekst, x, y, ...)`
+    bez nazwy czcionki (aktywna jest zawsze jedna).
+  - Z renderera wydzielone klasy z własnymi zasobami: `Bloom`, `AmbientOcclusion`, `FinalPass`, `FogOfWar`, `OcclusionCuller`,
+    `ScreenshotWriter`, oraz matematyka bez Vulkana: `SunShadowCascades`, `LocalShadowSlots`, `HdrLuminance` (testy `shadow_math_tests`,
+    `core_utility_tests`).
+  - Loadery 3DS i MD2 oraz cząsteczki bez ręcznego `new`/`delete`; logger sprawdza format przy kompilacji.
+  - Projekt buduje się z `-Wall -Wextra` bez ostrzeżeń; `-DENGINE3D_SANITIZE=address|thread` włącza sanitizery.
 
 ## 1.1
 - Przykłady i testy: wszystkie zmienne środowiskowe gier (117 miejsc - `FLY_`, `TERRAIN06_`, `SHADOWS_`, `GAME08_`, `SETTLERS_`, `RPG_`, `PHYS_`, `SPACE_`, `IMP_`, `LM_`, testy `IMP_*`/`SPACE_*`) przez `core/env.h` zamiast `std::getenv` + `atof`/`atoi`/`strtoul` - `std::getenv` zostało tylko w `env.h`. Nowe `env::unsignedInteger` (ziarna map `SETTLERS_SEED`, `IMP_SEED`). Zmiana zachowania - jedna zasada jak w silniku: przełączniki sprawdzane dotąd samą obecnością (`GAME08_NOFOG`, `SETTLERS_UITEST`, `PHYS_SINGLE_THREAD`, `SPACE_AUTO`...) wyłącza teraz wartość "0", a te sprawdzane jako "1" (`*_RENDER_DEBUG`, `GAME08_CELLS`, `SHADOWS_OFF`, `LM_DAY`...) włącza każda wartość poza "0"; pusta wartość = brak zmiennej. Zmienne z wartością, których obecność coś włącza (`SETTLERS_AUTOPLAY`, `SETTLERS_PLACE=0`, `SPACE_MENU`, `IMP_SEED` w teście), dalej działają przez `env::isSet`.

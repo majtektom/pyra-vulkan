@@ -3,10 +3,10 @@
 
 #include <string>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/logger.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "object/gltf/model_gltf.h"
 #include "render/material_manager.h"
 #include "render/renderer.h"

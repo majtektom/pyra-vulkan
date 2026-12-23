@@ -8,8 +8,8 @@
 
 #include "core/entity.h"
 #include "core/logger.h"
-#include "core/mesh_component.h"
-#include "core/mesh_manager.h"
+#include "scene/mesh_component.h"
+#include "render/mesh_manager.h"
 #include "feature/space/space_sky.h"
 #include "render/material_manager.h"
 #include "render/renderer.h"

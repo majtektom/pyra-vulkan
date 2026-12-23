@@ -7,7 +7,7 @@
 
 using engine3d::vk::GpuProfiler;
 namespace {
-uint32_t poolsCreated = 0, poolsDestroyed = 0, resets = 0, reads = 0;
+uint32_t poolsCreated = 0, poolsDestroyed = 0, reads = 0;
 VkResult queryStatus = VK_SUCCESS;
 std::vector<uint32_t> writes;
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
@@ -33,7 +33,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdEndQuery(VkCommandBuffer, VkQueryPool, uint32_t)
     require(false, "statistics queries are disabled in this test");
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroyQueryPool(VkDevice, VkQueryPool, const VkAllocationCallbacks*) { ++poolsDestroyed; }
-VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t) { ++resets; }
+VKAPI_ATTR void VKAPI_CALL vkCmdResetQueryPool(VkCommandBuffer, VkQueryPool, uint32_t, uint32_t) {}
 // Znacznik czasu - dozwolone tylko etapy synchronizacji 2 (początek potoku / wszystkie polecenia).
 VKAPI_ATTR void VKAPI_CALL vkCmdWriteTimestamp2(VkCommandBuffer, VkPipelineStageFlags2 stage, VkQueryPool, uint32_t query) {
     require(stage == VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT || stage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, "Sync 2 timestamp stages");

@@ -2,7 +2,7 @@
 // z teksturą), ludzie, flagi, towary, skały, uprawy. Wszystko budowane raz przy starcie.
 #include "app/app_internal.h"
 #include "core/noise.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "render/material_manager.h"
 
 namespace imperium {
@@ -580,25 +580,6 @@ BuildingParts buildingModel(BuildingType t) {
         break;
     }
     return p;
-}
-
-// Materiał części: epoka i rodzaj budynku decydują o ścianach i dachu (Ep. I drewno i strzecha,
-// Ep. II tynk / cegła i dachówka; kamienne budynki władzy).
-MaterialHandle partMaterial(const AppMaterials& m, BuildingType t, int part) {
-    const BuildingDef& d = buildingDef(t);
-    using B = BuildingType;
-    const bool stoneHall = t == B::TownHall || t == B::Library || t == B::Temple || t == B::University || t == B::Watchtower;
-    switch (part) {
-    case kWalls:
-        if (stoneHall) return m.stone;
-        if (t == B::Townhouse || t == B::Tavern || t == B::Bathhouse || t == B::Mill) return m.plaster;
-        if (t == B::Brickworks || t == B::Glassworks || t == B::IronSmelter) return m.brick;
-        return d.epoch >= 2 ? m.plaster : m.planks;
-    case kRoof: return d.epoch >= 2 || stoneHall ? m.tiles : m.thatch;
-    case kWood: return m.planks;
-    case kStone: return m.stone;
-    default: return m.solid;
-    }
 }
 
 } // namespace

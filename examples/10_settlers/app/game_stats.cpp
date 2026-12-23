@@ -38,7 +38,6 @@ StatsSample sampleWorld(const World& world) {
     StatsSample s;
     s.time = world.gameTime;
     const FactionState& fs = world.factions[kPlayer];
-    const FactionState& ef = world.factions[kEnemy];
     s.population = fs.population;
     s.popCap = fs.popCap;
     for (const auto& u : world.units) {

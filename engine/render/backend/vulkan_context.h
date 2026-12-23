@@ -1,7 +1,11 @@
 #pragma once
 
 #include <vulkan/vulkan.h>
+// Cudza biblioteka w jednym nagłówku - jej ostrzeżeń nie poprawiamy, więc ich nie pokazujemy.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
 #include "vk_mem_alloc.h"
+#pragma GCC diagnostic pop
 #include "queue_timeline.h"
 #include "validation_diagnostics.h"
 #include "pipeline_cache.h"

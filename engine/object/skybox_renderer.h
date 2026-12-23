@@ -95,7 +95,6 @@ private:
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     std::unique_ptr<VulkanBuffer> vertexBuffer_;
     std::unique_ptr<VulkanBuffer> indexBuffer_;
-    uint32_t indexCount_ = 0;
  
     // Struktura stałych wypychanych (Push Constants) przesyłanych bezpośrednio i bardzo szybko na GPU przed rysowaniem:
     struct PushConstants {

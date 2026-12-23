@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <string>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_check_box.h"
 #include "feature/gui/gui_combo_box.h"
@@ -51,14 +51,14 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     fxaa_ = check("rdbg_fxaa", "FXAA", 1, [r](bool on) { r->setAntialiasing(on); });
     bloom_ = check("rdbg_bloom", "Bloom", 0, [r](bool on) { r->setBloomEnabled(on); });
     vrs_ = check("rdbg_vrs", "Zgrubne niebo (VRS)", 1, [](bool on) { vk::setCoarseShadingActive(on); });
-    shadows_ = check("rdbg_shadows", "Cienie", 0, [this](bool on) { engine_.setShadowsEnabled(on); });
+    shadows_ = check("rdbg_shadows", "Cienie", 0, [this](bool on) { engine_.getRenderer()->setShadowsEnabled(on); });
     // Przez Engine, nie Renderer: siatkę muszą przełączyć też potoki materiałów (teren, roślinność - MaterialCompiler).
     wireframe_ = check("rdbg_wire", "Siatka", 1, [this](bool on) { engine_.setWireframeEnabled(on); });
     // Pomiar "ile karta wyciągnie": bez VSync (Immediate) i bez limitu FPS klatki idą najszybciej, jak się da.
     // Z VSync karta czeka na monitor i obniża zegary, więc czasy GPU są zawyżone (ENGINE_NOVSYNC=1 wygrywa z ptaszkiem).
     vsync_ = check("rdbg_vsync", "VSync", 0, [this](bool on) {
-        engine_.setPresentMode(on ? PresentMode::Fifo : PresentMode::Immediate);
-        vsync_->setChecked(engine_.presentMode() != PresentMode::Immediate);
+        engine_.getRenderer()->setPresentMode(on ? PresentMode::Fifo : PresentMode::Immediate);
+        vsync_->setChecked(engine_.getRenderer()->presentMode() != PresentMode::Immediate);
     });
     fpsLimit_ = check("rdbg_fps_limit", "Limit FPS", 1, [this](bool on) {
         if (!on) {
@@ -143,8 +143,8 @@ void RenderDebugWindow::sync() {
     bloom_->setChecked(r->bloomEnabled());
     vrs_->setChecked(vk::coarseShadingActive());
     shadows_->setChecked(r->shadowsEnabled());
-    wireframe_->setChecked(engine_.isWireframeEnabled());
-    vsync_->setChecked(engine_.presentMode() != PresentMode::Immediate);
+    wireframe_->setChecked(engine_.getRenderer()->isWireframeEnabled());
+    vsync_->setChecked(engine_.getRenderer()->presentMode() != PresentMode::Immediate);
     if (engine_.frameRateLimit() > 0) savedFpsLimit_ = engine_.frameRateLimit();
     fpsLimit_->setChecked(engine_.frameRateLimit() > 0);
     fpsLimit_->setText(savedFpsLimit_ > 0 ? "Limit FPS (" + std::to_string(savedFpsLimit_) + ")" : "Limit FPS (brak)");

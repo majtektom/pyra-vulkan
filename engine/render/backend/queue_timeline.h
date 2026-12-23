@@ -2,9 +2,10 @@
 
 #include <cstdint>
 #include <span>
-#include <stdexcept>
 #include <vector>
 #include <vulkan/vulkan.h>
+
+#include "render/backend/vk_check.h"
 
 namespace engine3d::vk {
 
@@ -71,9 +72,6 @@ public:
     }
 
 private:
-    static void check(VkResult result, const char* operation) {
-        if (result != VK_SUCCESS) throw std::runtime_error(operation);
-    }
     VkDevice device_;
     VkQueue queue_;
     VkSemaphore semaphore_ = VK_NULL_HANDLE;

@@ -26,7 +26,7 @@
 #include "camera/camera_component.h"
 #include "camera/camera_controller.h"
 #include "camera/fly_camera.h"
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/env.h"
 #include "feature/gui/gui.h"
@@ -106,7 +106,7 @@ void keepCameraAboveWaves(Engine& engine, const OceanConfig& before, const Ocean
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
     gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, "ui", x, y, scale, color, z); });
+                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
     gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
     engine.getRenderer()->addFeature(gui);
     return gui;
@@ -114,8 +114,8 @@ std::shared_ptr<GuiMgr> createGui(Engine& engine) {
 
 // FPS i lista klawiszy w lewym górnym rogu.
 void drawHud(Engine& e) {
-    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), "ui", 10, 28, 0.6f, {1.0f, 1.0f, 0.3f, 1.0f});
-    e.setTextLabel("WASD, spacja / Ctrl - lot | prawy przycisk myszy - obrót | 1-0 - gotowe morza, z Shiftem nieba | Tab - panel", "ui", 10, 54,
+    e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), 10, 28, 0.6f, {1.0f, 1.0f, 0.3f, 1.0f});
+    e.setTextLabel("WASD, spacja / Ctrl - lot | prawy przycisk myszy - obrót | 1-0 - gotowe morza, z Shiftem nieba | Tab - panel", 10, 54,
                    0.42f, {0.9f, 0.95f, 1.0f, 1.0f});
 }
 
@@ -129,11 +129,11 @@ int main() {
     if (!scene) return 1;
     engine.inputActions().clearAll();
     FlyCamera::bindDefaultKeys(engine.inputActions());
-    engine.loadFont("ui", "assets/fonts/LiberationSerif-Regular.ttf", 40);
+    engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 40);
     engine.setTessellationEnabled(true);
-    engine.setLightingEnabled(true);   // domyślnie wyłączone - teren miałby jasność tekstury o każdej porze dnia
-    engine.setShadowsEnabled(true);    // też domyślnie wyłączone; granie rzucają cień na klify i wodę
-    engine.configureDirectionalShadow(900.0f);
+    engine.getRenderer()->setLightingEnabled(true);   // domyślnie wyłączone - teren miałby jasność tekstury o każdej porze dnia
+    engine.getRenderer()->setShadowsEnabled(true);    // też domyślnie wyłączone; granie rzucają cień na klify i wodę
+    engine.getRenderer()->configureDirectionalShadow(900.0f);
 
     DemoSettings settings;
     settings.ocean.waterLevel = kWaterLevel;

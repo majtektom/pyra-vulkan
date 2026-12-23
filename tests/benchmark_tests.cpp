@@ -1,5 +1,5 @@
-// Testy statystyki pomiaru wydajności (core/benchmark.h) - bez okna i GPU.
-#include "core/benchmark.h"
+// Testy statystyki pomiaru wydajności (app/benchmark.h) - bez okna i GPU.
+#include "app/benchmark.h"
 
 #include <cmath>
 #include <cstdio>
@@ -61,6 +61,7 @@ void frameTest() {
 }
 } // namespace
 
+// Uruchamia testy pomiaru; kod wyjścia 1 = któryś nie przeszedł.
 int main() {
     percentileTest();
     frameTest();

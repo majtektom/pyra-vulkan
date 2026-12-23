@@ -74,6 +74,7 @@ public:
 
     /**
      * @brief Tworzy encję z określonym ID (createEntity(name) woła ją z kolejnym wolnym ID).
+     * Zajęte ID to wyjątek. Nazwa może się powtórzyć - getEntity(name) zwraca wtedy encję utworzoną ostatnio.
      */
     Entity* createEntity(EntityId id, const std::string& name);
 
@@ -241,7 +242,10 @@ private:
     uint64_t indexVersion_ = ~uint64_t{0};
     std::vector<Entity*> withComponent_[detail::kFastComponentSlots];
     std::vector<Entity*> withUpdate_;
-    std::vector<Entity*> updating_;   // kopia withUpdate_ na czas updateEntities
+    std::vector<Entity*> updating_;   // kopia withUpdate_ na czas updateEntities (nullptr - encja usunięta w trakcie)
+    bool updatingEntities_ = false;   // trwa updateEntities
+    std::vector<std::unique_ptr<Entity>> removedDuringUpdate_;    // usunięte w trakcie - pamięć zwalnia finishEntityUpdate
+    void finishEntityUpdate();
     std::atomic<bool> renderCellsMoved_{false};                   // markRenderCellsMoved()
 };
 

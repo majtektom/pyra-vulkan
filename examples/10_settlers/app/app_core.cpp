@@ -22,17 +22,17 @@ bool SettlersApp::initialize() {
     setupInput();
     renderer_ = engine_.getRenderer();
     renderer_->setClearColor(0.5f, 0.65f, 0.85f, 1.0f);
-    engine_.loadFont(kFont, "assets/fonts/LiberationSerif-Regular.ttf", 28);
+    engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
 
-    engine_.setLightingEnabled(true);
-    engine_.setShadowsEnabled(true);
-    engine_.configureDirectionalShadow(450.0f);
-    engine_.setAmbientStrength(0.35f);
-    engine_.setAmbientColor(0.42f, 0.45f, 0.52f);
+    engine_.getRenderer()->setLightingEnabled(true);
+    engine_.getRenderer()->setShadowsEnabled(true);
+    engine_.getRenderer()->configureDirectionalShadow(450.0f);
+    engine_.getRenderer()->setAmbientStrength(0.35f);
+    engine_.getRenderer()->setAmbientColor(0.42f, 0.45f, 0.52f);
     engine_.setTessellationEnabled(false);
-    engine_.setFogEnabled(true);
-    engine_.setFogStart(900.0f);
-    engine_.setFogEnd(2600.0f);
+    engine_.getRenderer()->setFogEnabled(true);
+    engine_.getRenderer()->setFogStart(900.0f);
+    engine_.getRenderer()->setFogEnd(2600.0f);
 
     setupSkyAndWater();
     buildGameMeshes(engine_);
@@ -46,7 +46,7 @@ bool SettlersApp::initialize() {
     applySettings(true);
     // SETTLERS_NOVSYNC=1 - bez synchronizacji pionowej (FPS nie jest ograniczony do odświeżania monitora); pomiary
     // wydajności w każdym trybie, niezależnie od ustawień gracza.
-    if (env::flag("SETTLERS_NOVSYNC").value_or(false)) engine_.setPresentMode(PresentMode::Immediate);
+    if (env::flag("SETTLERS_NOVSYNC").value_or(false)) engine_.getRenderer()->setPresentMode(PresentMode::Immediate);
 
     newWorld(static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()), Difficulty::Normal);
     world_->aiEnabled = false;
@@ -221,8 +221,7 @@ bool SettlersApp::newWorld(uint32_t seed, Difficulty diff, const nlohmann::json*
     }
     scene_ = sceneManager()->createScene("game");
     engine_.configureScene(*scene_);
-    scene_->addSystem(std::make_unique<TerrainSystem>(*engine_.getMeshManager(), *engine_.getMaterialManager(),
-                                                      *engine_.getMaterialSystem()));
+    scene_->addSystem(std::make_unique<TerrainSystem>(*engine_.getMeshManager()));
 
     auto* camEntity = scene_->createEntity("rts_camera");
     camera_ = camEntity->addComponent<CameraComponent>();
@@ -608,9 +607,9 @@ void SettlersApp::updateSky(float dt) {
     // głównie niebo - bez tego były płasko ciemne i wyglądały jak cień, także przy wyłączonych cieniach.
     // Pora dnia waha się tylko między porankiem a popołudniem, więc siła jest stała (bez nocy).
     const float amb = ambientStrengthOverride() > 0.0f ? ambientStrengthOverride() : kAmbientDay;
-    engine_.setAmbientStrength(amb);
-    engine_.setAmbientColor(kSkyAmbient.x, kSkyAmbient.y, kSkyAmbient.z);
-    engine_.setAmbientGroundColor(kGroundAmbient.x, kGroundAmbient.y, kGroundAmbient.z);
+    engine_.getRenderer()->setAmbientStrength(amb);
+    engine_.getRenderer()->setAmbientColor(kSkyAmbient.x, kSkyAmbient.y, kSkyAmbient.z);
+    engine_.getRenderer()->setAmbientGroundColor(kGroundAmbient.x, kGroundAmbient.y, kGroundAmbient.z);
     engine_.setFogColor(0.62f, 0.72f, 0.86f);
 }
 
@@ -641,7 +640,7 @@ void SettlersApp::updateShadowRange() {
     }
     shadowStart_ += (start - shadowStart_) * 0.15f;
     shadowEnd_ += (end - shadowEnd_) * 0.15f;
-    engine_.configureDirectionalShadow(shadowEnd_, shadowStart_, 0.5f);
+    engine_.getRenderer()->configureDirectionalShadow(shadowEnd_, shadowStart_, 0.5f);
 }
 
 // W menu kamera powoli obraca się wokół punktu na mapie.

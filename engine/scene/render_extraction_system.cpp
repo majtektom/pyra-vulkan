@@ -4,10 +4,10 @@
 #include <cstdlib>
 
 #include "core/entity.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "object/terrain/terrain_component.h"
 #include "core/asset_registry.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "core/job_system.h"
 #include "profiling/profiler.h"
 #include "render/material_manager.h"
@@ -71,7 +71,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
         if (cellsEnabled) {
             cells_.update(scene, meshManager_);
             cells_.setDebugOutput(scene.renderCellsDebug() ? &scene.renderCellsDebugBoxes() : nullptr);
-            // Test zasłonięcia komórek kaflami głębokości ukończonej klatki (renderer_occlusion.cpp).
+            // Test zasłonięcia komórek kaflami głębokości ukończonej klatki (occlusion_culler.cpp).
             const bool hizReady = cullFrustum && renderer_.depthTilesSnapshot(hizFrame_, hizTiles_);
             const float hizMove = hizReady ? length(viewPoint - hizFrame_.cameraPosition) : 0.0f;
             cells_.gather(visits_, cullFrustum, viewPoint, hasView ? &scene.frameView().view : nullptr,
@@ -144,8 +144,6 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
                 const float tessLevel = renderer_.getTessellationLevel();
                 tc->collectRenderPackets(out, meshManager_, tessActive, tessLevel);
                 for (size_t pi = prevCount; pi < out.size(); ++pi) {
-                    // Paczki debug mają już własny materialHandle (ramka); główna paczka terenu - materiał terenu.
-                    if (out[pi].materialHandle.isValid()) out[pi].materialHandle = tc->materialHandle;
                     resolvePacketAssetHandles(out[pi]);
                     renderer_.prepareRenderPacket(out[pi]);
                 }

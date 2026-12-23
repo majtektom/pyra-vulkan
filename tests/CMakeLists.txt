@@ -113,12 +113,28 @@ add_executable(render_scene_tests render_scene_tests.cpp)
 target_link_libraries(render_scene_tests PRIVATE engine3d)
 add_test(NAME render_scene_tests COMMAND render_scene_tests)
 
+# Kaskady słońca i przydział map cieni światłom lokalnym - bez okna i GPU.
+add_executable(shadow_math_tests shadow_math_tests.cpp)
+target_link_libraries(shadow_math_tests PRIVATE engine3d)
+add_test(NAME shadow_math_tests COMMAND shadow_math_tests)
+
+# Wczytywanie plików 3DS, MD2, TGA i DDS: poprawne, ucięte i uszkodzone - bez okna i GPU.
+add_executable(asset_loader_tests asset_loader_tests.cpp)
+target_link_libraries(asset_loader_tests PRIVATE engine3d)
+add_test(NAME asset_loader_tests COMMAND asset_loader_tests WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 # Symulacja „Imperium Przekładni” (14_imperium) - bez okna i GPU.
 add_executable(imperium_tests imperium_tests.cpp)
 target_link_libraries(imperium_tests PRIVATE imperium_sim)
 add_test(NAME imperium_tests COMMAND imperium_tests)
 
 # Statystyka pomiaru wydajności (ENGINE_BENCHMARK) - bez okna i GPU.
-add_executable(benchmark_tests benchmark_tests.cpp ${PROJECT_SOURCE_DIR}/engine/core/benchmark.cpp)
+add_executable(benchmark_tests benchmark_tests.cpp ${PROJECT_SOURCE_DIR}/engine/app/benchmark.cpp)
 target_include_directories(benchmark_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine)
 add_test(NAME benchmark_tests COMMAND benchmark_tests)
+
+# Kierunek zależności między katalogami silnika (np. engine/core nie dołącza niczego z render/).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME layers_check COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_layers.py)
+endif()

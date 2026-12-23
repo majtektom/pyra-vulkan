@@ -228,7 +228,9 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
                 throw std::runtime_error("błąd dekodowania kompresji RLE w TGA: " + path);
             }
 
-            const std::size_t packetPixelCount = static_cast<std::size_t>((packetHeader & 0x7Fu) + 1u);
+            // Pakiet nie może wyjść poza obraz - uszkodzony plik zapisałby wtedy cudzą pamięć.
+            const std::size_t packetPixelCount = std::min<std::size_t>((packetHeader & 0x7Fu) + 1u,
+                                                                       (sourcePixels.size() - offset) / bytesPerPixel);
             if ((packetHeader & 0x80u) != 0) {
                 // Pakiet RLE (powtórzone piksele)
                 std::vector<std::uint8_t> pixel(bytesPerPixel);
@@ -368,17 +370,17 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
 
     if (texture.mipLevels <= 1) {
         // Plik bez mipmap: dekompresja do RGBA8 na CPU (mipmapy wygeneruje GPU)
-        std::vector<std::uint8_t> decompressedPixels(width * height * 4);
-        
-        uint32_t numBlocksX = (width + 3u) / 4u;
-        uint32_t numBlocksY = (height + 3u) / 4u;
+        // Liczymy na size_t: bzdurny rozmiar z nagłówka przepełniłby 32 bity i bufor wyszedłby za mały.
+        const std::size_t numBlocksX = (static_cast<std::size_t>(width) + 3u) / 4u;
+        const std::size_t numBlocksY = (static_cast<std::size_t>(height) + 3u) / 4u;
+        if (numBlocksX * numBlocksY > texture.pixelBytes.size() / blockSize) {
+            throw std::runtime_error("plik DDS jest ucięty (dekompresja): " + path);
+        }
+        std::vector<std::uint8_t> decompressedPixels(static_cast<std::size_t>(width) * height * 4u);
         
         for (uint32_t by = 0; by < numBlocksY; ++by) {
             for (uint32_t bx = 0; bx < numBlocksX; ++bx) {
-                std::size_t fileOffset = (by * numBlocksX + bx) * blockSize;
-                if (fileOffset + blockSize > texture.pixelBytes.size()) {
-                    throw std::runtime_error("plik DDS jest ucięty (dekompresja): " + path);
-                }
+                const std::size_t fileOffset = (by * numBlocksX + bx) * blockSize;
                 const std::uint8_t* blockData = &texture.pixelBytes[fileOffset];
                 
                 // Blok 4x4: najpierw kolory (wspólny format BC1 dla DXT1/3/5), potem alfa zależna od formatu.

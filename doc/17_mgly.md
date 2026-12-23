@@ -6,7 +6,7 @@ Silnik ma **trzy niezależne efekty**, które często myli się ze sobą:
 |---|---|---|
 | mgła odległościowa | `shared/lighting/surface_lighting.slang` (`applyAtmosphere`) | atmosfera, głębia sceny |
 | mgła wolumetryczna | `feature/fog/volumetric_fog_renderer.*` | promienie słońca, mgła w dolinach |
-| mgła wojny | `renderer_fog_of_war.cpp`, `shared/lighting/fog_of_war.slang` | ukrywanie nieodkrytego terenu w RTS |
+| mgła wojny | `fog_of_war.cpp`, `shared/lighting/fog_of_war.slang` | ukrywanie nieodkrytego terenu w RTS |
 
 Można ich używać razem — działają w różnych miejscach potoku.
 
@@ -17,10 +17,10 @@ Można ich używać razem — działają w różnych miejscach potoku.
 Ustawiana na `Engine`/`Renderer`:
 
 ```cpp
-engine.setFogEnabled(true);
+engine.getRenderer()->setFogEnabled(true);
 engine.setFogColor(0.7f, 0.8f, 0.9f);
-engine.setFogStart(150.0f);
-engine.setFogEnd(3500.0f);
+engine.getRenderer()->setFogStart(150.0f);
+engine.getRenderer()->setFogEnd(3500.0f);
 ```
 
 W shaderze:
@@ -119,7 +119,7 @@ Froxel dodaje też światło lamp, ognisk i pochodni (`localLightsInFog`): bierz
 (te same klastry co oświetlenie powierzchni, [09](09_render_potoki.md#światła-w-klastrach)), jasność z
 `unpackDirectLight` (tłumienie, stożek reflektora) i rozpraszanie równe we wszystkie strony (1/4pi), bez cieni -
 łuna świeci kulą także za ścianą. Fizycznie (siła 1) w rzadkiej mgle prawie jej nie widać, więc gra podaje
-mnożnik: `Engine::setVolumetricFogLightGlow(12)` (11_rpg), mapa JSON `fog.lightGlow`, `ENGINE_FOG_LIGHTS=<siła>`
+mnożnik: `JsonMap::setVolumetricFogLightGlow(12)` (11_rpg), mapa JSON `fog.lightGlow`, `ENGINE_FOG_LIGHTS=<siła>`
 (0 wyłącza, wygrywa z grą). Koszt w nocnej wiosce 11_rpg (12 świateł): ok. 0,015 ms GPU.
 
 `setSunDirection` ma sens, gdy jest słońce (kierunkowe światło). `Engine` robi to
@@ -191,8 +191,8 @@ obejmuje teren, roślinność i budynki (a nie np. tylko teren).
 ### Użycie
 
 ```cpp
-engine.setFogOfWar(true, originX, originZ, worldSize, /*exploredBrightness*/ 0.45f);
-engine.updateFogOfWar(visibility);   // 256*256 bajtów
+engine.getRenderer()->setFogOfWar(true, originX, originZ, worldSize, /*exploredBrightness*/ 0.45f);
+engine.getRenderer()->updateFogOfWar(visibility);   // 256*256 bajtów
 ```
 
 Aktualizuj `visibility` tylko, gdy się zmieni. Renderer trzyma **osobną kopię
@@ -247,7 +247,7 @@ i mgła wojny działają spójnie na wszystkich powierzchniach.
 
 * **Mylenie `fogDensity` z mgłą odległościową** — prosta mgła używa `start/end`;
   gęstość mgły wolumetrycznej ustawia `VolumetricFogRenderer::setFogDensity`
-  (w mapie `volumetricDensity`), a nie `Engine::setFogDensity`.
+  (w mapie `volumetricDensity`), a nie `Renderer::setFogDensity`.
 * **Mgła wojny bez `fogOfWar.slang`** — ręczne liczenie UV bez clampowania daje
   „drugą mapę” poza obszarem.
 * **Aktualizacja fow co klatkę** — niepotrzebne kopie; rób to przy zmianie.

@@ -84,7 +84,6 @@ public:
     // removeComponent, musi ono wyzerować hierarchy_.
     HierarchyComponent* hierarchy() const { return hierarchy_; }
 
-    void initialize();
     void update(TimeDelta deltaTime);
     void render();
 

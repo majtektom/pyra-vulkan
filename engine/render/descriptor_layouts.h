@@ -30,11 +30,11 @@ inline constexpr uint32_t kBindlessTextureCount = 1024;
 [[nodiscard]] VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageFlags stages,
                                                               uint32_t count = 1);
 
-// Set compute shadera kafli głębokości (test zasłonięcia, renderer_occlusion.cpp): binding 0 = obraz głębokości
+// Set compute shadera kafli głębokości (test zasłonięcia, occlusion_culler.cpp): binding 0 = obraz głębokości
 // (SAMPLED_IMAGE, odczyt Load), binding 1 = bufor wyników (STORAGE_BUFFER). Push descriptor.
 [[nodiscard]] VkDescriptorSetLayout createDepthTilesSetLayout(VkDevice device);
 
-// Set compute shaderów GTAO (renderer_ao.cpp, ao/gtao.slang): binding 0 i 1 = obrazy do odczytu (SAMPLED_IMAGE),
+// Set compute shaderów GTAO (ambient_occlusion.cpp, ao/gtao.slang): binding 0 i 1 = obrazy do odczytu (SAMPLED_IMAGE),
 // binding 2 i 3 = obrazy do zapisu (STORAGE_IMAGE). Push descriptor; przebieg wypełnia tylko używane bindingi.
 [[nodiscard]] VkDescriptorSetLayout createAoSetLayout(VkDevice device);
 

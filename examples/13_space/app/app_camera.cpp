@@ -90,7 +90,7 @@ void SpaceApp::updateCamera(float dt) {
     view_.eyeBody = sim_.renderOrigin() + toDouble(eye);
     view_.time = sim_.time();
     // Cienie słońca tylko wokół statku - ostre; dalej teren jest bez cieni.
-    engine_.configureDirectionalShadow(std::clamp(camDist_ * 3.0f, 60.0f, 500.0f), std::max(0.1f, camDist_ * 0.2f), 0.5f);
+    engine_.getRenderer()->configureDirectionalShadow(std::clamp(camDist_ * 3.0f, 60.0f, 500.0f), std::max(0.1f, camDist_ * 0.2f), 0.5f);
 }
 
 } // namespace space

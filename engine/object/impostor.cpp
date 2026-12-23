@@ -6,9 +6,9 @@
 #include <cmath>
 #include <chrono>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/logger.h"
-#include "core/mesh_manager.h"
+#include "render/mesh_manager.h"
 #include "object/static_model.h"
 #include "platform/image_loader.h"
 #include "render/impostor_bake.h"

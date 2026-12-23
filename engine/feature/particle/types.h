@@ -5,18 +5,26 @@
 
 namespace engine3d::particles {
 
-enum EventType {
-    EVENT_SIZE = 0,
-    EVENT_MASS,
-    EVENT_LIFETIME,
-    EVENT_COLOR,
-    EVENT_POSITION,
-    EVENT_VELOCITY
-};
+// Parametr cząsteczki, który zmienia zdarzenie (ParticleEvent).
+enum class EventType { Size, Mass, LifeTime, Color, Position, Velocity };
 
-struct RealNumber { float max, min; };
-struct IntNumber { int max, min; };
-struct Vec3Number { Vec3 min, max; };
-struct Vec4Number { std::array<float, 4> min, max; };
+// Zakresy losowania: każda cząsteczka dostaje własną wartość między min a max.
+struct ValueRange {
+    float min = 0.0f;
+    float max = 0.0f;
+};
+struct IntRange {
+    int min = 0;
+    int max = 0;
+};
+struct Vec3Range {
+    Vec3 min{};
+    Vec3 max{};
+};
+using ParticleColor = std::array<float, 4>;   // RGBA 0..1 (alfa ~ siła świecenia przy mieszaniu addytywnym)
+struct ColorRange {
+    ParticleColor min{1, 1, 1, 1};
+    ParticleColor max{1, 1, 1, 1};
+};
 
 } // namespace engine3d::particles

@@ -1,53 +1,49 @@
-#include "core/math.h"
 #include "object/model_md2.h"
+
+#include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <cstdint>
+#include <iterator>
+#include <numeric>
 #include <stdexcept>
+#include <utility>
+
+#include "core/byte_reader.h"
+#include "core/math.h"
 
 namespace engine3d {
 namespace {
 
-constexpr int kMd2Ident = 844121161;
-constexpr int kMd2Version = 8;
+constexpr std::uint32_t kMd2Ident = 844121161;   // "IDP2"
+constexpr std::uint32_t kMd2Version = 8;
 
-// Liczba 32-bit z bufora pliku w kolejności little-endian (najmłodszy bajt pierwszy) - niezależnie od procesora.
-int readInt(const std::vector<char>& buf, int off) {
-    const auto* p = reinterpret_cast<const unsigned char*>(buf.data()) + off;
-    return int(p[0]) | (int(p[1]) << 8) | (int(p[2]) << 16) | (int(p[3]) << 24);
-}
-
-// Liczba 16-bit little-endian.
-short readShort(const std::vector<char>& buf, int off) {
-    const auto* p = reinterpret_cast<const unsigned char*>(buf.data()) + off;
-    return short(p[0]) | (short(p[1]) << 8);
-}
-
-// Float 32-bit: bajty jak int, potem memcpy do float (bez łamania reguł aliasingu).
-float readFloat(const std::vector<char>& buf, int off) {
-    int i = readInt(buf, off);
-    float v;
-    std::memcpy(&v, &i, 4);
-    return v;
-}
-
-struct Tri {
-    unsigned short vi[3];
-    unsigned short ti[3];
+// Nagłówek pliku - dokładnie w tej kolejności i rozmiarze, w jakim leży na dysku. Przesunięcia (off...) liczone są od
+// początku pliku.
+struct Md2Header {
+    std::uint32_t ident, version;
+    std::uint32_t skinWidth, skinHeight;
+    std::uint32_t frameSize;   // bajtów na jedną klatkę animacji
+    std::uint32_t numSkins, numVertices, numTexCoords, numTriangles, numGlCommands, numFrames;
+    std::uint32_t offSkins, offTexCoords, offTriangles, offFrames, offGlCommands, offEnd;
 };
+static_assert(sizeof(Md2Header) == 68);
+static_assert(sizeof(Md2Triangle) == 12, "trójkąty czytamy z pliku wprost do tej struktury");
+
+// Początek klatki: skala i przesunięcie, którymi odtwarza się położenia z bajtów, oraz nazwa. Za nim wierzchołki.
+struct Md2FrameHeader {
+    std::array<float, 3> scale, translate;
+    std::array<char, 16> name;
+};
+static_assert(sizeof(Md2FrameHeader) == 40);
 
 // Normalne wierzchołków jednej klatki: suma normalnych przyległych trójkątów, znormalizowana (gładkie cieniowanie).
 // MD2 ma odwrotną kolejność wierzchołków trójkąta - stąd indeksy 0, 2, 1.
-void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts,
-                    const std::vector<Tri>& tris) {
-    normals.assign(verts.size(), {0, 0, 0});
-    int vc = (int)verts.size();
+void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts, const std::vector<Md2Triangle>& tris) {
+    normals.assign(verts.size(), Vec3{});
     for (const auto& t : tris) {
-        int i0 = t.vi[0], i1 = t.vi[2], i2 = t.vi[1];
-        if (i0 < 0 || i0 >= vc || i1 < 0 || i1 >= vc || i2 < 0 || i2 >= vc) continue;
-        Vec3 a = verts[i1] - verts[i0];
-        Vec3 b = verts[i2] - verts[i0];
-        Vec3 n = normalize(cross(a, b));
+        const int i0 = t.vi[0], i1 = t.vi[2], i2 = t.vi[1];
+        const Vec3 n = normalize(cross(verts[i1] - verts[i0], verts[i2] - verts[i0]));
         normals[i0] = normals[i0] + n;
         normals[i1] = normals[i1] + n;
         normals[i2] = normals[i2] + n;
@@ -55,186 +51,111 @@ void computeNormals(std::vector<Vec3>& normals, const std::vector<Vec3>& verts,
     for (auto& n : normals) n = normalize(n);
 }
 
+// Wierzchołki siatki między klatką `from` a `to` (t: 0..1) - po 3 na trójkąt, w kolejności 0, 2, 1 jak w computeNormals.
+void writeInterpolatedMesh(const Md2ModelData& model, const Md2FrameData& from, const Md2FrameData& to, float t,
+                           MeshData& out) {
+    out.vertices.resize(model.tris.size() * 3);
+    size_t next = 0;
+    for (const Md2Triangle& tri : model.tris) {
+        for (const int corner : {0, 2, 1}) {
+            const int v = tri.vi[corner];
+            const Vec3 p = lerp(from.vertices[v], to.vertices[v], t);
+            const Vec3 n = normalize(lerp(from.normals[v], to.normals[v], t));
+            out.vertices[next++] = {{p.x, p.y, p.z}, {n.x, n.y, n.z}, {1.0f, 1.0f, 1.0f}, model.texCoords[tri.ti[corner]]};
+        }
+    }
+}
+
 } // namespace
 
 // Wczytuje model MD2 (format Quake 2): nagłówek z liczbami i przesunięciami sekcji, UV, trójkąty i klatki animacji.
 // Każda klatka to KOMPLETNE położenia wierzchołków (animacja wierzchołkowa, bez kości), zapisane jako bajty
-// przeskalowane przez scale i przesunięte o translate klatki.
+// przeskalowane przez scale i przesunięte o translate klatki. Uszkodzony plik - wyjątek (ByteReader pilnuje granic).
 Md2ModelData loadMd2Model(const std::string& path) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) throw std::runtime_error("nie można otworzyć MD2: " + path);
-
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    std::vector<char> buf(len);
-    fread(buf.data(), 1, len, f);
-    fclose(f);
-
-    int ident = readInt(buf, 0);
-    if (ident != kMd2Ident) throw std::runtime_error("to nie jest plik MD2: " + path);
-    int version = readInt(buf, 4);
-    if (version != kMd2Version) throw std::runtime_error("zła wersja pliku MD2: " + path);
-
-    int frameSize    = readInt(buf, 16);
-    int numVertices  = readInt(buf, 24);
-    int numTexCoords = readInt(buf, 28);
-    int numTriangles = readInt(buf, 32);
-    int numFrames    = readInt(buf, 40);
-    int offTex       = readInt(buf, 48);
-    int offTris      = readInt(buf, 52);
-    int offFrames    = readInt(buf, 56);
+    const std::vector<std::uint8_t> bytes = readFileBytes(path);
+    ByteReader reader(bytes);
+    const Md2Header header = reader.read<Md2Header>();
+    if (header.ident != kMd2Ident) throw std::runtime_error("to nie jest plik MD2: " + path);
+    if (header.version != kMd2Version) throw std::runtime_error("zła wersja pliku MD2: " + path);
+    if (header.frameSize < sizeof(Md2FrameHeader) + std::size_t{4} * header.numVertices)
+        throw std::runtime_error("uszkodzony plik MD2 (rozmiar klatki): " + path);
 
     Md2ModelData model;
 
-    model.texCoords.resize(numTexCoords);
+    // UV w pliku są w pikselach tekstury - skalujemy je do 0..1.
+    reader.seek(header.offTexCoords);
+    for (const auto& [s, t] : reader.readArray<std::array<std::int16_t, 2>>(header.numTexCoords)) {
+        model.texCoords.push_back({static_cast<float>(s), static_cast<float>(t)});
+    }
     float maxS = 0, maxT = 0;
-    for (int i = 0; i < numTexCoords; ++i) {
-        float s = (float)readShort(buf, offTex + i * 4);
-        float t = (float)readShort(buf, offTex + i * 4 + 2);
-        if (s > maxS) maxS = s;
-        if (t > maxT) maxT = t;
-        model.texCoords[i] = {s, t};
+    for (const auto& st : model.texCoords) {
+        maxS = std::max(maxS, st[0]);
+        maxT = std::max(maxT, st[1]);
     }
     if (maxS > 0.0001f) for (auto& st : model.texCoords) st[0] /= maxS;
     if (maxT > 0.0001f) for (auto& st : model.texCoords) st[1] = 1.0f - st[1] / maxT;
+    if (model.texCoords.empty()) model.texCoords.push_back({0.0f, 0.0f});   // model bez UV - numer 0 zawsze istnieje
 
-    std::vector<Tri> tris(numTriangles);
-    model.tris.resize(numTriangles);
-    for (int i = 0; i < numTriangles; ++i) {
-        int o = offTris + i * 12;
-        tris[i].vi[0] = (unsigned short)readShort(buf, o);
-        tris[i].vi[1] = (unsigned short)readShort(buf, o + 2);
-        tris[i].vi[2] = (unsigned short)readShort(buf, o + 4);
-        tris[i].ti[0] = (unsigned short)readShort(buf, o + 6);
-        tris[i].ti[1] = (unsigned short)readShort(buf, o + 8);
-        tris[i].ti[2] = (unsigned short)readShort(buf, o + 10);
-        model.tris[i] = {tris[i].vi[0], tris[i].vi[1], tris[i].vi[2],
-                         tris[i].ti[0], tris[i].ti[1], tris[i].ti[2]};
+    // Trójkąty z numerami spoza listy wierzchołków odrzucamy tu - dalszy kod nie musi już tego sprawdzać.
+    reader.seek(header.offTriangles);
+    for (Md2Triangle tri : reader.readArray<Md2Triangle>(header.numTriangles)) {
+        if (std::any_of(std::begin(tri.vi), std::end(tri.vi), [&](auto v) { return v >= header.numVertices; })) continue;
+        for (auto& ti : tri.ti) {
+            if (ti >= model.texCoords.size()) ti = 0;
+        }
+        model.tris.push_back(tri);
     }
 
     float maxDist = 0;
-    model.frames.resize(numFrames);
-    for (int f = 0; f < numFrames; ++f) {
-        int fo = offFrames + frameSize * f;
-        float sx = readFloat(buf, fo);
-        float sy = readFloat(buf, fo + 4);
-        float sz = readFloat(buf, fo + 8);
-        float tx = readFloat(buf, fo + 12);
-        float ty = readFloat(buf, fo + 16);
-        float tz = readFloat(buf, fo + 20);
+    for (std::uint32_t f = 0; f < header.numFrames; ++f) {
+        reader.seek(header.offFrames + static_cast<std::size_t>(header.frameSize) * f);
+        const Md2FrameHeader frameHeader = reader.read<Md2FrameHeader>();
+        const auto& scale = frameHeader.scale;
+        const auto& translate = frameHeader.translate;
 
-        auto& frame = model.frames[f];
-        frame.vertices.resize(numVertices);
-        int vo = fo + 40;
-        for (int i = 0; i < numVertices; ++i) {
-            int o = vo + i * 4;
-            float x = (float)(unsigned char)buf[o]     * sx + tx;
-            float y = (float)(unsigned char)buf[o + 1] * sy + ty;
-            float z = (float)(unsigned char)buf[o + 2] * sz + tz;
-            frame.vertices[i] = {x, y, z};
-            float d = x * x + y * y + z * z;
-            if (d > maxDist) maxDist = d;
+        Md2FrameData frame;
+        frame.vertices.reserve(header.numVertices);
+        for (const auto& packed : reader.readArray<std::array<std::uint8_t, 4>>(header.numVertices)) {   // x, y, z, numer normalnej
+            const Vec3 v{static_cast<float>(packed[0]) * scale[0] + translate[0],
+                         static_cast<float>(packed[1]) * scale[1] + translate[1],
+                         static_cast<float>(packed[2]) * scale[2] + translate[2]};
+            maxDist = std::max(maxDist, dot(v, v));
+            frame.vertices.push_back(v);
         }
-        computeNormals(frame.normals, frame.vertices, tris);
+        computeNormals(frame.normals, frame.vertices, model.tris);
+        model.frames.push_back(std::move(frame));
     }
     model.radius = std::sqrt(maxDist);
 
-    auto& mesh = model.triangles;
-    mesh.vertices.resize(numTriangles * 3);
-    mesh.indices.resize(numTriangles * 3);
-    for (int i = 0; i < numTriangles; ++i) {
-        uint32_t b = (uint32_t)i * 3;
-        mesh.indices[b + 0] = b + 0;
-        mesh.indices[b + 1] = b + 1;
-        mesh.indices[b + 2] = b + 2;
-    }
-
-    if (!model.frames.empty()) {
-        const auto& f0 = model.frames[0];
-        for (int i = 0; i < numTriangles; ++i) {
-            const auto& tr = model.tris[i];
-            int vi0 = tr.vi[0], vi1 = tr.vi[2], vi2 = tr.vi[1];
-            int vc = (int)f0.vertices.size();
-            int ti0 = tr.ti[0] < (int)model.texCoords.size() ? tr.ti[0] : 0;
-            int ti1 = tr.ti[2] < (int)model.texCoords.size() ? tr.ti[2] : 0;
-            int ti2 = tr.ti[1] < (int)model.texCoords.size() ? tr.ti[1] : 0;
-
-            Vec3 v0 = (vi0 >= 0 && vi0 < vc) ? f0.vertices[vi0] : Vec3{0.0f, 0.0f, 0.0f};
-            Vec3 v1 = (vi1 >= 0 && vi1 < vc) ? f0.vertices[vi1] : Vec3{0.0f, 0.0f, 0.0f};
-            Vec3 v2 = (vi2 >= 0 && vi2 < vc) ? f0.vertices[vi2] : Vec3{0.0f, 0.0f, 0.0f};
-            Vec3 n0 = (vi0 >= 0 && vi0 < vc) ? f0.normals[vi0] : Vec3{0.0f, 0.0f, 0.0f};
-            Vec3 n1 = (vi1 >= 0 && vi1 < vc) ? f0.normals[vi1] : Vec3{0.0f, 0.0f, 0.0f};
-            Vec3 n2 = (vi2 >= 0 && vi2 < vc) ? f0.normals[vi2] : Vec3{0.0f, 0.0f, 0.0f};
-
-            int b = i * 3;
-            mesh.vertices[b + 0] = {{v0.x, v0.y, v0.z}, {n0.x, n0.y, n0.z}, {1.0f, 1.0f, 1.0f}, model.texCoords[ti0]};
-            mesh.vertices[b + 1] = {{v1.x, v1.y, v1.z}, {n1.x, n1.y, n1.z}, {1.0f, 1.0f, 1.0f}, model.texCoords[ti1]};
-            mesh.vertices[b + 2] = {{v2.x, v2.y, v2.z}, {n2.x, n2.y, n2.z}, {1.0f, 1.0f, 1.0f}, model.texCoords[ti2]};
-        }
-    }
-
+    // Siatka startowa: klatka 0, każdy trójkąt z własnymi 3 wierzchołkami (UV w MD2 należą do rogu trójkąta).
+    MeshData& mesh = model.triangles;
+    if (!model.frames.empty()) writeInterpolatedMesh(model, model.frames[0], model.frames[0], 0.0f, mesh);
+    mesh.indices.resize(model.tris.size() * 3);
+    std::iota(mesh.indices.begin(), mesh.indices.end(), 0u);
     return model;
 }
 
 // Animacja MD2: interpol rośnie od 0 do 1 między klatką bieżącą a następną; położenia i normalne wierzchołków to
 // interpolacja liniowa obu klatek. Po przekroczeniu 1 - przejście do kolejnej klatki (z zapętleniem start..end).
 void animateMd2(const Md2ModelData& model, Md2AnimationState& state, float dt, MeshData& outMesh) {
-    int nf = (int)model.frames.size();
-    if (nf == 0) return;
+    const int frameCount = static_cast<int>(model.frames.size());
+    if (frameCount == 0) return;
 
-    state.startFrame = std::max(0, std::min(state.startFrame, nf - 1));
-    state.endFrame   = std::max(state.startFrame + 1, std::min(state.endFrame, nf - 1));
+    state.startFrame = std::clamp(state.startFrame, 0, frameCount - 1);
+    state.endFrame = std::clamp(state.endFrame, state.startFrame, frameCount - 1);
+    const auto following = [&](int frame) { return frame >= state.endFrame ? state.startFrame : frame + 1; };
+
+    // Początek animacji albo stan spoza modelu (np. po podmianie modelu na krótszy).
+    if (state.currentFrame < 0 || state.currentFrame >= frameCount) state.currentFrame = state.startFrame;
+    if (state.nextFrame < 0 || state.nextFrame >= frameCount) state.nextFrame = following(state.currentFrame);
 
     state.interpol += state.speed * dt;
-
-    if (state.currentFrame < 0) { state.currentFrame = state.startFrame; state.nextFrame = state.currentFrame + 1; }
-
     while (state.interpol >= 1.0f) {
         state.interpol -= 1.0f;
-        state.currentFrame++;
-        if (state.currentFrame > state.endFrame) state.currentFrame = state.startFrame;
-        state.nextFrame = state.currentFrame + 1;
-        if (state.nextFrame > state.endFrame) state.nextFrame = state.startFrame;
+        state.currentFrame = following(state.currentFrame);
+        state.nextFrame = following(state.currentFrame);
     }
-
-    const auto& fc = model.frames[state.currentFrame];
-    const auto& fn = model.frames[state.nextFrame];
-    float t = state.interpol;
-
-    int triCount = (int)model.tris.size();
-    outMesh.vertices.resize(triCount * 3);
-
-    for (int i = 0; i < triCount; ++i) {
-        const auto& tr = model.tris[i];
-        int vi0 = tr.vi[0], vi1 = tr.vi[2], vi2 = tr.vi[1];
-        int vc = (int)fc.vertices.size();
-        if (vi0 < 0 || vi0 >= vc || vi1 < 0 || vi1 >= vc || vi2 < 0 || vi2 >= vc) continue;
-        int ti0 = tr.ti[0] < (int)model.texCoords.size() ? tr.ti[0] : 0;
-        int ti1 = tr.ti[2] < (int)model.texCoords.size() ? tr.ti[2] : 0;
-        int ti2 = tr.ti[1] < (int)model.texCoords.size() ? tr.ti[1] : 0;
-
-        auto lerpV = [&](const Vec3& c, const Vec3& n) -> Vec3 {
-            return {c.x + t * (n.x - c.x), c.y + t * (n.y - c.y), c.z + t * (n.z - c.z)};
-        };
-        auto lerpN = [&](const Vec3& c, const Vec3& n) -> Vec3 {
-            Vec3 r{c.x + t * (n.x - c.x), c.y + t * (n.y - c.y), c.z + t * (n.z - c.z)};
-            return normalize(r);
-        };
-
-        Vec3 v0 = lerpV(fc.vertices[vi0], fn.vertices[vi0]);
-        Vec3 v1 = lerpV(fc.vertices[vi1], fn.vertices[vi1]);
-        Vec3 v2 = lerpV(fc.vertices[vi2], fn.vertices[vi2]);
-        Vec3 n0 = lerpN(fc.normals[vi0], fn.normals[vi0]);
-        Vec3 n1 = lerpN(fc.normals[vi1], fn.normals[vi1]);
-        Vec3 n2 = lerpN(fc.normals[vi2], fn.normals[vi2]);
-
-        int b = i * 3;
-        outMesh.vertices[b + 0] = {{v0.x, v0.y, v0.z}, {n0.x, n0.y, n0.z}, {1, 1, 1}, model.texCoords[ti0]};
-        outMesh.vertices[b + 1] = {{v1.x, v1.y, v1.z}, {n1.x, n1.y, n1.z}, {1, 1, 1}, model.texCoords[ti1]};
-        outMesh.vertices[b + 2] = {{v2.x, v2.y, v2.z}, {n2.x, n2.y, n2.z}, {1, 1, 1}, model.texCoords[ti2]};
-    }
+    writeInterpolatedMesh(model, model.frames[state.currentFrame], model.frames[state.nextFrame], state.interpol, outMesh);
 }
 
 } // namespace engine3d

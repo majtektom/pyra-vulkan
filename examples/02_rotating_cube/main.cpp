@@ -1,9 +1,9 @@
 #include <SDL3/SDL.h>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "render/renderer.h"
-#include "core/mesh_component.h"
+#include "scene/mesh_component.h"
 #include "camera/camera_component.h"
 
 using namespace engine3d;

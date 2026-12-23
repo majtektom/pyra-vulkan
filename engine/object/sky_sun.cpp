@@ -1,7 +1,7 @@
 // Światło słońca i otoczenia sceny liczone z modelu nieba (SkydomeRenderer).
 #include "object/sky_sun.h"
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/light_component.h"
 #include "object/skydome_renderer.h"
@@ -21,8 +21,8 @@ void updateSkySun(Engine& engine, const SkydomeRenderer& skydome, LightComponent
     sun.color = skydome.getSunColor();
     sun.intensity = skydome.getSunIntensity();
     const Vec3 ambient = skydome.getAmbientColor();
-    engine.setAmbientStrength(skydome.getAmbientStrength());
-    engine.setAmbientColor(ambient.x, ambient.y, ambient.z);
+    engine.getRenderer()->setAmbientStrength(skydome.getAmbientStrength());
+    engine.getRenderer()->setAmbientColor(ambient.x, ambient.y, ambient.z);
 }
 
 }  // namespace engine3d

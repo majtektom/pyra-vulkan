@@ -6,7 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "core/engine.h"
+#include "app/engine.h"
 #include "core/entity.h"
 #include "core/logger.h"
 #include "object/terrain/terrain.h"
@@ -75,7 +75,7 @@ void spawnTerrain(Engine& engine, Scene& scene, const std::shared_ptr<Terrain>& 
 }
 
 void addTerrainSystems(Engine& engine, Scene& scene) {
-    scene.addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager(), *engine.getMaterialManager(), *engine.getMaterialSystem()));
+    scene.addSystem(std::make_unique<TerrainSystem>(*engine.getMeshManager()));
     scene.addSystem(std::make_unique<TerrainPlacementSystem>());
 }
 

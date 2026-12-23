@@ -3,7 +3,10 @@
 Pliki: `engine/render/renderer.h`, `renderer_impl.h` (prywatny),
 `renderer_core.cpp`, `renderer_shadow_pass.cpp`, `renderer_gbuffer_pass.cpp`,
 `renderer_deferred_pass.cpp`, `renderer_scene_copy.cpp`,
-`renderer_overlay_pass.cpp`, `renderer_textures.cpp`, `renderer_fog_of_war.cpp`.
+`renderer_overlay_pass.cpp`, `renderer_textures.cpp`, `renderer_lights.cpp`, `renderer_tonemap.cpp`, `renderer_effects.cpp`.
+Podsystemy z własnymi zasobami, które nie znają renderera: `bloom.*`, `ambient_occlusion.*`, `final_pass.*`,
+`fog_of_war.*`, `occlusion_culler.*`, `screenshot_writer.*`, `ray_tracer.*`, `image_based_lighting.*`.
+Matematyka cieni bez Vulkana (test `shadow_math_tests`): `sun_shadow_cascades.*`, `local_shadows.*`.
 Przebiegi geometrii: `render_pass.h`, `standard_passes.h`, `opaque_pass.cpp`,
 `transparent_pass.cpp`; rysowanie paczki: `packet_draw.*`.
 
@@ -93,7 +96,7 @@ Dlaczego tak:
 3. **Kopia sceny po deferred, przed oceanem** — ocean czyta kolor i głębię.
 4. **Tonemapowanie po scenie, przed nakładką** — oświetlenie, niebo, ocean i przezroczyste rysują do
    obrazu HDR `R16G16B16A16_SFLOAT` (`hdrColorImages_`, jasność może przekraczać 1). Po scenie
-   `recordBloomPass` (`renderer_bloom.cpp`, `post/bloom.slang`) robi poświatę jasnych miejsc (próg +
+   `Bloom::record` (`bloom.cpp`, `post/bloom.slang`) robi poświatę jasnych miejsc (próg +
    rozmycia H/V w połowie rozdzielczości), a `recordTonemapPass` (`renderer_tonemap.cpp`,
    `post/tonemap.slang`) dodaje ją przed krzywą i zamienia obraz na kolor ekranu.
    Krzywa: `Renderer::setToneMapping` - None (obcięcie do 1, domyślnie), ACES albo AgX.
@@ -146,7 +149,7 @@ równolegle przez `JobSystem` (każda kaskada niezależnie), a `vkCmd*` nagrywan
 są już w jednym wątku. `Renderer::setJobSystem` przekazuje pulę z `Engine`.
 
 Jakość cieni ustawia `Renderer::setShadowQuality(ShadowQuality)` (albo
-`Engine::setShadowQuality`). Presety `Off/Low/Medium/High` zmieniają liczbę
+`Renderer::setShadowQuality`). Presety `Off/Low/Medium/High` zmieniają liczbę
 kaskad, liczbę świateł lokalnych z cieniem i liczbę próbek PCF; rozdzielczość
 mapy (2048²) pozostaje stała, więc zmiana działa bez przebudowy zasobów GPU.
 `GameSettings::shadowQuality` zapisuje wybór gracza.
@@ -173,7 +176,7 @@ Potoki cieni:
 * teren teselowany (`terrain_shadow`) — ta sama teselacja i wysokość co na ekranie,
 * wariant słońca ma `depthClamp`, wariant lokalny nie (perspektywa).
 
-Daleka kaskada co drugą klatkę (`reuseFarCascade`, `renderer_core.cpp`): ostatnia
+Daleka kaskada co drugą klatkę (`SunShadowCascades::tryReuseFar`): ostatnia
 kaskada słońca obejmuje ogromny obszar, a przy małym ruchu kamery jej zawartość
 prawie się nie zmienia. Jej mapa zostaje z poprzedniej klatki (bariera zachowuje
 zawartość warstwy), jeśli nowe odbiorcy, rzuceni STARĄ macierzą, mieszczą się
@@ -270,7 +273,7 @@ Pełnoekranowy trójkąt (bez bufora wierzchołków — pozycje z `SV_VertexID`)
 Mapa cieni jest w **secie 1** (push descriptors). Forward opaque (jeśli jest)
 rysuje się w tym samym przebiegu.
 
-**GTAO** (`renderer_ao.cpp`, `ao/gtao.slang`) - zasłonięcie światła otoczenia
+**GTAO** (`ambient_occlusion.cpp`, `ao/gtao.slang`) - zasłonięcie światła otoczenia
 liczone z bufora głębokości między G-Bufferem a deferred: dwa przebiegi compute
 w połowie rozdzielczości - `mainAo` (2 kierunki x 6 kroków w promieniu `radius`
 jednostek świata, szum Bayera 4x4 obraca kierunki co piksel, kąty horyzontu
@@ -317,7 +320,7 @@ Kod: [`renderer_lights.cpp`](../engine/render/renderer_lights.cpp),
   Światło z miejscem liczy się o 25% zasięgu bliżej (bez przerzucania cienia przy drobnych ruchach).
   `castShadows = false` - światło nigdy nie dostaje cienia.
 * Mgła wolumetryczna korzysta z tych samych list: froxel dodaje światło lamp swojego klastra
-  (`localLightsInFog`, bez cieni) razy `fogLocalLights.x` (`Engine::setVolumetricFogLightGlow`, mapa `fog.lightGlow`,
+  (`localLightsInFog`, bez cieni) razy `fogLocalLights.x` (`JsonMap::setVolumetricFogLightGlow`, mapa `fog.lightGlow`,
   `ENGINE_FOG_LIGHTS`). Klastry budują się przed cieniami, a mgła liczy się po nich - listy są gotowe.
 
 ---
@@ -332,7 +335,7 @@ Wykonywana tylko, gdy jakiś aktywny feature ma `needsSceneColor() == true`
 
 Brak oceanu = brak kopii = oszczędność ~8 MB na klatkę przy 1080p.
 
-Test zasłonięcia (`ENGINE_OCCLUSION=0` wyłącza, `renderer_occlusion.cpp` +
+Test zasłonięcia (`ENGINE_OCCLUSION=0` wyłącza, `occlusion_culler.cpp` +
 `hiz_occlusion.h`): zaraz po przejściu głębi do odczytu compute shader
 `occlusion/depth_tiles.slang` zapisuje najdalszą i najbliższą głębokość w kaflach
 16×16 px do bufora hosta slotu klatki. Dane najnowszej UKOŃCZONEJ klatki (wg
@@ -506,7 +509,7 @@ z `MaterialData` w `shared/material/material_data.slang`. `static_assert` pilnuj
 
 ---
 
-## 11. Mgła wojny (`renderer_fog_of_war.cpp`)
+## 11. Mgła wojny (`fog_of_war.cpp`)
 
 * tekstura `R8` `kFogOfWarSize × kFogOfWarSize` (256×256),
 * osobna kopia na każdą klatkę w locie (hostImageCopy),
@@ -536,7 +539,7 @@ Czasy GPU (`vkCmdWriteTimestamp2`) włącza `ENGINE_GPU_PROFILE=1`; raport
 ostatnią zakończoną próbkę. Szczegóły i przykład formatu:
 [24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).
 
-Porównanie "przed/po" bez ręcznego czytania logów - pomiar `ENGINE_BENCHMARK=<sekundy>` (`core/benchmark.h`):
+Porównanie "przed/po" bez ręcznego czytania logów - pomiar `ENGINE_BENCHMARK=<sekundy>` (`app/benchmark.h`):
 rozgrzewka (`ENGINE_BENCHMARK_WARMUP`, domyślnie 3 s), potem zbieranie czasu każdej klatki i każdej nowej próbki
 GPU, na końcu podsumowanie `[benchmark]` (średnia, mediana, 95. i 99. percentyl klatki, przebiegi GPU od
 najdroższego), wiersze dopisane do CSV i wyjście z programu. Tryb sam wyłącza VSync i włącza pomiar GPU.

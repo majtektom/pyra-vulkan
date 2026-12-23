@@ -19,7 +19,7 @@
  *
  * Elementy silnika: GltfSkinnedModel/Instance + GltfAnimator (object/gltf), spawnTerrainFromJson
  * (object/terrain/terrain_loader.h), applyTerrainLayers (tekstury terenu z reguł), StaticModel (drzewa, krzewy,
- * trawa z modeli 3DS / glTF), Engine::loadMap (niebo, ocean, mgła), MeshBuilder (wioska, obóz), GameSettingsWindow,
+ * trawa z modeli 3DS / glTF), JsonMap::load (niebo, ocean, mgła), MeshBuilder (wioska, obóz), GameSettingsWindow,
  * GuiMgr::addOverlay* (HUD), worldToScreen (znaczniki i paski nad głowami), AudioSystem (dźwięk 3D, muzyka).
  */
 #include "app/rpg_app.h"

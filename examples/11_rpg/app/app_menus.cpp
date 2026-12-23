@@ -94,7 +94,7 @@ void RpgApp::loadSettings() {
 // Zapis ustawień gracza (nie w trybach testowych).
 void RpgApp::saveSettings() {
     if (uiTest_ || autoplaySeconds_ > 0.0f) return;
-    settings_.fullscreen = engine_.isFullscreen();
+    settings_.fullscreen = engine_.getPlatform()->isFullscreen();
     settings_.save(kSettingsPath);
 }
 

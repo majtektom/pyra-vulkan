@@ -4,8 +4,8 @@
 
 #include "camera/camera_component.h"
 #include "camera/camera_controller.h"
-#include "core/engine.h"
-#include "core/input_actions.h"
+#include "app/engine.h"
+#include "platform/input_actions.h"
 #include "scene/scene.h"
 
 namespace engine3d::FlyCamera {

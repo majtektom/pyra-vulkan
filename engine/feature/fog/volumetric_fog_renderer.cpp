@@ -32,7 +32,7 @@ VolumetricFogRenderer::~VolumetricFogRenderer() {
     }
 }
 
-// Katalog shaderów; mgła zaczyna wyłączona - włącza ją mapa (Engine::setVolumetricFogEnabled).
+// Katalog shaderów; mgła zaczyna wyłączona - włącza ją mapa (JsonMap::setVolumetricFogEnabled).
 void VolumetricFogRenderer::configure(const std::string& shaderDir) {
     shaderDir_ = shaderDir;
     enabled_ = false;

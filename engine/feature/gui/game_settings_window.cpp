@@ -4,8 +4,8 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "core/engine.h"
-#include "core/game_settings.h"
+#include "app/engine.h"
+#include "app/game_settings.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_button.h"
 #include "feature/gui/gui_check_box.h"
@@ -80,13 +80,13 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
     checkFullscreen_->setText("Pełny ekran");
     checkFullscreen_->setOnToggle([this](bool on) {
         settings_.fullscreen = on;
-        engine_.setFullscreen(on);
+        engine_.getPlatform()->setFullscreen(on);
     });
     checkShadows_ = new GuiCheckBox(w, "shadows", 262, y);
     checkShadows_->setText("Cienie");
     checkShadows_->setOnToggle([this](bool on) {
         // Renderer pamięta ostatni preset - włączenie wraca do niego (np. "Średnie"), nie zawsze do "Wysokie".
-        engine_.setShadowsEnabled(on);
+        engine_.getRenderer()->setShadowsEnabled(on);
         settings_.shadowQuality = static_cast<int>(engine_.getRenderer()->shadowQuality());
         if (comboShadowQuality_) comboShadowQuality_->setSelected(settings_.shadowQuality);
     });
@@ -141,8 +141,8 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         const int i = std::clamp(comboResolution_->selectedIdx(), 0, static_cast<int>(resolutions_.size()) - 1);
         settings_.windowW = resolutions_[i][0];
         settings_.windowH = resolutions_[i][1];
-        engine_.setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
-        if (engine_.isFullscreen() && onMessage) {
+        engine_.getPlatform()->setWindowSize(static_cast<uint32_t>(settings_.windowW), static_cast<uint32_t>(settings_.windowH));
+        if (engine_.getPlatform()->isFullscreen() && onMessage) {
             onMessage("Tryb pełnoekranowy: " + std::to_string(settings_.windowW) + "x" + std::to_string(settings_.windowH));
         }
     });
@@ -154,14 +154,14 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         const int index = std::clamp(comboShadowQuality_->selectedIdx(), 0, 3);
         settings_.shadowQuality = index;
         checkShadows_->setChecked(index > 0);
-        engine_.setShadowQuality(static_cast<ShadowQuality>(index));
+        engine_.getRenderer()->setShadowQuality(static_cast<ShadowQuality>(index));
     });
 
     checkLinearFog_ = new GuiCheckBox(w, "linear_fog", 12, 452);
     checkLinearFog_->setText("Mgła liniowa");
     checkLinearFog_->setOnToggle([this](bool on) {
         settings_.linearFog = on;
-        engine_.setFogEnabled(on);
+        engine_.getRenderer()->setFogEnabled(on);
     });
 
     // Efekty cząsteczkowe należą do gry (własne ParticleSystem) - okno tylko zmienia ustawienie i daje znać.
@@ -194,7 +194,7 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
 void GameSettingsWindow::applyAll(bool startup) {
     applyAudio();
     settings_.applyDisplay(engine_, startup);
-    engine_.setFogEnabled(settings_.linearFog);
+    engine_.getRenderer()->setFogEnabled(settings_.linearFog);
     if (onParticlesChanged) onParticlesChanged(settings_.particles);
 }
 
@@ -211,7 +211,7 @@ void GameSettingsWindow::sync() {
     lblMusicVol_->setText("Głośność muzyki: " + std::to_string(settings_.musicVolume) + "%");
     lblSfxVol_->setText("Głośność efektów: " + std::to_string(settings_.sfxVolume) + "%");
     lblMasterVol_->setText("Głośność ogólna: " + std::to_string(settings_.masterVolume) + "%");
-    checkFullscreen_->setChecked(engine_.isFullscreen());
+    checkFullscreen_->setChecked(engine_.getPlatform()->isFullscreen());
     checkShadows_->setChecked(settings_.shadowsEnabled());
     checkLinearFog_->setChecked(settings_.linearFog);
     checkParticles_->setChecked(settings_.particles);

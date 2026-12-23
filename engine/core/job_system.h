@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <queue>
@@ -98,6 +99,9 @@ public:
      * pobierają kolejne kawałki licznikiem atomowym. Wywołujący też liczy kawałki, a czekając na pomocników
      * wykonuje inne zadania z kolejki - zagnieżdżone parallelFor nie zakleszczy puli.
      *
+     * Wyjątek z fn (na dowolnym wątku) przerywa rozdawanie kawałków i wraca do wywołującego, ale dopiero gdy wszyscy
+     * pomocnicy skończą - korzystają z kontekstu na jego stosie. Z kilku wyjątków zostaje pierwszy.
+     *
      * @param count     Liczba elementów do przetworzenia.
      * @param fn        fn(size_t begin, size_t end) – przetwarza zakres.
      * @param chunkSize Rozmiar kawałka (0 = auto: ok. jeden kawałek na wątek).
@@ -118,11 +122,18 @@ public:
             size_t count, chunkSize, chunks;
             std::atomic<size_t> next{0};
             std::atomic<size_t> running{0};
-            void runChunks() {
-                for (size_t i = next.fetch_add(1, std::memory_order_relaxed); i < chunks;
-                     i = next.fetch_add(1, std::memory_order_relaxed)) {
-                    const size_t begin = i * chunkSize;
-                    (*fn)(begin, std::min(begin + chunkSize, count));
+            std::atomic<bool> failed{false};
+            std::exception_ptr error;   // pisze tylko wątek, który pierwszy ustawił failed
+            void runChunks() noexcept {
+                try {
+                    while (!failed.load(std::memory_order_relaxed)) {
+                        const size_t i = next.fetch_add(1, std::memory_order_relaxed);
+                        if (i >= chunks) return;
+                        const size_t begin = i * chunkSize;
+                        (*fn)(begin, std::min(begin + chunkSize, count));
+                    }
+                } catch (...) {
+                    if (!failed.exchange(true, std::memory_order_relaxed)) error = std::current_exception();
                 }
             }
         };
@@ -149,6 +160,7 @@ public:
         while (ctx.running.load(std::memory_order_acquire) != 0) {
             if (!runOnePending()) std::this_thread::yield();
         }
+        if (ctx.error) std::rethrow_exception(ctx.error);
     }
 
     // Adapter dla niezależnych modułów (np. fizyki): jedna pula wątków, wspólny interfejs.
