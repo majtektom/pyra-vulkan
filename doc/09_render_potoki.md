@@ -474,7 +474,8 @@ Przejście między poziomami jest płynne: w strefie wokół granicy
 (`lodFadeFraction`, 15% odległości) `collectRenderPackets` wysyła obie siatki -
 znikającą z `lodFade = -t`, pojawiającą się z `lodFade = t` (t = postęp 0..1,
 zaokrąglony do 1/32, żeby paczki dalej łączyły się instancingiem). Shader
-G-Buffera woła `applyLodFade(SV_Position.xy)` (`shared/object/lod_fade.slang`): ten sam
+G-Buffera pyta `lodFadeHides(SV_Position.xy, lodFade)` (`shared/object/lod_fade.slang`) i odrzuca piksel jednym
+`discard` razem z progiem alfy (dwa osobne zawieszały kartę Intel Gen9): ten sam
 szum piksela dla obu poziomów, więc piksel należy dokładnie do jednego z nich.
 Cień rzuca tylko jeden poziom (przełączenie przy t = 0,5). `ENGINE_LOD_FADE=0` -
 przeskok.

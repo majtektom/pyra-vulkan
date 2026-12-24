@@ -18,13 +18,14 @@ float objectLodFade(uint instanceId)
     return push.useInstances != 0u ? instanceData[push.instanceBase + instanceId].extra.x : push.lodFade;
 }
 
-// Odrzuca piksel, który w tej chwili przejścia należy do drugiego poziomu. pixel = SV_Position.xy,
-// fade - objectLodFade z shadera wierzchołków.
-void applyLodFade(float2 pixel, float fade)
+// Czy piksel należy w tej chwili przejścia do drugiego poziomu (wtedy trzeba go odrzucić). pixel = SV_Position.xy,
+// fade - objectLodFade z shadera wierzchołków. Tylko odpowiedź, bez `discard`: shader ma odrzucać RAZ, razem z progiem
+// alfy (shadeGBuffer, shadeImpostor). Osobny `discard` na początku shadera, a po nim drugi od alfy, zawieszał kartę
+// Intel UHD (Gen9, Mesa 26.2) - "GPU HANG" w G-Bufferze przy widoku lasu z bliska.
+bool lodFadeHides(float2 pixel, float fade)
 {
     if (fade == 0.0)
-        return;
+        return false;
     const float n = lodDitherNoise(pixel);
-    if (fade > 0.0 ? n >= fade : n < -fade)
-        discard;
+    return fade > 0.0 ? n >= fade : n < -fade;
 }

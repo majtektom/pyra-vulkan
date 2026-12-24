@@ -522,7 +522,7 @@ void SpaceApp::drawNodeEditor() {
     }
     const int index = selectedNode();
     ManeuverNode& n = sim_.nodes[static_cast<size_t>(index)];
-    char b[64];
+    char b[128];
     bool changed = false;
     auto edit = [&](const char* name, double& value, double small, double large, bool time) {
         text(name, x + 12 * u, by + 15 * u, 16.0f, kDimColor);

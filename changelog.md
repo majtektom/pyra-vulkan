@@ -1,6 +1,8 @@
 # changelog
 
 ## 1.2
+- Zawieszenie karty Intel UHD (Gen9) w 08_game przy widoku lasu z bliska ("GPU HANG" w logu jądra, wyjątek `submit timeline`): shader G-Buffera miał dwa `discard` - na początku od przejścia LOD (`applyLodFade`) i drugi od progu alfy. Teraz odrzuca raz: `lodFadeHides` tylko odpowiada, a `shadeGBuffer` łączy to z progiem alfy. Impostory drzew (`shadeImpostor`) miały trzy `discard` po kolei - też jest jeden (`impostorCardHides`). Wzór ditheringu bez zmian. Pomiar na Intelu sprzed impostorów z wyborem prostokąta, najgorszy widok (`GAME08_CAM=-110,120,-110,0,60,0`): przed zmianą zawieszał się każdy przebieg, po zmianie 0 na 12.
+- Uruchamianie bez Vulkan Validation Layers: brak warstwy (albo `VK_EXT_layer_settings`) to tylko ostrzeżenie w logu i wyłączona walidacja, także w Debug - wcześniej program się kończył. CMake odrzuca nieznany `CMAKE_BUILD_TYPE` (literówka "Release~" dawała po cichu build bez optymalizacji i z walidacją). 13_space: większy bufor napisu w edytorze manewrów (błąd `format-truncation` w GCC).
 - Nowy przykład `16_sky_ocean` ("Niebo i ocean"): panel suwaków ze wszystkimi ustawieniami oceanu (wiatr, rozbieg, wysokość,
   regularność i prędkość fal, piana, poziom wody), nieba (pora dnia, zachmurzenie, burza, chmury pierzaste, wielkość, wysokość i prędkość chmur)
   i odbić (lista: samo niebo, SSR, promienie RT), światło otoczenia RT, pochodnie i halogeny na brzegu zatoki skierowane na wodę; dwie niezależne listy gotowych ustawień: 10 mórz (od gładkiej tafli

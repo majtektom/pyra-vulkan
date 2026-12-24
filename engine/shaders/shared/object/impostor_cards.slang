@@ -40,11 +40,11 @@ bool impostorCardPossible(float2 offset)
     return all(abs(offset) <= 0.5 + 0.5 * kImpostorBlend);
 }
 
-// Odrzuca piksel, który w strefie przejścia należy do sąsiedniego prostokąta (pixel = SV_Position.xy). Szum z zamienionymi
-// osiami - inny niż w przejściu LOD, żeby oba wzory się nie zgrywały. Zwykłe siatki mają offset 0 i zostają całe.
-void applyImpostorCard(float2 pixel, float2 offset)
+// Czy piksel w strefie przejścia należy do sąsiedniego prostokąta (wtedy trzeba go odrzucić). pixel = SV_Position.xy.
+// Szum z zamienionymi osiami - inny niż w przejściu LOD, żeby oba wzory się nie zgrywały. Tylko odpowiedź, bez `discard` -
+// shader odrzuca piksel raz, ze wszystkich powodów naraz (dlaczego - shared/object/lod_fade.slang).
+bool impostorCardHides(float2 pixel, float2 offset)
 {
     const float2 noise = float2(lodDitherNoise(pixel.yx), lodDitherNoise(pixel.yx * float2(1.0, 3.0) + 11.0));
-    if (!impostorCardChosen(offset, (noise - 0.5) * kImpostorBlend))
-        discard;
+    return !impostorCardChosen(offset, (noise - 0.5) * kImpostorBlend);
 }

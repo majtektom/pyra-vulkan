@@ -1,6 +1,6 @@
 import gbuffer.gbuffer_common;
 import shared.object.instancing;   // objectModel - macierz z push constants albo z bufora instancji
-import shared.object.lod_fade;     // applyLodFade - płynne przejście poziomów szczegółów
+import shared.object.lod_fade;     // objectLodFade, lodFadeHides - płynne przejście poziomów szczegółów
 import shared.object.impostor_cards;   // wybór prostokąta impostora zwróconego do kamery
 import shared.object.impostor_texel;   // odczyt atlasu impostora bez filtrowania
 import shared.material.material_data;
@@ -63,8 +63,9 @@ GBufferOutput shadeImpostor(VertexOutput input)
     surf.roughness = mat.roughnessFactor;
     surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord, normalTexel, mat.bumpIntensity);
     surf.worldPos = input.worldPos;
-    applyImpostorCard(input.position.xy, input.impostorCard);
-    if (color.a < mat.alphaMaskCutoff)
+    // Jedno odrzucenie dla trzech powodów: przejście LOD, sąsiedni prostokąt i próg alfy (shared/object/lod_fade.slang).
+    if (lodFadeHides(input.position.xy, input.lodFade) || impostorCardHides(input.position.xy, input.impostorCard)
+        || color.a < mat.alphaMaskCutoff)
         discard;
     return packGBuffer(surf);
 }
@@ -77,7 +78,6 @@ GBufferOutput shadeImpostor(VertexOutput input)
  */
 GBufferOutput fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace)
 {
-    applyLodFade(input.position.xy, input.lodFade);
     if (material().impostorCards != 0u)
         return shadeImpostor(input);
     return shadeGBuffer(input, frontFace, true);
