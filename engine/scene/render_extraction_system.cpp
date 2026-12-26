@@ -51,10 +51,9 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
     static const bool lodFade = env::flag("ENGINE_LOD_FADE").value_or(true);
     static const bool cellsEnabled = env::flag("ENGINE_RENDER_CELLS").value_or(true);
     static const bool frustumCull = env::flag("ENGINE_FRUSTUM_CULL").value_or(true);
-    static const float lodScale = [] {
-        const float s = env::number("ENGINE_LOD_SCALE").value_or(1.0f);
-        return s > 0.0f ? s : 1.0f;
-    }();
+    // Bez zmiennej mnożnik daje poziom jakości grafiki (graphics_quality.h).
+    static const float fixedLodScale = env::number("ENGINE_LOD_SCALE").value_or(0.0f);
+    const float lodScale = fixedLodScale > 0.0f ? fixedLodScale : renderer_.qualityPreset().lodScale;
     const bool hasView = scene.hasFrameView();
     const Vec3 viewPoint = scene.frameView().cameraPosition;
     const Vec3* lodView = lodEnabled && hasView ? &viewPoint : nullptr;
@@ -141,7 +140,7 @@ void RenderExtractionSystem::update(Scene& scene, float /*deltaTime*/) {
             if (tc->isActive()) {
                 const size_t prevCount = out.size();
                 const bool tessActive = renderer_.isTessellationEnabled() && renderer_.isTessellationSupported();
-                const float tessLevel = renderer_.getTessellationLevel();
+                const float tessLevel = renderer_.getTessellationLevel() * renderer_.qualityPreset().terrainTessellation;
                 tc->collectRenderPackets(out, meshManager_, tessActive, tessLevel);
                 for (size_t pi = prevCount; pi < out.size(); ++pi) {
                     resolvePacketAssetHandles(out[pi]);

@@ -372,6 +372,8 @@ void Engine::renderFrame() {
 
     // Nowe siatki statyczne: kopie z buforów pośrednich do pamięci karty - przed renderem, na tej samej kolejce.
     if (meshManager) meshManager->flushUploads();
+    // Szkło i materiały forward liczą światło same - ten sam wariant shadera co przebieg deferred.
+    if (materialSystem) materialSystem->setRareLighting(renderer->rareLightingActive());
     // Nagranie poleceń Vulkana dla tej klatki i wysłanie ich do karty.
     renderer->render(*renderScene, renderView);
 }

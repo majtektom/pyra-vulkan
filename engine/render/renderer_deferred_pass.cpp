@@ -5,8 +5,8 @@ namespace engine3d {
 
 // Część 1 na obrazie HDR sceny: oświetlenie deferred (pełny ekran), obiekty forward, wstępna głębokość przezroczystych.
 void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex) {
-    const VkViewport viewport = swapchainViewport();
-    const VkRect2D scissor = swapchainScissor();
+    const VkViewport viewport = sceneViewport();
+    const VkRect2D scissor = sceneScissor();
     // Obraz HDR tej klatki staje się celem rysowania (stara zawartość niepotrzebna - UNDEFINED, loadOp = CLEAR).
     // Ostatnio czytało go tonemapowanie (shader fragmentów) poprzedniego użycia tego slotu klatki.
     // Swapchaina tu nie dotykamy - pierwszy zapisze go tonemapowanie, więc oświetlenie nie czeka na acquire.
@@ -35,7 +35,7 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
 
     VkRenderingInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    renderingInfo.renderArea = {{0, 0}, swapchain_->extent()};
+    renderingInfo.renderArea = {{0, 0}, sceneExtent()};
     renderingInfo.layerCount = 1;
     renderingInfo.colorAttachmentCount = 1;
     renderingInfo.pColorAttachments = &swColorAttachment;
@@ -51,7 +51,7 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
     executeFeatures(cmd, view, IRenderFeature::Stage::BeforeOpaque);
 
     // Deferred lighting pass (fullscreen, reads GBuffer)
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, deferredPipeline_);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, rareLightingActive() ? deferredRarePipeline_ : deferredPipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, deferredPipelineLayout_, 0, 1, &descriptorSets_[currentFrame_], 0, nullptr);
     // Set 1 (push descriptors): G-Buffer tej klatki i mapa cieni - podane wprost, bez puli i setów na każdą klatkę.
     VkDescriptorImageInfo inputs[kGBufferAttachments + 1];
@@ -78,6 +78,14 @@ void Renderer::RendererImpl::recordLightingPass(VkCommandBuffer cmd, const Rende
     // Koniec części 1 - scena narysowana na obrazie HDR
     vkCmdEndRendering(cmd);
 }
+
+// Czy klatka potrzebuje pełnego shadera oświetlenia (podglądy powierzchni F6, śledzenie promieni, tryb bez świateł). Zwykły obraz liczy
+// odchudzony - ten sam wynik, a na słabszej karcie znacznie szybciej (shared/frame/shader_variant.slang).
+bool Renderer::RendererImpl::rareLightingActive() const {
+    return isSurfaceDebugView(debugView_) || lightClusterDebug_ || !lightingEnabled_ || rtAnyActive();
+}
+
+bool Renderer::rareLightingActive() const { return impl_->rareLightingActive(); }
 
 // Potok oświetlenia deferred: trójkąt na cały ekran, który dla każdego piksela czyta G-Buffer (pozycja, normalna,
 // kolor, materiał) i liczy światła raz na piksel - koszt nie zależy od liczby obiektów na ekranie.
@@ -107,13 +115,15 @@ void Renderer::RendererImpl::createDeferredPipeline() {
                                                        0, 0, "deferred");
     // Pełnoekranowy trójkąt bez wierzchołków, na końcu zakresu głębokości (deferred.slang). Test GREATER przepuszcza
     // tylko piksele z geometrią (głębokość < 1) - niebo odrzuca sprzęt.
-    deferredPipeline_ = vk::GraphicsPipelineBuilder()
-        .shaders(vert, frag)
+    vk::GraphicsPipelineBuilder builder;
+    builder.shaders(vert, frag)
         .cull(VK_CULL_MODE_NONE)
         .depth(true, false, VK_COMPARE_OP_GREATER)
         .colorFormat(kHdrColorFormat)
-        .depthFormat(swapchain_->depthFormat())
-        .build(device, deferredPipelineLayout_, "deferred");
+        .depthFormat(swapchain_->depthFormat());
+    deferredRarePipeline_ = builder.build(device, deferredPipelineLayout_, "deferred: wszystkie tryby");
+    deferredPipeline_ = builder.fragmentConstant(vk::kShaderConstantRareLighting, false)
+                            .build(device, deferredPipelineLayout_, "deferred");
 }
 
 } // namespace engine3d

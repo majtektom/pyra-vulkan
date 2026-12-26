@@ -6,6 +6,7 @@ import shared.sky.atmosphere_scatter;   // rozpraszanie Rayleigha i Mie - to sam
 import shared.sky.night_sky;            // gwiazdy, droga mleczna i tarcza słońca - to samo co niebo kosmosu
 import shared.math.cube_map;             // kierunki ścian mapy otoczenia (przechwycenie nieba do odbić IBL)
 import shared.frame.bindless;
+import shared.frame.shader_variant;
 
 // Niebo jest liczone z fizyki, a nie z tabeli kolorów pór dnia: kamera stoi na planecie otoczonej atmosferą, a kolor
 // każdego piksela to światło słońca rozproszone w powietrzu po drodze (Rayleigh - błękit, Mie - poświata wokół słońca).
@@ -15,7 +16,7 @@ struct SkydomePushConstants
 {
     float4 cameraPosition;  // xyz - pozycja kamery, w - ekspozycja (kolor = 1 - exp(-światło * ekspozycja))
     float time;             // Czas gry (animacja chmur)
-    float domeScale;        // Skala rozciągnięcia kopuły
+    uint cloudDetail;       // Dokładność chmur: 2 pełna, 1 bez drobnych kłębów, 0 sam kształt (poziom jakości grafiki)
     float cloudCoverage;    // Zachmurzenie [0.0 (czyste niebo) - 1.0 (całkowite zachmurzenie)]
     float cloudDrift;       // Droga chmur z wiatrem (suma prędkość x czas, liczy CPU)
     float cloudSpeed1;      // Prędkość wiatru warstwy chmur 2
@@ -32,6 +33,8 @@ struct SkydomePushConstants
     float4 cloudParams;     // x - burza 0..1, y - ilość cirrusów, z - wysokość chmur nad poziomem 0 [jednostki], w - indeks głębokości sceny (przebieg 2)
     uint captureFace;       // 0 - widok kamery; 1..6 - ściana mapy otoczenia (renderer_ibl.cpp), kierunek z cubeFaceDirection
     uint skyLutIndex;       // indeks tablicy nieba w textures[] (0xFFFFFFFF - jeszcze jej nie ma, liczymy wprost)
+    uint cloudLatticeIndex; // tekstury szumu chmur w textures[] (object/cloud_noise.h)
+    uint cloudCellsIndex;
 };
 [[vk::push_constant]] ConstantBuffer<SkydomePushConstants> push;
 
@@ -46,18 +49,57 @@ struct SkydomePushConstants
 // własny. Pod słońce brzegi świecą (rozpraszanie do przodu, "srebrna podszewka").
 // =====================================================================================
 
+// Szum chmur z tekstur policzonych raz na CPU (object/cloud_noise.h) - te same wzory co valueNoise2, fbm2 i smoothWorley2
+// z noise.slang, ale bez liczenia losowych wartości w każdym pikselu (kilkadziesiąt takich na piksel chmury).
+static const float kCloudLattice = 256.0;   // węzłów na bok tekstury siatki
+static const float kCloudCellTile = 32.0;   // komórek na bok tekstury kłębów
+
+// Szum wartości 0..1: cztery węzły jednym odczytem (Gather), gładka interpolacja w shaderze - dokładna także wtedy, gdy
+// jedna komórka zajmuje pół ekranu (filtr tekstury ma tylko 256 stopni i dawałby widoczne schodki).
+float cloudNoise(float2 p)
+{
+    const float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    // Punkt styku czterech tekseli; kolejność Gather: (0,1) (1,1) (1,0) (0,0).
+    const float4 v = textures[push.cloudLatticeIndex].GatherRed(globalSampler, (i + 1.0) / kCloudLattice);
+    return lerp(lerp(v.w, v.z, f.x), lerp(v.x, v.y, f.x), f.y);
+}
+
+// Suma oktaw - jak fbm2.
+float cloudFbm(float2 p, int octaves)
+{
+    const float2x2 rot = float2x2(0.8, 0.6, -0.6, 0.8);
+    float val = 0.0, amp = 0.5, freq = 1.0;
+    for (int i = 0; i < octaves; i++)
+    {
+        val += amp * cloudNoise(p * freq);
+        freq *= 2.3;
+        amp *= 0.5;
+        p = mul(p, rot) * 1.3;
+    }
+    return val;
+}
+
+// Gładki szum komórkowy - jak smoothWorley2(p, 6).
+float cloudCells(float2 p)
+{
+    return textures[push.cloudCellsIndex].SampleLevel(globalSampler, p / kCloudCellTile, 0).r;
+}
+
 // Zniekształcenie dziedziny cumulusów: punkt uv warstwy (jednostki = skala chmur) przesunięty wolnozmiennym szumem -
 // kręte, nieregularne plamy zamiast okrągłych. Powoli się zmienia w czasie t (chmury "żyją").
 float2 cumulusWarp(float2 uv, float t)
 {
-    float2 warp = float2(fbm2(uv * 0.6 + float2(t * 0.003, 1.7), 4), fbm2(uv * 0.6 + float2(5.2, t * 0.002), 4));
+    const int octaves = push.cloudDetail == 0u ? 2 : 4;
+    float2 warp = float2(cloudFbm(uv * 0.6 + float2(t * 0.003, 1.7), octaves), cloudFbm(uv * 0.6 + float2(5.2, t * 0.002), octaves));
     return uv + (warp - 0.5) * 0.55;
 }
 
 // Gęstość cumulusów 0..1 w punkcie q po zniekształceniu (cumulusWarp). coverage - zachmurzenie, storm - burza.
 float cumulusDensity(float2 q, float coverage, float storm)
 {
-    float shape = fbm2(q * 0.8, 5);                                   // duże formy
+    float shape = cloudFbm(q * 0.8, 5);                                   // duże formy
     float cov = saturate(coverage + storm * 0.3);
     if (cov <= 0.0) return 0.0;   // czyste niebo
     float threshold = lerp(0.70, 0.32, cov);
@@ -68,8 +110,10 @@ float cumulusDensity(float2 q, float coverage, float storm)
     float base = shape * 0.66;
     if (base + 0.34 <= threshold) return 0.0;
     if ((base - threshold) * gain >= 1.0) return smoothstep(0.0, 0.1, cov);
-    float billow = saturate(1.0 - smoothWorley2(q * 2.2 + 3.1, 6.0));  // kłęby (gładkie kopułki)
-    float puffs = saturate(1.0 - smoothWorley2(q * 5.3 + 7.7, 6.0));   // drobne kopułki na brzegach
+    // Słabsza karta dostaje zamiast niego średnią jego wartość.
+    float billow = 0.6, puffs = 0.6;
+    if (push.cloudDetail >= 1u) billow = saturate(1.0 - cloudCells(q * 2.2 + 3.1));  // kłęby (gładkie kopułki)
+    if (push.cloudDetail >= 2u) puffs = saturate(1.0 - cloudCells(q * 5.3 + 7.7));   // drobne kopułki na brzegach
     float n = base + billow * 0.24 + puffs * 0.10;
     float d = saturate((n - threshold) * gain);
     // Sam próg przepuszcza przy zerowym zachmurzeniu pojedyncze kłęby - poniżej 0,1 chmury rzedną do zera.
@@ -80,8 +124,8 @@ float cumulusDensity(float2 q, float coverage, float storm)
 float cirrusDensity(float2 uv, float t)
 {
     float2 s = float2(uv.x * 0.25, uv.y * 2.2);
-    float streak = fbm2(s + fbm2(s * 0.7 + t * 0.002, 3) * 1.6, 5);
-    float holes = fbm2(uv * 0.5 + 9.0, 3);
+    float streak = cloudFbm(s + cloudFbm(s * 0.7 + t * 0.002, 3) * 1.6, 5);
+    float holes = cloudFbm(uv * 0.5 + 9.0, 3);
     return saturate((streak - 0.52) * 3.2) * smoothstep(0.35, 0.6, holes);
 }
 
@@ -126,24 +170,21 @@ struct VertexOutput
 {
     float4 position : SV_Position;
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
+    // Światło słońca po przejściu przez powietrze - zależy tylko od klatki, więc liczy je raz shader wierzchołków, nie każdy piksel.
+    [[vk::location(1)]] nointerpolation float3 sunLight : TEXCOORD1;    // na wysokości kamery (tarcza słońca)
+    [[vk::location(2)]] nointerpolation float3 cloudSun : TEXCOORD2;    // na wysokości cumulusów
+    [[vk::location(3)]] nointerpolation float3 highSun : TEXCOORD3;     // na wysokości cirrusów
 };
 
 struct FragmentInput
 {
     float4 position : SV_Position;
     [[vk::location(0)]] float2 ndc : TEXCOORD0;
+    // Światło słońca po przejściu przez powietrze - zależy tylko od klatki, więc liczy je raz shader wierzchołków, nie każdy piksel.
+    [[vk::location(1)]] nointerpolation float3 sunLight : TEXCOORD1;    // na wysokości kamery (tarcza słońca)
+    [[vk::location(2)]] nointerpolation float3 cloudSun : TEXCOORD2;    // na wysokości cumulusów
+    [[vk::location(3)]] nointerpolation float3 highSun : TEXCOORD3;     // na wysokości cirrusów
 };
-
-// Trójkąt na cały ekran na samym końcu zakresu głębokości - niebo widać tylko tam, gdzie nic nie narysowano.
-VertexOutput vertexMain(uint vid : SV_VertexID)
-{
-    VertexOutput o;
-    float2 uv = float2((vid << 1) & 2, vid & 2);
-    o.ndc = uv * 2.0 - 1.0;
-    // Na samym końcu zakresu głębi: teren i obiekty zasłaniają niebo (test LESS_OR_EQUAL, niebo nie zapisuje głębi).
-    o.position = float4(o.ndc, 0.999999, 1.0);
-    return o;
-}
 
 // Powietrze planety z push constants (kamera na wysokości skyMisc.y nad poziomem 0).
 AtmosphereLayer skyAir()
@@ -157,6 +198,25 @@ AtmosphereLayer skyAir()
     air.mieG = push.rayleighG.w;
     air.center = float3(0.0, -(air.radius + push.skyMisc.y), 0.0);
     return air;
+}
+
+// Trójkąt na cały ekran na samym końcu zakresu głębokości - niebo widać tylko tam, gdzie nic nie narysowano.
+VertexOutput vertexMain(uint vid : SV_VertexID)
+{
+    VertexOutput o;
+    float2 uv = float2((vid << 1) & 2, vid & 2);
+    o.ndc = uv * 2.0 - 1.0;
+    // Na samym końcu zakresu głębi: teren i obiekty zasłaniają niebo (test LESS_OR_EQUAL, niebo nie zapisuje głębi).
+    o.position = float4(o.ndc, 0.999999, 1.0);
+    const AtmosphereLayer air = skyAir();
+    const float sunY = normalize(float3(push.sunDirX, push.sunDirY, push.sunDirZ)).y;
+    // Słońce widziane z wysokości chmur: tam zachodzi później niż przy ziemi, więc o zmierzchu chmury jeszcze świecą
+    // pomarańczowo, gdy na dole jest już szaro.
+    const float cloudAltitude = push.skyMisc.y + push.cloudParams.z * max(push.skyMisc.w, 1e-4);
+    o.sunLight = sunTransmittance(air, push.skyMisc.y, sunY);
+    o.cloudSun = sunTransmittance(air, cloudAltitude, sunY + 0.03) * smoothstep(-0.14, 0.04, sunY) * 1.3;
+    o.highSun = sunTransmittance(air, push.skyMisc.y + 9000.0, sunY) * smoothstep(-0.16, 0.02, sunY);
+    return o;
 }
 
 // Gdzie promień z kamery trafia w planetę (1e12 - nie trafia, widać niebo aż do końca atmosfery).
@@ -246,17 +306,12 @@ float nearestCloudDistance(float3 dir)
 
 // Chmury wzdłuż promienia dir, tylko bliżej niż maxDist (dalej zasłania je teren). Wynik: rgb - światło chmur
 // (już pomnożone przez ich krycie), a - krycie (ile tła zasłaniają). sky - kolor nieba w tym kierunku (światło
-// otoczenia i zamglenie dalekich chmur).
-float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, float maxDist)
+// otoczenia i zamglenie dalekich chmur), cloudSun i highSun - światło słońca na wysokości cumulusów i cirrusów.
+float4 cloudLayers(float3 dir, float3 sunDir, float3 cloudSun, float3 highSun, float3 sky, float maxDist)
 {
     float storm = push.cloudParams.x;
     float curve = cloudCurve();
     float cosSun = dot(dir, sunDir);
-    // Słońce widziane z wysokości chmur: tam zachodzi później niż przy ziemi, więc o zmierzchu chmury jeszcze świecą
-    // pomarańczowo, gdy na dole jest już szaro.
-    float cloudAltitude = push.skyMisc.y + push.cloudParams.z * max(push.skyMisc.w, 1e-4);
-    float3 cloudSun = sunTransmittance(air, cloudAltitude, sunDir.y + 0.03) * smoothstep(-0.14, 0.04, sunDir.y) * 1.3;
-    float3 sunLight = sunTransmittance(air, push.skyMisc.y, sunDir.y);
     // Światło nieba na chmurach: kolor nieba w tym kierunku plus odrobina nocnej poświaty.
     float3 skyAmbient = sky * 0.65 + float3(0.008, 0.009, 0.014);
     float2 wind = float2(1.0, 0.35) * push.cloudDrift * 6.0;   // przesunięcie warstwy [jednostki]
@@ -275,9 +330,13 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
     float2 flashAt = (float2(hash21(float2(slot, 11.0)), hash21(float2(slot, 23.0))) - 0.5) * 3.0;
     float2 camUv = (push.cameraPosition.xz + wind) / max(push.cloudScale0, 1.0);
     bool aboveClouds = push.cameraPosition.y > push.cloudParams.z * 1.2;   // znad chmur składamy od wierzchu
-    [unroll] for (int k = 0; k < 3; ++k)
+    // Mniej przekrojów na niższej jakości: 2 - spód i wierzch, 1 - sam spód, także znad chmur: ma
+    // pełny kształt chmury, a wierzch jest celowo mniejszy (sam wierzch gubiłby z góry większość chmur).
+    const int slices = int(push.cloudDetail) + 1;
+    const float sliceStep = slices > 2 ? 0.5 : 1.0;
+    for (int k = 0; k < slices; ++k)
     {
-        float frac01 = aboveClouds ? 1.0 - k * 0.5 : k * 0.5;   // 0 - spód, 1 - wierzch
+        float frac01 = aboveClouds && slices > 1 ? 1.0 - k * sliceStep : k * sliceStep;   // 0 - spód, 1 - wierzch
         float layerH = push.cloudParams.z * (1.0 + 0.35 * frac01 * (1.0 + storm));   // burzowe są wyższe (kowadło)
         if (!cloudLayerHit(dir, layerH, curve, hitPos, tHit, grazing) || tHit > maxDist) continue;
         float2 uv = (hitPos.xz + wind) / max(push.cloudScale0, 1.0);
@@ -302,7 +361,7 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
         // Spód chmury burzowej nie jest jednolity: ciemniejsze i jaśniejsze płaty.
         if (storm > 0.0)   // bez burzy mnożnik i tak wynosi 1 - nie liczymy szumu
         {
-            float mottle = smoothstep(0.3, 0.7, fbm2(uv * 1.7 + float2(push.time * 0.004, 2.3), 4));
+            float mottle = smoothstep(0.3, 0.7, cloudFbm(uv * 1.7 + float2(push.time * 0.004, 2.3), 4));
             col *= lerp(1.0, 0.45 + 1.1 * mottle, storm * smoothstep(0.3, 0.9, d) * (1.0 - frac01));
         }
         // Błyskawica: w burzy czasem rozświetla chmury od środka (silniej grube miejsca).
@@ -321,7 +380,6 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
     {
         float2 uv = (hitPos.xz + wind * 2.0) / max(push.cloudScale1 * 4.0, 1.0);
         float c = cirrusDensity(uv, push.time) * push.cloudParams.y * (1.0 - storm * 0.7);
-        float3 highSun = sunTransmittance(air, push.skyMisc.y + 9000.0, sunDir.y) * smoothstep(-0.16, 0.02, sunDir.y);
         float3 col = highSun * (0.55 + 1.6 * phaseHG(cosSun, 0.5)) + skyAmbient;
         float haze = 1.0 - exp(-tHit / (push.cloudParams.z * 20.0));   // daleko toną w niebie
         float alpha = saturate(c * 0.7) * smoothstep(0.0, 0.03, grazing);
@@ -331,23 +389,37 @@ float4 cloudLayers(float3 dir, float3 sunDir, AtmosphereLayer air, float3 sky, f
     return float4(light, 1.0 - T);
 }
 
-/**
- * @brief Przebieg 1 - niebo (tło sceny, przed obiektami).
- *
- * 1. Kolor nieba z rozpraszania w atmosferze (wspólne z atmosferą planet w 13_space).
- * 2. Gwiazdy i droga mleczna prześwitują przez ciemne niebo (jasne niebo je zasłania - oko się do niego przyzwyczaja).
- * 3. Tarcza słońca w barwie światła, które przeszło przez powietrze (czerwona przy horyzoncie).
- * 4. Chmury (cumulusy, cirrusy, burza) - te, które leżą w tle.
- * 5. Przy horyzoncie przejście w kolor mgły sceny.
- * Chmury przed terenem (np. widziane znad nich) rysuje przebieg 2 - fragmentClouds.
- */
-float4 fragmentMain(FragmentInput input) : SV_Target0
+// Kierunek patrzenia przez punkt ekranu ndc (-1..1).
+float3 cameraRay(float2 ndc)
+{
+    const float4 nearPoint = mul(invViewProj, float4(ndc, 0.0, 1.0));
+    return normalize(nearPoint.xyz / nearPoint.w - push.cameraPosition.xyz);
+}
+
+// Jak mocno widać niebo nocne (0..1): jasne niebo zasłania gwiazdy, a przy horyzoncie gasi je gruba warstwa powietrza.
+float nightVisibility(float3 sky, float3 viewDir)
+{
+    const float skyBright = saturate(dot(sky, float3(0.3, 0.5, 0.2)) * 9.0);
+    return (1.0 - skyBright) * smoothstep(-0.02, 0.12, viewDir.y);
+}
+
+// Wielkość piksela jako zmiana kierunku patrzenia - od niej zależy wielkość gwiazd (pochodne: wołać poza if).
+float starPixel(float3 viewDir)
+{
+    return length(fwidth(viewDir)) * 0.8;
+}
+
+// Niebo w kierunku rayDir: kolor bez tarczy słońca, a w alfie - jaka część światła tarczy dociera do kamery (zasłaniają ją
+// planeta, chmury i zamglony horyzont). Dzięki temu tarczę można dołożyć osobno, w innej rozdzielczości.
+//
+// 1. Kolor nieba z rozpraszania w atmosferze (wspólne z atmosferą planet w 13_space).
+// 2. Gwiazdy i droga mleczna prześwitują przez ciemne niebo (jasne niebo je zasłania - oko się do niego przyzwyczaja).
+// 3. Chmury (cumulusy, cirrusy, burza) - te, które leżą w tle.
+// 4. Przy horyzoncie przejście w kolor mgły sceny.
+// withStars = false: bez gwiazd (sama droga mleczna) - niebo w połowie rozdzielczości, gwiazdy dokłada fragmentUpscale.
+float4 skyWithoutSun(FragmentInput input, float3 rayDir, bool withStars)
 {
     float3 sunDir = normalize(float3(push.sunDirX, push.sunDirY, push.sunDirZ));
-    float4 nearPoint = mul(invViewProj, float4(input.ndc, 0.0, 1.0));
-    float3 rayDir = normalize(nearPoint.xyz / nearPoint.w - push.cameraPosition.xyz);
-    // Przechwycenie do mapy otoczenia: kierunek z numeru ściany sześcianu zamiast z macierzy kamery.
-    if (push.captureFace != 0u) rayDir = normalize(cubeFaceDirection(push.captureFace - 1u, input.ndc));
     // Pod horyzontem (gdy teren czegoś nie zasłania) widać dalszy ciąg zamglonego horyzontu, lekko przygaszony -
     // jak daleka równina albo morze, a nie czarną dziurę.
     float belowHorizon = saturate(-rayDir.y * 6.0);
@@ -358,23 +430,25 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
     float3 sky = skyColor(air, viewDir, sunDir, tGround);
 
     // Niebo nocne: gwiazdy widać tylko tam, gdzie niebo jest ciemne.
-    float skyBright = saturate(dot(sky, float3(0.3, 0.5, 0.2)) * 9.0);
-    float pixel = length(fwidth(viewDir)) * 0.8;
-    // W dzień (skyBright = 1) mnożnik jest zerem - gwiazd i drogi mlecznej (szum 3D) nie liczymy.
-    float3 night = skyBright < 1.0 ? nightSky(viewDir, pixel, push.skyMisc.x, push.skyMisc.z) * (1.0 - skyBright) : float3(0, 0, 0);
-    night *= smoothstep(-0.02, 0.12, viewDir.y);   // przy horyzoncie gruba warstwa powietrza gasi gwiazdy
-    float3 result = sky + night;
-
-    // Słońce w barwie światła po przejściu przez powietrze (przy horyzoncie czerwone i przygaszone).
-    float3 sunLight = sunTransmittance(air, push.skyMisc.y, sunDir.y);
-    float sunVisible = tGround > 1e11 ? 1.0 : 0.0;   // tarcza pod horyzontem jest zasłonięta przez planetę
-    result += sunDisc(viewDir, sunDir, push.sunRadius) * sunLight * 0.9 * sunVisible;
+    const float nightVisible = nightVisibility(sky, viewDir);
+    const float pixel = starPixel(viewDir);
+    float3 night = float3(0.0, 0.0, 0.0);
+    // W dzień mnożnik jest zerem - gwiazd i drogi mlecznej (szum 3D) nie liczymy.
+    if (kNightSky && nightVisible > 0.0)
+    {
+        night = milkyWay(viewDir, push.skyMisc.x, push.skyMisc.z);
+        if (withStars) night += starField(viewDir, pixel, push.skyMisc.x);
+        night *= nightVisible;
+    }
 
     // Chmury (prawdziwy kierunek - znad chmur widać je też pod horyzontem).
-    float4 clouds = cloudLayers(rayDir, sunDir, air, sky, 1e12);
-    result = result * (1.0 - clouds.a) + clouds.rgb;
+    float4 clouds = cloudLayers(rayDir, sunDir, input.cloudSun, input.highSun, sky, 1e12);
+    float3 result = (sky + night) * (1.0 - clouds.a) + clouds.rgb;
+    float sunVisible = tGround > 1e11 ? 1.0 - clouds.a : 0.0;   // tarcza pod horyzontem jest zasłonięta przez planetę
 
-    result *= lerp(1.0, 0.75, belowHorizon);
+    float dim = lerp(1.0, 0.75, belowHorizon);
+    result *= dim;
+    sunVisible *= dim;
 
     if (fogEnabled != 0u)
     {
@@ -384,9 +458,84 @@ float4 fragmentMain(FragmentInput input) : SV_Target0
         float skyFogFactor = saturate(1.0 - max(rayDir.y, 0.0) / horizonThickness);
         skyFogFactor = pow(skyFogFactor, 3.0);
         result = lerp(result, fogColor.rgb, skyFogFactor);
+        sunVisible *= 1.0 - skyFogFactor;
     }
+    return float4(result, sunVisible);
+}
 
-    return float4(result, 1.0);
+// Tarcza słońca w barwie światła po przejściu przez powietrze (przy horyzoncie czerwona i przygaszona).
+float3 sunInDirection(FragmentInput input, float3 rayDir)
+{
+    const float3 sunDir = normalize(float3(push.sunDirX, push.sunDirY, push.sunDirZ));
+    const float3 viewDir = normalize(float3(rayDir.x, max(rayDir.y, 0.002), rayDir.z));
+    return sunDisc(viewDir, sunDir, push.sunRadius) * input.sunLight * 0.9;
+}
+
+/**
+ * @brief Przebieg 1 - niebo (tło sceny, przed obiektami): skyWithoutSun + tarcza słońca, piksel po pikselu.
+ * Chmury przed terenem (np. widziane znad nich) rysuje przebieg 2 - fragmentClouds.
+ */
+float4 fragmentMain(FragmentInput input) : SV_Target0
+{
+    float3 rayDir = cameraRay(input.ndc);
+    // Przechwycenie do mapy otoczenia: kierunek z numeru ściany sześcianu zamiast z macierzy kamery.
+    if (push.captureFace != 0u) rayDir = normalize(cubeFaceDirection(push.captureFace - 1u, input.ndc));
+    const float4 sky = skyWithoutSun(input, rayDir, true);
+    return float4(sky.rgb + sunInDirection(input, rayDir) * sky.a, 1.0);
+}
+
+/**
+ * @brief Niebo na karcie bez VRS, krok 1: obraz w połowie rozdzielczości (SkydomeRenderer::beforeLighting).
+ *
+ * Kolor nieba i chmur zmienia się łagodnie, więc 4 razy mniej pikseli prawie nie zmienia obrazu. Liczymy tylko tam, gdzie
+ * niebo będzie widać: krok 2 czyta ten obraz dwuliniowo, więc piksel małego obrazu wpływa na 4 x 4 piksele ekranu -
+ * jeśli wszystkie zajmuje geometria, jest zbędny. push.cloudParams.w = głębokość z G-Buffera (0 - tło).
+ */
+float4 fragmentHalf(FragmentInput input) : SV_Target0
+{
+    Texture2D sceneDepth = textures[(uint)push.cloudParams.w];
+    uint w, h;
+    sceneDepth.GetDimensions(w, h);
+    const float2 size = float2(w, h);
+    // Styk czterech pikseli ekranu, które pokrywa ten piksel; każdy Gather bierze 2 x 2 piksele wokół podanego punktu.
+    const float2 center = floor(input.position.xy) * 2.0 + 1.0;
+    // Punkty blisko brzegu ekranu przycięte - wspólny sampler powtarza obraz z drugiej strony.
+    const float2 lo = max(center - 1.0, 1.0) / size;
+    const float2 hi = min(center + 1.0, size - 1.0) / size;
+    const float4 covered = min(min(sceneDepth.GatherRed(globalSampler, lo), sceneDepth.GatherRed(globalSampler, hi)),
+                               min(sceneDepth.GatherRed(globalSampler, float2(lo.x, hi.y)),
+                                   sceneDepth.GatherRed(globalSampler, float2(hi.x, lo.y))));
+    if (min(min(covered.x, covered.y), min(covered.z, covered.w)) > 0.0)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    // Środek bloku 2 x 2 piksele ekranu (przy nieparzystym rozmiarze mały obraz wystaje za brzeg).
+    return skyWithoutSun(input, cameraRay(center / size * 2.0 - 1.0), false);
+}
+
+/**
+ * @brief Krok 2: mały obraz nieba rozciągnięty na ekran; tarcza słońca i gwiazdy liczone tutaj, więc są ostre. Alfa małego obrazu
+ * mówi, ile ich światła przepuszczają chmury i mgła.
+ * push.cloudParams.w = obraz z kroku 1.
+ */
+float4 fragmentUpscale(FragmentInput input) : SV_Target0
+{
+    Texture2D halfSky = textures[(uint)push.cloudParams.w];
+    uint w, h;
+    halfSky.GetDimensions(w, h);
+    const float2 size = float2(w, h);
+    const float2 uv = clamp(input.position.xy * 0.5, 0.5, size - 0.5) / size;   // bez zawijania na brzegach
+    const float4 sky = halfSky.SampleLevel(globalSampler, uv, 0.0);
+    const float3 rayDir = cameraRay(input.ndc);
+    float3 points = sunInDirection(input, rayDir);
+    if (kNightSky)
+    {
+        const float3 viewDir = normalize(float3(rayDir.x, max(rayDir.y, 0.002), rayDir.z));
+        const float pixel = starPixel(viewDir);
+        float tGround;
+        const float3 sunDir = normalize(float3(push.sunDirX, push.sunDirY, push.sunDirZ));
+        const float visible = nightVisibility(skyColor(skyAir(), viewDir, sunDir, tGround), viewDir);
+        if (visible > 0.0) points += starField(viewDir, pixel, push.skyMisc.x) * visible;
+    }
+    return float4(sky.rgb + points * sky.a, 1.0);
 }
 
 /**
@@ -411,7 +560,7 @@ float4 fragmentClouds(FragmentInput input) : SV_Target0
     AtmosphereLayer air = skyAir();
     float tGround;
     float3 sky = skyColor(air, normalize(float3(rayDir.x, max(rayDir.y, 0.002), rayDir.z)), sunDir, tGround);
-    float4 clouds = cloudLayers(rayDir, sunDir, air, sky, sceneDist);
+    float4 clouds = cloudLayers(rayDir, sunDir, input.cloudSun, input.highSun, sky, sceneDist);
     if (clouds.a < 0.002) discard;
     return clouds;
 }

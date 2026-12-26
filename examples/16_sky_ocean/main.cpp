@@ -144,6 +144,7 @@ int main() {
     // Silnik mógł już włączyć RT zmiennymi środowiskowymi - panel zaczyna od tego stanu.
     Renderer* renderer = engine.getRenderer();
     if (renderer->rayTracedReflections() && renderer->rayTracingSupported()) settings.reflections = Reflections::RayTraced;
+    settings.quality = renderer->graphicsQuality();   // dobrana do karty albo z ENGINE_QUALITY
     settings.rtLighting = renderer->rayTracedLighting() && renderer->rayTracingSupported();
 
     auto skydome = addSkydome(renderer);
@@ -158,6 +159,16 @@ int main() {
         keepCameraAboveWaves(engine, ocean->config(), settings.ocean);
         ocean->setConfig(settings.ocean);
         ocean->setReflectionsEnabled(settings.reflections != Reflections::SkyOnly);
+        // Zmiana poziomu tworzy od nowa obrazy sceny, więc tylko gdy gracz wybrał inny (suwaki wołają tę funkcję bez przerwy).
+        if (settings.quality != renderer->graphicsQuality()) {
+            renderer->setGraphicsQuality(settings.quality);
+            settings.quality = renderer->graphicsQuality();   // ENGINE_QUALITY wygrywa z listą
+        }
+        // Niska jakość (domyślna na zintegrowanej karcie) wyłącza odbicia sceny w wodzie. Tutaj są głównym tematem, więc decyduje
+        // lista w panelu; reszta poziomu (rozdzielczość, chmury) zostaje.
+        GraphicsQualityPreset quality = renderer->qualityPreset();
+        quality.waterReflections = settings.reflections != Reflections::SkyOnly;
+        renderer->setQualityPreset(quality);
         renderer->setRayTracedReflections(settings.reflections == Reflections::RayTraced);
         renderer->setRayTracedLighting(settings.rtLighting);
         lamps.setEnabled(settings.lamps);

@@ -4,8 +4,8 @@ namespace engine3d {
 
 // Część 2: ocean i obiekty przezroczyste (głębokość tylko do odczytu).
 void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex) {
-    const VkViewport viewport = swapchainViewport();
-    const VkRect2D scissor = swapchainScissor();
+    const VkViewport viewport = sceneViewport();
+    const VkRect2D scissor = sceneScissor();
     // Część 2: dalej na obrazie HDR sceny - ocean, przezroczyste, mgła wolumetryczna.
     VkRenderingAttachmentInfo swColorAttachment2{};
     swColorAttachment2.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -25,7 +25,7 @@ void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const Re
 
     VkRenderingInfo renderingInfo2{};
     renderingInfo2.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    renderingInfo2.renderArea = {{0, 0}, swapchain_->extent()};
+    renderingInfo2.renderArea = {{0, 0}, sceneExtent()};
     renderingInfo2.layerCount = 1;
     renderingInfo2.colorAttachmentCount = 1;
     renderingInfo2.pColorAttachments = &swColorAttachment2;
@@ -47,23 +47,22 @@ void Renderer::RendererImpl::recordTransparentPass(VkCommandBuffer cmd, const Re
 // Warstwa zaczyna od przezroczystej czerni (0,0,0,0); mieszanie Alpha zostawia w niej kolor przemnożony przez alfę
 // i pokrycie, a przebieg końcowy (tonemap.slang) nakłada ją na scenę. Dzięki temu GUI nie przechodzi przez krzywą
 // tonemapowania i ma na ekranie HDR jasność bieli papieru. Zwraca false, gdy nie ma żadnej aktywnej nakładki.
-bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex) {
+bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const RenderView& view) {
     if (!hasActiveFeature(IRenderFeature::Stage::Overlay)) return false;
-    const VkViewport viewport = swapchainViewport();
-    const VkRect2D scissor = swapchainScissor();
+    const VkViewport viewport = fullViewport(extent());
+    const VkRect2D scissor = {{0, 0}, extent()};
     // Warstwa GUI: stara zawartość niepotrzebna (UNDEFINED, loadOp = CLEAR); ostatnio czytał ją przebieg końcowy.
-    // Głębia: z "tylko do odczytu" (próbkował ją ocean) znowu zapisywalna - GUI rysuje z testem głębokości.
+    // Głębia: własna, w rozmiarze ekranu (głębia sceny bywa mniejsza) - GUI rysuje z testem głębokości.
     const vk::ImageBarrier toOverlay[2] = {
         {.image = uiImages_[currentFrame_].handle(),
          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
          .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
          .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT},
-        {.image = swapchain_->depthImage(imageIndex),
-         .oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-         .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-         .srcAccess = VK_ACCESS_2_NONE,
+        {.image = uiDepthImage_.handle(),
+         .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+         .srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+         .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,   // GUI poprzedniej klatki
          .dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
          .dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
          .aspect = VK_IMAGE_ASPECT_DEPTH_BIT},
@@ -72,7 +71,7 @@ bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const Render
 
     VkRenderingAttachmentInfo overlayDepthAttachment{};
     overlayDepthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    overlayDepthAttachment.imageView = swapchain_->depthImageView(imageIndex);
+    overlayDepthAttachment.imageView = uiDepthView_;
     overlayDepthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     overlayDepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     overlayDepthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -88,7 +87,7 @@ bool Renderer::RendererImpl::recordOverlayPass(VkCommandBuffer cmd, const Render
 
     VkRenderingInfo overlayInfo{};
     overlayInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    overlayInfo.renderArea = {{0, 0}, swapchain_->extent()};
+    overlayInfo.renderArea = {{0, 0}, extent()};
     overlayInfo.layerCount = 1;
     overlayInfo.colorAttachmentCount = 1;
     overlayInfo.pColorAttachments = &overlayColorAttachment;

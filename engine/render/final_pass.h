@@ -26,7 +26,8 @@ class VulkanContext;
 struct FinalPassInputs {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkImageView target = VK_NULL_HANDLE;   // obraz swapchaina
-    VkExtent2D size{};
+    VkExtent2D size{};                     // ekran
+    VkExtent2D sceneSize{};                // obraz sceny; mniejszy od ekranu - shader go powiększa
     OutputColorSpace colorSpace = OutputColorSpace::Sdr;
     VkImageView scene = VK_NULL_HANDLE;
     VkImageView ui = VK_NULL_HANDLE;       // GUI: kolor przemnożony przez alfę
@@ -67,7 +68,10 @@ private:
     VulkanSampler nearestSampler_;   // mapy cieni w podglądzie - bez porównywania głębokości
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    // Warianty (shared/frame/shader_variant.slang): zwykły obraz w rozdzielczości ekranu, powiększany oraz pełny - podglądy i ekran HDR.
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipeline upscalePipeline_ = VK_NULL_HANDLE;
+    VkPipeline rarePipeline_ = VK_NULL_HANDLE;
     VkFormat targetFormat_ = VK_FORMAT_UNDEFINED;   // format, dla którego zbudowano potok
 
     ToneMapping toneMapping_ = ToneMapping::None;

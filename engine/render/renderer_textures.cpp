@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "core/env.h"
 #include "render/backend/vulkan_resources.h"
 
 namespace engine3d {
@@ -512,6 +513,12 @@ void Renderer::RendererImpl::destroySolidTexture(SolidTexture& t) {
 // Tekstury 1x1 używane, gdy materiał nie ma swojej: biała (kolor), płaska normalna, ORM (bez zasłonięcia, szorstka,
 // niemetaliczna), czarna.
 void Renderer::RendererImpl::createDefaultTextures() {
+    // ENGINE_ANISOTROPY=1|2|4|8|16 - porównanie kosztu i ostrości tekstur widzianych z ukosa.
+    if (const auto level = env::integer("ENGINE_ANISOTROPY")) {
+        textureFilter_ = *level >= 16 ? TextureFilter::Anisotropic16x : *level >= 8 ? TextureFilter::Anisotropic8x
+                       : *level >= 4  ? TextureFilter::Anisotropic4x  : *level >= 2 ? TextureFilter::Anisotropic2x
+                                                                                   : TextureFilter::Trilinear;
+    }
     VkDevice device = vulkanContext_->device();
     const uint8_t white[4] = {255, 255, 255, 255};
     const uint8_t flatNormal[4] = {128, 128, 255, 255};   // normalna (0,0,1) w przestrzeni stycznej
@@ -533,6 +540,11 @@ void Renderer::RendererImpl::createDefaultTextures() {
     registerTextureInBindless("default_normal", defaultNormalTex_.view, defaultNormalTex_.sampler, layout);
     registerTextureInBindless("default_orm", defaultOrmTex_.view, defaultOrmTex_.sampler, layout);
     registerTextureInBindless("default_black", defaultBlackTex_.view, defaultBlackTex_.sampler, layout);
+    // Shadery znają te numery na pamięć (sampleOrSolid w shared/frame/bindless.slang) i nie czytają takich tekstur wcale.
+    if (getTextureIndex("default") != 0 || getTextureIndex("default_normal") != 1 || getTextureIndex("default_orm") != 2 ||
+        getTextureIndex("default_black") != 3) {
+        throw std::runtime_error("tekstury domyślne muszą być pierwszymi czterema w tablicy bindless");
+    }
 }
 
 } // namespace engine3d

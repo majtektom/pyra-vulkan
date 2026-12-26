@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/types.h"
+#include "render/graphics_quality.h"
 
 namespace engine3d {
 class GuiMgr;
@@ -32,6 +33,7 @@ struct DemoSettings {
     float cloudHeight = 1500.0f; // wysokość chmur [m]
     float cloudSpeed = 4.0f;     // prędkość chmur [m/s]
     Reflections reflections = Reflections::Screen;
+    engine3d::GraphicsQuality quality = engine3d::GraphicsQuality::High;   // na starcie aplikacja wpisuje poziom dobrany do karty
     bool rtLighting = false;     // światło otoczenia śledzeniem promieni (teren)
     bool lamps = true;           // pochodnie i halogeny na brzegu zatoki
     // Wybrane pozycje list gotowych ustawień; kCustom - coś zmieniono suwakiem.
@@ -100,6 +102,7 @@ private:
     engine3d::GuiStaticText* seaState_ = nullptr;
     engine3d::GuiStaticText* seaWind_ = nullptr;
     engine3d::GuiComboBox* reflections_ = nullptr;
+    engine3d::GuiComboBox* quality_ = nullptr;
     engine3d::GuiCheckBox* lamps_ = nullptr;
     engine3d::GuiCheckBox* rtLighting_ = nullptr;
 };

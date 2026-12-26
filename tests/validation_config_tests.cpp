@@ -23,13 +23,16 @@ int main() {
         require(!disallowed.enabled && !disallowed.synchronization, "API false disables all validation");
         ValidationLayerSettings settings(true);
         const auto* info = settings.info();
-        require(info->sType == VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT && info->settingCount == 1,
-                "one explicit layer setting is passed to Vulkan");
+        require(info->sType == VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT && info->settingCount == 2,
+                "both explicit layer settings are passed to Vulkan");
         const auto& setting = info->pSettings[0];
         require(std::strcmp(setting.pLayerName, "VK_LAYER_KHRONOS_validation") == 0 &&
                 std::strcmp(setting.pSettingName, "validate_sync") == 0 &&
                 setting.type == VK_LAYER_SETTING_TYPE_BOOL32_EXT && setting.valueCount == 1 &&
                 *static_cast<const VkBool32*>(setting.pValues) == VK_TRUE, "enable SyncVal through layer settings");
+        const auto& shaders = info->pSettings[1];
+        require(std::strcmp(shaders.pSettingName, "syncval_shader_accesses_heuristic") == 0 &&
+                *static_cast<const VkBool32*>(shaders.pValues) == VK_TRUE, "SyncVal tracks shader accesses, too");
         ValidationLayerSettings off(false);
         require(*static_cast<const VkBool32*>(off.info()->pSettings[0].pValues) == VK_FALSE,
                 "sync off is explicit, too");

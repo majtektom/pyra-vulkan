@@ -57,7 +57,7 @@ void Renderer::RendererImpl::copySceneColorImage(VkCommandBuffer cmd) {
     copyRegion.srcSubresource.layerCount = 1;
     copyRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     copyRegion.dstSubresource.layerCount = 1;
-    copyRegion.extent = {swapchain_->extent().width, swapchain_->extent().height, 1};
+    copyRegion.extent = {sceneExtent().width, sceneExtent().height, 1};
     vkCmdCopyImage(cmd,
         hdrColorImages_[currentFrame_].handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         sceneColorImages_[currentFrame_].handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -103,7 +103,7 @@ void Renderer::RendererImpl::transitionDepthForSampling(VkCommandBuffer cmd, uin
 void Renderer::RendererImpl::createSceneColorResources() {
     VkDevice device = vulkanContext_->device();
     VkPhysicalDevice pd = vulkanContext_->physicalDevice();
-    VkExtent2D ext = swapchain_->extent();
+    VkExtent2D ext = sceneExtent();
     const VkFormat colorFmt = kHdrColorFormat;   // kopia obrazu HDR sceny - ocean dostaje jasność sprzed tonemapowania
 
     sceneColorSampler_ = VulkanSampler(vulkanContext_, vk::createSampler(device, pd, 1, TextureFilter::Linear, AddressMode::ClampToEdge));

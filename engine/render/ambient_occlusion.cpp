@@ -50,9 +50,12 @@ void AmbientOcclusion::create(std::shared_ptr<VulkanContext> context) {
     radius_ = std::max(0.01f, env::number("ENGINE_AO_RADIUS").value_or(radius_));
     strength_ = std::max(0.1f, env::number("ENGINE_AO_STRENGTH").value_or(strength_));
     VkDevice device = context_->device();
+    // Najbliższy sąsiad: Gather i tak nie filtruje, a sampler LINEAR wymagałby od karty filtrowania formatów 32-bitowych.
+    gatherSampler_ = VulkanSampler(context_, vk::createClampSampler(device, VK_FILTER_NEAREST));
     sampler_ = VulkanSampler(context_, vk::createClampSampler(device, VK_FILTER_LINEAR));
     setLayout_ = createAoSetLayout(device);
     layout_ = vk::createPipelineLayout(device, {setLayout_}, sizeof(AoPush), VK_SHADER_STAGE_COMPUTE_BIT, "gtao");
+    halfDepthPipeline_ = vk::createComputePipeline(device, layout_, shaderPath("ao/gtao_half_depth.comp.spv"), "mainHalfDepth");
     pipeline_ = vk::createComputePipeline(device, layout_, shaderPath("ao/gtao.comp.spv"), "mainAo");
     blurPipeline_ = vk::createComputePipeline(device, layout_, shaderPath("ao/gtao_blur.comp.spv"), "mainBlur");
 }
@@ -62,6 +65,9 @@ void AmbientOcclusion::createImages(VkExtent2D screen) {
     size_ = {std::max(1u, screen.width / 2), std::max(1u, screen.height / 2)};
     constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     for (Frame& frame : frames_) {
+        frame.halfDepth = VulkanImage::create2D(context_, size_.width, size_.height, 1, VK_FORMAT_R32_SFLOAT, kUsage);
+        frame.halfDepth.setName("GTAO głębokość");
+        frame.halfDepthView = frame.halfDepth.createView(VK_IMAGE_ASPECT_COLOR_BIT);
         frame.raw = VulkanImage::create2D(context_, size_.width, size_.height, 1, VK_FORMAT_R32G32_SFLOAT, kUsage);
         frame.raw.setName("GTAO surowe");
         frame.rawView = frame.raw.createView(VK_IMAGE_ASPECT_COLOR_BIT);
@@ -83,7 +89,8 @@ void AmbientOcclusion::destroy() {
     VkDevice device = context_->device();
     destroyImages();
     sampler_.reset();
-    vk::destroyPipeline(device, pipeline_, blurPipeline_);
+    gatherSampler_.reset();
+    vk::destroyPipeline(device, halfDepthPipeline_, pipeline_, blurPipeline_);
     vk::destroyPipelineLayout(device, layout_);
     vk::destroyDescriptorSetLayout(device, setLayout_);
 }
@@ -100,7 +107,10 @@ void AmbientOcclusion::record(const AmbientOcclusionInputs& in) {
     const VkImageLayout from = frame.ready ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
     frame.ready = true;
     // Poprzednie odczyty obrazów slotu (rozmycie, deferred sprzed kilku klatek) przed nowym zapisem.
-    const vk::ImageBarrier toWrite[2] = {
+    const vk::ImageBarrier toWrite[3] = {
+        {.image = frame.halfDepth.handle(), .oldLayout = from, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+         .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+         .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT},
         {.image = frame.raw.handle(), .oldLayout = from, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
          .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT},
@@ -108,7 +118,7 @@ void AmbientOcclusion::record(const AmbientOcclusionInputs& in) {
          .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
          .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT},
     };
-    vk::imageBarriers(cmd, toWrite, 2);
+    vk::imageBarriers(cmd, toWrite, 3);
 
     AoPush push{};
     std::memcpy(push.view, in.view->view.values.data(), sizeof(push.view));
@@ -131,19 +141,27 @@ void AmbientOcclusion::record(const AmbientOcclusionInputs& in) {
         vkCmdDispatch(cmd, (size_.width + 7) / 8, (size_.height + 7) / 8, 1);
     };
 
-    // 1. Surowe AO z głębokości i normalnych G-Buffera.
-    const VkDescriptorImageInfo depth{VK_NULL_HANDLE, in.depthView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    // 1. Głębokość G-Buffera zmniejszona do rozmiaru obrazu AO.
+    const VkDescriptorImageInfo fullDepth{gatherSampler_.handle(), in.depthView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo halfDepth{gatherSampler_.handle(), frame.halfDepthView, VK_IMAGE_LAYOUT_GENERAL};
+    const VkWriteDescriptorSet depthWrites[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &fullDepth),
+                                                 vk::imageWrite(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &halfDepth)};
+    dispatch(halfDepthPipeline_, depthWrites, 2);
+    vk::imageBarrier(cmd, writtenToRead(frame.halfDepth, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT));
+
+    // 2. Surowe AO z małej głębokości i normalnych G-Buffera.
     const VkDescriptorImageInfo normal{VK_NULL_HANDLE, in.normalView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo raw{VK_NULL_HANDLE, frame.rawView, VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet aoWrites[3] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depth),
+    const VkWriteDescriptorSet aoWrites[3] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &halfDepth),
                                               vk::imageWrite(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &normal),
                                               vk::imageWrite(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &raw)};
     dispatch(pipeline_, aoWrites, 3);
     vk::imageBarrier(cmd, writtenToRead(frame.raw, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT));
 
-    // 2. Rozmycie 4 x 4 z wagą odległości -> obraz czytany w deferred.
+    // 3. Rozmycie 4 x 4 z wagą odległości -> obraz czytany w deferred.
     const VkDescriptorImageInfo out{VK_NULL_HANDLE, frame.resultView, VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet blurWrites[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &raw),
+    const VkDescriptorImageInfo rawInput{gatherSampler_.handle(), frame.rawView, VK_IMAGE_LAYOUT_GENERAL};
+    const VkWriteDescriptorSet blurWrites[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawInput),
                                                 vk::imageWrite(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out)};
     dispatch(blurPipeline_, blurWrites, 2);
     vk::imageBarrier(cmd, writtenToRead(frame.result, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT));

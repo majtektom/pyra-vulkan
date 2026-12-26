@@ -107,7 +107,7 @@ public:
         engine_.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 32);
         engine_.getRenderer()->setLightingEnabled(true);
         engine_.getRenderer()->setShadowsEnabled(true);
-        engine_.getRenderer()->configureDirectionalShadow(1200.0f);
+        engine_.getRenderer()->configureDirectionalShadow(shadowDistance(engine_.getRenderer()->graphicsQuality()));
         engine_.getRenderer()->setAmbientStrength(0.28f);
         engine_.getRenderer()->setAmbientColor(0.35f, 0.38f, 0.45f);
         engine_.setTessellationEnabled(true);
@@ -279,7 +279,7 @@ private:
         comboGraphics_->addItem("Niska");
         comboGraphics_->addItem("Srednia");
         comboGraphics_->addItem("Wysoka");
-        comboGraphics_->setSelected(2);
+        comboGraphics_->setSelected(static_cast<int>(engine_.getRenderer()->graphicsQuality()));   // dobrana do karty
 
         auto* refreshLabel = new GuiStaticText(settingsWindow_, "refresh_label", 10, 118);
         refreshLabel->setText("Odswiezanie (limit FPS)");
@@ -479,25 +479,25 @@ private:
         });
     }
 
+    // Do jakiej odległości słońce rzuca cienie na danym poziomie jakości.
+    static float shadowDistance(GraphicsQuality quality) {
+        if (quality == GraphicsQuality::Low) return 450.0f;
+        return quality == GraphicsQuality::Medium ? 650.0f : 1200.0f;
+    }
+
     /**
      * @brief Aplikuje gotowe zestawy ustawień graficznych (Presets).
      */
     void applyGraphicsPreset(const std::string& preset) {
-        if (preset == "Niska") {
-            engine_.getRenderer()->setShadowsEnabled(false);
-            if (checkShadows_) checkShadows_->setChecked(false);
-            engine_.getRenderer()->setAmbientStrength(0.55f);
-        } else if (preset == "Srednia") {
-            engine_.getRenderer()->setShadowsEnabled(true);
-            if (checkShadows_) checkShadows_->setChecked(true);
-            engine_.getRenderer()->configureDirectionalShadow(650.0f);
-            engine_.getRenderer()->setAmbientStrength(0.40f);
-        } else {
-            engine_.getRenderer()->setShadowsEnabled(true);
-            if (checkShadows_) checkShadows_->setChecked(true);
-            engine_.getRenderer()->configureDirectionalShadow(1200.0f);
-            engine_.getRenderer()->setAmbientStrength(0.28f);
-        }
+        // Poziom z silnika (graphics_quality.h): rozdzielczość sceny, cienie, chmury, mgła, siatki. Gra dokłada tylko zasięg cieni.
+        const GraphicsQuality quality = preset == "Niska"     ? GraphicsQuality::Low
+                                        : preset == "Srednia" ? GraphicsQuality::Medium
+                                                              : GraphicsQuality::High;
+        Renderer* renderer = engine_.getRenderer();
+        renderer->setGraphicsQuality(quality);
+        renderer->setShadowsEnabled(true);
+        if (checkShadows_) checkShadows_->setChecked(true);
+        renderer->configureDirectionalShadow(shadowDistance(quality));
     }
 
     /**

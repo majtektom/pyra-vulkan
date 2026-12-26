@@ -1,4 +1,5 @@
 #include "render/pipeline_builder.h"
+#include "core/env.h"
 #include "render/backend/pipeline_cache.h"
 
 #include <stdexcept>
@@ -87,6 +88,19 @@ GraphicsPipelineBuilder& GraphicsPipelineBuilder::shader(VkShaderStageFlagBits s
     info.module = module;
     info.pName = entry;
     stages_.push_back(info);
+    return *this;
+}
+
+// Zapamiętuje wartość stałej specjalizacji; podana drugi raz (ten sam builder, inny wariant) zastępuje poprzednią.
+GraphicsPipelineBuilder& GraphicsPipelineBuilder::fragmentConstant(uint32_t id, bool value) {
+    const VkBool32 data = value ? VK_TRUE : VK_FALSE;
+    for (size_t i = 0; i < constantEntries_.size(); ++i) {
+        if (constantEntries_[i].constantID != id) continue;
+        constantValues_[i] = data;
+        return *this;
+    }
+    constantEntries_.push_back({id, static_cast<uint32_t>(constantValues_.size() * sizeof(VkBool32)), sizeof(VkBool32)});
+    constantValues_.push_back(data);
     return *this;
 }
 
@@ -188,12 +202,14 @@ void setFragmentShadingRateEnabled(bool enabled) { gFragmentShadingRate = enable
 bool fragmentShadingRateEnabled() { return gFragmentShadingRate; }
 
 namespace {
-bool gCoarseShadingActive = true;
+bool gCoarseShadingActive = env::flag("ENGINE_VRS").value_or(true);
 }
 // Wybór potoku zgrubnego w trakcie gry (patrz nagłówek).
 void setCoarseShadingActive(bool active) { gCoarseShadingActive = active; }
 // Czy dodatki mają teraz rysować potokiem zgrubnym (i czy karta go ma).
 bool coarseShadingActive() { return gCoarseShadingActive && gFragmentShadingRate; }
+// Czy gładkie tło wolno liczyć zgrubnie (patrz nagłówek).
+bool coarseShadingWanted() { return gCoarseShadingActive; }
 
 VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layout, const std::string& name) const {
     VkPipelineVertexInputStateCreateInfo vertexInput{};
@@ -250,8 +266,14 @@ VkPipeline GraphicsPipelineBuilder::build(VkDevice device, VkPipelineLayout layo
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     info.pNext = &renderingInfo;
-    info.stageCount = static_cast<uint32_t>(stages_.size());
-    info.pStages = stages_.data();
+    const VkSpecializationInfo constants{static_cast<uint32_t>(constantEntries_.size()), constantEntries_.data(),
+                                         constantValues_.size() * sizeof(VkBool32), constantValues_.data()};
+    std::vector<VkPipelineShaderStageCreateInfo> stages = stages_;
+    for (auto& stage : stages) {
+        if (stage.stage == VK_SHADER_STAGE_FRAGMENT_BIT && !constantEntries_.empty()) stage.pSpecializationInfo = &constants;
+    }
+    info.stageCount = static_cast<uint32_t>(stages.size());
+    info.pStages = stages.data();
     info.pVertexInputState = &vertexInput;
     info.pInputAssemblyState = &inputAssembly_;
     info.pTessellationState = inputAssembly_.topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST ? &tessellation_ : nullptr;

@@ -12,6 +12,7 @@
  * Z tych samych kafli korzysta ekstrakcja sceny (snapshot) - odrzuca całe komórki obiektów, zanim powstaną paczki.
  */
 #include "core/types.h"
+#include "render/backend/vulkan_image.h"
 #include "render/backend/vulkan_resources.h"
 #include "render/hiz_occlusion.h"
 
@@ -66,6 +67,7 @@ private:
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VulkanSampler sampler_;
     bool enabled_ = true;
 
     // Dane testu bieżącej klatki (beginFrame).

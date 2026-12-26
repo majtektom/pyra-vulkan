@@ -32,8 +32,8 @@ void Renderer::RendererImpl::recordShadowPass(VkCommandBuffer cmd, const RenderS
     shadowCullTaskCount_ = 0;
     if (sunLightIndex_ >= 0) {
         for (uint32_t cascade = 0; cascade < sunCascades_.count(); ++cascade) {
-            // Najdalsza kaskada użyta ponownie: jej warstwa zostaje z poprzedniej klatki.
-            if (cascade + 1 == sunCascades_.count() && sunCascades_.farReused()) continue;
+            // Daleka kaskada użyta ponownie: jej warstwa zostaje z poprzedniej klatki.
+            if (sunCascades_.reused(cascade)) continue;
             ShadowCullTask& task = shadowCullTasks_[shadowCullTaskCount_++];
             task.lightViewProj = &sunCascades_.matrix(cascade);
             task.receivers = &sunCascades_.receivers(cascade);
@@ -495,7 +495,10 @@ void Renderer::RendererImpl::updateShadowMatrices(const RenderView& view, const 
         LightData& sun = storedLights_[sunLightIndex_];
         sunCascades_.aim({sun.direction[0], sun.direction[1], sun.direction[2]});
         for (uint32_t c = 0; c < sunCascades_.count(); ++c) sun.lightViewProj[c] = sunCascades_.matrix(c);
-        Profiler::get().count("daleka kaskada z poprzedniej klatki (procent)", sunCascades_.farReused() ? 100.0 : 0.0);
+        // Dwie dalekie kaskady odświeżają się na zmianę, więc liczy się udział wszystkich, a nie jedna wybrana.
+        uint32_t reused = 0;
+        for (uint32_t c = 0; c < sunCascades_.count(); ++c) reused += sunCascades_.reused(c) ? 1u : 0u;
+        Profiler::get().count("kaskady z poprzedniej klatki (procent)", 100.0 * reused / std::max(sunCascades_.count(), 1u));
     } else {
         sunCascades_.skip();
     }

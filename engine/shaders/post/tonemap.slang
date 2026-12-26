@@ -21,12 +21,14 @@
 // nie rozmywają) i bez osobnego przebiegu - piksel na krawędzi miesza się z sąsiadem już po krzywej.
 
 import shared.post.fxaa;
+import shared.frame.shader_variant;
 
 [[vk::binding(0, 0)]] Texture2D<float4> hdrColor;
 [[vk::binding(0, 0)]] SamplerState hdrSampler;
 [[vk::binding(1, 0)]] Texture2D<float4> uiColor;      // warstwa GUI: kolor liniowy przemnożony przez alfę
 [[vk::binding(1, 0)]] SamplerState uiSampler;
 [[vk::binding(2, 0)]] Texture2D<float4> bloomColor;   // poświata jasnych miejsc (połowa rozdzielczości, post/bloom.slang)
+[[vk::binding(2, 0)]] SamplerState bloomSampler;
 [[vk::binding(3, 0)]] Texture2DArray<float> shadowMaps;   // mapy cieni (kaskady słońca + atlas świateł) - podgląd F6
 [[vk::binding(3, 0)]] SamplerState shadowPreviewSampler;
 
@@ -43,7 +45,7 @@ struct TonemapPush
     uint antialiasing;      // 1 - FXAA (Renderer::setAntialiasing, ENGINE_FXAA)
     uint shadowCascades;    // ile kaskad słońca jest w użyciu (podgląd map cieni)
     uint shadowLocalLayer;  // warstwa atlasu cieni świateł lokalnych (kLocalShadowLayer)
-    uint pushPad2;
+    uint upscale;           // 1 - scena mniejsza od ekranu (skala rozdzielczości, graphics_quality.h)
 };
 [[vk::push_constant]] ConstantBuffer<TonemapPush> push;
 
@@ -127,16 +129,10 @@ float3 encodePq(float3 y)
     return pow((c1 + c2 * p) / (1.0 + c3 * p), m2);
 }
 
-// Kolor sceny piksela po ekspozycji, poświacie i krzywej (bez GUI) - "do pokazania" na ekranie danego rodzaju.
-float3 sceneDisplayColor(int2 p)
+// Kolor po ekspozycji i poświacie -> "do pokazania" na ekranie danego rodzaju (krzywa albo podgląd jasności, bez GUI).
+float3 displayColor(float3 hdr)
 {
-    const int3 pixel = int3(p, 0);   // Load - dokładnie ten piksel, bez filtrowania
-    float3 hdr = max(hdrColor.Load(pixel).rgb * push.exposure, 0.0);
-    // Poświata (bloom) liczona z jasnych pikseli sceny - dodawana przed krzywą, więc na ekranie HDR może
-    // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
-    if (push.bloomIntensity > 0.0)
-        hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * push.bloomIntensity;
-    if (push.debugView == 1u) {
+    if (kFinalRareModes && push.debugView == 1u) {
         // Mapa jasności: do bieli papieru szarości (przyciemnione), powyżej - kolory wg krotności bieli:
         // zielony 1-2x, żółty 2-4x, pomarańczowy 4-8x, czerwony > 8x. Tylko kolorowe miejsca zyskują na ekranie HDR.
         const float m = max(hdr.r, max(hdr.g, hdr.b));
@@ -150,7 +146,7 @@ float3 sceneDisplayColor(int2 p)
             return float3(1.0, 0.4, 0.0);
         return float3(1.0, 0.0, 0.0);
     }
-    if (push.outputMode == 0u) {
+    if (!kFinalRareModes || push.outputMode == 0u) {
         if (push.mode == 1u)
             return tonemapAces(hdr);
         if (push.mode == 2u)
@@ -160,13 +156,57 @@ float3 sceneDisplayColor(int2 p)
     return hdrShoulder(hdr, push.peakNits / push.paperWhiteNits);
 }
 
+// Kolor sceny dokładnie jednego piksela (scena w rozdzielczości ekranu).
+float3 sceneDisplayColor(int2 p)
+{
+    const int3 pixel = int3(p, 0);   // Load - dokładnie ten piksel, bez filtrowania
+    float3 hdr = max(hdrColor.Load(pixel).rgb * push.exposure, 0.0);
+    // Poświata (bloom) liczona z jasnych pikseli sceny - dodawana przed krzywą, więc na ekranie HDR może
+    // przekroczyć biel papieru. Obraz bloom jest w połowie rozdzielczości (stąd >> 1).
+    if (push.bloomIntensity > 0.0)
+        hdr += bloomColor.Load(int3(pixel.x >> 1, pixel.y >> 1, 0)).rgb * push.bloomIntensity;
+    return displayColor(hdr);
+}
+
+// Jak mocno wyostrzać powiększoną scenę (0 - wcale). Więcej daje jasne obwódki przy krawędziach.
+static const float kUpscaleSharpness = 0.5;
+
+// Scena mniejsza od ekranu: piksel ekranu leży między pikselami sceny. Filtr liniowy uśrednia cztery najbliższe
+// (rozmywa), więc oddajemy część kontrastu: kolor odsuwamy od średniej czterech sąsiadów, ale nigdy poza ich zakres -
+// bez obwódek. Wygładzanie krawędzi (FXAA) przesuwa punkt odczytu w stronę sąsiada, zamiast mieszać dwa kolory.
+float3 upscaledDisplayColor(float2 position)
+{
+    uint w, h, screenW, screenH;
+    hdrColor.GetDimensions(w, h);
+    uiColor.GetDimensions(screenW, screenH);   // warstwa GUI ma rozmiar ekranu
+    const float2 texel = 1.0 / float2(w, h);
+    float2 uv = position / float2(screenW, screenH);
+    if (push.antialiasing != 0u && push.debugView == 0u)
+    {
+        const int2 nearest = clamp(int2(uv * float2(w, h)), int2(0, 0), int2(w, h) - 1);
+        const FxaaResult aa = fxaaEdge(hdrColor, hdrSampler, nearest, push.exposure);
+        uv += float2(aa.neighborOffset) * aa.blend * texel;
+    }
+    const float3 c = hdrColor.SampleLevel(hdrSampler, uv, 0).rgb;
+    const float3 l = hdrColor.SampleLevel(hdrSampler, uv - float2(texel.x, 0.0), 0).rgb;
+    const float3 r = hdrColor.SampleLevel(hdrSampler, uv + float2(texel.x, 0.0), 0).rgb;
+    const float3 u = hdrColor.SampleLevel(hdrSampler, uv - float2(0.0, texel.y), 0).rgb;
+    const float3 d = hdrColor.SampleLevel(hdrSampler, uv + float2(0.0, texel.y), 0).rgb;
+    const float3 sharp = c + (c - (l + r + u + d) * 0.25) * kUpscaleSharpness;
+    float3 hdr = clamp(sharp, min(c, min(min(l, r), min(u, d))), max(c, max(max(l, r), max(u, d))));
+    hdr = max(hdr * push.exposure, 0.0);
+    if (push.bloomIntensity > 0.0)
+        hdr += bloomColor.SampleLevel(bloomSampler, uv, 0).rgb * push.bloomIntensity;
+    return displayColor(hdr);
+}
+
 // Podgląd map cieni (debugView == 2): ekran podzielony na 3 x 2 pola - kaskady słońca (ramki w barwach podglądu
 // "Kaskady cieni": czerwona, zielona, niebieska, żółta) i atlas 2 x 2 świateł lokalnych (biała ramka).
 // Jasno - blisko światła, czarno - nic nie rzuca cienia (bufor wyczyszczony do 1).
 float3 shadowMapPreview(int2 pixel)
 {
     uint w, h;
-    hdrColor.GetDimensions(w, h);
+    uiColor.GetDimensions(w, h);   // rozmiar ekranu (scena bywa mniejsza)
     const float2 cell = float2(w, h) / float2(3.0, 2.0);
     const int2 cellIndex = min(int2(float2(pixel) / cell), int2(2, 1));
     const uint tile = uint(cellIndex.y * 3 + cellIndex.x);
@@ -214,14 +254,18 @@ float3 shadowMapPreview(int2 pixel)
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
     const int3 pixel = int3(int2(input.position.xy), 0);
+    // Potok bez rzadkich trybów wie o powiększaniu ze stałej - kompilator wyrzuca drugą drogę.
+    const bool upscale = kFinalRareModes ? push.upscale != 0u : kFinalUpscale;
     float3 color;
-    if (push.debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
+    if (kFinalRareModes && push.debugView == 2u)   // if, nie ?: - w HLSL ?: liczyłby obie gałęzie
         color = shadowMapPreview(pixel.xy);
+    else if (upscale)
+        color = upscaledDisplayColor(input.position.xy);
     else
         color = sceneDisplayColor(pixel.xy);
     // FXAA: piksel na krawędzi mieszamy z sąsiadem po drugiej stronie krawędzi (po krzywej - jasne miejsca nie
     // dominują średniej). Większość pikseli kończy na pierwszym teście (brak krawędzi).
-    if (push.antialiasing != 0u && push.debugView == 0u) {
+    if (push.antialiasing != 0u && push.debugView == 0u && !upscale) {
         const FxaaResult aa = fxaaEdge(hdrColor, hdrSampler, pixel.xy, push.exposure);
         if (aa.blend > 0.0) {
             uint w, h;
@@ -237,9 +281,9 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
         color = color * (1.0 - ui.a) + ui.rgb;
     }
 
-    if (push.outputMode == 1u)
+    if (kFinalRareModes && push.outputMode == 1u)
         return float4(color * (push.paperWhiteNits / 80.0), 1.0);   // scRGB: 1,0 = 80 nitów
-    if (push.outputMode == 2u) {
+    if (kFinalRareModes && push.outputMode == 2u) {
         // sRGB/BT.709 -> BT.2020 (szersze barwy podstawowe HDR10), potem jasność w nitach i krzywa PQ.
         const float3x3 bt709To2020 = float3x3(0.6274, 0.3293, 0.0433,
                                               0.0691, 0.9195, 0.0114,

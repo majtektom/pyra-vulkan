@@ -428,8 +428,9 @@ Tylko UBO klatki (`globals.slang`) jest blokiem `cbuffer` - jego pola czyta się
 | `surface.slang` | `SurfaceData`, `perturbNormal` |
 | `pbr.slang` | Cook–Torrance |
 | `light_types.slang`, `light_eval.slang` | światła |
-| `shadow_pcf.slang` | cień światła: wybór i mieszanie kaskad, zanikanie (`sampleShadowPcf`) |
-| `shadow_projection.slang` | normal offset, bias, rzut na mapę cieni i kafelek atlasu (`projectShadow`) |
+| `shadow_pcf.slang` | cień światła: wybór i mieszanie kaskad, zanikanie (`sampleSunShadow` - słońce, `sampleLocalShadow` - lampy) |
+| `sun_shadow.slang` | wszystkie cienie punktu policzone przed oświetleniem (`shadowsForLighting`), odczyt w pętli świateł (`shadowOfLight`), cień słońca do podglądów (`sunShadow`) |
+| `shadow_projection.slang` | normal offset, bias, rzut na mapę cieni i kafelek atlasu (`projectSunShadow`, `projectLocalShadow`) |
 | `shadow_filter.slang` | filtr PCF 1/4/9 próbek (`filterShadow`) |
 | `surface_lighting.slang` | `shadeSurface`, `applyAtmosphere` |
 | `gbuffer_output.slang` | `packGBuffer` |

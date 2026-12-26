@@ -1,8 +1,12 @@
 #pragma once
 
+#include <atomic>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "render/backend/vulkan_context.h"
 #include "render/render_types.h"
@@ -40,8 +44,8 @@ public:
      * @brief Aktualizuje formaty buforów docelowych (używane np. przy zmianie rozmiaru okna lub renderowania do tekstury).
      */
     void setFormats(VkFormat colorFormat, VkFormat depthFormat) {
-        colorFormat_ = colorFormat;
-        depthFormat_ = depthFormat;
+        settings_.colorFormat = colorFormat;
+        settings_.depthFormat = depthFormat;
     }
 
     /**
@@ -72,22 +76,26 @@ public:
      */
     void invalidatePipelinesForShader(const std::string& shaderName);
     void setWireframe(bool enabled);
-    bool isWireframe() const { return wireframe_; }
+    bool isWireframe() const { return settings_.wireframe; }
     // Podgląd overdrawu: potoki piszące G-Buffer (teren) dodają cel 1 zamiast go nadpisać - licznik fragmentów
     // (shared/material/gbuffer_output.slang). Zmiana unieważnia potoki, jak tryb siatki.
     void setOverdrawCount(bool enabled);
+    // Który wariant shaderów oświetlających same (szkło, efekty forward) wybierać: pełny - z podglądami F6, śledzeniem
+    // promieni i trybem bez świateł - czy odchudzony, znacznie szybszy na słabszej karcie (shared/frame/shader_variant.slang).
+    // Oba zostają w pamięci potoków, więc przełączenie niczego nie unieważnia; drugi powstaje w tle zaraz po pierwszym.
+    void setRareLighting(bool active) { rareLighting_ = active; }
     void invalidateAllPipelines();
     // Niszczy potoki odsunięte po unieważnieniu, gdy GPU skończy klatki, które mogły ich używać.
     void collectGarbage();
     
     // Włącza/wyłącza teselację terenu - potoki z teselacją i bez to inne obiekty, więc pamięć potoków idzie do kosza.
     void setTessellationEnabled(bool enabled) {
-        if (tessellationEnabled_ != enabled) {
-            tessellationEnabled_ = enabled;
+        if (settings_.tessellation != enabled) {
+            settings_.tessellation = enabled;
             invalidateAllPipelines();
         }
     }
-    bool isTessellationEnabled() const { return tessellationEnabled_; }
+    bool isTessellationEnabled() const { return settings_.tessellation; }
 
 private:
     /**
@@ -100,6 +108,7 @@ private:
         bool depthWrite;
         CullMode cullMode;
         bool colorWrite = true;
+        bool rareLighting = true;   // pełny shader oświetlenia (setRareLighting)
         
         bool operator==(const PipelineKey& other) const {
             return shaderName == other.shaderName &&
@@ -107,7 +116,8 @@ private:
                    depthTest == other.depthTest &&
                    depthWrite == other.depthWrite &&
                    cullMode == other.cullMode &&
-                   colorWrite == other.colorWrite;
+                   colorWrite == other.colorWrite &&
+                   rareLighting == other.rareLighting;
         }
     };
 
@@ -121,18 +131,35 @@ private:
                    (k.depthTest ? 1u : 0u) ^
                    (k.depthWrite ? 2u : 0u) ^
                    (static_cast<std::size_t>(k.cullMode) << 8) ^
-                   (k.colorWrite ? 0u : 4u);
+                   (k.colorWrite ? 0u : 4u) ^
+                   (k.rareLighting ? 0u : 8u);
         }
     };
 
     void retirePipeline(VulkanPipeline pipeline);
+    static bool hasLightingVariants(const Material& material);
+    // Ustawienia wspólne dla wszystkich potoków - kopiowane do wątku, który kompiluje w tle.
+    struct BuildSettings {
+        VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+        VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+        bool wireframe = false;
+        bool overdrawCount = false;   // podgląd overdrawu (setOverdrawCount)
+        bool tessellation = true;
+    };
+    VulkanPipeline buildPipeline(const Material& materialData, bool rareLighting, const BuildSettings& settings) const;
+    void abandonPendingVariants();
+    void collectAbandonedVariants(bool wait);
 
     std::shared_ptr<VulkanContext> context_; // Kontekst renderowania
-    VkFormat colorFormat_;                  // Format renderowania koloru
-    VkFormat depthFormat_;                  // Format renderowania głębi
+    BuildSettings settings_;
 
     // Cache przechowujący powiązanie klucza stanu potoku z gotowym obiektem VulkanPipeline
     std::unordered_map<PipelineKey, VulkanPipeline, PipelineKeyHasher> pipelineCache_;
+    // Drugie warianty oświetlenia, jeszcze kompilowane w tle (getOrCreatePipeline).
+    std::unordered_map<PipelineKey, std::future<VulkanPipeline>, PipelineKeyHasher> pendingVariants_;
+    std::mutex backgroundBuild_;               // jedna kompilacja w tle naraz
+    std::atomic<uint32_t> generation_{0};      // numer wersji ustawień; zmiana = czekające kompilacje są nieaktualne
+    std::vector<std::future<VulkanPipeline>> abandonedVariants_;   // z nieaktualnymi ustawieniami - do zniszczenia
     struct RetiredPipeline {
         VulkanPipeline pipeline;
         vk::ResourceRetirement retirement;
@@ -142,9 +169,7 @@ private:
     // Układy deskryptorów (Descriptor Set Layouts) określające zasoby przekazywane do shaderów
     VkDescriptorSetLayout descriptorSetLayout_ = VK_NULL_HANDLE;     // Set 0: UBO + Bindless Samplers + Shadow Map
     VkDescriptorSetLayout boneDescriptorSetLayout_ = VK_NULL_HANDLE; // Set 1: macierze kości (push descriptor)
-    bool wireframe_ = false;
-    bool overdrawCount_ = false;   // podgląd overdrawu (setOverdrawCount)
-    bool tessellationEnabled_ = true;
+    bool rareLighting_ = true;     // wariant shadera oświetlenia (setRareLighting)
 };
 
 } // namespace engine3d

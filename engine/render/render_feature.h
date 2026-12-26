@@ -32,6 +32,10 @@ public:
     // Po przebiegu cieni (mapy cieni tej klatki gotowe do odczytu, także w compute), przed G-Bufferem -
     // obliczenia, które czytają cienie (np. promienie słońca w mgle wolumetrycznej).
     virtual void afterShadows(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
+    // Po G-Bufferze, przed oświetleniem - poza przebiegiem rysowania. G-Buffer tej klatki można czytać
+    // (Renderer::bindGBufferDepth), więc dodatek może policzyć coś do własnego obrazu tylko tam, gdzie będzie to widać
+    // (np. niebo w połowie rozdzielczości), i przeczytać go potem w render().
+    virtual void beforeLighting(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}
     // Wstępny zapis głębi w części 1 klatki (gdy bufor głębi jest jeszcze zapisywalny).
     // Efekty czytające głębię sceny do refrakcji muszą zachować w niej geometrię za powierzchnią.
     virtual void depthPrepass(VkCommandBuffer /*cmd*/, uint32_t /*frameIndex*/, const RenderView& /*view*/) {}

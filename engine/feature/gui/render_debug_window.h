@@ -68,6 +68,8 @@ private:
     GuiComboBox* shadowMode_ = nullptr;   // cienie: mapy cieni / RT ostre / RT miękkie (setRayTracedShadows, setRayTracedSoftShadows)
     GuiComboBox* reflections_ = nullptr;  // odbicia: mapa nieba / RT (Renderer::setRayTracedReflections)
     GuiComboBox* view_ = nullptr;   // podgląd danych (Renderer::setDebugView)
+    GuiComboBox* quality_ = nullptr;
+    GuiComboBox* renderScale_ = nullptr;
     // Wiersze raportu GPU w trzech kolumnach (czas, nazwa przebiegu, overdraw i trójkąty) - czcionka jest
     // proporcjonalna, więc wyrównanie spacjami w jednym napisie by się rozjeżdżało.
     std::vector<std::array<GuiStaticText*, 3>> lines_;

@@ -34,8 +34,8 @@ float3 triplanarWeights(float3 N)
 float4 sampleMaterialTexture(uint textureSet, float2 uv, float3 worldPos, float3 N)
 {
     const float scale = materialOptics().w;
-    if (scale <= 0.0)
-        return textures[textureSet].Sample(globalSampler, uv);
+    if (scale <= 0.0 || textureSet < kSolidTextureCount)
+        return sampleOrSolid(textureSet, uv);
     const float3 p = worldPos / scale;
     const float3 w = triplanarWeights(N);
     return textures[textureSet].Sample(globalSampler, p.zy) * w.x +
@@ -124,8 +124,8 @@ float3 materialNormal(float3 N, float3 worldPos, float2 uv, float2 sampleUv)
     const float bumpIntensity = material().bumpIntensity;
     const float scale = materialOptics().w;
     if (scale <= 0.0)
-        return perturbNormal(N, worldPos, uv, textures[normalTextureSet].Sample(globalSampler, sampleUv).xyz, bumpIntensity);
-    if (bumpIntensity <= 0.001)
+        return perturbNormal(N, worldPos, uv, sampleOrSolid(normalTextureSet, sampleUv).xyz, bumpIntensity);
+    if (bumpIntensity <= 0.001 || normalTextureSet == kSolidFlatNormal)   // bez mapy normalna zostaje - bez trzech odczytów
         return N;
     const float3 p = worldPos / scale;
     const float3 w = triplanarWeights(N);

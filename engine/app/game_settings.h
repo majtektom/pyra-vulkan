@@ -38,6 +38,11 @@ struct GameSettings {
     bool fullscreen = false;
     int presentMode = 0;
     int fpsLimit = 0;
+    // Jakość grafiki: -1 dobierz do karty (pierwsze uruchomienie, starszy plik), 0 niska, 1 średnia, 2 wysoka (GraphicsQuality).
+    // Pierwsze applyDisplay zamienia -1 na dobrany poziom i save() zapisuje już jego: gracz widzi w oknie konkretny wybór, a
+    // późniejsza zmiana karty go nie zmieni.
+    int graphicsQuality = kAutomaticQuality;
+    static constexpr int kAutomaticQuality = -1;
     // Jedno pole dla cieni: 0 wyłączone, 1 niskie, 2 średnie, 3 wysokie (ShadowQuality).
     // Starsze pliki z "shadows": false wczytują się jako 0.
     int shadowQuality = 3;
@@ -56,7 +61,12 @@ struct GameSettings {
     void applyAudio(AudioSystem* audio) const;
     // Okno i grafika. startup = true: tryby prezentacji/synchronizacji zmieniane tylko, gdy różnią się
     // od domyślnych (przebudowa swapchaina przy starcie jest zbędna).
-    void applyDisplay(Engine& engine, bool startup) const;
+    // Jakość "dobierz do karty" zamienia tu na konkretny poziom (resolveAutomaticQuality) - dlatego nie jest const.
+    void applyDisplay(Engine& engine, bool startup);
+    // Jakość -1 -> poziom pasujący do karty; cienie najwyżej takie, jak w tym poziomie.
+    void resolveAutomaticQuality(const Engine& engine);
+    // Wybór gracza: poziom razem z jego jakością cieni (potem można ją zmienić osobno).
+    void selectGraphicsQuality(int quality);
     void applyPresentMode(Engine& engine) const;
 
     // Rozdzielczości do wyboru: typowe tryby mieszczące się w użytecznym obszarze ekranu
@@ -67,6 +77,7 @@ struct GameSettings {
     // Nazwy do list wyboru w oknie ustawień.
     static const std::vector<std::string>& presentModeNames();
     static const std::vector<std::string>& shadowQualityNames();
+    static const std::vector<std::string>& graphicsQualityNames();
 };
 
 } // namespace engine3d

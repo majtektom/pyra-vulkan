@@ -63,13 +63,13 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
     SurfaceData s = surfaceDefaults();
     s.albedo = baseColor.rgb;
     s.alpha = baseColor.a;
-    float3 metallicRoughness = textures[material().physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
+    float3 metallicRoughness = sampleOrSolid(material().physicalDescriptorTextureSet, input.texCoord).bga;
     s.metallic = metallicRoughness.x * material().metallicFactor;
     s.roughness = metallicRoughness.y * material().roughnessFactor;
-    s.ao = textures[material().occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    s.emissive = materialEmission(textures[material().emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
+    s.ao = sampleOrSolid(material().occlusionTextureSet, input.texCoord).r;
+    s.emissive = materialEmission(sampleOrSolid(material().emissiveTextureSet, input.texCoord).rgb);
     s.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
-                             textures[material().normalTextureSet].Sample(globalSampler, input.texCoord).xyz, material().bumpIntensity);
+                             sampleOrSolid(material().normalTextureSet, input.texCoord).xyz, material().bumpIntensity);
     s.worldPos = input.worldPos;
     applyMaterialLayers(s);   // np. Material::subsurface - prześwitujące liście pod słońce
 

@@ -42,6 +42,11 @@ void MaterialSystem::setOverdrawCount(bool enabled) {
     materialCache_.clear();
 }
 
+// Wariant oświetlenia w potokach materiałów. Instancje pytają o potok przy każdym rysowaniu, więc nie trzeba ich czyścić.
+void MaterialSystem::setRareLighting(bool active) {
+    if (compiler_) compiler_->setRareLighting(active);
+}
+
 // Tryb siatki dla wszystkich materiałów: przekazanie do kompilatora i wyczyszczenie pamięci gotowych materiałów.
 void MaterialSystem::setWireframe(bool enabled) {
     if (compiler_) {

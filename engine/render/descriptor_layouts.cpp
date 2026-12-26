@@ -122,7 +122,7 @@ VkDescriptorSetLayout createPushSamplerSetLayout(VkDevice device, VkShaderStageF
 // GTAO: dwa obrazy do odczytu (głębokość/normalne albo surowe AO) i dwa do zapisu.
 VkDescriptorSetLayout createAoSetLayout(VkDevice device) {
     return createPushSetLayout(device,
-                            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                              VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                             VK_SHADER_STAGE_COMPUTE_BIT, "GTAO");
 }
@@ -152,7 +152,7 @@ VkDescriptorSetLayout createPushSetLayout(VkDevice device, std::initializer_list
 
 // Kafle głębokości (test zasłonięcia): obraz głębokości do odczytu -> bufor wyników.
 VkDescriptorSetLayout createDepthTilesSetLayout(VkDevice device) {
-    return createPushSetLayout(device, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+    return createPushSetLayout(device, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                             VK_SHADER_STAGE_COMPUTE_BIT, "kafle głębokości");
 }
 

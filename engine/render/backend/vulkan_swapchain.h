@@ -27,7 +27,7 @@ enum class OutputColorSpace { Sdr, ScRgb, Hdr10 };
 class VulkanSwapchain {
 public:
     VulkanSwapchain(std::shared_ptr<VulkanContext> context, uint32_t width, uint32_t height,
-                    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR);
+                    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR, float renderScale = 1.0f);
     ~VulkanSwapchain();
 
     // Pobiera uchwyt do niskopoziomowego obiektu Swapchain.
@@ -35,6 +35,11 @@ public:
     
     // Zwraca aktualny rozmiar buforów ramki swapchaina.
     VkExtent2D extent() const { return extent_; }
+
+    // Rozmiar obrazów sceny: ekran x skala rozdzielczości (graphics_quality.h). Głębokość ma ten rozmiar.
+    VkExtent2D sceneExtent() const { return sceneExtent_; }
+    // Nowa skala działa przy następnym recreate().
+    void setRenderScale(float scale) { renderScale_ = scale; }
     
     // Zwraca widok obrazu (ImageView) koloru i głębokości o danym indeksie w buforze.
     VkImageView imageView(uint32_t index) const { return imageViews_[index].handle(); }
@@ -94,6 +99,8 @@ private:
     VkFormat imageFormat_;
     VkFormat depthFormat_;
     VkExtent2D extent_;
+    VkExtent2D sceneExtent_{};
+    float renderScale_ = 1.0f;
     VkPresentModeKHR presentMode_ = VK_PRESENT_MODE_FIFO_KHR;
     bool hdrRequested_ = false;
     bool hdrSupported_ = false;

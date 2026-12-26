@@ -9,7 +9,7 @@
 //  1. mainFftRows: dla każdej fali (wektor falowy k) amplituda h0(k) z CPU (widmo JONSWAP z losowymi fazami)
 //     obraca się w czasie z prędkością omega = sqrt(g |k|) - fale długie biegną szybciej. Z niej 8 widm: wysokość,
 //     przesunięcia poziome (ostre grzbiety, płaskie doliny), nachylenia i ich pochodne (ściśnięcie tafli -> piana).
-//     Od razu odwrotna FFT (radix-2) wzdłuż wierszy (oś X), wynik do bufora roboczego.
+//     Od razu odwrotna FFT (radix-4) wzdłuż wierszy (oś X), wynik do bufora roboczego.
 //  2. mainFftColumns: odwrotna FFT kolumn (oś Z) - z widm robią się wartości w punktach łaty - i zapis do obrazów
 //     RGBA16F: przesunięcie (x, wysokość, z, piana) i nachylenie.
 // Ocean (ocean.slang) czyta te obrazy z mipmapami - dalekie fale same się uśredniają.
@@ -17,6 +17,7 @@
 
 static const uint kSize = 256u;        // rozmiar łaty w próbkach (= OceanWaves::kResolution)
 static const uint kLog2Size = 8u;
+static const uint kThreads = kSize / 4u;   // wątków w grupie - każdy liczy cztery próbki linii
 static const uint kCascades = 3u;
 static const float kGravity = 9.81;
 static const float kTwoPi = 6.283185307;
@@ -111,44 +112,63 @@ uint bitReversed(uint i)
     return reversebits(i) >> (32u - kLog2Size);
 }
 
-// Odwrotna FFT linii w pamięci współdzielonej (wątek = jeden "motylek" na etap, oba pola naraz). Każdy float4 to dwie
-// liczby zespolone. Bez dzielenia przez N - fale to po prostu suma h(k) e^(ikx), tak jak w widmie z CPU.
+// Mnożenie obu liczb zespolonych pary przez w oraz przez i.
+float4 mulPair(float4 a, float2 w) { return float4(complexMul(a.xy, w), complexMul(a.zw, w)); }
+float4 timesIPair(float4 a) { return float4(-a.y, a.x, -a.w, a.z); }
+
+// Dwa kolejne etapy FFT na czterech próbkach (x1, x3 już pomnożone przez w1): najpierw pary (0,1) i (2,3), potem (0,2) i (1,3).
+// Mnożnik drugiej z tych par jest obrócony o 90 stopni, czyli to samo w razy i.
+void butterfly4(inout float4 x0, inout float4 x1, inout float4 x2, inout float4 x3, float2 w1, float2 w)
+{
+    const float4 t1 = mulPair(x1, w1);
+    const float4 t3 = mulPair(x3, w1);
+    const float4 b0 = x0 + t1;
+    const float4 b1 = x0 - t1;
+    const float4 b2 = mulPair(x2 + t3, w);
+    const float4 b3 = timesIPair(mulPair(x2 - t3, w));
+    x0 = b0 + b2;
+    x1 = b1 + b3;
+    x2 = b0 - b2;
+    x3 = b1 - b3;
+}
+
+// Odwrotna FFT linii w pamięci współdzielonej (wątek = cztery próbki na krok, oba pola naraz). Każdy float4 to dwie liczby
+// zespolone. Bez dzielenia przez N - fale to po prostu suma h(k) e^(ikx), tak jak w widmie z CPU.
+// Dwa etapy naraz (radix-4): 256 próbek to 4 kroki zamiast 8, więc dwa razy mniej barier i odczytów pamięci grupy.
 void inverseFftShared(uint thread)
 {
-    // Etapy: odcinki długości 2, 4, ..., N. Motylek łączy element z pierwszej połowy odcinka z elementem z drugiej,
-    // pomnożonym przez e^(+2 pi i pos / len) (znak "+" - transformata odwrotna).
-    [unroll] for (uint stage = 1u; stage <= kLog2Size; ++stage)
+    // Krok łączy cztery odcinki długości quarter w jeden długości 4 * quarter. Mnożniki e^(+2 pi i pos / długość) (znak "+" -
+    // transformata odwrotna): w dla całego odcinka, w^2 dla jego połowy.
+    [unroll] for (uint stage = 0u; stage < kLog2Size; stage += 2u)
     {
-        const uint len = 1u << stage;
-        const uint halfLen = len >> 1u;
-        const uint pos = thread & (halfLen - 1u);
-        const uint i0 = (thread / halfLen) * len + pos;
-        const uint i1 = i0 + halfLen;
-        const float angle = kTwoPi * float(pos) / float(len);
-        const float2 twiddle = float2(cos(angle), sin(angle));
-        const float4 a0 = gFieldA[i0];
-        const float4 a1 = gFieldA[i1];
-        const float4 b0 = gFieldB[i0];
-        const float4 b1 = gFieldB[i1];
-        const float4 a1w = float4(complexMul(a1.xy, twiddle), complexMul(a1.zw, twiddle));
-        const float4 b1w = float4(complexMul(b1.xy, twiddle), complexMul(b1.zw, twiddle));
-        gFieldA[i0] = a0 + a1w;
-        gFieldA[i1] = a0 - a1w;
-        gFieldB[i0] = b0 + b1w;
-        gFieldB[i1] = b0 - b1w;
+        const uint quarter = 1u << stage;
+        const uint pos = thread & (quarter - 1u);
+        const uint i0 = ((thread >> stage) << (stage + 2u)) + pos;
+        const uint i1 = i0 + quarter;
+        const uint i2 = i1 + quarter;
+        const uint i3 = i2 + quarter;
+        const float angle = kTwoPi * float(pos) / float(4u * quarter);
+        const float2 w = float2(cos(angle), sin(angle));
+        const float2 w1 = float2(w.x * w.x - w.y * w.y, 2.0 * w.x * w.y);
+        float4 a0 = gFieldA[i0], a1 = gFieldA[i1], a2 = gFieldA[i2], a3 = gFieldA[i3];
+        float4 b0 = gFieldB[i0], b1 = gFieldB[i1], b2 = gFieldB[i2], b3 = gFieldB[i3];
+        butterfly4(a0, a1, a2, a3, w1, w);
+        butterfly4(b0, b1, b2, b3, w1, w);
+        gFieldA[i0] = a0; gFieldA[i1] = a1; gFieldA[i2] = a2; gFieldA[i3] = a3;
+        gFieldB[i0] = b0; gFieldB[i1] = b1; gFieldB[i2] = b2; gFieldB[i3] = b3;
         GroupMemoryBarrierWithGroupSync();
     }
 }
 
-// 1. Widmo w chwili t i FFT wiersza (oś X): grupa = jeden wiersz jednej kaskady (128 wątków, po 2 próbki).
-[numthreads(128, 1, 1)]
+// 1. Widmo w chwili t i FFT wiersza (oś X): grupa = jeden wiersz jednej kaskady (64 wątki, po 4 próbki).
+[numthreads(kThreads, 1, 1)]
 void mainFftRows(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
 {
     const uint row = groupId.y;
     const uint cascade = groupId.z;
-    [unroll] for (uint part = 0u; part < 2u; ++part)
+    [unroll] for (uint part = 0u; part < 4u; ++part)
     {
-        const uint i = thread + part * (kSize / 2u);
+        const uint i = thread + part * kThreads;
         float4 fieldA, fieldB;
         spectrumAt(uint2(i, row), cascade, fieldA, fieldB);
         gFieldA[bitReversed(i)] = fieldA;
@@ -158,9 +178,9 @@ void mainFftRows(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
     inverseFftShared(thread);
 
     const uint base = cascade * 2u * kSize * kSize + row * kSize;
-    [unroll] for (uint part = 0u; part < 2u; ++part)
+    [unroll] for (uint part = 0u; part < 4u; ++part)
     {
-        const uint i = thread + part * (kSize / 2u);
+        const uint i = thread + part * kThreads;
         spectrum[base + i] = gFieldA[i];
         spectrum[base + kSize * kSize + i] = gFieldB[i];
     }
@@ -206,24 +226,24 @@ void assemble(uint cascade, uint2 texel, float4 a, float4 b)
 }
 
 // 2. FFT kolumny (oś Z) i zapis map: grupa = jedna kolumna jednej kaskady.
-[numthreads(128, 1, 1)]
+[numthreads(kThreads, 1, 1)]
 void mainFftColumns(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex)
 {
     const uint column = groupId.y;
     const uint cascade = groupId.z;
     const uint base = cascade * 2u * kSize * kSize + column;
-    [unroll] for (uint part = 0u; part < 2u; ++part)
+    [unroll] for (uint part = 0u; part < 4u; ++part)
     {
-        const uint i = thread + part * (kSize / 2u);
+        const uint i = thread + part * kThreads;
         gFieldA[bitReversed(i)] = spectrum[base + i * kSize];
         gFieldB[bitReversed(i)] = spectrum[base + kSize * kSize + i * kSize];
     }
     GroupMemoryBarrierWithGroupSync();
     inverseFftShared(thread);
 
-    [unroll] for (uint part = 0u; part < 2u; ++part)
+    [unroll] for (uint part = 0u; part < 4u; ++part)
     {
-        const uint i = thread + part * (kSize / 2u);
+        const uint i = thread + part * kThreads;
         assemble(cascade, uint2(column, i), gFieldA[i], gFieldB[i]);
     }
 }

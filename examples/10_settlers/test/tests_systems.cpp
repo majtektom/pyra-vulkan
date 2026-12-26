@@ -326,6 +326,18 @@ void SettlersApp::statsTest() {
     const bool lowApplied = engine_.getRenderer()->shadowQuality() == ShadowQuality::Low;
     engine_.getRenderer()->setShadowQuality(previousQuality);
     uiCheck("silnik przyjmuje preset jakości cieni", lowApplied);
+
+    // Jakość grafiki w trakcie gry: niższy poziom zmniejsza obraz sceny (nowe obrazy GPU), a obraz ekranu i GUI zostaje.
+    Renderer* renderer = engine_.getRenderer();
+    const GraphicsQuality qualityBefore = renderer->graphicsQuality();
+    const VkExtent2D screen = renderer->extent();
+    renderer->setGraphicsQuality(GraphicsQuality::High);
+    const bool fullScene = renderer->sceneExtent().width == screen.width && renderer->sceneExtent().height == screen.height;
+    renderer->setGraphicsQuality(GraphicsQuality::Low);
+    const bool smallScene = renderer->sceneExtent().width < screen.width && renderer->extent().width == screen.width;
+    renderer->setGraphicsQuality(qualityBefore);
+    renderer->setShadowQuality(previousQuality);   // poziom ustawia też cienie
+    uiCheck("jakość grafiki zmienia rozmiar sceny, nie ekranu", fullScene && smallScene);
     mode_ = wasMode;
 }
 

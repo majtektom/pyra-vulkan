@@ -17,8 +17,7 @@ namespace {
 // Blok push constants z depth_tiles.slang.
 struct DepthTilesPush {
     uint32_t screenWidth = 0, screenHeight = 0;
-    uint32_t tilesX = 0;
-    uint32_t pad = 0;
+    uint32_t tilesX = 0, tilesY = 0;
 };
 static_assert(sizeof(DepthTilesPush) == 16);
 
@@ -30,6 +29,9 @@ void OcclusionCuller::create(std::shared_ptr<VulkanContext> context) {
     VkDevice device = context_->device();
     setLayout_ = createDepthTilesSetLayout(device);
     layout_ = vk::createPipelineLayout(device, {setLayout_}, sizeof(DepthTilesPush), VK_SHADER_STAGE_COMPUTE_BIT, "depth_tiles");
+    // Gather zwraca cztery sąsiednie piksele bez filtrowania. Obsługi filtrowania liniowego Vulkan wymaga od formatu tylko
+    // przy samplerze LINEAR - z najbliższym sąsiadem działa każdy format głębokości.
+    sampler_ = VulkanSampler(context_, vk::createClampSampler(device, VK_FILTER_NEAREST));
     pipeline_ = vk::createComputePipeline(device, layout_, shaderPath("occlusion/depth_tiles.comp.spv"));
 }
 
@@ -39,6 +41,7 @@ void OcclusionCuller::destroy() {
     for (Slot& slot : slots_) slot = Slot{};
     ready_ = false;
     vk::destroyPipeline(device, pipeline_);
+    sampler_.reset();
     vk::destroyPipelineLayout(device, layout_);
     vk::destroyDescriptorSetLayout(device, setLayout_);
 }
@@ -95,14 +98,14 @@ void OcclusionCuller::recordTiles(VkCommandBuffer cmd, uint32_t frame, VkImageVi
     }
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
-    const VkDescriptorImageInfo depthInfo{VK_NULL_HANDLE, depthView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo depthInfo{sampler_.handle(), depthView, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     const VkDescriptorBufferInfo bufferInfo{slot.buffer->handle(), 0, size};
-    const VkWriteDescriptorSet writes[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &depthInfo),
+    const VkWriteDescriptorSet writes[2] = {vk::imageWrite(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthInfo),
                                             vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bufferInfo)};
     vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 2, writes);
-    const DepthTilesPush push{screen.width, screen.height, tilesX, 0};
+    const DepthTilesPush push{screen.width, screen.height, tilesX, tilesY};
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(cmd, tilesX, tilesY, 1);
+    vkCmdDispatch(cmd, (tilesX + 7) / 8, (tilesY + 7) / 8, 1);   // wątek = kafel, grupa 8 x 8 kafli
     // Wyniki dla CPU (pamięć HOST_COHERENT - po zakończeniu klatki wystarczy ją przeczytać).
     vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);

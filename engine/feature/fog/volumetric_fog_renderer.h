@@ -28,8 +28,9 @@ struct LocalFogVolume {
 
 class VolumetricFogRenderer : public IRenderFeature {
 public:
-    static constexpr uint32_t kFroxelX = 160;
-    static constexpr uint32_t kFroxelY = 90;
+    // Kolumny i wiersze siatki to te liczby podzielone przez GraphicsQualityPreset::fogGridDivisor (wysoka: 160 x 90).
+    static constexpr uint32_t kFroxelBaseX = 320;
+    static constexpr uint32_t kFroxelBaseY = 180;
     static constexpr uint32_t kFroxelZ = 64;
     static constexpr uint32_t kMaxLocalVolumes = 32;
 
@@ -38,8 +39,9 @@ public:
 
     void init(Renderer* renderer) override;
     void preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
-    // Obliczenie wolumenu po cieniach: froxele czytają mapę cieni słońca tej klatki (promienie słońca).
-    void afterShadows(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
+    // Obliczenie wolumenu po cieniach i G-Bufferze: froxele czytają mapę cieni słońca (promienie słońca), a głębokość sceny
+    // mówi, jak daleko w głąb trzeba je liczyć.
+    void beforeLighting(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
@@ -73,9 +75,12 @@ public:
 private:
     void createVolumeTexture(VkDevice device);
     void createLocalVolumeBuffers();
-    void createComputePipeline(VkDevice device);
+    void createComputePipelines(VkDevice device);
     void createCompositePipeline(VkDevice device);
-    void writeDescriptorSets(VkDevice device);
+    void createDescriptorSet(VkDevice device);
+    void writeVolumeDescriptor(VkDevice device);
+    [[nodiscard]] VkExtent2D wantedGrid() const;
+    void ensureVolumeSize();
 
     std::string name_;
     bool enabled_ = false;
@@ -85,6 +90,7 @@ private:
 
     VkPipelineLayout computePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline computePipeline_ = VK_NULL_HANDLE;
+    VkPipeline columnDepthPipeline_ = VK_NULL_HANDLE, columnSpreadPipeline_ = VK_NULL_HANDLE;   // zasięg sceny w kolumnach
     VkDescriptorSetLayout computeDescriptorSetLayout_ = VK_NULL_HANDLE;
 
     VkPipelineLayout compositePipelineLayout_ = VK_NULL_HANDLE;
@@ -96,6 +102,10 @@ private:
 
     VulkanImage volumeImage_;
     VkImageView volumeImageView_ = VK_NULL_HANDLE;
+    VulkanImage columnDepthImage_;   // 2 x froxelX_ na froxelY_, zawsze w układzie GENERAL (columnDepth w fog_volume.slang)
+    VkImageView columnDepthView_ = VK_NULL_HANDLE;
+    uint32_t gbufferDepthIndex_ = 0;
+    uint32_t froxelX_ = 0, froxelY_ = 0;   // rozmiar obrazu froxeli
     VulkanSampler volumeSampler_;
     std::array<std::unique_ptr<VulkanBuffer>, kFramesInFlight> localVolumeBuffers_;
 

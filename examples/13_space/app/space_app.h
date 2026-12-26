@@ -276,6 +276,7 @@ private:
     bool mapClick_ = false;          // lewy przycisk puszczony bez przeciągania (klik na torze - nowy manewr)
     bool mouseOverUi_ = false;
     float repeatTimer_ = 0.0f;
+    float pressX_ = -1.0f, pressY_ = -1.0f;   // gdzie wciśnięto lewy przycisk (-1 - w oknie GUI): powtarza tylko guzik wciśnięty, nie ten pod kursorem
     // Ruch myszy liczymy z położenia kursora (silnik podaje przesunięcie tylko przy złapanym kursorze).
     int lastMouseX_ = 0, lastMouseY_ = 0;
     float mouseDX_ = 0.0f, mouseDY_ = 0.0f;

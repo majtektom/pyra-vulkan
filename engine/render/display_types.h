@@ -37,6 +37,11 @@ enum class RenderDebugView : uint32_t {
     HdrLuminance,       // mapa jasności HDR: szarości do bieli, kolory - ile razy jaśniej od bieli
     Count
 };
+// Czy podgląd zastępuje kolor powierzchni - liczy go shader oświetlenia (te same numery co kDebugLastSurfaceView w
+// debug_views.slang). Dalsze podglądy rysuje sam przebieg końcowy.
+[[nodiscard]] constexpr bool isSurfaceDebugView(RenderDebugView view) {
+    return view != RenderDebugView::None && view <= RenderDebugView::Overdraw;
+}
 // Polska nazwa podglądu (lista w panelu F6).
 [[nodiscard]] const char* renderDebugViewName(RenderDebugView view);
 

@@ -190,6 +190,14 @@ OceanPanel::OceanPanel(GuiMgr& gui, DemoSettings& settings, bool rayTracing, std
     rtLighting_ = addCheck("rt_lighting", rayTracing ? "Światło otoczenia RT" : "Otoczenie RT (brak)", 12, y - 4, &settings_.rtLighting, rayTracing);
     lamps_ = addCheck("lamps", "Lampy na brzegu", 290, y - 4, &settings_.lamps);
     y += 34;
+    auto* qualityLabel = new GuiStaticText(window_, "quality_label", 12, y + 12);
+    qualityLabel->setText("Jakość");
+    quality_ = new GuiComboBox(window_, "quality", 100, y - 8, 165);
+    for (const auto level : {GraphicsQuality::Low, GraphicsQuality::Medium, GraphicsQuality::High}) quality_->addItem(graphicsQualityName(level));
+    quality_->setOnSelect([this](const std::string&) {
+        settings_.quality = static_cast<GraphicsQuality>(quality_->selectedIdx());
+        changed();
+    });
     auto* json = new GuiButton(window_, "json", 290, y - 8, 228, 30);
     json->setText("JSON mapy do logu");
     json->setOnClick([this] { logMapJson(); });
@@ -233,6 +241,7 @@ void OceanPanel::addRow(Row row, int& y) {
 void OceanPanel::sync() {
     for (Row& r : rows_) r.bar->setValue(toStep(*r.value, r.min, r.max, r.logarithmic));
     reflections_->setSelected(static_cast<int>(settings_.reflections));
+    quality_->setSelected(static_cast<int>(settings_.quality));
     lamps_->setChecked(settings_.lamps);
     rtLighting_->setChecked(settings_.rtLighting);
     showPresets();

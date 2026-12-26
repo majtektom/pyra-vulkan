@@ -17,7 +17,7 @@
 
 import shared.lighting.light_types;
 import shared.lighting.light_clusters;         // lightsAt: światła lokalne sięgające piksela
-import shared.lighting.light_eval;             // unpackDirectLight: zasięg i stożek lampy
+import shared.lighting.light_eval;             // unpackLocalLight: zasięg i stożek lampy
 import shared.lighting.surface_lighting;       // applyAtmosphere: mgła odległości i mgła wojny
 import shared.lighting.environment_lighting;   // ambientLight: światło nieba dla koloru głębiny
 
@@ -26,6 +26,7 @@ import shared.frame.bindless;  // tablica tekstur bindless i jej sampler
 import shared.frame.environment_map;
 import shared.frame.scene_lights;
 import shared.frame.shadow_map;
+import shared.shadows.sun_shadow;
 import shared.shadows.shadow_pcf;
 import shared.math.noise;   // szum piany
 import ocean.ocean_common;   // obrót łat fal
@@ -196,6 +197,13 @@ float3 sceneWorldPosition(float2 uv, uint depthTextureIndex, out bool valid)
     return world.xyz / max(world.w, 0.00001);
 }
 
+// Odległość od kamery wzdłuż osi widoku z wartości bufora głębokości (rzut perspektywiczny) - to samo co viewDepthOf punktu
+// sceny, ale bez odtwarzania go dwiema macierzami; w pętli odbić to większość rachunków.
+float viewDepthFromBuffer(float depth)
+{
+    return proj[2][3] / (depth + proj[2][2]);
+}
+
 // Odległość punktu od kamery wzdłuż osi widoku (dodatnia przed kamerą).
 float viewDepthOf(float3 worldPos)
 {
@@ -224,6 +232,17 @@ float3 reflectedScreenSky(float4 clipRay, uint colorIndex, uint depthIndex, out 
     return limitedSky(textures[colorIndex].SampleLevel(globalSampler, uv, 0).rgb);
 }
 
+// Odległość, po której promień opuszcza pudełko obiektów w kadrze (sceneMin/Max w UBO) - dalej nie ma w co trafić.
+float sceneExitDistance(float3 origin, float3 ray)
+{
+    const float3 lo = float3(sceneMinX, sceneMinY, sceneMinZ);
+    const float3 hi = float3(sceneMaxX, sceneMaxY, sceneMaxZ);
+    const float3 wall = select(ray >= 0.0, hi, lo);
+    const float3 slope = max(abs(ray), 1e-5) * select(ray >= 0.0, float3(1.0, 1.0, 1.0), float3(-1.0, -1.0, -1.0));
+    const float3 exits = (wall - origin) / slope;
+    return min(exits.x, min(exits.y, exits.z));
+}
+
 // Kolor sceny odbitej w wodzie: promień idzie po obrazie (głębokość sceny); zwraca pewność trafienia 0..1.
 // Punkt promienia w przestrzeni rzutu i jego głębokość w układzie kamery zmieniają się liniowo z odległością, więc
 // liczymy je raz (początek + kierunek) - w pętli zostaje tylko odczyt głębokości sceny.
@@ -237,9 +256,12 @@ float3 traceScreenReflection(float3 origin, float3 ray, uint colorIndex, uint de
     const float depthStep = -mul(view, float4(ray, 0.0)).z;
     const float aboveWater = push.waterLevel + push.cascadeLength.w;   // wyżej niż typowe grzbiety fal
 
+    // Większość promieni leci w niebo: bez tej granicy każdy robił wszystkie 40 kroków. Ostatni krok wypada już za
+    // granicą - trafienie między nim a poprzednim dalej się liczy.
+    const float sceneExit = sceneExitDistance(origin, ray);
     float previousAlong = 0.0;
     float previousDelta = -1.0;
-    [loop] for (int step = 1; step <= 40; ++step)
+    [loop] for (int step = 1; step <= 40 && previousAlong <= sceneExit; ++step)
     {
         // Kroki rosną - blisko dokładnie, dalej zgrubnie: połowa kroków na pierwsze 440 m, ostatni sięga ok. 4,6 km
         // (dalekie góry też mają się odbijać).
@@ -250,10 +272,17 @@ float3 traceScreenReflection(float3 origin, float3 ray, uint colorIndex, uint de
         const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
         if (any(uv <= 0.002) || any(uv >= 0.998)) break;
 
-        bool valid;
-        const float3 scenePos = sceneWorldPosition(uv, depthIndex, valid);
-        const float delta = depthOrigin + depthStep * along - viewDepthOf(scenePos);
-        if (valid && scenePos.y > aboveWater && delta >= 0.0 && (previousDelta < 0.0 || delta < 2.0 + along * 0.05))
+        const float sceneDepth = textures[depthIndex].SampleLevel(globalSampler, uv, 0).r;
+        const bool valid = sceneDepth < 0.99999;   // nie niebo
+        const float delta = depthOrigin + depthStep * along - viewDepthFromBuffer(sceneDepth);
+        // Punkt świata (jego wysokość) dopiero przy możliwym trafieniu.
+        bool hit = valid && delta >= 0.0 && (previousDelta < 0.0 || delta < 2.0 + along * 0.05);
+        if (hit)
+        {
+            const float4 world = mul(invViewProj, float4(uv * 2.0 - 1.0, sceneDepth, 1.0));
+            hit = world.y > aboveWater * world.w;
+        }
+        if (hit)
         {
             // Trafienie między poprzednim a tym krokiem - zawężenie połowieniem odcinka.
             float low = previousAlong;
@@ -262,9 +291,8 @@ float3 traceScreenReflection(float3 origin, float3 ray, uint colorIndex, uint de
             {
                 const float middle = (low + high) * 0.5;
                 const float4 mClip = clipOrigin + clipStep * middle;
-                bool mValid;
-                const float3 mScene = sceneWorldPosition(mClip.xy / mClip.w * 0.5 + 0.5, depthIndex, mValid);
-                if (mValid && depthOrigin + depthStep * middle >= viewDepthOf(mScene)) high = middle;
+                const float mDepth = textures[depthIndex].SampleLevel(globalSampler, mClip.xy / mClip.w * 0.5 + 0.5, 0).r;
+                if (mDepth < 0.99999 && depthOrigin + depthStep * middle >= viewDepthFromBuffer(mDepth)) high = middle;
                 else low = middle;
             }
             const float4 hitClip = clipOrigin + clipStep * high;
@@ -295,7 +323,8 @@ float3 skyReflection(float3 R, float lod)
         const float3 side = normalize(cross(skyRay, float3(0.0, 1.0, 0.001))) * (push.mirror / 64.0);
         const float3 up = cross(side, skyRay);
         float3 sky = float3(0.0, 0.0, 0.0);
-        [unroll] for (int i = 0; i < 4; ++i)
+        // [loop]: rozwinięta trzymałaby w rejestrach cztery odczyty naraz i cały shader wody liczyłby 8 pikseli zamiast 16.
+        [loop] for (int i = 0; i < 4; ++i)
         {
             const float3 offset = side * ((i & 1) != 0 ? 1.0 : -1.0) + up * ((i & 2) != 0 ? 1.0 : -1.0);
             sky += limitedSky(environmentMap.SampleLevel(environmentSampler, skyRay + offset, lod + push.mirror).rgb * iblIntensity);
@@ -308,48 +337,41 @@ float3 skyReflection(float3 R, float lod)
 // Odblask światła (słońca, lampy) na falach (GGX): ostry przy spokojnej wodzie blisko, rozmyty na dalekich falach.
 float lightSpecular(float3 N, float3 V, float3 L, float roughness)
 {
-    const float3 H = normalize(L + V);
-    const float NdotH = saturate(dot(N, H));
+    // Wektor połówkowy tylko w iloczynach i jedno dzielenie na końcu - te same przekształcenia co w pbrDirectLight (pbr.slang).
+    const float VdotL = dot(V, L);
+    const float invLength = rsqrt(max(2.0 + 2.0 * VdotL, 1e-8));
+    const float NdotH = saturate((dot(N, L) + dot(N, V)) * invLength);
     const float NdotL = saturate(dot(N, L));
     const float NdotV = max(dot(N, V), 0.001);
-    const float a2 = roughness * roughness * roughness * roughness;
-    const float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
-    const float D = a2 / (3.14159265 * d * d);
-    const float k = roughness * roughness * 0.5;
-    const float G = NdotL / (NdotL * (1.0 - k) + k) * NdotV / (NdotV * (1.0 - k) + k);
-    const float F = 0.02 + 0.98 * pow(1.0 - saturate(dot(V, H)), 5.0);
-    return min(D * G * F / (4.0 * NdotV), 3.0);   // górny limit - pojedyncze piksele nie świecą jak lampa
+    const float a = roughness * roughness;
+    const float d = NdotH * NdotH * (a * a - 1.0) + 1.0;
+    const float k = a * 0.5;
+    const float x = 1.0 - saturate((1.0 + VdotL) * invLength);
+    const float x2 = x * x;
+    const float F = 0.02 + 0.98 * (x2 * x2 * x);
+    const float smith = (NdotL * (1.0 - k) + k) * (NdotV * (1.0 - k) + k);
+    return min(a * a * NdotL * F / (4.0 * 3.14159265 * d * d * smith), 3.0);   // górny limit - pojedyncze piksele nie świecą jak lampa
 }
 
-// Światła lokalne (pochodnie, reflektory) w punkcie tafli.
-struct LocalLights
-{
-    float3 illumination;   // światło wpadające w wodę (koloruje toń i pianę)
-    float3 specular;       // odblaski lamp na falach
-};
-
-// Suma świateł lokalnych klastra piksela: zasięg, stożek i cień jak dla reszty sceny. N i roughness - te same co w odblasku
+// Światła lokalne (pochodnie, reflektory) klastra piksela: zasięg, stożek i cień jak dla reszty sceny. N i roughness - te same co w odblasku
 // słońca, więc lampa na wzburzonej wodzie daje długą rozsypaną ścieżkę, a na gładkiej - pojedynczy błysk.
-LocalLights localLightsOnWater(float3 worldPos, float3 N, float3 V, float roughness)
+// lampShadows - cienie policzone wcześniej (shadowsForLighting). Dodaje wprost do podanych sum (osobne sumy to 6 liczb więcej w rejestrach):
+// illumination - światło wpadające w wodę (koloruje toń i pianę), specular - odblaski lamp na falach.
+void addLocalLightsOnWater(float3 worldPos, float3 N, float3 V, float roughness, uint lampShadows, inout float3 illumination,
+                           inout float3 specular)
 {
-    LocalLights sum;
-    sum.illumination = float3(0.0, 0.0, 0.0);
-    sum.specular = float3(0.0, 0.0, 0.0);
     const LightRange range = lightsAt(worldPos);
     for (uint k = directionalLightCount; k < range.total; ++k)
     {
-        const LightData light = sceneLights[lightIndexIn(range, k)];
+        const uint lightIndex = lightIndexIn(range, k);
         float3 L;
         float3 radiance;
-        uint valid;
-        unpackDirectLight(light, worldPos, L, radiance, valid);
-        if (valid == 0u || L.y <= 0.0 || dot(radiance, float3(1.0, 1.0, 1.0)) <= 0.0) continue;   // lampa pod wodą nie świeci na taflę
-        if (shadowsEnabled != 0u)
-            radiance *= sampleShadowPcf(globalShadowMap, globalShadowSampler, light, worldPos, float3(0.0, 1.0, 0.0));
-        sum.illumination += radiance * (L.y / 3.14159265);
-        sum.specular += radiance * lightSpecular(N, V, L, roughness);
+        unpackLocalLight(lightIndex, worldPos, L, radiance);
+        if (L.y <= 0.0 || dot(radiance, float3(1.0, 1.0, 1.0)) <= 0.0) continue;   // lampa pod wodą nie świeci na taflę
+        radiance *= shadowOfLamp(lampShadows, lightIndex);
+        illumination += radiance * (L.y / 3.14159265);
+        specular += radiance * lightSpecular(N, V, L, roughness);
     }
-    return sum;
 }
 
 // Głębokość wody [m], do której sięga piana przyboju.
@@ -473,7 +495,9 @@ float3 waterTransmittance(float path)
 // Fresnel wody: ile światła tafla odbija (2% patrząc z góry, do 100% przy samej tafli).
 float waterFresnel(float NdotV)
 {
-    return 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+    const float x = 1.0 - NdotV;
+    const float x2 = x * x;
+    return 0.02 + 0.98 * (x2 * x2 * x);
 }
 
 // Waga odbicia sceny (SSR): patrząc z góry (kamera RTS) woda odbija tylko 2-3% światła - śledzenie promienia po
@@ -565,30 +589,20 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     const float distanceToCamera = length(toCamera);
     const float3 V = toCamera / max(distanceToCamera, 0.0001);
 
+    // Kolejność nie jest przypadkowa: składniki koloru trafiają do result od razu po policzeniu, żeby naraz żyło jak najmniej liczb -
+    // tylko wtedy karta zmieści w rejestrach 16 pikseli (doc/09 rozdz. 12b). Najpierw cienie słońca i lamp: potrzebują samego położenia.
+    const float3 up = float3(0.0, 1.0, 0.0);
+    const PointShadows shadows = shadowsForLighting(globalShadowMap, globalShadowSampler, input.worldPos, up, true);
+
     // ---- Normalna z map fal ----
     const float footprint = max(length(fwidth(input.gridPos)), 0.001);
+    const WaveFootprint sparkleFootprint = waveFootprint(input.gridPos, kSlopeAnisotropy);
     const WaveSample waves = sampleWaves(input.gridPos);
     float3 N, Nr;
     surfaceNormals(waves.normal, V, N, Nr);
-    const float NdotV = saturate(dot(Nr, V));
-    // Dalekie fale są mniejsze od piksela - widać średnią z wielu nachyleń, czyli "chropowatą" taflę; spłaszczenie
-    // normalnej oddaje też roughness (nachylenia, których nie ma w Nr, rozmywają odblask słońca).
-    const float roughness = clamp(0.12 + footprint * 0.1, 0.12, 0.5);
     const float heightScale = max(push.cascadeLength.w, 0.001);
-
-    // ---- Światło: słońce (pierwsze światło kierunkowe) i światło nieba ----
-    float3 sunColor = float3(0.0, 0.0, 0.0);
-    float3 L = float3(0.0, 1.0, 0.0);
-    if (directionalLightCount > 0u)
-    {
-        const LightData sun = sceneLights[0];
-        L = sun.direction.xyz;
-        float shadow = 1.0;
-        if (shadowsEnabled != 0u)
-            shadow = sampleShadowPcf(globalShadowMap, globalShadowSampler, sun, input.worldPos, float3(0.0, 1.0, 0.0));
-        sunColor = sun.color.rgb * sun.color.w * shadow * smoothstep(-0.02, 0.08, L.y);
-    }
-    const float3 skyLight = ambientLight(float3(0.0, 1.0, 0.0));
+    // Przesunięcie obrazu pod wodą rośnie z nachyleniem fali; daleko od kamery - mniejsze.
+    const float2 refractionOffset = N.xz * (0.03 * saturate(30.0 / distanceToCamera + 0.2));
     // Odblask: im bardziej wzburzone morze, tym szerzej rozsypany (wiele fal ustawionych jak lustro do światła).
     // Normalna mniej spłaszczona niż w odbiciu nieba, a nachylenia, których w niej nie ma (spłaszczenie i fale mniejsze
     // od piksela - z daleka wszystkie), trafiają do chropowatości. GGX: alfa^2 = 2 x wariancja nachyleń, alfa = roughness^2.
@@ -596,7 +610,6 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     const float glintBlur = smoothstep(0.02, 0.25, footprint);
     float3 glintNormal = lerp(Nr, N, lerp(0.9, 0.5, glintBlur));
     // Dalej iskry byłyby mniejsze od piksela, a na gładkiej tafli ich nie ma - wtedy bez odczytu mapy.
-    const WaveFootprint sparkleFootprint = waveFootprint(input.gridPos, kSlopeAnisotropy);
     if (glintBlur < 1.0 && push.mirror < 1.0)
     {
         const float2 sparkle = sparkleSlope(input.gridPos, sparkleFootprint) * (1.0 - glintBlur);
@@ -606,25 +619,52 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     const float hiddenWaves = lerp(lerp(0.03, 0.12, glintBlur), 0.8, smoothstep(0.05, 2.0, footprint));
     const float glintAlpha = sqrt(0.0009 + 2.0 * hiddenWaves * push.slopeDeviation * push.slopeDeviation);
     const float glintRoughness = sqrt(min(glintAlpha, 1.0));
-    const LocalLights lamps = localLightsOnWater(input.worldPos, glintNormal, V, glintRoughness);
-    // Światło, które wpada w wodę i rozprasza się w jej toni (kolor głębiny) - jak rozproszone światło powierzchni
+
+    // ---- Odbicie: scena (SSR z przebiegu w połowie rozdzielczości), dalej niebo ----
+    const float2 screenUV = fragCoord.xy * float2(screenTexelX, screenTexelY);
+    const float fresnel = waterFresnel(saturate(dot(Nr, V)));
+    // Dalekie fale są mniejsze od piksela - widać średnią z wielu nachyleń, czyli "chropowatą" taflę.
+    const float roughness = clamp(0.12 + footprint * 0.1, 0.12, 0.5);
+    float3 result = skyReflection(reflect(-V, Nr), roughness * 6.0) * fresnel;
+    if (push.displacementIndex.w != kNoImage)
+    {
+        const float4 screenReflection = textures[push.displacementIndex.w].SampleLevel(globalSampler, screenUV, 0);
+        result = result * (1.0 - saturate(screenReflection.a)) + screenReflection.rgb * fresnel;
+    }
+
+    // ---- Światło: słońce (pierwsze światło kierunkowe), lampy i światło nieba ----
+    // waterIllumination - światło, które wpada w wodę i rozprasza się w jej toni (kolor głębiny) - jak rozproszone światło powierzchni
     // matowej w pbr.slang (słońce / pi + lampy + otoczenie); tak samo oświetlona jest piana.
-    const float3 waterIllumination = sunColor * (saturate(L.y) / 3.14159265) + lamps.illumination + skyLight;
+    float3 waterIllumination = ambientLight(up);
+    if (directionalLightCount > 0u)
+    {
+        const float3 L = sceneLights[0].direction.xyz;
+        const float4 color = sceneLights[0].color;
+        const float3 sunColor = color.rgb * (color.w * shadows.sun * smoothstep(-0.02, 0.08, L.y));
+        waterIllumination += sunColor * (saturate(L.y) / 3.14159265);
+        result += sunColor * lightSpecular(glintNormal, V, L, glintRoughness);
+        // Prześwit słońca przez grzbiety fal patrząc pod słońce (cienka woda na grzbiecie świeci zielonkawo).
+        const float towardsSun = saturate(dot(-V, L));
+        const float backLight = towardsSun * towardsSun * towardsSun * towardsSun * saturate(waves.height / (2.5 * heightScale) + 0.3);
+        result += float3(0.04, 0.16, 0.13) * sunColor * (backLight * 0.25 * (1.0 - fresnel));
+    }
+    addLocalLightsOnWater(input.worldPos, glintNormal, V, glintRoughness, shadows.lamps, waterIllumination, result);
 
     // ---- Załamanie: co widać pod taflą i przez ile wody ----
-    const float2 screenUV = fragCoord.xy * float2(screenTexelX, screenTexelY);
     const float surfaceDepth = viewDepthOf(input.worldPos);
 
-    // Przesunięcie obrazu pod wodą rośnie z nachyleniem fali; próbka przed taflą (np. brzeg ponad wodą) nie może
+    // Próbka przed taflą (np. brzeg ponad wodą) nie może
     // trafić do załamania - wtedy bierzemy obraz bez przesunięcia (ten jest zawsze za taflą - test głębokości).
     // Pół piksela od krawędzi obrazu: sampler powtarza teksturę, więc na samym brzegu domieszałby przeciwległy (niebo).
+    // UV ekranu liczone drugi raz (środek piksela inną drogą): pierwsze nie musi czekać w rejestrach przez pętlę lamp.
+    const float2 backgroundUV = (float2(uint2(fragCoord.xy)) + 0.5) * float2(screenTexelX, screenTexelY);
     const float2 halfTexel = 0.5 * float2(screenTexelX, screenTexelY);
-    float2 refractUV = clamp(screenUV + N.xz * 0.03 * saturate(30.0 / distanceToCamera + 0.2), halfTexel, 1.0 - halfTexel);
+    float2 refractUV = clamp(backgroundUV + refractionOffset, halfTexel, 1.0 - halfTexel);
     bool validBottom;
     float3 bottomPos = sceneWorldPosition(refractUV, depthIndex, validBottom);
     if (validBottom && viewDepthOf(bottomPos) < surfaceDepth)
     {
-        refractUV = screenUV;
+        refractUV = backgroundUV;
         bottomPos = sceneWorldPosition(refractUV, depthIndex, validBottom);
     }
     const float3 refracted = textures[colorIndex].SampleLevel(globalSampler, refractUV, 0).rgb;
@@ -642,21 +682,7 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     // Woda pochłania (i rozprasza) najpierw czerwień, potem zieleń - płycizna turkusowa, głębia granatowa. Dno
     // głębsze niż ok. 15 m prawie znika - dzięki temu koniec terenu pod wodą (dalej "nie ma dna") nie odcina się.
     const float3 transmittance = waterTransmittance(lightPath);
-    float3 underwater = refracted * transmittance + kWaterAlbedo * waterIllumination * (1.0 - transmittance);
-    // Prześwit słońca przez grzbiety fal patrząc pod słońce (cienka woda na grzbiecie świeci zielonkawo).
-    const float backLight = pow(saturate(dot(-V, L)), 4.0) * saturate(waves.height / (2.5 * heightScale) + 0.3);
-    underwater += float3(0.04, 0.16, 0.13) * sunColor * backLight * 0.25;
-
-    // ---- Odbicie: scena (SSR z przebiegu w połowie rozdzielczości), dalej niebo ----
-    const float3 R = reflect(-V, Nr);
-    const float fresnel = waterFresnel(NdotV);
-    float4 screenReflection = float4(0.0, 0.0, 0.0, 0.0);
-    if (push.displacementIndex.w != kNoImage)
-        screenReflection = textures[push.displacementIndex.w].SampleLevel(globalSampler, screenUV, 0);
-    const float3 reflected = skyReflection(R, roughness * 6.0) * (1.0 - saturate(screenReflection.a)) + screenReflection.rgb;
-
-    float3 result = lerp(underwater, reflected, fresnel);
-    result += sunColor * lightSpecular(glintNormal, V, L, glintRoughness) + lamps.specular;
+    result += (refracted * transmittance + kWaterAlbedo * waterIllumination * (1.0 - transmittance)) * (1.0 - fresnel);
 
     // ---- Piana: na grzbietach, które się łamią (tafla mocno ściśnięta), i przy samym brzegu ----
     // Najpierw pokrycie - ile piany jest w tym miejscu (największe z trzech źródeł), potem wspólny wzór (foamLace).
@@ -682,7 +708,7 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     // od piasku pod nią, więc jasność bierzemy też z obrazu sceny za taflą.
     const float3 luminanceWeights = float3(0.2126, 0.7152, 0.0722);
     float3 sceneBehind = float3(0.0, 0.0, 0.0);   // na otwartym morzu nic nie ma za taflą - bez odczytu
-    if (validBottom) sceneBehind = textures[colorIndex].SampleLevel(globalSampler, screenUV, 0).rgb;
+    if (validBottom) sceneBehind = textures[colorIndex].SampleLevel(globalSampler, backgroundUV, 0).rgb;
     const float foamLight = max(dot(waterIllumination, luminanceWeights), dot(sceneBehind, luminanceWeights) * 1.15);
     const float3 foamColor = float3(0.9, 0.92, 0.93) * foamLight;
     result = lerp(result, foamColor, foam);

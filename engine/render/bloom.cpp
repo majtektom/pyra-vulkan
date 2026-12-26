@@ -52,6 +52,11 @@ struct Bloom::Push {
     float pad = 0.0f;
 };
 
+// Wybór gry; zmienna środowiskowa z wiersza poleceń wygrywa (porównania zrzutów i czasów).
+void Bloom::setEnabled(bool enabled) {
+    enabled_ = env::flag("ENGINE_BLOOM").value_or(enabled);
+}
+
 // Sampler, układ deskryptorów (jeden obraz przez push descriptor), układ potoku i dwa potoki: próg i rozmycie.
 void Bloom::create(std::shared_ptr<VulkanContext> context) {
     static_assert(sizeof(Push) == 32, "Bloom::Push musi odpowiadać blokowi w bloom.slang");
@@ -142,7 +147,7 @@ void Bloom::record(VkCommandBuffer cmd, uint32_t frameIndex, VkImageView sceneVi
     const VulkanImage& result = frame.images[0];
     const VulkanImage& temp = frame.images[1];
     if (!result) return;
-    if (!enabled_) {
+    if (!enabled()) {
         // Przebieg końcowy ma ten obraz w deskryptorze także przy wyłączonym bloomie (siła 0), więc układ musi być
         // poprawny, choć treść jest dowolna.
         vk::imageBarrier(cmd, {.image = result.handle(),

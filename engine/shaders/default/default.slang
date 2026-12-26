@@ -68,20 +68,21 @@ float4 fragmentMain(VertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Ta
     const float3 geomNormal = frontFace ? normalize(input.worldNormal) : -normalize(input.worldNormal);
     // Paralaksa: UV przesunięte tak, jakby powierzchnia miała relief z mapy wysokości (wszystkie tekstury materiału).
     const float2 uv = parallaxUv(input.texCoord, input.worldPos, geomNormal);
-    float4 baseColor = sampleMaterialTexture(material().baseColorTextureSet, uv, input.worldPos, geomNormal)
+    const MaterialData mat = material();   // rekord czytany raz (240 B), nie przy każdym polu
+    float4 baseColor = sampleMaterialTexture(mat.baseColorTextureSet, uv, input.worldPos, geomNormal)
                        * float4(input.color, 1.0) * input.matColor;
-    if (baseColor.a < material().alphaMaskCutoff)
+    if (baseColor.a < mat.alphaMaskCutoff)
         discard;
 
     // Powierzchnia: glTF trzyma metaliczność (B) i chropowatość (G) w jednej teksturze.
     SurfaceData s = surfaceDefaults();
     s.albedo = baseColor.rgb;
     s.alpha = baseColor.a;
-    float3 metallicRoughness = sampleMaterialTexture(material().physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
-    s.metallic = metallicRoughness.x * material().metallicFactor;
-    s.roughness = metallicRoughness.y * material().roughnessFactor;
-    s.ao = sampleMaterialTexture(material().occlusionTextureSet, uv, input.worldPos, geomNormal).r;
-    s.emissive = materialEmission(sampleMaterialTexture(material().emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
+    float3 metallicRoughness = sampleMaterialTexture(mat.physicalDescriptorTextureSet, uv, input.worldPos, geomNormal).bga;
+    s.metallic = metallicRoughness.x * mat.metallicFactor;
+    s.roughness = metallicRoughness.y * mat.roughnessFactor;
+    s.ao = sampleMaterialTexture(mat.occlusionTextureSet, uv, input.worldPos, geomNormal).r;
+    s.emissive = materialEmission(sampleMaterialTexture(mat.emissiveTextureSet, uv, input.worldPos, geomNormal).rgb);
     s.normal = materialNormal(geomNormal, input.worldPos, input.texCoord, uv);
     s.worldPos = input.worldPos;
     applyMaterialLayers(s);   // lakier, meszek, rozpraszanie, opalizacja

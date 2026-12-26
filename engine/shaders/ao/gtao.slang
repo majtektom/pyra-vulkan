@@ -29,24 +29,68 @@ struct AoPush
 };
 [[vk::push_constant]] ConstantBuffer<AoPush> push;
 
-[[vk::binding(0, 0)]] Texture2D<float4> inputA;      // mainAo: głębokość w układzie kamery (G-Buffer, .x), mainBlur: surowe AO
+[[vk::binding(0, 0)]] Texture2D<float4> inputA;      // mainHalfDepth: głębokość kamery z G-Buffera (.x), mainAo: mała głębokość, mainBlur: surowe AO
+[[vk::binding(0, 0)]] SamplerState inputSampler;     // bez filtrowania, zatrzymuje się na brzegu obrazu
 [[vk::binding(1, 0)]] Texture2D<float4> inputB;      // mainAo: normalna (G-Buffer, [0,1])
 [[vk::binding(2, 0)]] RWTexture2D<float2> aoRaw;     // mainAo: (zasłonięcie, odległość od kamery)
-[[vk::binding(3, 0)]] RWTexture2D<float> aoOut;      // mainBlur: wynik dla deferred
+[[vk::binding(3, 0)]] RWTexture2D<float> aoOut;      // mainHalfDepth: mała głębokość, mainBlur: wynik dla deferred
 
 static const float kPi = 3.14159265;
 static const float kHalfPi = 1.57079633;
 static const uint kSlices = 2;
 static const uint kSteps = 6;
 
-// Pozycja w układzie kamery piksela G-Buffera z jego głębokości (packGBuffer); w = 0 - tło (niebo), brak geometrii.
-// Promień przez środek piksela z ogniskowych rzutu (projY = |[1][1]|; NDC Vulkana ma Y w dół, kamera Y w górę).
-float4 viewPosAt(int2 pixel)
+// Piksel G-Buffera, z którego piksel obrazu AO bierze głębokość i normalną.
+int2 fullPixel(int2 aoPixel)
 {
+    return int2((float2(aoPixel) + 0.5) * float2(push.fullW, push.fullH) / float2(push.aoW, push.aoH));
+}
+
+// Krok 1: głębokość w rozmiarze obrazu AO. Krok 2 czyta 25 głębokości rozrzuconych po ekranie - z G-Buffera (64 bity na piksel,
+// pełna rozdzielczość) prawie każdy odczyt szedł do pamięci. W małym jednokanałowym obrazie sąsiednie próbki leżą w tym
+// samym kawałku pamięci podręcznej karty.
+[numthreads(8, 8, 1)]
+void mainHalfDepth(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= push.aoW || id.y >= push.aoH) return;
+    aoOut[id.xy] = inputA.Load(int3(fullPixel(int2(id.xy)), 0)).x;
+}
+
+// Promień przez środek piksela w układzie kamery, na głębokość 1 (ogniskowe z rzutu: projY = |[1][1]|; NDC Vulkana ma Y w dół,
+// kamera Y w górę): xy = piksel * scale + bias, z = -1. Stałe dla klatki - liczone raz na wątek, nie przy każdej próbce.
+struct ViewRays
+{
+    float2 scale, bias;
+};
+
+// Współczynniki promieni dla kamery tej klatki.
+ViewRays viewRays()
+{
+    const float2 toView = float2(1.0 / push.projX, -1.0 / push.projY);
+    const float2 invSize = 1.0 / float2(push.fullW, push.fullH);
+    ViewRays rays;
+    rays.scale = 2.0 * invSize * toView;
+    rays.bias = (invSize - 1.0) * toView;
+    return rays;
+}
+
+// Pozycja w układzie kamery piksela obrazu AO z jego głębokości (packGBuffer); głębokość 0 to tło (niebo), brak geometrii.
+float3 viewPosition(ViewRays rays, int2 pixel, float depth)
+{
+    return float3((float2(fullPixel(pixel)) * rays.scale + rays.bias) * depth, -depth);
+}
+
+// Cosinus kąta, pod którym z P widać próbkę w pikselu, po wygaszeniu z odległością. Poza ekranem i na niebie (nic nie
+// zasłania) - lowCos, czyli horyzont bez zmian.
+float sampleHorizon(ViewRays rays, int2 pixel, float3 P, float3 V, float lowCos, float falloffMul, float falloffAdd)
+{
+    if (any(uint2(pixel) >= uint2(push.aoW, push.aoH))) return lowCos;   // ujemne współrzędne jako uint są ogromne
     const float depth = inputA.Load(int3(pixel, 0)).x;
-    if (depth <= 0.0) return float4(0, 0, 0, 0);
-    const float2 ndc = (float2(pixel) + 0.5) / float2(push.fullW, push.fullH) * 2.0 - 1.0;
-    return float4(ndc.x / push.projX * depth, -ndc.y / push.projY * depth, -depth, 1.0);
+    const float3 d = viewPosition(rays, pixel, depth) - P;
+    const float lengthSq = max(dot(d, d), 1e-8);
+    const float invLength = rsqrt(lengthSq);
+    const float weight = saturate(lengthSq * invLength * falloffMul + falloffAdd);
+    return depth > 0.0 ? lerp(lowCos, dot(d, V) * invLength, weight) : lowCos;
 }
 
 // Szum 4 x 4 (macierz Bayera) - kolejne wartości możliwie daleko od siebie; rozmycie 4 x 4 go uśrednia.
@@ -63,17 +107,17 @@ float bayer4(uint2 p)
 void mainAo(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= push.aoW || id.y >= push.aoH) return;
-    const float2 scale = float2(push.fullW, push.fullH) / float2(push.aoW, push.aoH);
-    const int2 center = int2((float2(id.xy) + 0.5) * scale);
-    const float4 P4 = viewPosAt(center);
-    if (P4.w == 0.0)
+    const int2 center = int2(id.xy);
+    const float centerDepth = inputA.Load(int3(center, 0)).x;
+    if (centerDepth <= 0.0)
     {
         aoRaw[id.xy] = float2(1.0, 1e9);   // niebo - bez zasłonięcia, "nieskończenie daleko"
         return;
     }
-    const float3 P = P4.xyz;
+    const ViewRays rays = viewRays();
+    const float3 P = viewPosition(rays, center, centerDepth);
     const float distance = -P.z;
-    const float3 Nw = normalize(inputB.Load(int3(center, 0)).xyz * 2.0 - 1.0);
+    const float3 Nw = normalize(inputB.Load(int3(fullPixel(center), 0)).xyz * 2.0 - 1.0);
     const float3 N = normalize(mul((float3x3)push.view, Nw));
     const float3 V = normalize(-P);
 
@@ -119,33 +163,11 @@ void mainAo(uint3 id : SV_DispatchThreadID)
             // Próbki gęściej blisko punktu (kwadrat), z przesunięciem z szumu.
             float s = (float(step) + noiseStep) / float(kSteps);
             s = s * s;
-            const float2 offset = dir * max(s * radiusPixels, float(step) + 1.0) * scale;
-            const int2 q0 = int2(float2(center) + offset);
-            const int2 q1 = int2(float2(center) - offset);
-            if (all(q0 >= 0) && all(q0 < int2(push.fullW, push.fullH)))
-            {
-                const float4 S = viewPosAt(q0);
-                if (S.w > 0.0)
-                {
-                    const float3 d = S.xyz - P;
-                    const float len = length(d);
-                    const float weight = saturate(len * falloffMul + falloffAdd);
-                    const float c = lerp(lowCos0, dot(d / max(len, 1e-4), V), weight);
-                    horizonCos0 = max(horizonCos0, c);
-                }
-            }
-            if (all(q1 >= 0) && all(q1 < int2(push.fullW, push.fullH)))
-            {
-                const float4 S = viewPosAt(q1);
-                if (S.w > 0.0)
-                {
-                    const float3 d = S.xyz - P;
-                    const float len = length(d);
-                    const float weight = saturate(len * falloffMul + falloffAdd);
-                    const float c = lerp(lowCos1, dot(d / max(len, 1e-4), V), weight);
-                    horizonCos1 = max(horizonCos1, c);
-                }
-            }
+            const float2 offset = dir * max(s * radiusPixels, float(step) + 1.0);
+            const int2 q0 = int2(floor(float2(center) + 0.5 + offset));
+            const int2 q1 = int2(floor(float2(center) + 0.5 - offset));
+            horizonCos0 = max(horizonCos0, sampleHorizon(rays, q0, P, V, lowCos0, falloffMul, falloffAdd));
+            horizonCos1 = max(horizonCos1, sampleHorizon(rays, q1, P, V, lowCos1, falloffMul, falloffAdd));
         }
         // Całka widocznego nieba z wagą cosinusa między horyzontami h0 (strona -dir) i h1 (strona +dir).
         float h0 = -acos(clamp(horizonCos1, -1.0, 1.0));
@@ -169,20 +191,19 @@ void mainBlur(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= push.aoW || id.y >= push.aoH) return;
     const float2 c = inputA.Load(int3(id.xy, 0)).xy;
+    // Kwadrat 4 x 4 (piksele -2..1) to cztery odczyty Gather po 2 x 2 piksele - osobno zasłonięcie (R) i odległość (G).
+    const float2 texel = 1.0 / float2(push.aoW, push.aoH);
+    const float invRange = 1.0 / (0.05 * c.y + 0.1);
     float sum = 0.0;
     float weightSum = 0.0;
     [unroll]
-    for (int y = -2; y <= 1; ++y)
+    for (int i = 0; i < 4; ++i)
     {
-        [unroll]
-        for (int x = -2; x <= 1; ++x)
-        {
-            const int2 q = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(push.aoW - 1, push.aoH - 1));
-            const float2 s = inputA.Load(int3(q, 0)).xy;
-            const float w = saturate(1.0 - abs(s.y - c.y) / (0.05 * c.y + 0.1));
-            sum += s.x * w;
-            weightSum += w;
-        }
+        const float2 uv = (float2(id.xy) + float2((i & 1) * 2 - 1, (i >> 1) * 2 - 1)) * texel;
+        const float4 ao = inputA.GatherRed(inputSampler, uv);
+        const float4 w = saturate(1.0 - abs(inputA.GatherGreen(inputSampler, uv) - c.y) * invRange);
+        sum += dot(ao, w);
+        weightSum += dot(w, float4(1.0, 1.0, 1.0, 1.0));
     }
     aoOut[id.xy] = weightSum > 0.0 ? sum / weightSum : c.x;
 }

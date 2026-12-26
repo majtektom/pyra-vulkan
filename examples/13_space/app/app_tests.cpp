@@ -297,49 +297,58 @@ void SpaceApp::runTestStep() {
         check("od wybranego manewru: przelot zostaje, \"Okrąg w Pe\" - orbita Rdzy", sim_.nodes.size() >= 2 && sim_.nodes[0].dv.x == transferDv && rustOrbit);
         sim_.nodes.clear();
     }
+    // Przytrzymany "+" przy "Wysokość" powtarza: klik (+1 km) i dalej co 0,05 s po pauzie 0,35 s.
+    static double altitudeBefore = 0.0;
+    if (f == 1668) pushMouseMove((12.0f + 274.0f) * ui_, panelY + 151.0f * ui_);
+    if (f == 1671) {
+        altitudeBefore = targetAltitude_;
+        pushMouseButton(true);
+    }
+    if (f == 1711) pushMouseButton(false);
+    if (f == 1715) check("przytrzymany guzik + powtarza", targetAltitude_ - altitudeBefore > 2500.0);
     // Guzik "Asysta" (cel Iskra): planista wybiera Żar - węzeł, po którym tor mija Żar. (Na Rdzę asysta Perły w pełnej
     // grawitacji się nie opłaca - planista odmawia, więc test używa celu, przy którym asysta naprawdę oszczędza.)
-    if (f == 1685) sim_.targetBody = kSpark;
+    if (f == 1725) sim_.targetBody = kSpark;
     const float ax = (12.0f + 75.0f) * ui_, ay = screenH_ - 446.0f * ui_ + (36.0f + 34.0f + 34.0f + 14.0f) * ui_;
-    if (f == 1686) pushMouseMove(ax, ay);
-    if (f == 1689) pushMouseButton(true);
-    if (f == 1692) pushMouseButton(false);
+    if (f == 1726) pushMouseMove(ax, ay);
+    if (f == 1729) pushMouseButton(true);
+    if (f == 1732) pushMouseButton(false);
     // Plan liczy się w tle kilka sekund - test stoi w miejscu (ta sama klatka), dopóki wynik nie przyjdzie.
-    if (f == 1696 && assistJob_.valid()) {
+    if (f == 1736 && assistJob_.valid()) {
         --testFrame_;
         return;
     }
-    if (f == 1696) {
+    if (f == 1736) {
         bool viaInner = false;
         for (const FlybyInfo& fl : findFlybys(sim_.system(), sim_.predict(true, 8), sim_.targetBody)) viaInner |= fl.body == kInner;
         LOG_INFO("[test] planista asysty: {}", assistText_);
         check("guzik Asysta: plan na Iskrę z przelotem obok Żaru", sim_.nodes.size() == 1 && viaInner);
     }
-    tap(1698, SDL_SCANCODE_M);
+    tap(1738, SDL_SCANCODE_M);
     // Misja z asystą: cel Iskra, pierwszy cel misji to przelot obok Żaru, autopilot (J) leci z asystą.
-    if (f == 1705) newGame(MissionKind::AssistSpark);
-    if (f == 1706) {
+    if (f == 1745) newGame(MissionKind::AssistSpark);
+    if (f == 1746) {
         check("misja Iskra: cel, przelot obok Żaru, autopilot z asystą", sim_.targetBody == kSpark && !objectives_.empty() && objectives_[0].goal == Goal::Flyby &&
                                                                        objectives_[0].body == kInner && autopilot_.useAssist && sim_.refBody() == kHome);
     }
     // Misja L1: cele, O planuje przelot do punktu (dwa zapłony), J włącza autopilota L1.
-    if (f == 1707) {
+    if (f == 1747) {
         newGame(MissionKind::Lagrange);
         planTransfer();
         check("misja L1: dwa cele, cel Perła, O planuje przelot do L1 (dwa zapłony)",
               objectives_.size() == 2 && objectives_[0].goal == Goal::ReachL1 && sim_.targetBody == kMoon && sim_.nodes.size() == 2);
     }
-    tap(1708, SDL_SCANCODE_J);
-    if (f == 1709) {
+    tap(1748, SDL_SCANCODE_J);
+    if (f == 1749) {
         check("misja L1: J włącza autopilota L1", autopilot_.task() == AutoTask::Lagrange);
         autopilot_.stop();
     }
-    if (f == 1710) {
+    if (f == 1750) {
         newGame();
         if (!engine3d::env::isSet("SPACE_SPEED")) autoSpeed_ = 8.0f;
         autopilot_.start(AutoTask::Mission);
     }
-    if (f < 1730) return;
+    if (f < 1770) return;
     camPitch_ = 0.12f;   // stała kamera, żeby prawdziwa mysz użytkownika nie zmieniała wyniku
     camDistTarget_ = 62.0f;
     camLocked_ = false;

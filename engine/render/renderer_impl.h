@@ -160,7 +160,13 @@ struct GlobalUBO {
     float rtLightingTexelX;            // 1 / rozmiar obrazu oświetlenia RT
     float rtLightingTexelY;
     uint32_t rtShadowWindowTextureIndex;   // miękkie cienie RT: półcień świateł piksela w bindless (rt/rt_shadow_blur.slang)
+    float sceneBoundsMin[3];           // pudełko obiektów w kadrze (świat); nieznane - ogromne
+    float sceneBoundsMax[3];
+    uint32_t shadowedLights[kLocalShadowSlots];   // numer światła z każdego miejsca atlasu cieni (UINT32_MAX - wolne)
+    alignas(16) float shadowedLightSpheres[kLocalShadowSlots][4];   // ich kule zasięgu: środek, kwadrat promienia (0 - wolne)
 };
+// float4 w UBO leży zawsze pod wielokrotnością 16 bajtów - pole dopisane wyżej nie może tego przesunąć tylko po jednej stronie.
+static_assert(offsetof(GlobalUBO, shadowedLightSpheres) % 16 == 0);
 
 struct TextureResources {
     VulkanImage image;
@@ -195,11 +201,12 @@ public:
     // Przebiegi jednej klatki (kolejność w render()): cienie -> G-Buffer -> oświetlenie (deferred) i obiekty
     // forward -> kopia koloru sceny (dla oceanu) -> przezroczyste -> nakładka GUI.
     // ---------------------------------------------------------------------------------------------------
-    VkViewport swapchainViewport() const {
-        return VkViewport{0.0f, 0.0f, static_cast<float>(swapchain_->extent().width),
-                          static_cast<float>(swapchain_->extent().height), 0.0f, 1.0f};
+    // Scena (G-Buffer, oświetlenie, przezroczyste) rysuje się w sceneExtent(), GUI i obraz końcowy - w extent().
+    VkViewport sceneViewport() const { return fullViewport(sceneExtent()); }
+    VkRect2D sceneScissor() const { return VkRect2D{{0, 0}, sceneExtent()}; }
+    static VkViewport fullViewport(VkExtent2D size) {
+        return VkViewport{0.0f, 0.0f, static_cast<float>(size.width), static_cast<float>(size.height), 0.0f, 1.0f};
     }
-    VkRect2D swapchainScissor() const { return VkRect2D{{0, 0}, swapchain_->extent()}; }
 
     // Mapy cieni: 4 kaskady słońca (warstwy 0-3) i atlas 2x2 świateł lokalnych (warstwa 4).
     // Rodzaj potoku cienia (kolejność = kolejność rysowania po sortowaniu).
@@ -337,7 +344,7 @@ public:
     void recordTransparentPass(VkCommandBuffer cmd, const RenderScene& scene, const RenderView& view, uint32_t imageIndex);
 
     // Część 3: nakładka (GUI, tekst) z własnym, wyczyszczonym buforem głębokości.
-    bool recordOverlayPass(VkCommandBuffer cmd, const RenderView& view, uint32_t imageIndex);   // true - narysowano GUI
+    bool recordOverlayPass(VkCommandBuffer cmd, const RenderView& view);   // true - narysowano GUI
 
 
     TextureHandle loadTexture(const std::string& name, const std::string& path, bool mirroredRepeat, bool disableAlpha = false);
@@ -359,6 +366,17 @@ public:
                                    VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     // Niższy poziom rejestracji: indeks w tablicy bindless dla nazwy (tworzy nowy, gdy brak) i zapis obrazu.
     uint32_t ensureBindlessIndex(const std::string& name);
+    // Czy klatka potrzebuje pełnego shadera oświetlenia (renderer_deferred_pass.cpp).
+    [[nodiscard]] bool rareLightingActive() const;
+    [[nodiscard]] bool visibleSceneBounds(Vec3& outMin, Vec3& outMax) const {
+        outMin = sceneBoundsMin_;
+        outMax = sceneBoundsMax_;
+        return sceneBoundsKnown_;
+    }
+    uint32_t bindGBufferDepth(uint32_t frameIndex);   // Renderer::bindGBufferDepth
+    bool gbufferDepthFilterable_ = false;             // karta filtruje format głębokości G-Buffera (Gather)
+    bool gbufferDepthBound_ = false;                  // deskryptor tej klatki już wpisany (render zeruje)
+    uint32_t gbufferDepthIndex_ = 0xFFFFFFFFu;        // = Renderer::kNoGBufferDepth
     void writeBindlessImage(uint32_t frameIndex, uint32_t index, VkImageView view, VkSampler sampler,
                             VkImageLayout layout, uint32_t binding = 1);
     // Bez vkDeviceWaitIdle: podmiana deskryptorów per klatka i opóźnione niszczenie (renderer_textures.cpp).
@@ -405,6 +423,15 @@ public:
     VkCommandPool commandPool() const { return vulkanContext_->commandPool(); }
     VkQueue graphicsQueue() const { return vulkanContext_->graphicsQueue(); }
     VkExtent2D extent() const { return swapchain_ ? swapchain_->extent() : VkExtent2D{0,0}; }
+    VkExtent2D sceneExtent() const { return swapchain_ ? swapchain_->sceneExtent() : VkExtent2D{0,0}; }
+
+    // Jakość grafiki (renderer_quality.cpp).
+    void setGraphicsQuality(GraphicsQuality quality);
+    [[nodiscard]] GraphicsQuality graphicsQuality() const { return graphicsQuality_; }
+    [[nodiscard]] GraphicsQuality recommendedQuality() const;
+    void setQualityPreset(const GraphicsQualityPreset& preset);
+    [[nodiscard]] const GraphicsQualityPreset& qualityPreset() const { return qualityPreset_; }
+    [[nodiscard]] float renderScale() const;
     void setTessellationEnabled(bool enabled) { tessellationEnabled_ = enabled; }
     bool isTessellationEnabled() const { return tessellationEnabled_; }
     bool isTessellationSupported() const { return vulkanContext_ && vulkanContext_->isTessellationSupported(); }
@@ -576,6 +603,11 @@ private:
     void createDescriptorResources();
 
     void recreateSwapChain();
+    // Nowy swapchain po zmianie ustawienia: w trakcie gry od razu, a przed pierwszą klatką raz, na jej początku - gra ustawia
+    // przy starcie jakość, VSync i rozmiar okna po kolei, a każda przebudowa obrazów sceny to kilkadziesiąt ms.
+    void requestSwapChainRebuild();
+    bool firstFrameStarted_ = false;
+    bool rebuildPending_ = false;
 
     VkCommandBuffer beginSingleTimeCommands();
 
@@ -690,6 +722,9 @@ private:
     uint64_t shadowTriangles_ = 0;             // i ich trójkąty (wszystkie kaskady i światła)
     // Uproszczone siatki (render/mesh_detail.h): dopuszczalny błąd w pikselach obrazu (tekselach mapy cieni);
     // ENGINE_MESH_DETAIL=<piksele>, 0 - zawsze pełne siatki (porównania).
+    GraphicsQuality graphicsQuality_ = GraphicsQuality::High;
+    GraphicsQualityPreset qualityPreset_;
+    bool qualityApplied_ = false;               // setQualityPreset było już wołane (pierwsze musi zadziałać)
     float meshDetailPixels_ = 0.5f;
     bool instancingEnabled_ = true;             // ENGINE_INSTANCING=0 - każda paczka osobno (porównania)
     // Rezerwuje miejsce na `count` instancji w buforze klatki; zwraca wskaźnik do zapisu albo nullptr (brak miejsca).
@@ -846,13 +881,20 @@ private:
 
     // Deferred lighting pipeline
     VkPipelineLayout deferredPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline deferredPipeline_ = VK_NULL_HANDLE;
+    VkPipeline deferredPipeline_ = VK_NULL_HANDLE;        // zwykły obraz
+    VkPipeline deferredRarePipeline_ = VK_NULL_HANDLE;    // z podglądami, śledzeniem promieni i trybem bez oświetlenia
+    // Granice obiektów w kadrze (Renderer::visibleSceneBounds) - liczone na początku render().
+    void updateSceneBounds(const RenderScene& scene);
+    bool sceneBoundsKnown_ = false;
+    Vec3 sceneBoundsMin_{}, sceneBoundsMax_{};
     VkDescriptorSetLayout deferredDescriptorSetLayout_ = VK_NULL_HANDLE;
 
     VulkanImage hdrColorImages_[kMaxFrames];          // kolor sceny HDR (jeden na klatkę w locie)
     VkImageView hdrColorViews_[kMaxFrames] = {};
     VulkanImage uiImages_[kMaxFrames];                // warstwa GUI (jedna na klatkę w locie)
     VkImageView uiViews_[kMaxFrames] = {};
+    VulkanImage uiDepthImage_;                        // głębokość GUI (rozmiar ekranu); czyszczona co klatkę, więc jedna
+    VkImageView uiDepthView_ = VK_NULL_HANDLE;
     std::unique_ptr<FinalPass> finalPass_;            // przebieg końcowy i ustawienia obrazu (final_pass.h)
     HdrLuminance hdrLuminance_;                       // biel papieru i szczyt jasności na ekranie HDR
     float hdrMetadataPeakNits_ = 0.0f;                // szczyt ostatnio wysłany w metadanych swapchaina

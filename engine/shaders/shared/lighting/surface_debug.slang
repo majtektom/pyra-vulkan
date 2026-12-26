@@ -12,11 +12,12 @@ import shared.shadows.sun_shadow;
 import shared.lighting.light_types;
 import shared.frame.environment_map;
 import shared.frame.debug_views;
+import shared.frame.shader_variant;
 
 // Czy bieżący podgląd zastępuje kolor powierzchni (wtedy bez mgły i atmosfery).
 bool surfaceDebugViewActive()
 {
-    return debugView != 0u && debugView <= kDebugLastSurfaceView;
+    return kRareLightingModes && debugView != 0u && debugView <= kDebugLastSurfaceView;
 }
 
 // Wartość 0..1 jako szarość, której JASNOŚĆ NA EKRANIE odpowiada liczbie (swapchain sRGB rozjaśnia ciemne

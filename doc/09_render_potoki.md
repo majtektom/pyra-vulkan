@@ -132,6 +132,33 @@ Potoki (grafika i compute) powstają z trwałą pamięcią potoków `vk::pipelin
 
 ---
 
+## Jakość grafiki na słabszym sprzęcie
+
+Jeden poziom (`Renderer::setGraphicsQuality`, `render/graphics_quality.h`) rozdziela oszczędności między efekty:
+
+| | Niska | Średnia | Wysoka |
+|---|---|---|---|
+| Rozdzielczość sceny (bok) | 67% | 85% | 100% |
+| Cienie | niskie | średnie | wysokie |
+| GTAO, bloom | nie | tak | tak |
+| Odbicia sceny w wodzie (SSR) | nie | tak | tak |
+| Chmury | 1 przekrój, bez kłębów | 2 przekroje, duże kłęby | 3 przekroje, wszystkie kłęby |
+| Siatka mgły wolumetrycznej | 80 × 45 | 106 × 60 | 160 × 90 |
+| Odległości LOD | × 0,6 | × 0,8 | × 1 |
+| Błąd uproszczonych siatek | 1 px | 0,75 px | 0,5 px |
+| Teselacja terenu | × 0,6 | × 0,75 | × 1 |
+
+Na starcie renderer pyta kartę (`recommendedQuality()`): układ zintegrowany dostaje Niską, osobna karta z pamięcią poniżej
+3,5 GB Średnią, reszta Wysoką. Gracz zmienia poziom w ustawieniach, a w panelu F6 widać od razu, ile daje.
+`ENGINE_QUALITY=low|medium|high` i `ENGINE_RENDER_SCALE=0.5..1` wygrywają z grą.
+
+**Skala rozdzielczości** to największa oszczędność: 67% boku to 45% pikseli do pocieniowania. Scena (G-Buffer, głębokość,
+HDR, przezroczyste) ma rozmiar `sceneExtent()`, a GUI i obraz końcowy `extent()`, więc napisy zostają ostre. Przebieg końcowy
+powiększa scenę filtrem liniowym i lekko ją wyostrza, nie wychodząc poza zakres czterech sąsiadów - bez jasnych obwódek
+(`upscaledDisplayColor`, `post/tonemap.slang`). FXAA przesuwa wtedy punkt odczytu w stronę sąsiada zamiast mieszać dwa kolory.
+
+Dodatki (niebo, mgła, ocean) czytają `Renderer::qualityPreset()` co klatkę, więc zmiana działa bez ich ponownego tworzenia.
+
 ## 3. Cienie (`renderer_shadow_pass.cpp`)
 
 Jedna **tablica tekstur głębokości** `D32` o wymiarach `2048×2048`,
@@ -176,17 +203,14 @@ Potoki cieni:
 * teren teselowany (`terrain_shadow`) — ta sama teselacja i wysokość co na ekranie,
 * wariant słońca ma `depthClamp`, wariant lokalny nie (perspektywa).
 
-Daleka kaskada co drugą klatkę (`SunShadowCascades::tryReuseFar`): ostatnia
-kaskada słońca obejmuje ogromny obszar, a przy małym ruchu kamery jej zawartość
-prawie się nie zmienia. Jej mapa zostaje z poprzedniej klatki (bariera zachowuje
-zawartość warstwy), jeśli nowe odbiorcy, rzuceni STARĄ macierzą, mieszczą się
-w starym kwadracie mapy, w starej otoczce odbiorców poszerzonej o
-`kFarCascadeReuseMargin` + 8 tekseli i nie sięgają głębiej, a słońce obróciło się
-o mniej niż ok. 0,1°. Żeby to się udawało przy ruchu kamery, świeżo rysowana
-daleka kaskada bierze casterów z takim samym zapasem (`ShadowCullTask::extraMargin`,
-`depthSlack`). Co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, 1 = zawsze
-świeża) kaskada jest rysowana od nowa. Profiler: "daleka kaskada z poprzedniej
-klatki (procent)".
+Dalekie kaskady co drugą klatkę (`SunShadowCascades::tryReuse`): dwie ostatnie z czterech kaskad (przy mniejszej liczbie
+kaskad - sama ostatnia) obejmują duży obszar, a przy małym ruchu kamery ich zawartość prawie się nie zmienia. Mapa zostaje
+z poprzedniej klatki (bariera zachowuje zawartość warstwy), jeśli nowi odbiorcy, rzuceni STARĄ macierzą, mieszczą się
+w starym kwadracie mapy, w starej otoczce odbiorców poszerzonej o `kReuseMargin` + 8 tekseli i nie sięgają głębiej, a
+słońce obróciło się o mniej niż ok. 0,1°. Żeby to się udawało przy ruchu kamery, świeżo rysowana daleka kaskada bierze
+casterów z takim samym zapasem (`ShadowCullTask::extraMargin`, `depthSlack`). Obie rysują się na zmianę, więc klatki
+kosztują po równo. Co `ENGINE_SHADOW_FAR_INTERVAL` klatek (domyślnie 2, 1 = zawsze świeże) kaskada jest rysowana od nowa.
+Profiler: "kaskady z poprzedniej klatki (procent)" - udział wszystkich kaskad.
 
 ---
 
@@ -621,7 +645,7 @@ Zgrubne cieniowanie (VRS, `VK_KHR_fragment_shading_rate`, gdy karta je ma): poto
 trójkątów zostają w pełnej rozdzielczości. Używa go niebo w dzień (`SkydomeRenderer`, 0,57 -> 0,15 ms w 08_game);
 nocą niebo wraca do pełnego potoku, bo gwiazdy w blokach 2 x 2 byłyby kwadratowe. Nie nadaje się do przebiegów,
 które same porównują głębię w shaderze (chmury przed terenem, mgła) - ich krawędzie dostałyby schodki.
-`ENGINE_VRS=0` - porównanie.
+`ENGINE_VRS=0` - porównanie (wyłącza też niebo w połowie rozdzielczości na kartach bez VRS).
 
 Panel debugowania w grze (`RenderDebugWindow`, F6 w 08_game, 03_flyaround i 15_lights_materials) pokazuje ten sam
 raport na ekranie (czas klatki GPU, 12 najdroższych przebiegów z overdrawem i trójkątami) i ma ptaszki do przełączania
@@ -823,6 +847,48 @@ alfy tekstury, jak w G-Bufferze; ta sama reguła wybiera próg alfy w mapach cie
 Koszt (RTX 3060 Ti, 1440 x 900): 08_game, widok z lasem i 100 postaciami - BVH 0,72 ms, cienie RT 0,33 ms,
 oświetlenie RT 0,72 ms (klatka GPU 3,1 -> 4,8 ms; mapy cieni dalej liczone dla obiektów forward);
 15_lights_materials (122 światła) - BVH 0,11 ms, cienie RT 0,45 ms, oświetlenie RT 0,53 ms.
+
+---
+
+## 12b. Koszt na słabszej karcie (Intel UHD Gen9)
+
+Pomiary na zintegrowanym układzie pokazały kilka rzeczy, których na dużej karcie nie widać:
+
+* **Szerokość wykonania shadera.** Intel kompiluje shader pikseli dla 8 albo 16 pikseli naraz. Gdy brakuje rejestrów,
+  zostaje przy 8 (ten sam kod liczył się wtedy ok. 1/3 dłużej), a najgorsze shadery zrzucają rejestry do pamięci. Pomaga usunięcie kodu rzadkich trybów
+  (`shared/frame/shader_variant.slang`: stałe specjalizacji, `GraphicsPipelineBuilder::fragmentConstant`) - zwykły `if` od UBO
+  zostawia ten kod w rejestrach. Potok pełny jest wybierany tylko dla podglądów F6, RT i trybu bez świateł
+  (`rareLightingActive`), osobno w deferred i w potokach materiałów (szkło). Drugi wariant materiału powstaje w tle zaraz po
+  pierwszym (`MaterialCompiler::getOrCreatePipeline`) - inaczej pierwsze włączenie podglądu zatrzymywało obraz na sekundy. Podgląd kompilacji:
+  `INTEL_DEBUG=fs,cs MESA_SHADER_CACHE_DISABLE=true ENGINE_PIPELINE_CACHE=0`.
+* **Kolejność obliczeń.** O rejestrach decyduje to, ile liczb żyje naraz w najgorszym miejscu, więc oświetlenie i woda są
+  ułożone tak: najpierw cienie (`shadowsForLighting` w `sun_shadow.slang` - filtr mapy cieni jest najbardziej pamięciożerny,
+  a potrzebuje samego położenia i normalnej), potem materiał, a każdy policzony składnik światła trafia od razu do jednej sumy.
+  Cztery cienie lamp jadą przez pętlę spakowane w jednym `uint` (`shadowOfLamp`). Pętla po miejscach atlasu ma `[loop]` -
+  sterownik sam ją rozwijał, w cztery kopie filtra. Odczyt `float4` z tekstury albo bufora zajmuje komplet rejestrów, dopóki żyje
+  choć jedna jego składowa, więc `unpackDirectLight` czyta pola światła dopiero wtedy, gdy są potrzebne.
+  Tak samo rozwinięte cztery próbki nieba na gładkiej tafli (`skyReflection`) trzymały cztery odczyty naraz - też `[loop]`.
+  Wartość potrzebną przed drogim fragmentem i po nim czasem lepiej policzyć dwa razy (`backgroundUV` w `ocean.slang`).
+  Sprawdzenie: `INTEL_SIMD_DEBUG=fs16` obok `INTEL_DEBUG=fs` - w logu ma być `SIMD16 ... 0:0 spills:fills`.
+* **Co nie pomogło.** Test stożka reflektora przed czytaniem jego mapy cieni: mapa i tak obejmuje tylko kwadrat opisany na
+  stożku, a punkty poza nią nie robią żadnej próbki. 4 próbki zamiast 9 w cieniach lamp: różnica poniżej szumu pomiaru
+  (15_lights_materials, 07_shadows, 16_sky_ocean nocą), a półcienie są gorsze.
+* **Tekstury zastępcze 1x1.** Pierwsze cztery numery bindless to biała, płaska normalna, ORM i czarna; `sampleOrSolid`
+  (`shared/frame/bindless.slang`) zwraca ich wartość bez odczytu.
+* **Praca tylko tam, gdzie ją widać.** `IRenderFeature::beforeLighting` woła dodatki po G-Bufferze, a
+  `Renderer::bindGBufferDepth` daje im jego głębokość: niebo liczy się w połowie rozdzielczości i tylko w pustych
+  pikselach (karta bez VRS; tarcza słońca i gwiazdy zawsze w pełnej - `fragmentUpscale`, a alfa małego obrazu mówi, ile ich
+  światła przepuszczają chmury), a mgła wolumetryczna do najdalszego widocznego punktu.
+  `Renderer::visibleSceneBounds` (w shaderach `sceneMin*`/`sceneMax*`) to pudełko obiektów w kadrze: chmury przed terenem nie
+  są rysowane, gdy wszystko leży pod nimi, a promień odbicia w wodzie kończy się na granicy sceny. Przezroczystych obiektów
+  w pudełku nie ma - nie zapisują głębokości, więc te efekty i tak ich nie widzą. Koszt: 0,11 ms przy lesie na całym terenie.
+* **Gather a sampler.** `Gather` nie filtruje, ale przy samplerze LINEAR Vulkan i tak wymaga od formatu obsługi filtrowania
+  liniowego (dla 32-bitowych nie każda karta ją ma). GTAO i kafle głębokości biorą więc sampler NEAREST, a `bindGBufferDepth`,
+  czytany wspólnym samplerem liniowym, najpierw pyta kartę i bez obsługi zwraca `kNoGBufferDepth`.
+* **Pamięć zamiast rachunków.** GTAO z o połowę mniejszą liczbą instrukcji liczyło się tak samo długo - dopiero mała
+  jednokanałowa kopia głębokości (`mainHalfDepth`) dała 2,2 -> 1,7 ms.
+* **Zegar karty.** Układ zmienia zegar w trakcie pomiaru (tu 730-1150 MHz) - czasy porównywać po przeliczeniu na ten sam
+  zegar (`/sys/class/drm/card*/gt/gt0/rps_act_freq_mhz`).
 
 ---
 

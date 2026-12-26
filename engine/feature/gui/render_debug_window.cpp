@@ -26,12 +26,13 @@ int shadowModeIndex(const Renderer& r) {
 namespace {
 constexpr int kReportLines = 14;      // FPS + klatka + 12 przebiegów
 constexpr float kRefreshSeconds = 0.5f;
+constexpr float kRenderScales[4] = {0.5f, 0.67f, 0.85f, 1.0f};   // lista "Rozdzielczość"
 }
 
-// Okno 620 x 722: dwie kolumny ptaszków (każdy od razu zmienia renderer), wybór oświetlenia, cieni i odbić (klasyczne / RT),
+// Okno 620 x 794: dwie kolumny ptaszków (każdy od razu zmienia renderer), wybór oświetlenia, cieni i odbić (klasyczne / RT),
 // lista podglądów, pod nią raport GPU.
 RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), engine_(engine) {
-    window_ = gui_.addWindow("Renderer (debug)", 20, 100, 620, 722);
+    window_ = gui_.addWindow("Renderer (debug)", 20, 100, 620, 794);
     GuiWindow* w = window_;
     Renderer* r = engine_.getRenderer();
     int y = 26;
@@ -45,12 +46,22 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     };
     clusters_ = check("rdbg_clusters", "Światła w klastrach", 0, [r](bool on) { r->setLightClustersEnabled(on); });
     clusterHeat_ = check("rdbg_heat", "Mapa klastrów", 1, [r](bool on) { r->setLightClusterDebug(on); });
-    ao_ = check("rdbg_ao", "GTAO", 0, [r](bool on) { r->setAmbientOcclusion(on); });
+    ao_ = check("rdbg_ao", "GTAO", 0, [r](bool on) {
+        GraphicsQualityPreset q = r->qualityPreset();   // niska jakość nie pozwala na GTAO - ptaszek pozwala
+        q.ambientOcclusion = on;
+        r->setQualityPreset(q);
+        r->setAmbientOcclusion(on);
+    });
     ibl_ = check("rdbg_ibl", "Odbicia nieba (IBL)", 1, [r](bool on) { r->setImageBasedLighting(on); });
     skyAmbient_ = check("rdbg_sh", "Otoczenie z nieba (SH)", 0, [r](bool on) { r->setSkyAmbient(on); });
     fxaa_ = check("rdbg_fxaa", "FXAA", 1, [r](bool on) { r->setAntialiasing(on); });
-    bloom_ = check("rdbg_bloom", "Bloom", 0, [r](bool on) { r->setBloomEnabled(on); });
-    vrs_ = check("rdbg_vrs", "Zgrubne niebo (VRS)", 1, [](bool on) { vk::setCoarseShadingActive(on); });
+    bloom_ = check("rdbg_bloom", "Bloom", 0, [r](bool on) {
+        GraphicsQualityPreset q = r->qualityPreset();
+        q.bloom = on;
+        r->setQualityPreset(q);
+        r->setBloomEnabled(on);
+    });
+    vrs_ = check("rdbg_vrs", "Zgrubne niebo", 1, [](bool on) { vk::setCoarseShadingActive(on); });
     shadows_ = check("rdbg_shadows", "Cienie", 0, [this](bool on) { engine_.getRenderer()->setShadowsEnabled(on); });
     // Przez Engine, nie Renderer: siatkę muszą przełączyć też potoki materiałów (teren, roślinność - MaterialCompiler).
     wireframe_ = check("rdbg_wire", "Siatka", 1, [this](bool on) { engine_.setWireframeEnabled(on); });
@@ -81,6 +92,19 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
         y += 36;
         return c;
     };
+    // Poziom jakości i sama skala rozdzielczości sceny - co ile kosztuje, widać od razu w raporcie niżej.
+    quality_ = combo("rdbg_quality", "Jakość:", {graphicsQualityName(GraphicsQuality::Low), graphicsQualityName(GraphicsQuality::Medium),
+                                                  graphicsQualityName(GraphicsQuality::High)});
+    quality_->setOnSelect([this, r](const std::string&) {
+        r->setGraphicsQuality(static_cast<GraphicsQuality>(quality_->selectedIdx()));
+        sync();
+    });
+    renderScale_ = combo("rdbg_scale", "Rozdzielczość:", {"50%", "67%", "85%", "100%"});
+    renderScale_->setOnSelect([this, r](const std::string&) {
+        GraphicsQualityPreset q = r->qualityPreset();
+        q.renderScale = kRenderScales[std::clamp(renderScale_->selectedIdx(), 0, 3)];
+        r->setQualityPreset(q);
+    });
     const bool rtSupported = r->rayTracingSupported();
     lighting_ = combo("rdbg_lighting", "Oświetlenie:",
                       {"klasyczne (niebo x GTAO)", rtSupported ? "RT (globalne, promienie)" : "RT - brak w karcie"});
@@ -141,7 +165,7 @@ void RenderDebugWindow::sync() {
     skyAmbient_->setChecked(r->skyAmbient());
     fxaa_->setChecked(r->antialiasing());
     bloom_->setChecked(r->bloomEnabled());
-    vrs_->setChecked(vk::coarseShadingActive());
+    vrs_->setChecked(vk::coarseShadingWanted());
     shadows_->setChecked(r->shadowsEnabled());
     wireframe_->setChecked(engine_.getRenderer()->isWireframeEnabled());
     vsync_->setChecked(engine_.getRenderer()->presentMode() != PresentMode::Immediate);
@@ -149,6 +173,10 @@ void RenderDebugWindow::sync() {
     fpsLimit_->setChecked(engine_.frameRateLimit() > 0);
     fpsLimit_->setText(savedFpsLimit_ > 0 ? "Limit FPS (" + std::to_string(savedFpsLimit_) + ")" : "Limit FPS (brak)");
     view_->setSelected(static_cast<int>(r->debugView()));
+    quality_->setSelected(static_cast<int>(r->graphicsQuality()));
+    for (int i = 0; i < 4; ++i) {
+        if (kRenderScales[i] == r->qualityPreset().renderScale) renderScale_->setSelected(i);
+    }
     lighting_->setSelected(r->rayTracedLighting() && r->rayTracingSupported() ? 1 : 0);
     shadowMode_->setSelected(shadowModeIndex(*r));
     reflections_->setSelected(r->rayTracedReflections() && r->rayTracingSupported() ? 1 : 0);

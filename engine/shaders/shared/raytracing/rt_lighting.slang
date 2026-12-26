@@ -12,6 +12,7 @@ import shared.frame.globals;
 import shared.material.surface;
 import shared.raytracing.rt_shadow_encoding;   // format maski cieni i kanałów półcienia
 import shared.frame.bindless;
+import shared.frame.shader_variant;
 
 static const uint kRtLightingValid = 1u;   // rtFlags w UBO i SurfaceData: bit 0 - oświetlenie RT
 static const uint kRtShadowsValid = 2u;    //                               bit 1 - cienie RT
@@ -30,6 +31,7 @@ uint3 rtLoadShadowMask(int2 pixel, out uint cluster)
 void readRayTracing(inout SurfaceData s, uint2 pixel, float2 uv)
 {
     s.rtFlags = 0u;
+    if (!kRareLightingModes) return;   // potok bez śledzenia promieni
     if ((rtFlags & kRtShadowsValid) != 0u)
     {
         uint cluster;
@@ -57,13 +59,13 @@ void readRayTracing(inout SurfaceData s, uint2 pixel, float2 uv)
 }
 
 // Czy powierzchnia ma cienie z promieni (wtedy lista świateł z klastra s.rtCluster i rtShadowBit zamiast map cieni).
-bool rtShadowsValid(SurfaceData s) { return (s.rtFlags & kRtShadowsValid) != 0u; }
+bool rtShadowsValid(SurfaceData s) { return kRareLightingModes && (s.rtFlags & kRtShadowsValid) != 0u; }
 // Czy powierzchnia ma światło otoczenia z promieni (s.rtIrradiance).
-bool rtLightingValid(SurfaceData s) { return (s.rtFlags & kRtLightingValid) != 0u; }
+bool rtLightingValid(SurfaceData s) { return kRareLightingModes && (s.rtFlags & kRtLightingValid) != 0u; }
 // Ile odbicia RT użyć zamiast mapy nieba (0..1) i jego barwa (rgb podzielone przez wagę).
 float rtReflectionWeight(SurfaceData s)
 {
-    return (s.rtFlags & kRtReflectionsValid) != 0u ? saturate(s.rtReflection.a) : 0.0;
+    return kRareLightingModes && (s.rtFlags & kRtReflectionsValid) != 0u ? saturate(s.rtReflection.a) : 0.0;
 }
 float3 rtReflectionColor(SurfaceData s) { return s.rtReflection.rgb / max(s.rtReflection.a, 1e-4); }
 
