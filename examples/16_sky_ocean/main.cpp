@@ -105,9 +105,7 @@ void keepCameraAboveWaves(Engine& engine, const OceanConfig& before, const Ocean
 // GUI z tekstem silnika i kursorem w oknie gry.
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
-    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
-    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->useEngineText(engine);
     engine.getRenderer()->addFeature(gui);
     return gui;
 }

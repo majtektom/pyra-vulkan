@@ -24,6 +24,7 @@ function(add_shader_bundle bundle_name)
     file(MAKE_DIRECTORY ${bundle_output_dir})
 
     set(bundle_outputs)
+    set(bundle_list "")
     foreach(shader_spec IN LISTS ARGN)
         set(compiled_shader_name ${shader_spec})
         set(source_shader_name ${shader_spec})
@@ -82,7 +83,12 @@ function(add_shader_bundle bundle_name)
             VERBATIM
         )
         list(APPEND bundle_outputs ${output_file})
+        file(RELATIVE_PATH source_relative ${SHADER_SOURCE_ROOT} ${input_file})
+        string(APPEND bundle_list "${shader_name_without_language}.spv ${slang_stage} ${shader_entry_point} ${source_relative}\n")
     endforeach()
+
+    # Spis dla przeładowania shaderów w trakcie gry (render/shader_hot_reload.cpp): wynik, etap, funkcja, źródło.
+    file(WRITE ${bundle_output_dir}/bundle.txt "${bundle_list}")
 
     add_custom_target(${bundle_name}_shaders DEPENDS ${bundle_outputs})
     add_dependencies(compile_shaders ${bundle_name}_shaders)

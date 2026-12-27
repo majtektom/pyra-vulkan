@@ -74,7 +74,7 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     // wybór RT wraca do klasycznego (rayTracingSupported() = false).
     y += 16;
     auto combo = [&](const char* name, const char* text, std::initializer_list<const char*> items) {
-        auto* caption = new GuiStaticText(w, std::string(name) + "_label", 12, y + 9);
+        auto* caption = new GuiStaticText(w, std::string(name) + "_label", 12, y + 6);
         caption->setText(text);
         auto* c = new GuiComboBox(w, name, 150, y, 300);
         for (const char* item : items) c->addItem(item);
@@ -106,7 +106,7 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     });
 
     // Podgląd danych: lista wszystkich RenderDebugView, wybór od razu przełącza obraz.
-    auto* label = new GuiStaticText(w, "rdbg_view_label", 12, y + 9);
+    auto* label = new GuiStaticText(w, "rdbg_view_label", 12, y + 6);
     label->setText("Podgląd:");
     view_ = new GuiComboBox(w, "rdbg_view", 150, y, 300);
     for (uint32_t i = 0; i < static_cast<uint32_t>(RenderDebugView::Count); ++i) {
@@ -116,7 +116,7 @@ RenderDebugWindow::RenderDebugWindow(GuiMgr& gui, Engine& engine) : gui_(gui), e
     view_->setOnSelect([this](const std::string&) {
         engine_.setRenderDebugView(static_cast<RenderDebugView>(view_->selectedIdx()));
     });
-    y += 52;
+    y += 40;
     constexpr int kColumnX[3] = {12, 120, 400};
     for (int i = 0; i < kReportLines; ++i) {
         std::array<GuiStaticText*, 3> line{};

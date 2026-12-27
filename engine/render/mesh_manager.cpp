@@ -338,7 +338,13 @@ void MeshManager::loadDetailedMesh(const std::string& name, const MeshData& mesh
 void MeshManager::adoptDetailedIndices() {
     std::erase_if(detailJobs_, [this](DetailJob& job) {
         if (job.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
-        const DetailedIndices ready = job.result.get();
+        DetailedIndices ready;
+        try {
+            ready = job.result.get();
+        } catch (const std::exception& e) {   // np. brak pamięci: zostaje pełna siatka
+            LOG_WARN("Uproszczona siatka nie powstała: {}", e.what());
+            return true;
+        }
         const std::shared_ptr<GpuMesh> mesh = job.mesh.lock();
         if (!mesh || !mesh->indexBuffer) return true;
         retire(std::move(mesh->indexBuffer));

@@ -54,7 +54,7 @@ void SpaceApp::newGame(MissionKind mission) {
     const Objective undock{Goal::Undock, "Stopień 2 zostaje na orbicie"}, dock{Goal::Dock, "Cumowanie do stopnia 2"};
     // Cel dodatkowy: wylądować przy bazie (jasny plac na równiku, na Modrej - wyrzutnia) - patrz landing_score.h.
     const auto atBase = [&](int body) {
-        return Objective{Goal::BaseLanding, "Dodatkowo: przy bazie (do 250 m)", body, true};
+        return Objective{Goal::BaseLanding, "Dodatkowo: baza (do 250 m)", body, true};
     };
     Objective extraMoon = moon;
     extraMoon.text = "Dodatkowo: " + sim_.system().body(missionMoon_).name;

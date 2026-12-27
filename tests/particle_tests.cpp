@@ -1,10 +1,16 @@
 // Testy emitera cząsteczek (CPU, bez okna i GPU): wyrzut, wygaszanie koloru, przyspieszenie, źródło.
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <vector>
+
+#include <unistd.h>
 
 #include "core/random.h"
 #include "feature/particle/emitter.h"
+#include "feature/particle/system.h"
 #include "feature/particle/types.h"
 
 using namespace engine3d;
@@ -135,6 +141,21 @@ int main() {
         check(std::abs(sizeAfter(100)) < 0.001f, "zdarzenie z przejściem: po czasie dokładnie wartość docelowa");
         const float jumped = sizeAfter(60);
         check(jumped >= 1.0f && jumped <= 9.0f && sizeAfter(50) == jumped, "zdarzenie bez przejścia losuje wartość raz");
+    }
+    {   // Plik efektu: zła liczba to false i log, nie wyjątek przerywający grę.
+        const auto path = std::filesystem::temp_directory_path() / ("engine3d_particle_tests_" + std::to_string(getpid()) + ".particle");
+        const auto load = [&](const char* size) {
+            std::ofstream(path) << "ParticleSystem 1.0 test\nparticles \"a\"\n{\nnumparticles = 5\nsize = " << size << "\n}\n";
+            ParticleSystem system;
+            return system.load(path.string());
+        };
+        check(load("2.5") && load("RealRandom(1, 3)"), "plik efektu: stała i przedział");
+        bool rejected = false;
+        try {
+            rejected = !load("duzo") && !load("RealRandom(1)") && !load("");
+        } catch (const std::exception&) {}
+        check(rejected, "plik efektu: zła liczba odrzuca plik bez wyjątku");
+        std::filesystem::remove(path);
     }
     std::printf("particle_tests: błędów %d\n", failures);
     return failures == 0 ? 0 : 1;

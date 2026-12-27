@@ -1,168 +1,180 @@
 #ifndef ENGINE3D_SLANGC
 #define ENGINE3D_SLANGC "slangc"   // CMake podaje pełną ścieżkę (third_party/slang-*)
 #endif
-#include "core/logger.h"
-#include <cstdio>
+#include "render/shader_hot_reload.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <thread>
+
 #include <sys/inotify.h>
 #include <unistd.h>
-#include <dirent.h>
-#include <sys/stat.h>
 
-#include "render/shader_hot_reload.h"
-#include "render/vulkan_util.h"
+#include "core/logger.h"
 
 namespace engine3d {
 
-// Śledzenie zmian plików shaderów (inotify, Linux): po zapisie pliku .slang gra kompiluje go i przeładowuje potoki bez restartu.
+namespace fs = std::filesystem;
+
+// Włącza obserwację katalogu źródeł (z podkatalogami); bez inotify przeładowanie po prostu nie działa.
 ShaderHotReload::ShaderHotReload(const std::string& shaderDir, const std::string& outputDir)
     : shaderDir_(shaderDir), outputDir_(outputDir) {
-    // Inicjalizacja inotify w trybie nieblokującym (IN_NONBLOCK).
-    // Dzięki temu funkcja read() nie zawiesi działania wątku głównego gry, jeśli nie ma nowych powiadomień.
-    inotifyFd_ = inotify_init1(IN_NONBLOCK);
+    // Tryb nieblokujący: read() bez nowych zdarzeń wraca od razu, zamiast zatrzymać wątek gry.
+    inotifyFd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (inotifyFd_ < 0) {
         LOG_ERROR("[ShaderHotReload] inotify_init się nie powiódł - brak śledzenia zmian shaderów");
         return;
     }
-    scanDirectory();
+    watchDirectory("");
 }
 
-// Zamyka deskryptory inotify.
+// Zamyka inotify (razem ze wszystkimi obserwacjami). Trwającą kompilację dokańcza destruktor build_.
 ShaderHotReload::~ShaderHotReload() {
-    if (watchFd_ >= 0) close(watchFd_);
     if (inotifyFd_ >= 0) close(inotifyFd_);
 }
 
-void ShaderHotReload::scanDirectory() {
-    // Obserwujemy katalog główny w celu wykrywania tworzenia nowych podkatalogów (nowych shaderów).
-    watchFd_ = inotify_add_watch(inotifyFd_, shaderDir_.c_str(),
-                                  IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_MODIFY);
-    if (watchFd_ < 0) {
-        LOG_ERROR("[ShaderHotReload] nie można śledzić katalogu shaderów: {}", shaderDir_);
+// inotify nie schodzi do podkatalogów, więc każdy dostaje własną obserwację. Zapis pliku to IN_CLOSE_WRITE albo - gdy
+// edytor pisze do pliku tymczasowego i zmienia mu nazwę - IN_MOVED_TO. (IN_MODIFY zgłaszałoby ten sam zapis kilka razy.)
+void ShaderHotReload::watchDirectory(const std::string& relative) {
+    const fs::path directory = fs::path(shaderDir_) / relative;
+    const int watch = inotify_add_watch(inotifyFd_, directory.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
+    if (watch < 0) {
+        LOG_ERROR("[ShaderHotReload] nie można śledzić katalogu shaderów: {}", directory.string());
         return;
     }
+    watched_[watch] = relative;
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(directory, error))
+        if (entry.is_directory(error)) watchDirectory((fs::path(relative) / entry.path().filename()).string());
+}
 
-    // Otwieramy katalog bazowy shaderów, aby dodać obserwowanie istniejących podkatalogów.
-    DIR* dir = opendir(shaderDir_.c_str());
-    if (!dir) {
-        LOG_ERROR("[ShaderHotReload] nie można otworzyć katalogu shaderów: {}", shaderDir_);
-        return;
-    }
-    struct dirent* entry;
-    while ((entry = readdir(dir))) {
-        // Interesują nas wyłącznie katalogi inne niż "." i ".." (katalogi ukryte).
-        if (entry->d_type != DT_DIR || entry->d_name[0] == '.') continue;
-        std::string subdir = shaderDir_ + "/" + entry->d_name;
-        
-        // Rejestrujemy inotify watch dla danego podkatalogu shadera (nasłuchujemy zapisu i modyfikacji plików).
-        int wd = inotify_add_watch(inotifyFd_, subdir.c_str(),
-                                    IN_CLOSE_WRITE | IN_MODIFY);
-        if (wd >= 0) {
-            wdToName_[wd] = entry->d_name;
-        } else {
-            LOG_WARN("[ShaderHotReload] nie można śledzić podkatalogu: {}", subdir);
+void ShaderHotReload::readEvents() {
+    alignas(inotify_event) char buffer[4096];
+    for (ssize_t length; (length = read(inotifyFd_, buffer, sizeof(buffer))) > 0;) {
+        for (const char* at = buffer; at < buffer + length;) {
+            inotify_event event;
+            std::memcpy(&event, at, sizeof(event));
+            const char* name = at + sizeof(event);   // nazwa pliku leży zaraz za zdarzeniem
+            at += sizeof(event) + event.len;
+            const auto directory = watched_.find(event.wd);
+            if (event.len == 0 || directory == watched_.end()) continue;
+            const fs::path file = fs::path(directory->second) / name;
+            if (event.mask & IN_ISDIR) {
+                watchDirectory(file.string());   // nowy podkatalog
+            } else if (!(event.mask & IN_CREATE) && file.extension() == ".slang") {
+                pending_.insert(file.generic_string());
+            }
         }
     }
-    closedir(dir);
 }
 
 void ShaderHotReload::check() {
     if (inotifyFd_ < 0) return;
+    readEvents();
 
-    // Próbujemy odczytać zdarzenia z kolejki inotify.
-    char buf[4096];
-    ssize_t len = read(inotifyFd_, buf, sizeof(buf));
-    if (len <= 0) return; // Brak nowych zdarzeń w tej klatce.
-
-    // Przetwarzamy bufor ze zdarzeniami inotify.
-    for (char* ptr = buf; ptr < buf + len;) {
-        auto* event = (struct inotify_event*)ptr;
-        if (event->len > 0) {
-            std::string name(event->name);
-            
-            // Szukamy, do jakiego podkatalogu (shadera) należy zmodyfikowany plik.
-            auto it = wdToName_.find(event->wd);
-            std::string shaderName;
-            if (it != wdToName_.end()) {
-                shaderName = it->second;
-            } else if (event->wd == watchFd_) {
-                // Utworzono nowy katalog shadera – wywołujemy ponowne skanowanie.
-                scanDirectory();
-                ptr += sizeof(struct inotify_event) + event->len;
-                continue;
-            } else {
-                ptr += sizeof(struct inotify_event) + event->len;
-                continue;
-            }
-
-            // Interesują nas wyłącznie pliki z kodem shaderów (*.slang).
-            if (name.size() > 6 && name.substr(name.size() - 6) == ".slang") {
-                recompile(shaderName);
-                if (onChanged_) {
-                    onChanged_(shaderName); // Powiadamiamy system o konieczności rekompilacji potoków.
-                }
-            }
-        }
-        ptr += sizeof(struct inotify_event) + event->len;
+    if (build_.valid() && build_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<std::string> bundles = build_.get();
+        if (onChanged_)
+            for (const std::string& bundle : bundles) onChanged_(bundle);
+    }
+    // Zapis w trakcie kompilacji czeka na jej koniec: dwie naraz pisałyby do tych samych plików.
+    if (!build_.valid() && !pending_.empty()) {
+        build_ = std::async(std::launch::async, [this, changed = std::move(pending_)] { return rebuild(changed); });
+        pending_.clear();
     }
 }
 
-void ShaderHotReload::recompile(const std::string& shaderName) {
-    std::string src = shaderDir_ + "/" + shaderName + "/" + shaderName + ".slang";
-    std::string outVert = outputDir_ + "/" + shaderName + "/" + shaderName + ".vert.spv";
-    std::string outFrag = outputDir_ + "/" + shaderName + "/" + shaderName + ".frag.spv";
-    std::string outTesc = outputDir_ + "/" + shaderName + "/" + shaderName + ".tesc.spv";
-    std::string outTese = outputDir_ + "/" + shaderName + "/" + shaderName + ".tese.spv";
+// Wiersz bundle.txt: "gbuffer.vert.spv vertex vertexMain gbuffer/gbuffer.slang"; nazwa paczki to nazwa katalogu.
+std::vector<ShaderHotReload::Target> ShaderHotReload::readTargets() const {
+    std::vector<Target> targets;
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(outputDir_, error)) {
+        std::ifstream list(entry.path() / "bundle.txt");
+        for (std::string line; std::getline(list, line);) {
+            Target target;
+            std::stringstream words(line);
+            if (!(words >> target.output >> target.stage >> target.entry >> target.source)) continue;
+            target.bundle = entry.path().filename().string();
+            target.output = (entry.path() / target.output).string();
+            targets.push_back(std::move(target));
+        }
+    }
+    return targets;
+}
 
-    std::string outDir = outputDir_ + "/" + shaderName;
-    mkdir(outDir.c_str(), 0755); // Upewniamy się, że katalog docelowy na binary istnieje.
+// Wiersze "import shared.lighting.pbr;" wskazują plik shared/lighting/pbr.slang. visited - pliki już sprawdzone
+// (ten sam moduł importuje wiele innych, a dwa moduły mogą importować się nawzajem).
+bool ShaderHotReload::dependsOn(const std::string& source, const std::set<std::string>& changed, std::set<std::string>& visited) const {
+    if (changed.contains(source)) return true;
+    if (!visited.insert(source).second) return false;
+    std::ifstream file(fs::path(shaderDir_) / source);
+    for (std::string line; std::getline(file, line);) {
+        std::string word, module;
+        if (!(std::stringstream(line) >> word >> module) || word != "import") continue;
+        module.erase(std::min(module.find(';'), module.size()));
+        std::replace(module.begin(), module.end(), '.', '/');
+        if (dependsOn(module + ".slang", changed, visited)) return true;
+    }
+    return false;
+}
 
-    // Funkcja lambda kompilująca shader tym samym kompilatorem i flagami co build (slangc, cmake/ShaderBundles.cmake).
-    // Ścieżkę do slangc podaje CMake (ENGINE3D_SLANGC); include względem katalogu źródeł shaderów.
-    auto compile = [&](const std::string& stage, const std::string& entry, const std::string& out) -> bool {
-        std::string slangStage = stage;
-        if (stage == "vert") slangStage = "vertex";
-        else if (stage == "frag") slangStage = "fragment";
-        const std::string cmd = std::string("\"") + ENGINE3D_SLANGC + "\" \"" + src + "\" -entry " + entry +
-                                " -stage " + slangStage + " -target spirv -profile spirv_1_6 -I \"" + shaderDir_ +
-                                "\" -fvk-use-entrypoint-name -matrix-layout-column-major -warnings-disable 39001,41012 -o \"" + out + "\" 2>&1";
-        return system(cmd.c_str()) == 0;
+bool ShaderHotReload::compile(const Target& target, const std::string& output) const {
+    // Te same flagi co w cmake/ShaderBundles.cmake (ich znaczenie opisuje komentarz na górze tamtego pliku).
+    const std::string command = std::string("\"") + ENGINE3D_SLANGC + "\" \"" + shaderDir_ + "/" + target.source + "\" -entry " +
+                                target.entry + " -stage " + target.stage + " -target spirv -profile spirv_1_6 -I \"" + shaderDir_ +
+                                "\" -fvk-use-entrypoint-name -matrix-layout-column-major -warnings-disable 39001,41012 -o \"" +
+                                output + "\"";
+    return std::system(command.c_str()) == 0;
+}
+
+std::vector<std::string> ShaderHotReload::rebuild(const std::set<std::string>& changed) const {
+    std::vector<Target> targets = readTargets();
+    std::erase_if(targets, [&](const Target& target) {
+        std::set<std::string> visited;
+        return !dependsOn(target.source, changed, visited);
+    });
+    if (targets.empty()) {
+        for (const std::string& file : changed) LOG_WARN("[ShaderHotReload] żaden shader nie używa pliku {}", file);
+        return {};
+    }
+
+    // Moduł wspólny potrafi dotyczyć prawie stu plików - kompilujemy równolegle na połowie rdzeni, resztę zostawiamy grze.
+    std::vector<char> compiled(targets.size(), 0);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t i; (i = next++) < targets.size();) compiled[i] = compile(targets[i], targets[i].output + ".tmp");
     };
+    {
+        std::vector<std::jthread> workers;
+        const size_t count = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency() / 2), targets.size());
+        for (size_t i = 0; i < count; ++i) workers.emplace_back(work);
+    }   // destruktory jthread czekają na koniec pracy
 
-    // Kompilujemy shader wierzchołków (vertexMain):
-    if (!compile("vert", "vertexMain", outVert)) {
-        LOG_ERROR("[ShaderHotReload] błąd kompilacji vertex shadera: {}", shaderName);
-        return;
+    // Paczka podmienia się w całości: shader wierzchołków z nowej wersji nie pasowałby do pikseli ze starej.
+    std::map<std::string, bool> bundles;
+    for (size_t i = 0; i < targets.size(); ++i) bundles.try_emplace(targets[i].bundle, true).first->second &= compiled[i] != 0;
+    std::error_code error;
+    for (const Target& target : targets) {
+        if (bundles[target.bundle]) fs::rename(target.output + ".tmp", target.output, error);
+        else fs::remove(target.output + ".tmp", error);
     }
-    
-    // Kompilujemy shader pikseli/fragmentów (fragmentMain):
-    if (!compile("frag", "fragmentMain", outFrag)) {
-        LOG_ERROR("[ShaderHotReload] błąd kompilacji fragment shadera: {}", shaderName);
-        return;
-    }
-
-    // Sprawdzamy czy plik zawiera hullMain/domainMain i opcjonalnie kompilujemy shadery teselacji
-    bool hasTess = false;
-    std::ifstream infile(src);
-    if (infile.good()) {
-        std::string content((std::istreambuf_iterator<char>(infile)), std::istreambuf_iterator<char>());
-        if (content.find("hullMain") != std::string::npos && content.find("domainMain") != std::string::npos) {
-            hasTess = true;
+    std::vector<std::string> replaced;
+    for (const auto& [bundle, ok] : bundles) {
+        if (ok) {
+            LOG_INFO("[ShaderHotReload] przekompilowano: {}", bundle);
+            replaced.push_back(bundle);
+        } else {
+            LOG_ERROR("[ShaderHotReload] błąd kompilacji: {} - zostaje poprzednia wersja", bundle);
         }
     }
-    if (hasTess) {
-        if (!compile("hull", "hullMain", outTesc)) {
-            LOG_ERROR("[ShaderHotReload] błąd kompilacji hull shadera: {}", shaderName);
-            return;
-        }
-        if (!compile("domain", "domainMain", outTese)) {
-            LOG_ERROR("[ShaderHotReload] błąd kompilacji domain shadera: {}", shaderName);
-            return;
-        }
-    }
-    
-    LOG_INFO("[ShaderHotReload] przekompilowano: {}", shaderName);
+    return replaced;
 }
 
 } // namespace engine3d

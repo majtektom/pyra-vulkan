@@ -76,11 +76,15 @@ struct GltfPrimitive {
     std::vector<std::array<float, 4>> weights;
 };
 
+// Przejście między klatkami kluczowymi: po prostej, skok (wartość trzyma się do następnej klatki) albo gładka krzywa.
+enum class GltfInterpolation { Linear, Step, CubicSpline };
+
 struct GltfAnimChannel {
     int nodeIndex = -1;
-    std::string path;
+    std::string path;            // "translation", "rotation" albo "scale"
+    GltfInterpolation interpolation = GltfInterpolation::Linear;
     std::vector<float> times;
-    std::vector<float> values;
+    std::vector<float> values;   // na klatkę 3 liczby (obrót: 4); CubicSpline - 3 razy tyle: styczna, wartość, styczna
 };
 
 struct GltfAnimation {

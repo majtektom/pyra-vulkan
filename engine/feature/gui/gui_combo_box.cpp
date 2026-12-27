@@ -75,8 +75,7 @@ void GuiComboBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, fl
     r.addRectPx(ax - t.border, ay - t.border, w_ + t.border * 2, h + t.border * 2, t.controlBorder, sw, sh);
     r.addRectPx(ax, ay, w_, h, open_ ? t.controlActive : color_, sw, sh);
     if (!items_.empty()) {
-        const float baseline = float(ay) + (float(h) + 28.0f * 0.6f * 0.7f) * 0.5f;
-        textFn(items_[selected_], float(ax + 6), baseline, 0.55f, t.text);
+        textFn(items_[selected_], float(ax + 6), guiCenteredBaseline(float(ay), float(h), 0.55f), 0.55f, t.text);
     }
     addChevron(r, ax + w_ - kArrowGuard / 2 - 4, ay + h / 2, sw, sh, t.accent, open_);
 
@@ -84,14 +83,13 @@ void GuiComboBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, fl
         r.setDepth(baseZ - 0.005f);
         const int totalH = (int)items_.size() * kItemHeight;
         r.addRectPx(ax - t.border, ay + h, w_ + t.border * 2, totalH + t.border, t.controlBorder, sw, sh);
-        const float baselineOffset = (float(kItemHeight) + 28.0f * 0.55f * 0.7f) * 0.5f;
         for (int i = 0; i < (int)items_.size(); ++i) {
             const int iy = ay + h + i * kItemHeight;
             std::array<float, 4> itemColor = (i == selected_) ? t.listSelection
                                             : (i == hoveredIdx_) ? t.listHover
                                                                  : t.windowBg;
             r.addRectPx(ax, iy, w_, kItemHeight, itemColor, sw, sh);
-            textFn(items_[i], float(ax + 6), float(iy) + baselineOffset, 0.55f,
+            textFn(items_[i], float(ax + 6), guiCenteredBaseline(float(iy), float(kItemHeight), 0.55f), 0.55f,
                    i == selected_ ? t.accent : t.text);
         }
     }

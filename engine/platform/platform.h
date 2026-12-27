@@ -71,7 +71,8 @@ private:
     InputSnapshot input_;
     bool pointerGrabbed_ = false;
     bool grabOnClick_ = true;
-    float wheelRemainder_ = 0.0f;
+    float wheelRemainder_ = 0.0f;   // ułamki, które nie dały jeszcze pełnego ząbka / piksela (takeWholeSteps)
+    float motionRemainderX_ = 0.0f, motionRemainderY_ = 0.0f;
     bool fullscreen_ = false;
 };
 

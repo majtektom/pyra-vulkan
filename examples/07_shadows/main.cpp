@@ -139,12 +139,12 @@ void drawHud(Engine& e, const SceneLights& lights) {
     using Color = std::array<float, 4>;
     const Color green{0.2f, 1.0f, 0.3f, 1.0f}, red{1.0f, 0.3f, 0.3f, 1.0f}, grey{0.6f, 0.6f, 0.6f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
-                   e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
+                   e.getRenderer()->width() - 190.0f, 44.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
 
     float y = 30.0f;
     auto line = [&](const std::string& text, const Color& color) {
         e.setTextLabel(text, 10.0f, y, 0.6f, color);
-        y += 23.0f;
+        y += 28.0f;
     };
     const bool lit = e.getRenderer()->isLightingEnabled();
     const bool shadows = e.getRenderer()->shadowsEnabled();
@@ -181,9 +181,7 @@ void drawHud(Engine& e, const SceneLights& lights) {
 // przy otwartym panelu (przełącza go RenderDebugWindow) - inaczej mysz obraca kamerę.
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
-    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
-    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->useEngineText(engine);
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
     return gui;

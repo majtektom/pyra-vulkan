@@ -123,7 +123,7 @@ float w = engine.measureText("FPS: 60", 1.0f);
 `setTextLabel` dodaje napis do nakładki na **jedną klatkę** — wołaj co klatkę.
 `measureText` zwraca szerokość w pikselach (dla wyrównania do prawej/środka).
 
-Do wyrównania w GUI służy `TextHorizontalAlign` oraz `GuiMgr::setTextMeasureFn`.
+Do wyrównania w GUI służy `TextHorizontalAlign` oraz `GuiMgr::measureText` i `letterHeight`.
 
 ---
 
@@ -181,19 +181,13 @@ engine.onUpdate = [](float, Engine& e) {
 
 ## 7. Integracja z GUI
 
-`GuiMgr` sam nie rysuje tekstu — dostaje callback:
+`GuiMgr` sam nie rysuje tekstu — korzysta z napisów silnika:
 
 ```cpp
-gui->setTextDrawFn([&engine](const std::string& t, float x, float y, float s,
-                            std::array<float,4> c, float z) {
-    engine.setTextLabel(t, x, y, s, c, z);
-});
-gui->setTextMeasureFn([&engine](const std::string& t, float s) {
-    return engine.measureText(t, s);
-});
+gui->useEngineText(engine);
 ```
 
-Bez tego okna i przyciski będą puste. `measureText` jest potrzebne do
+Bez tego okna i przyciski będą puste. Pomiar szerokości jest potrzebny do
 wyśrodkowania i dopasowania szerokości kart.
 
 ---

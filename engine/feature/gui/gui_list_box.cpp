@@ -54,8 +54,6 @@ void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, flo
     // Wypełnienie
     r.addRectPx(ax, ay, w_, h_, t.windowBg, sw, sh);
 
-    const float fontAscent = 28.0f * 0.5f * 0.7f;
-    const float baselineOffset = (float(kItemHeight) + fontAscent) * 0.5f;
     const int visible = visibleItems();
 
     for (int row = 0; row < visible; ++row) {
@@ -67,7 +65,7 @@ void GuiListBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, flo
         } else if (i == hoveredIdx_) {
             r.addRectPx(ax, (int)iy, w_, kItemHeight, t.listHover, sw, sh);
         }
-        textFn(items_[i], float(ax + 5), iy + baselineOffset, 0.5f, i == selected_ ? t.accent : t.text);
+        textFn(items_[i], float(ax + 5), guiCenteredBaseline(iy, float(kItemHeight), 0.5f), 0.5f, i == selected_ ? t.accent : t.text);
     }
 
     // Pasek przewijania, gdy pozycji jest więcej niż miejsca.

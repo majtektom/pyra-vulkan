@@ -467,10 +467,13 @@ engine.enableShaderHotReload(true);
 
 `ShaderHotReload`:
 
-1. `inotify` obserwuje `engine/shaders/`,
-2. po zapisie `.slang` woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`),
-3. wynik zapisuje do `bin/shaders/<bundle>/`,
-4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`.
+1. `inotify` obserwuje `engine/shaders/` i wszystkie podkatalogi,
+2. po zapisie `.slang` szuka shaderów, które z niego korzystają (wprost albo przez `import`) - spis plików wynikowych
+   zapisuje CMake w `bin/shaders/<bundle>/bundle.txt`,
+3. w tle woła `slangc` z tymi samymi flagami co build (ścieżka z CMake, `ENGINE3D_SLANGC`); udana paczka zastępuje
+   pliki w `bin/shaders/<bundle>/`, po błędzie zostaje poprzednia,
+4. callback `onChanged(shaderName)` unieważnia potoki w `MaterialSystem`. Potoki przebiegów silnika (deferred, mgła,
+   ocean...) powstają przy starcie - ich zmianę widać po ponownym uruchomieniu gry.
 
 To działa tylko lokalnie (dev). Nie kompiluj shaderów w czasie gry u gracza.
 

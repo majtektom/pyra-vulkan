@@ -42,10 +42,10 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
     window_ = gui_.addWindow("Ustawienia", 0, 0, 520, 600);
     GuiWindow* w = window_;
     const std::array<float, 4> header{1.0f, 0.9f, 0.6f, 1.0f};
-    int y = 22;
+    int y = 10;
 
     label(12, y, "DŹWIĘK", header);
-    y += 14;
+    y += 26;
     checkMusic_ = new GuiCheckBox(w, "music_on", 12, y);
     checkMusic_->setText("Muzyka");
     checkMusic_->setOnToggle([this](bool on) {
@@ -58,10 +58,10 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         settings_.sfxOn = on;
         applyAudio();
     });
-    y += 46;
+    y += 34;
     auto slider = [&](const char* name, int& value, GuiStaticText*& lbl, GuiTrackBar*& bar, const char* caption) {
         lbl = label(12, y, "");
-        bar = new GuiTrackBar(w, name, 250, y - 15, 250, 0, 100);
+        bar = new GuiTrackBar(w, name, 250, y - 3, 250, 0, 100);
         bar->setOnChange([this, &value, lbl, caption](int v) {
             value = v;
             lbl->setText(std::string(caption) + ": " + std::to_string(v) + "%");
@@ -75,7 +75,7 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
 
     y += 10;
     label(12, y, "GRAFIKA", header);
-    y += 14;
+    y += 26;
     checkFullscreen_ = new GuiCheckBox(w, "fullscreen", 12, y);
     checkFullscreen_->setText("Pełny ekran");
     checkFullscreen_->setOnToggle([this](bool on) {
@@ -94,9 +94,9 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
 
     // Listy rozwijane od dołu do góry w kolejności tworzenia, żeby rozwinięta lista przykrywała niższe.
     const int comboY[3] = {y + 4, y + 60, y + 116};
-    label(12, comboY[0] - 6, "Rozdzielczość okna");
-    label(12, comboY[1] - 6, "Synchronizacja pionowa");
-    label(12, comboY[2] - 6, "Limit klatek (FPS)");
+    label(12, comboY[0] - 18, "Rozdzielczość okna");
+    label(12, comboY[1] - 18, "Synchronizacja pionowa");
+    label(12, comboY[2] - 18, "Limit klatek (FPS)");
 
     // HDR obok list (przed nimi - rozwinięta lista leży wtedy nad nim). Ekran musi mieć HDR włączony w systemie;
     // gdy swapchain HDR się nie uda, ptaszek wraca i gracz dostaje podpowiedź.
@@ -147,7 +147,7 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         }
     });
 
-    label(12, 492, "Jakość cieni");
+    label(12, 480, "Jakość cieni");
     comboShadowQuality_ = new GuiComboBox(w, "shadow_quality", 12, 500, 300);
     for (const auto& name : GameSettings::shadowQualityNames()) comboShadowQuality_->addItem(name);
     comboShadowQuality_->setOnSelect([this](const std::string&) {

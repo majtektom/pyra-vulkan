@@ -71,20 +71,28 @@ Mgr ..|> [IRenderFeature::Overlay]
 
 auto gui = std::make_shared<GuiMgr>();
 
-// Tekst: silnik rysuje go atlasem glifów.
-gui->setTextDrawFn([&engine](const std::string& t, float x, float y, float s,
-                            std::array<float,4> c, float z) {
-    engine.setTextLabel(t, x, y, s, c, z);
-});
-gui->setTextMeasureFn([&engine](const std::string& t, float s) {
-    return engine.measureText(t, s);
-});
+// Tekst: silnik rysuje go atlasem glifów (rysowanie, pomiar szerokości, wysokość czcionki).
+gui->useEngineText(engine);
 
 engine.getRenderer()->addFeature(gui);
 engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 28);
 ```
 
-Bez `setTextDrawFn` GUI nie jest aktywne (`isActive()` zwraca `false`).
+Bez `useEngineText` GUI nie jest aktywne (`isActive()` zwraca `false`).
+
+### Gdzie wypada napis: linia bazowa i górna krawędź
+
+`addOverlayText` i `Engine::setTextLabel` dostają w `y` **linię bazową** - litery stoją na niej i rosną w górę. Prostokąty
+liczy się od górnej krawędzi, więc napis z tym samym `y` co prostokąt wyjdzie nad nim. Napis od górnej krawędzi:
+
+```cpp
+gui->addOverlayRect(16, 16, 300, 40, panel);
+gui->addOverlayText("Zdrowie", 28, 26 + gui->letterHeight(0.5f), 0.5f, kolor);   // litery zaczynają się na y = 26
+```
+
+Widgety w oknach (też `GuiStaticText`) mają `x, y` w lewym górnym rogu, a na linię bazową przeliczają je
+`guiLetterHeight` i `guiCenteredBaseline`. Ich napisy mają zawsze tę samą wielkość w pikselach (skale są podane dla
+czcionki 28 px, `kGuiFontHeight`), niezależnie od wysokości podanej w `loadFont`.
 
 ---
 
@@ -387,7 +395,7 @@ engine.onUpdate = [&](float, Engine& e) {
 
 ## 10. Pułapki
 
-* **Brak `setTextDrawFn`** → GUI nieaktywne, nic nie widać.
+* **Brak `useEngineText`** → GUI nieaktywne, nic nie widać.
 * **`gui->update` po logice gry** → klik w przycisk trafia też w świat.
 * **Nowe widgety `new` bez rodzica** → wyciek. Zawsze `new GuiX(win, ...)`;
   okno usuwa je w destruktorze.

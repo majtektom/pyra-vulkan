@@ -491,6 +491,14 @@ struct Matrix3 {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// Dodaje ułamkowy przyrost i oddaje pełne jednostki, a resztę zostawia na później (powolny ruch myszy po 0,3 piksela).
+[[nodiscard]] inline int takeWholeSteps(float& remainder, float delta) {
+    remainder += delta;
+    const int steps = static_cast<int>(remainder);
+    remainder -= static_cast<float>(steps);
+    return steps;
+}
+
 // Interpolacja kąta najkrótszą drogą (350° -> 10° obraca się o 20°, a nie o 340°).
 [[nodiscard]] inline float angleLerp(float from, float to, float t) {
     float d = std::fmod(to - from + PI, 2.0f * PI);

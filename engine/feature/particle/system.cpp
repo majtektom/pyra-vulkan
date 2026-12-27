@@ -17,7 +17,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
+#include <tuple>
+#include <utility>
 
 namespace engine3d::particles {
 
@@ -64,6 +67,24 @@ std::string ParticleSystem::extractParen(const std::string& s) {
     return s.substr(start + 1, end - start - 1);
 }
 
+// Liczba z tekstu (float albo int); tekst bez liczby to błąd pliku - load łapie ten wyjątek i zwraca false.
+template <typename T>
+static T parseNumber(std::istream& in, const std::string& text) {
+    T value{};
+    if (!(in >> value)) throw std::runtime_error("oczekiwano liczby: \"" + text + "\"");
+    return value;
+}
+
+// Przedział "a, b" z wnętrza RealRandom(...) / IntRandom(...).
+template <typename T>
+static std::pair<T, T> parseRange(const std::string& inside) {
+    std::stringstream ss(inside);
+    const T a = parseNumber<T>(ss, inside);
+    char comma = 0;
+    ss >> comma;
+    return {a, parseNumber<T>(ss, inside)};
+}
+
 // Liczba z pliku: stała "2.5" (min = max) albo przedział "RealRandom(1, 3)" - losowana przy każdej cząsteczce.
 ValueRange ParticleSystem::processRealNumber(const std::string& str) {
     ValueRange n;
@@ -71,13 +92,10 @@ ValueRange ParticleSystem::processRealNumber(const std::string& str) {
     s.erase(0, s.find_first_not_of(" \t"));
     s.erase(s.find_last_not_of(" \t") + 1);
     if (s.find("RealRandom") == 0) {
-        std::string inside = extractParen(s);
-        std::stringstream ss(inside);
-        float a, b; char comma;
-        ss >> a >> comma >> b;
-        n.min = a; n.max = b;
+        std::tie(n.min, n.max) = parseRange<float>(extractParen(s));
     } else {
-        n.min = n.max = std::stof(s);
+        std::stringstream ss(s);
+        n.min = n.max = parseNumber<float>(ss, s);
     }
     return n;
 }
@@ -89,13 +107,10 @@ IntRange ParticleSystem::processIntNumber(const std::string& str) {
     s.erase(0, s.find_first_not_of(" \t"));
     s.erase(s.find_last_not_of(" \t") + 1);
     if (s.find("IntRandom") == 0) {
-        std::string inside = extractParen(s);
-        std::stringstream ss(inside);
-        int a, b; char comma;
-        ss >> a >> comma >> b;
-        n.min = a; n.max = b;
+        std::tie(n.min, n.max) = parseRange<int>(extractParen(s));
     } else {
-        n.min = n.max = std::stoi(s);
+        std::stringstream ss(s);
+        n.min = n.max = parseNumber<int>(ss, s);
     }
     return n;
 }
@@ -178,7 +193,8 @@ bool ParticleSystem::destroy() {
     // Siatki instancji tego systemu (nazwy unikalne dla systemu) - bez zwolnienia każdy nowy system
     // (np. nowa partia gry) zostawiałby w VRAM bufory poprzedniego.
     if (meshManager_) {
-        for (const auto& name : meshNames_) meshManager_->removeMesh(name);
+        for (const auto& name : meshNames_)
+            if (!name.empty()) meshManager_->removeMesh(name);
     }
     meshNames_.clear();
     initialized_ = false;
@@ -285,7 +301,13 @@ bool ParticleSystem::load(const std::string& file) {
             return false;
         }
         ParticleEmitter* emitter = addEmitter(name);
-        readEmitterBlock(in, *emitter);
+        try {
+            readEmitterBlock(in, *emitter);
+        } catch (const std::exception& e) {
+            LOG_ERROR("[ParticleSystem] {}, emiter \"{}\": {}", file, name, e.what());
+            destroy();
+            return false;
+        }
         emitter->createParticles();
     }
     return true;
@@ -388,7 +410,10 @@ void ParticleSystem::initialize(Scene& scene,
         ParticleEmitter* e = emitters_[static_cast<size_t>(ei)].get();
 
         int numP = e->numParticles();
-        if (numP <= 0) continue;
+        if (numP <= 0) {
+            meshNames_.emplace_back();   // puste miejsce: meshNames_[ei] zawsze należy do emitters_[ei]
+            continue;
+        }
 
         std::string meshName = "particles_" + prefix + std::to_string(ei);
         meshNames_.push_back(meshName);
@@ -433,6 +458,7 @@ void ParticleSystem::update(float dt) {
     if (!initialized_) return;
     if (!enabled_) {
         for (size_t ei = 0; ei < meshNames_.size(); ++ei) {
+            if (meshNames_[ei].empty()) continue;
             emitters_[ei]->clear();
             meshManager_->updateInstanceBuffer(meshNames_[ei], nullptr, 0, 0);
         }
@@ -443,6 +469,7 @@ void ParticleSystem::update(float dt) {
 
     int count = static_cast<int>(meshNames_.size());
     for (int ei = 0; ei < count; ei++) {
+        if (meshNames_[ei].empty()) continue;   // emiter bez cząsteczek
         std::vector<ParticleInstanceData>& instData = instanceScratch_;
         emitters_[ei]->fillInstanceDataParallel(instData, jobSystem_);
 

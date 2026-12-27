@@ -122,7 +122,7 @@ private:
     std::vector<ParticleInstanceData> instanceScratch_;   // dane instancji - jeden wektor na wszystkie klatki
     Vec3 position_{0, 0, 0};
     Vec3 camPos_{0, 0, 0};
-    std::vector<std::string> meshNames_;
+    std::vector<std::string> meshNames_;   // siatka emitera o tym samym numerze; pusta nazwa - emiter bez cząsteczek
     Scene* scene_ = nullptr;
     MeshManager* meshManager_ = nullptr;
     MaterialManager* materialManager_ = nullptr;

@@ -52,6 +52,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -197,12 +198,15 @@ inline const ControlLine kControls[] = {
     {"PPM na własnej wieży", "obsadzenie wieży (załoga do 3, wieża strzela tylko z załogą)"},
     {"PPM na wrogiej wieży", "szturm: obrońcy wychodzą, pustą wieżę zdobywa żołnierz"},
     {"", "BUDOWA"},
-    {"1 - 9", "Dom, Drwal, Leśniczy, Kamieniarz, Kopalnia, Farma, Koszary, Wieża, Magazyn"},
-    {"pasek na dole", "pozostałe: Tartak, Młyn, Piekarnia, Rybak, Myśliwy, kopalnie, Huta, Kuźnia"},
+    {"1 - 9", "Dom, Drwal, Leśniczy, Kamieniarz, Kopalnia, Farma,"},
+    {" ", "Koszary, Wieża, Magazyn"},
+    {"pasek na dole", "pozostałe: Tartak, Młyn, Piekarnia, Rybak, Myśliwy,"},
+    {" ", "kopalnie, Huta, Kuźnia"},
     {"LPM / PPM", "postawienie budynku / anulowanie"},
     {"R", "obrót budynku przed postawieniem"},
     {"Shift + LPM", "postawienie kilku budynków z rzędu"},
-    {"T", "droga: LPM na fladze/budynku, potem LPM kolejne punkty, PPM koniec"},
+    {"T", "droga: LPM na fladze/budynku, potem LPM kolejne"},
+    {" ", "punkty, PPM koniec"},
     {"Del", "zburzenie budynku (zwrot 50%) / usunięcie flagi z drogami"},
     {"okno Akcje", "Uśpij / Wybudź warsztat (zwalnia lub przywraca pracownika)"},
     {"", "INNE"},
@@ -215,6 +219,15 @@ inline const ControlLine kControls[] = {
     {"F5 / F8", "zapis gry / wczytanie (wybór slota)"},
     {"F3 / F9", "tryb debug / zrzut stanu do konsoli"},
 };
+
+// Pierwszy wiersz drugiej kolumny (nagłówek BUDOWA) - w oknie "Sterowanie" i w pomocy F1. Szukamy nagłówka,
+// żeby dopisanie wiersza nie psuło podziału.
+inline size_t controlsSplit() {
+    for (size_t i = 0; i < std::size(kControls); ++i) {
+        if (kControls[i].key[0] == '\0' && std::string_view(kControls[i].desc) == "BUDOWA") return i;
+    }
+    return std::size(kControls);
+}
 
 // ======================================================================================
 // Ustawienia gracza (zapisywane w save/settlers_settings.json)

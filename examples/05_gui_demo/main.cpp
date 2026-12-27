@@ -64,11 +64,7 @@ CameraComponent* createBackgroundScene(Engine& engine, Scene* scene) {
 // GuiMgr dostaje od silnika funkcje rysowania i mierzenia tekstu (czcionka "ui").
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
-    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine.setTextLabel(text, x, y, scale, color, z);
-    });
-    // Pomiar szerokości napisów (wyśrodkowanie tekstu, rozmiar kart informacji na pasku narzędzi).
-    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->useEngineText(engine);
     engine.getRenderer()->addFeature(gui);
     return gui;
 }
@@ -124,7 +120,7 @@ void createControlWindow(Engine& engine, GuiMgr& gui, CameraComponent* camera, D
     // Suwak kąta widzenia kamery (odczytywany co klatkę w pętli).
     w.zoomTrack = new GuiTrackBar(win, "Zoom", 10, 215, 200, 1, 50);
     w.zoomTrack->setValue(20);
-    auto* zoomLabel = new GuiStaticText(win, "", 10, 195);
+    auto* zoomLabel = new GuiStaticText(win, "", 10, 190);
     zoomLabel->setText("Zoom kamery: 20");
     w.zoomTrack->setOnChange([zoomLabel](int v) { zoomLabel->setText("Zoom kamery: " + std::to_string(v)); });
 
@@ -143,11 +139,11 @@ void createControlWindow(Engine& engine, GuiMgr& gui, CameraComponent* camera, D
 
 // Okno "Synchronizacja": tryb prezentacji (V-Sync) i pełny ekran.
 void createSyncWindow(Engine& engine, GuiMgr& gui) {
-    GuiWindow* win = gui.addWindow("Synchronizacja", 880, 560, 300, 55);
-    (new GuiStaticText(win, "", 5, 5))->setText("V-Sync:");
+    GuiWindow* win = gui.addWindow("Synchronizacja", 880, 600, 300, 65);
+    (new GuiStaticText(win, "", 10, 8))->setText("V-Sync:");
     // FIFO - czeka na odświeżenie monitora (bez rwania obrazu); Immediate - od razu (rwanie);
     // Mailbox - potrójne buforowanie: bez rwania i z małym opóźnieniem.
-    auto* present = new GuiComboBox(win, "PresentMode", 5, 28, 140);
+    auto* present = new GuiComboBox(win, "PresentMode", 10, 28, 140);
     present->addItem("FIFO (ON)");
     present->addItem("Immediate (OFF)");
     present->addItem("Mailbox (OFF)");
@@ -157,21 +153,21 @@ void createSyncWindow(Engine& engine, GuiMgr& gui) {
         else if (s == "Mailbox (OFF)") engine.getRenderer()->setPresentMode(PresentMode::Mailbox);
     });
 
-    auto* fullscreen = new GuiCheckBox(win, "Fullscreen", 155, 28);
+    auto* fullscreen = new GuiCheckBox(win, "Fullscreen", 165, 31);
     fullscreen->setText("Pełny ekran");
     fullscreen->setOnToggle([&engine](bool on) { engine.getPlatform()->setFullscreen(on); });
 }
 
 // Pozostałe okna: lista rozwijana, pasek przewijania, notatnik i okno bez belki.
 void createOtherWindows(GuiMgr& gui, DemoWidgets& w) {
-    GuiWindow* comboWin = gui.addWindow("ComboBox", 880, 460, 200, 80);
-    (new GuiStaticText(comboWin, "", 10, 5))->setText("Wybierz poziom:");
+    GuiWindow* comboWin = gui.addWindow("ComboBox", 880, 480, 200, 70);
+    (new GuiStaticText(comboWin, "", 10, 8))->setText("Wybierz poziom:");
     auto* combo = new GuiComboBox(comboWin, "Poziom", 10, 30, 180);
     for (const char* level : {"Łatwy", "Średni", "Trudny", "Nocny koszmar"}) combo->addItem(level);
 
     GuiWindow* scrollWin = gui.addWindow("ScrollBar", 90, 90, 240, 120);
-    (new GuiStaticText(scrollWin, "", 10, 5))->setText("ScrollBar (0–100):");
-    auto* scrollValue = new GuiStaticText(scrollWin, "", 10, 25);
+    (new GuiStaticText(scrollWin, "", 10, 8))->setText("ScrollBar (0–100):");
+    auto* scrollValue = new GuiStaticText(scrollWin, "", 10, 30);
     scrollValue->setText("0");
     auto* scroll = new GuiScrollBar(scrollWin, "scroll", 210, 5, 90, 100);
     scroll->setOnChange([scrollValue](int v) { scrollValue->setText(std::to_string(v)); });
@@ -181,7 +177,7 @@ void createOtherWindows(GuiMgr& gui, DemoWidgets& w) {
     w.log->addLine("=== GUI Demo uruchomione ===");
 
     // Tekstura na GUI: obraz RGBA tworzony raz, rysowany jako GuiImage (z tintem i wycinkiem UV).
-    GuiWindow* texWin = gui.addWindow("Tekstura", 30, 450, 180, 110);
+    GuiWindow* texWin = gui.addWindow("Tekstura", 30, 415, 180, 110);
     const int texId = gui.createImage(64, 64);
     std::vector<uint8_t> pixels(64 * 64 * 4);
     for (int y = 0; y < 64; ++y) {

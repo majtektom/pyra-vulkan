@@ -258,9 +258,10 @@ nakładki 2D na jedną klatkę (trzeba wołać co klatkę). Szczegóły:
 engine.enableShaderHotReload(true);
 ```
 
-Hot reload monitoruje `engine/shaders/` przez `inotify`, kompiluje zmieniony
-`.slang` przez `slangc` (ten sam co build) i unieważnia potoki materiałów.
-Wymaga katalogu `bin/shaders/`.
+Hot reload monitoruje `engine/shaders/` (z podkatalogami) przez `inotify`, w tle kompiluje przez `slangc`
+(ten sam co build) shadery, które korzystają ze zmienionego pliku - także przez `import` - i unieważnia potoki
+materiałów. Po błędzie kompilacji działa dalej poprzednia wersja. Potoki przebiegów silnika (deferred, mgła, ocean...)
+powstają przy starcie, więc ich zmianę widać po ponownym uruchomieniu gry. Wymaga katalogu `bin/shaders/`.
 Nie używaj w wersji wydanej graczom — to narzędzie deweloperskie.
 
 ---

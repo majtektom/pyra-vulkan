@@ -25,6 +25,17 @@ struct RasterizedGlyph {
 
 }  // namespace
 
+// Stare znaki zostają w atlasie: przebudowa tylko ze znakami jednej klatki gubiłaby litery, które wrócą w następnej.
+std::vector<std::uint32_t> FontAtlasLoader::codepointsForRebuild(const FontAtlasData& atlas, const std::set<std::uint32_t>& wanted) {
+    std::vector<std::uint32_t> all;
+    for (const std::uint32_t cp : wanted)
+        if (cp != '\n' && !atlas.glyphs.contains(cp)) all.push_back(cp);
+    if (all.empty()) return all;
+    for (const auto& [cp, glyph] : atlas.glyphs) all.push_back(cp);
+    return all;
+}
+
+// Rysuje podane znaki (pusta lista - ASCII i polskie litery) czcionką z pliku i układa je wierszami w jednym obrazie.
 FontAtlasData FontAtlasLoader::load(const FontAsset& fontAsset, const std::vector<std::uint32_t>& glyphCodepoints) {
     TTF_Font* font = TTF_OpenFont(fontAsset.path.c_str(), static_cast<float>(fontAsset.pixelHeight));
     if (!font) {

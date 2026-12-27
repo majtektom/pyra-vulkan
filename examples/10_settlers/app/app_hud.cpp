@@ -30,9 +30,12 @@ void SettlersApp::bar(float x, float y, float w, float h, float frac, const Colo
 void SettlersApp::drawHud(Engine& e, const InputSnapshot& in) {
     const World& w = *world_;
     if (mode_ == Mode::Menu) {
-        textCentered("OSADNICY", screenW_ * 0.5f, screenH_ * 0.5f - 270.0f, 1.6f, {1.0f, 0.92f, 0.6f, 1.0f}, 0.92f);
-        textCentered("strategia na silniku engine3d", screenW_ * 0.5f, screenH_ * 0.5f - 237.0f, 0.6f,
-                     {0.9f, 0.9f, 0.95f, 1.0f}, 0.92f);
+        // Tytuł tylko nad oknem menu - ustawienia i sterowanie są większe i by go zasłaniały.
+        if (menuWindow_->isVisible()) {
+            textCentered("OSADNICY", screenW_ * 0.5f, screenH_ * 0.5f - 290.0f, 1.6f, {1.0f, 0.92f, 0.6f, 1.0f}, 0.92f);
+            textCentered("strategia na silniku engine3d", screenW_ * 0.5f, screenH_ * 0.5f - 253.0f, 0.6f,
+                         {0.9f, 0.9f, 0.95f, 1.0f}, 0.92f);
+        }
         text("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())), 12.0f, screenH_ - 12.0f, 0.5f,
              {1.0f, 1.0f, 0.5f, 1.0f});
         return;
@@ -584,18 +587,14 @@ void SettlersApp::drawGroupPanel(float px, float py) {
 void SettlersApp::drawHelp() {
     // Dwie kolumny sterowania (wspólna lista z oknem "Sterowanie") + zasady gry
     // Poniżej strefy komunikatów (do 6 linii pod górnym paskiem)
-    const float w = std::min(screenW_ - 40.0f, 1100.0f), h = 690.0f;   // wysokość mieści kolumnę ROZGRYWKA
+    const float w = std::min(screenW_ - 40.0f, 1100.0f), h = 750.0f;   // wysokość mieści kolumnę ROZGRYWKA
     const float x = screenW_ * 0.5f - w * 0.5f, y = std::max(kTopBarH + 10.0f, std::min(kTopBarH + 180.0f, screenH_ - h - 20.0f));
     gui_->addOverlayRect(x - 3, y - 3, w + 6, h + 6, {0.55f, 0.45f, 0.25f, 0.95f}, 0.885f);
     gui_->addOverlayRect(x, y, w, h, {0.08f, 0.07f, 0.05f, 0.94f}, 0.88f);
     const Color headerC{1.0f, 0.9f, 0.6f, 1.0f};
     const Color bodyC{0.9f, 0.9f, 0.9f, 1.0f};
     const size_t total = std::size(kControls);
-    // Druga kolumna zaczyna się od sekcji BUDOWA (szukamy nagłówka, żeby dopisanie wiersza nie psuło podziału).
-    size_t split = 0;
-    for (size_t i = 0; i < total; ++i) {
-        if (kControls[i].key[0] == '\0' && std::string(kControls[i].desc) == "BUDOWA") split = i;
-    }
+    const size_t split = controlsSplit();
     const float colW = w * 0.5f;
     for (int col = 0; col < 2; ++col) {
         float ly = y + 30.0f;

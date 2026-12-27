@@ -33,6 +33,7 @@ const std::vector<Category>& categories() {
 constexpr int kCategoryIdBase = 1000;
 constexpr int kRoadId = 2000;   // przycisk "Droga" (jak klawisz T)
 constexpr int kFlagId = 2001;   // przycisk "Flaga" (stawia flagę na kliknięciu)
+constexpr float kSideWindowWidth = 584.0f;   // miejsce okna po prawej (statystyki, gospodarka) z marginesami
 
 // Ikona pixel-art budynku: kształt z rodzaju (dom, warsztat, farma, wieża, pomnik), kolor dachu z epoki.
 PixelIcon iconFor(B t) {
@@ -99,10 +100,7 @@ std::string recipeText(B t) {
 // Okna GUI (menu, pauza, ustawienia) i pasek budowy. Okna istnieją cały czas - tryby tylko je pokazują.
 void ImperiumApp::setupGui() {
     gui_ = std::make_shared<GuiMgr>();
-    gui_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(text, x, y, scale, color, z);
-    });
-    gui_->setTextMeasureFn([this](const std::string& text, float scale) { return engine_.measureText(text, scale); });
+    gui_->useEngineText(engine_);
     renderer_->addFeature(gui_);
     auto button = [](GuiWindow* w, const std::string& name, int y, const std::string& text, std::function<void()> fn) {
         auto* b = new GuiButton(w, name, 10, y, 260, 36);
@@ -124,9 +122,7 @@ void ImperiumApp::setupGui() {
     });
     button(menuWindow_, "settings", 120, "Ustawienia", [this]() {
         menuWindow_->setVisible(false);
-        settingsWindow_->sync();
-        settingsWindow_->window()->setVisible(true);
-        gui_->setActive(settingsWindow_->window()->name());
+        openSettings();
     });
     button(menuWindow_, "quit", 170, "Wyjście", [this]() { engine_.requestQuit(); });
 
@@ -135,9 +131,7 @@ void ImperiumApp::setupGui() {
     button(pauseWindow_, "save", 70, "Zapisz grę (F5)", [this]() { saveGame("save/imperium_save.json"); });
     button(pauseWindow_, "settings", 120, "Ustawienia", [this]() {
         pauseWindow_->setVisible(false);
-        settingsWindow_->sync();
-        settingsWindow_->window()->setVisible(true);
-        gui_->setActive(settingsWindow_->window()->name());
+        openSettings();
     });
     button(pauseWindow_, "menu", 170, "Menu główne", [this]() { setMode(Mode::Menu); });
 
@@ -149,6 +143,21 @@ void ImperiumApp::setupGui() {
     };
     settingsWindow_->onMessage = [this](const std::string& text) { pushMessage(text); };
     setupBuildBar();
+}
+
+// Pokazuje okno ustawień z bieżącymi wartościami.
+void ImperiumApp::openSettings() {
+    settingsWindow_->sync();
+    settingsWindow_->window()->setVisible(true);
+    gui_->setActive(settingsWindow_->window()->name());
+}
+
+// Okna menu na środku ekranu (co klatkę - rozmiar okna gry może się zmienić).
+void ImperiumApp::centerWindows() {
+    const int w = static_cast<int>(renderer_->width()), h = static_cast<int>(renderer_->height());
+    for (GuiWindow* win : {menuWindow_, pauseWindow_, settingsWindow_->window()}) {
+        win->setPosition((w - win->width()) / 2, std::max(40, (h - win->height()) / 2));
+    }
 }
 
 // Pasek budowy: grupa kategorii (przełącza zawartość) i budynki otwartej kategorii dostępne w tej epoce.
@@ -453,6 +462,10 @@ void ImperiumApp::drawTechWindow() {
     gui_->addOverlayFrame(x0, y0, w, h, 2.0f, {0.62f, 0.5f, 0.27f, 0.95f}, 0.949f);
     gui_->addOverlayText("Drzewko technologii - klik: badaj (nauka z tabliczek i ksiąg dostarczonych do Biblioteki)", x0 + 14, y0 + 24,
                          0.55f, {1.0f, 0.88f, 0.55f, 1.0f});
+    if (!hudMessages_.empty() && realTime_ - hudMessages_.back().time <= 8.0f) {
+        const HudMessage& m = hudMessages_.back();
+        gui_->addOverlayText(m.text, x0 + w - 14 - gui_->measureText(m.text, 0.5f), y0 + 24, 0.5f, msgColor(m.kind), 0.93f);
+    }
     // Nagłówki epok nad kolumnami.
     auto nodeX = [&](int t) { return x0 + 16.0f + static_cast<float>(col[t]) * (nodeW + gapX); };
     auto nodeY = [&](int t) { return y0 + 60.0f + static_cast<float>(row[t]) * (nodeH + gapY); };
@@ -528,7 +541,7 @@ void ImperiumApp::drawStatsWindow() {
     }
     if (!showStats_) return;
     const float sw = static_cast<float>(renderer_->width());
-    const float w = 560.0f, rowH = 21.0f;
+    const float w = kSideWindowWidth - 24.0f, rowH = 21.0f;
     const auto& first = statSamples_.front();
     const float minutes = std::max(1.0f / 6.0f, (world_.gameTime - first.time) / 60.0f);
     struct Row {
@@ -582,10 +595,6 @@ void ImperiumApp::drawStatsWindow() {
 void ImperiumApp::drawEconomyWindow() {
     if (!showEconomy_) return;
     const FactionState& fs = world_.factions[kPlayer];
-    const float w = 460.0f, h = 250.0f;
-    const float x = static_cast<float>(renderer_->width()) - w - 12.0f, y = 46.0f;
-    gui_->addOverlayRect(x, y, w, h, {0.08f, 0.06f, 0.04f, 0.94f}, 0.95f);
-    gui_->addOverlayFrame(x, y, w, h, 2.0f, {0.62f, 0.5f, 0.27f, 0.95f}, 0.949f);
     std::string missing;
     const bool ready = world_.epochConditionMet(kPlayer, &missing);
     const std::vector<std::string> lines = {
@@ -598,8 +607,14 @@ void ImperiumApp::drawEconomyWindow() {
         "Kultura: " + std::to_string(static_cast<int>(fs.culture)),
         std::string("Następna epoka: ") + (ready ? "gotowe!" : "brakuje: " + missing),
     };
+    // Okno na szerokość najdłuższego wiersza (lista braków bywa długa).
+    float w = 460.0f;
+    for (const std::string& line : lines) w = std::max(w, gui_->measureText(line, 0.52f) + 24.0f);
+    const float h = 250.0f, x = static_cast<float>(renderer_->width()) - w - 12.0f, y = 46.0f;
+    gui_->addOverlayRect(x, y, w, h, {0.08f, 0.06f, 0.04f, 0.94f}, 0.95f);
+    gui_->addOverlayFrame(x, y, w, h, 2.0f, {0.62f, 0.5f, 0.27f, 0.95f}, 0.949f);
     for (size_t i = 0; i < lines.size(); ++i) {
-        gui_->addOverlayText(lines[i].substr(0, 70), x + 12, y + 26 + static_cast<float>(i) * 24.0f, i == 0 ? 0.65f : 0.52f,
+        gui_->addOverlayText(lines[i], x + 12, y + 26 + static_cast<float>(i) * 24.0f, i == 0 ? 0.65f : 0.52f,
                              i == 0 ? std::array<float, 4>{1.0f, 0.88f, 0.55f, 1.0f} : std::array<float, 4>{0.92f, 0.9f, 0.85f, 1.0f}, 0.93f);
     }
     // Przyciski tragarzy.
@@ -618,10 +633,13 @@ void ImperiumApp::drawEconomyWindow() {
     uiRects_.push_back({x, y, w, h});
 }
 
-// Komunikaty (ostatnie, przez 8 s) pod górnym paskiem.
+// Komunikaty (ostatnie, przez 8 s) pod górnym paskiem. Przy oknie po prawej (statystyki, gospodarka) - na środku
+// wolnego miejsca; drzewko technologii zajmuje cały ekran, więc pokazuje najnowszy komunikat we własnym nagłówku.
 void ImperiumApp::drawMessages() {
+    if (showTech_) return;
     float y = 60.0f;
-    const float cx = static_cast<float>(renderer_->width()) * 0.5f;
+    const float sideWindow = showStats_ || showEconomy_ ? kSideWindowWidth : 0.0f;
+    const float cx = (static_cast<float>(renderer_->width()) - sideWindow) * 0.5f;
     for (const HudMessage& m : hudMessages_) {
         if (realTime_ - m.time > 8.0f) continue;
         gui_->addOverlayTextCentered(m.text, cx, y, 0.6f, msgColor(m.kind), 0.93f);
@@ -659,6 +677,7 @@ void ImperiumApp::drawHud() {
     const auto& in = engine_.input();
     uiClick_ = engine_.mousePressed(0);
     uiRects_.clear();
+    centerWindows();
     if (mode_ == Mode::Menu) {
         buildBar_.setVisible(false);
         return;

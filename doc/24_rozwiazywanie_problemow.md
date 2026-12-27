@@ -139,7 +139,7 @@ liczone z bufora głębokości (`ambient_occlusion.cpp`, `ao/gtao.slang`, opis w
 
 ## 6. GUI i tekst
 
-* **GUI niewidoczne** — brak `setTextDrawFn`, brak `addFeature`, brak `update`.
+* **GUI niewidoczne** — brak `useEngineText`, brak `addFeature`, brak `update`.
 * **Klik w przycisk zaznacza świat** — `gui->update` przed logiką gry i
   `isPointerOverGui()`.
 * **Tekst znika** — `setTextLabel` na jedną klatkę; wołaj co klatkę.

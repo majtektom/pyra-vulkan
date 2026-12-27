@@ -28,6 +28,8 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   `shaderDemoteToHelperInvocation` (discard), `shaderDrawParameters` (SV_InstanceID) - sprawdza je wybór karty.
 - Tekstury: BMP/TGA/DDS przez `TextureAssetLoader`, `.ktx2` przez opcjonalny libktx (KTX::ktx, biblioteka systemowa albo
   `third_party/KTX-Software-*`), PNG/JPG przez SDL3_image (`platform/image_loader`). Bez libktx `.ktx2` zgłasza błąd z podpowiedzią.
+- Przeładowanie shaderów w grze (`ShaderHotReload`, `engine.enableShaderHotReload(true)`: 06, 09) bierze spis plików z `bin/shaders/<paczka>/bundle.txt`
+  (pisze go `add_shader_bundle`) i idzie za `import`; flagi slangc są w dwóch miejscach - `ShaderBundles.cmake` i `ShaderHotReload::compile`.
 - `cmake/ShaderBundles.cmake` śledzi też `shared/*/*.slang` i `*/*_common.slang` — zmiana modułu przebudowuje shadery.
   Moduły wspólne leżą w `shared/<przeznaczenie>/` (`frame`, `object`, `material`, `lighting`, `shadows`, `raytracing`, `sky`,
   `math`, `post` - opis w `engine/shaders/shared/README.md`); import z katalogiem: `import shared.lighting.pbr;`.
@@ -339,6 +341,9 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   sprawdzić `spirv-dis ... | grep TypeImage`. Wpisy walidacji w logu mają
   znacznik `[VALIDATION]` - szukać bez rozróżniania wielkości liter (`grep -ci '\[validation\]'`).
 - Pozycja myszy SDL to (0,0) przed pierwszym ruchem — przewijanie krawędzią ekranu dopiero po ruchu myszy.
+- Napis HUD (`setTextLabel`, `addOverlayText`): `y` = LINIA BAZOWA, nie górna krawędź - od góry prostokąta: `y + gui->letterHeight(skala)`.
+  Widgety (też `GuiStaticText`) mają `x, y` w lewym górnym rogu; w widgecie `guiLetterHeight`/`guiCenteredBaseline`, nie własne `28 * 0.7`.
+  Tekst w GUI podłącza `gui->useEngineText(engine)` (`gui.h`; wielkość napisów w oknach nie zależy od wysokości z `loadFont`).
 - Kółko myszy: używać `InputSnapshot::mouseWheelF` (float), nie wersji int.
 - Obiekty półprzezroczyste nie zapisują głębokości (w TransparentPass depth jest tylko do odczytu), więc złożony model
   z alfą pokazuje swoje wnętrze warstwami. Dla podglądów/hologramów ustaw `Material::depthPrepass = true`
@@ -348,9 +353,11 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
 - Podmiana tekstury / samplera, który mogą czytać klatki w locie: `retireTexture` + `queueDescriptorWrite`
   (renderer_textures.cpp), nie `vkDeviceWaitIdle`. Feature czytający kopię koloru sceny: `needsSceneColor() = true`.
 - Tekstury osadzone w glTF/GLB są trzymane w pamięci (`GltfTextureRef`) i ładowane przez `loadTextureFromRgba8`;
-  nie zapisywać tymczasowych BMP. Nowe pole tekstury w glTF = `GltfTextureRef` + `source(...)` w `model_gltf.cpp`.
+  nie zapisywać tymczasowych BMP. Dane akcesorów czytać tylko przez `readFloats`/`accessorView` (zakresy, `byteStride`, liczby całkowite),
+  uszkodzony plik = wyjątek; test `gltf_tests`. Nowe pole tekstury w glTF = `GltfTextureRef` + `source(...)` w `model_gltf.cpp`.
 - Bufory GPU: nie tworzyć `VkBuffer`/`VkDeviceMemory` ręcznie - `VulkanBuffer` (host: `upload`/`uploadAt`, VRAM:
   `createDeviceLocal`). Bufory per klatka (GUI, napisy, kości, lokalne wolumeny mgły) mają własny slot na klatkę.
+- `Terrain::Node::sizeXZ` to POŁOWA boku węzła - granice brać z `boundsMin/boundsMax`.
 - `TerrainPlacementComponent` odświeża Y po zmianie pozycji XZ albo `Terrain::heightmapVersion()`; po `setHeightmap`
   trzeba przebudować siatkę terenu (`buildMesh`), nie tylko ustawić dane.
 - Nie zakładaj kolejności GPU bez wartości timeline: upload siatek może iść osobną kolejką transferową

@@ -337,7 +337,6 @@ void Engine::renderFrame() {
     // Bez aktywnej sceny renderer dostaje pustą listę (emptyRenderScene_ nigdy nie jest wypełniana).
     RenderScene* renderScene = &emptyRenderScene_;
     RenderView renderView{};
-    bool hasRenderView = false;
 
     if (auto* scene = activeScene()) {
         // Proces Ekstrakcji Danych (Render Extraction):
@@ -356,10 +355,7 @@ void Engine::renderFrame() {
             map_->setSunDirection(light.direction);
             break;
         }
-        hasRenderView = scene->hasFrameView();
-        if (hasRenderView) {
-            renderView = scene->frameView();
-        }
+        if (scene->hasFrameView()) renderView = scene->frameView();
 
         // Paczki przygotował równolegle RenderExtractionSystem - od razu na listach przebiegów, bez kopiowania.
         renderScene = &scene->frameRenderScene();
@@ -367,7 +363,6 @@ void Engine::renderFrame() {
         // Gdy nie ma aktywnej sceny, przekazujemy pusta liste, aby uniknac
         // pozostawienia swiatel z poprzedniej klatki.
         renderer->setLights({});
-        hasRenderView = false;
     }
 
     // Nowe siatki statyczne: kopie z buforów pośrednich do pamięci karty - przed renderem, na tej samej kolejce.
@@ -394,6 +389,11 @@ void Engine::setTextLabel(const std::string& text, float x, float y, float scale
 float Engine::measureText(const std::string& text, float scale) const {
     if (!textOverlayRenderer_ || !textOverlayRenderer_->isReady()) return 0.0f;
     return textOverlayRenderer_->measureText(text, scale);
+}
+
+// Wysokość czcionki podana w loadFont (GUI przelicza z niej skalę i położenie napisów).
+float Engine::fontHeight() const {
+    return textOverlayRenderer_ ? textOverlayRenderer_->fontHeight() : 0.0f;
 }
 
 // Po zmianie shadera (hot reload, tryb siatki, teselacja): każdej encji odbudowujemy instancję materiału - dostanie

@@ -230,9 +230,7 @@ private:
      */
     bool setupGui() {
         guiMgr_ = std::make_shared<GuiMgr>();
-        guiMgr_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-            engine_.setTextLabel(text, x, y, scale, color, z);
-        });
+        guiMgr_->useEngineText(engine_);
         renderer_->addFeature(guiMgr_);
 
         // Dodanie okien i widgetów

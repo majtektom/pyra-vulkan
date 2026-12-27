@@ -122,7 +122,7 @@ void applySkyPreset(DemoSettings& settings, int preset) {
 
 // Lista rozwijana gotowych ustawień z podpisem nad nią. selected - pole DemoSettings z wybraną pozycją.
 GuiComboBox* OceanPanel::addPresetList(const char* name, int x, int* selected, void (*apply)(DemoSettings&, int)) {
-    auto* label = new GuiStaticText(window_, std::string(name) + "_label", x, 50);
+    auto* label = new GuiStaticText(window_, std::string(name) + "_label", x, 42);
     label->setText(name);
     auto* list = new GuiComboBox(window_, name, x, 62, 245);
     list->setOnSelect([this, list, selected, apply](const std::string&) {
@@ -152,7 +152,7 @@ OceanPanel::OceanPanel(GuiMgr& gui, DemoSettings& settings, bool rayTracing, std
     OceanConfig& ocean = settings_.ocean;
     int* const oceanPreset = &settings_.oceanPreset;
     int* const skyPreset = &settings_.skyPreset;
-    int y = 124;
+    int y = 112;
     // Zakresy sięgają dalej niż prawdziwe morze (10 x wyższe albo szybsze fale), żeby było widać, co robi każda liczba.
     // Wiatr, rozbieg i gamma mają granice takie jak silnik (clampedWind, buildOceanSpectrum) - dalej suwak nic by nie zmieniał.
     addRow({.caption = "Prędkość wiatru", .unit = " m/s", .decimals = 1, .value = &ocean.wind.speed, .min = 0.0f, .max = 60.0f, .preset = oceanPreset}, y);
@@ -178,7 +178,7 @@ OceanPanel::OceanPanel(GuiMgr& gui, DemoSettings& settings, bool rayTracing, std
 
     auto* reflectionsLabel = new GuiStaticText(window_, "reflections_label", 12, y);
     reflectionsLabel->setText("Odbicia w wodzie");
-    reflections_ = new GuiComboBox(window_, "reflections", 290, y - 12, 228);
+    reflections_ = new GuiComboBox(window_, "reflections", 290, y - 6, 228);
     reflections_->addItem("Samo niebo");   // kolejność = enum Reflections
     reflections_->addItem("Z ekranu (SSR)");
     if (rayTracing) reflections_->addItem("Promienie (RT)");
@@ -187,10 +187,10 @@ OceanPanel::OceanPanel(GuiMgr& gui, DemoSettings& settings, bool rayTracing, std
         changed();
     });
     y += 34;
-    rtLighting_ = addCheck("rt_lighting", rayTracing ? "Światło otoczenia RT" : "Otoczenie RT (brak)", 12, y - 4, &settings_.rtLighting, rayTracing);
-    lamps_ = addCheck("lamps", "Lampy na brzegu", 290, y - 4, &settings_.lamps);
+    rtLighting_ = addCheck("rt_lighting", rayTracing ? "Światło otoczenia RT" : "Otoczenie RT (brak)", 12, y + 8, &settings_.rtLighting, rayTracing);
+    lamps_ = addCheck("lamps", "Lampy na brzegu", 290, y + 8, &settings_.lamps);
     y += 34;
-    auto* json = new GuiButton(window_, "json", 290, y - 8, 228, 30);
+    auto* json = new GuiButton(window_, "json", 290, y + 4, 228, 30);
     json->setText("JSON mapy do logu");
     json->setOnClick([this] { logMapJson(); });
     y += 50;
@@ -217,7 +217,7 @@ GuiCheckBox* OceanPanel::addCheck(const char* name, const std::string& caption, 
 void OceanPanel::addRow(Row row, int& y) {
     const std::string name = "row_" + std::to_string(rows_.size());
     row.text = new GuiStaticText(window_, name + "_text", 12, y);
-    row.bar = new GuiTrackBar(window_, name, 290, y - 15, 222, 0, kSteps);
+    row.bar = new GuiTrackBar(window_, name, 290, y - 3, 222, 0, kSteps);
     row.bar->setOnChange([this, index = rows_.size()](int step) {
         const Row& r = rows_[index];
         *r.value = fromStep(step, r.min, r.max, r.logarithmic);

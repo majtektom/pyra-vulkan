@@ -27,18 +27,15 @@ GuiButton* SettlersApp::makeButton(GuiWindow* w, const std::string& name, int x,
 // a tryby gry tylko je pokazują i ukrywają (setVisible).
 void SettlersApp::setupGui() {
     gui_ = std::make_shared<GuiMgr>();
-    gui_->setTextDrawFn([this](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(text, x, y, scale, color, z);
-    });
-    gui_->setTextMeasureFn([this](const std::string& text, float scale) { return engine_.measureText(text, scale); });
+    gui_->useEngineText(engine_);
     renderer_->addFeature(gui_);
     setupBuildBar();
 
     // Menu główne
     menuWindow_ = gui_->addWindow("Osadnicy", 0, 0, 340, 470);
-    auto* title = new GuiStaticText(menuWindow_, "title", 10, 14);
+    auto* title = new GuiStaticText(menuWindow_, "title", 10, 12);
     title->setText("Nowa rozgrywka");
-    auto* diffLabel = new GuiStaticText(menuWindow_, "diff_label", 10, 52);
+    auto* diffLabel = new GuiStaticText(menuWindow_, "diff_label", 10, 42);
     diffLabel->setText("Poziom trudności:");
     comboDifficulty_ = new GuiComboBox(menuWindow_, "difficulty", 10, 64, 220);
     comboDifficulty_->addItem("Łatwy");
@@ -75,8 +72,8 @@ void SettlersApp::setupGui() {
 
     // Koniec gry
     gameOverWindow_ = gui_->addWindow("Koniec gry", 0, 0, 380, 200);
-    gameOverText_ = new GuiStaticText(gameOverWindow_, "result", 14, 30);
-    gameOverStats_ = new GuiStaticText(gameOverWindow_, "stats", 14, 64);
+    gameOverText_ = new GuiStaticText(gameOverWindow_, "result", 14, 20);
+    gameOverStats_ = new GuiStaticText(gameOverWindow_, "stats", 14, 54);
     btnGameOverContinue_ = makeButton(gameOverWindow_, "continue", 14, 100, 112, 36, "Graj dalej", [this]() { continueAfterGameOver(); });
     makeButton(gameOverWindow_, "again", 134, 100, 112, 36, "Nowa gra", [this]() { showMenu(); });
     makeButton(gameOverWindow_, "quit", 254, 100, 112, 36, "Wyjście", []() { pushQuitEvent(); });
@@ -180,8 +177,8 @@ void SettlersApp::syncSettingsWidgets() {
 void SettlersApp::setupSaveLoadWindows() {
     saveWindow_ = gui_->addWindow("Zapis gry", 0, 0, 560, 430);
     GuiWindow* sw = saveWindow_;
-    label(sw, 12, 28, "Wybierz zapis do nadpisania albo utwórz nowy.");
-    saveHint_ = label(sw, 12, 48, "");
+    label(sw, 12, 16, "Wybierz zapis do nadpisania albo utwórz nowy.");
+    saveHint_ = label(sw, 12, 40, "");
     saveHint_->color_ = {0.7f, 0.8f, 1.0f, 1.0f};
     saveList_ = new GuiListBox(sw, "save_list", 12, 68, 536, 286);
     makeButton(sw, "save_selected", 12, 366, 150, 34, "Zapisz", [this]() { saveToSelectedSlot(); });
@@ -191,8 +188,8 @@ void SettlersApp::setupSaveLoadWindows() {
 
     loadWindow_ = gui_->addWindow("Wczytaj grę", 0, 0, 560, 430);
     GuiWindow* lw = loadWindow_;
-    label(lw, 12, 28, "Wybierz zapis do wczytania.");
-    loadHint_ = label(lw, 12, 48, "");
+    label(lw, 12, 16, "Wybierz zapis do wczytania.");
+    loadHint_ = label(lw, 12, 40, "");
     loadHint_->color_ = {0.7f, 0.8f, 1.0f, 1.0f};
     loadList_ = new GuiListBox(lw, "load_list", 12, 68, 536, 286);
     makeButton(lw, "load_selected", 12, 366, 150, 34, "Wczytaj", [this]() { loadSelectedSlot(); });
@@ -223,22 +220,29 @@ void SettlersApp::setupEconomyWindow() {
     economyPanel_ = new EconomyPanelWidget(economyWindow_, "economy_panel", 10, 44, 700, 500, *this);
 }
 
-// Okno "Sterowanie": lista klawiszy z kControls (pusty klawisz = nagłówek sekcji).
+// Okno "Sterowanie": lista klawiszy z kControls w dwóch kolumnach (pusty klawisz = nagłówek sekcji).
 void SettlersApp::setupControlsWindow() {
-    controlsWindow_ = gui_->addWindow("Sterowanie", 0, 0, 640, 640);
+    controlsWindow_ = gui_->addWindow("Sterowanie", 0, 0, 1160, 510);
     GuiWindow* w = controlsWindow_;
-    int y = 22;
-    for (const auto& c : kControls) {
-        if (c.key[0] == '\0') {
-            if (y > 22) y += 6;
-            label(w, 12, y, c.desc, {1.0f, 0.9f, 0.6f, 1.0f});
-        } else {
-            label(w, 24, y, c.key, {0.75f, 0.9f, 1.0f, 1.0f});
-            label(w, 250, y, c.desc);
+    constexpr int kTop = 14, kColumnWidth = 575;
+    constexpr float kTextScale = 0.52f;
+    int x = 14, y = kTop;
+    for (size_t i = 0; i < std::size(kControls); ++i) {
+        const ControlLine& c = kControls[i];
+        if (i == controlsSplit()) {   // druga kolumna
+            x += kColumnWidth;
+            y = kTop;
         }
-        y += 20;
+        if (c.key[0] == '\0') {
+            if (y > kTop) y += 8;
+            label(w, x, y, c.desc, {1.0f, 0.9f, 0.6f, 1.0f});
+        } else {
+            label(w, x + 12, y, c.key, {0.75f, 0.9f, 1.0f, 1.0f})->scale_ = kTextScale;
+            label(w, x + 185, y, c.desc)->scale_ = kTextScale;
+        }
+        y += 21;
     }
-    makeButton(w, "back", 220, 592, 200, 36, "Wróć (ESC)", [this]() { closeSubWindow(); });
+    makeButton(w, "back", 480, 462, 200, 36, "Wróć (ESC)", [this]() { closeSubWindow(); });
     w->setVisible(false);
 }
 

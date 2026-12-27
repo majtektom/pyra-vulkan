@@ -43,7 +43,7 @@ void GuiTabs::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, float 
         std::array<float, 4> bg = active ? t.controlActive : (hovered ? t.controlHover : t.controlBg);
         r.addRectPx(tx, ay, tw, h_, bg, sw, sh);
         if (i > 0) r.addRectPx(tx, ay, 1, h_, t.controlBorder, sw, sh);
-        const float baseline = float(ay) + (float(h_) + 28.0f * 0.6f * 0.7f) * 0.5f;
+        const float baseline = guiCenteredBaseline(float(ay), float(h_), 0.55f);
         textFn(labels_[i], float(tx + 8), baseline, 0.55f, active ? t.accent : t.text);
     }
 }

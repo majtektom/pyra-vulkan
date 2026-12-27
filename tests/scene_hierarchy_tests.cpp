@@ -257,6 +257,33 @@ bool testRemoveDuringUpdate() {
            expect(scene.getEntities().size() == 1 && scene.getEntity("killer") == killer, "only the killer should remain");
 }
 
+// Komponent, który w pierwszym update dodaje do swojej encji wiele innych (lista komponentów przenosi się w pamięci).
+class SpawningComponent : public Component {
+public:
+    int* calls = nullptr;
+    bool spawn = false;
+    void update(TimeDelta) override {
+        if (spawn) {
+            spawn = false;
+            for (int i = 0; i < 64; ++i) getOwner()->addComponent<SpawningComponent>()->calls = calls;
+        }
+        ++*calls;
+    }
+};
+
+// Dodanie komponentu w update jest dozwolone; nowe komponenty ruszają od następnej klatki.
+bool testAddComponentDuringUpdate() {
+    Scene scene("adding");
+    int calls = 0;
+    auto* first = scene.createEntity("entity")->addComponent<SpawningComponent>();
+    first->calls = &calls;
+    first->spawn = true;
+    scene.updateEntities(TimeDelta(16));
+    const bool firstFrame = expect(calls == 1, "components added during update should wait for the next frame");
+    scene.updateEntities(TimeDelta(16));
+    return firstFrame && expect(calls == 1 + 65, "added components should be updated in the next frame");
+}
+
 } // namespace
 
 // Testy hierarchii sceny; kod wyjścia != 0 przy błędzie.
@@ -269,6 +296,7 @@ int main() {
     ok = testDetachChildrenPolicy() && ok;
     ok = testRemoveWithDuplicateNames() && ok;
     ok = testRemoveDuringUpdate() && ok;
+    ok = testAddComponentDuringUpdate() && ok;
     ok = testLocalFogVolumesAreBoundedAndSanitized() && ok;
 
     if (!ok) {

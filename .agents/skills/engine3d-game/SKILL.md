@@ -88,10 +88,10 @@ engine.getMeshManager()->loadMesh("nazwa", b.build());
 
 - HUD w trybie immediate (co klatkę od nowa), wszystko w `GuiMgr`:
   `addOverlayRect/addOverlayFrame/addOverlayLine/addOverlayBar` (pasek życia/postępu),
-  `addOverlayText/addOverlayTextCentered` (wymaga `setTextDrawFn` i `setTextMeasureFn` -> `engine.measureText`).
+  `addOverlayText/addOverlayTextCentered` (wymaga `useEngineText(engine)`; `y` to linia bazowa - od górnej krawędzi: `y + gui->letterHeight(skala)`).
   Głębokość: mniejsza = bliżej. Okna GUI leżą w 0.1..0.9, HUD ~0.93-0.97. Elementy na tle panelu
   muszą mieć głębokość MNIEJSZĄ niż tło panelu, inaczej znikną pod nim.
-- Okna: `gui = std::make_shared<GuiMgr>(); gui->setTextDrawFn(...); renderer->addFeature(gui);`
+- Okna: `gui = std::make_shared<GuiMgr>(); gui->useEngineText(engine); renderer->addFeature(gui);`
   `GuiWindow* w = gui->addWindow("Tytuł", x, y, w, h);` + `GuiButton/GuiCheckBox/GuiComboBox/GuiTrackBar/GuiStaticText`
   (nazwy widgetów unikalne). Okna twórz raz, tryby gry tylko je pokazują (`setVisible`) i ustawiają (`setPosition`
   w `layoutGui` po zmianie rozdzielczości). Kolor przycisku ustawiaj co klatkę (hover go nadpisuje).

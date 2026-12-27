@@ -117,12 +117,14 @@ public:
 
     // Czcionka napisów HUD (jedna na grę).
     void loadFont(const std::string& path, uint32_t pixelHeight = 48);
-    // Napis HUD na tę klatkę; x, y w pikselach.
+    // Napis HUD na tę klatkę; x, y w pikselach, y = linia bazowa (litery stoją NA niej, w górę od y).
     void setTextLabel(const std::string& text, float x, float y, float scale = 1.0f,
                       const std::array<float, 4>& color = {1.0f, 1.0f, 1.0f, 1.0f}, float depth = 0.0f);
 
     // Szerokość napisu w pikselach przy danej skali (do wyrównywania tekstu HUD).
     float measureText(const std::string& text, float scale = 1.0f) const;
+    // Wysokość wczytanej czcionki w pikselach (skala 1); 0, dopóki nie ma czcionki.
+    float fontHeight() const;
 
     void enableShaderHotReload(bool enable);
 

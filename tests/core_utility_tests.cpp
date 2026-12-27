@@ -7,6 +7,7 @@
 #include "core/frame_clock.h"
 #include "core/function_ref.h"
 #include "core/job_system.h"
+#include "core/math.h"
 #include "render/hdr_luminance.h"
 
 #include <cstdlib>
@@ -158,6 +159,16 @@ void hdrLuminanceTests() {
     unsetenv("ENGINE_HDR_PEAK");
 }
 
+// math.h takeWholeSteps: ułamki ruchu myszy sumują się, zamiast ginąć przy zamianie na int.
+void wholeStepsTests() {
+    float remainder = 0.0f;
+    int moved = 0;
+    for (int i = 0; i < 40; ++i) moved += takeWholeSteps(remainder, 0.25f);
+    require(moved == 10, "40 ruchów po 0,25 piksela to 10 pikseli");
+    for (int i = 0; i < 40; ++i) moved += takeWholeSteps(remainder, -0.25f);
+    require(moved == 0 && remainder == 0.0f, "ruch z powrotem wraca do zera");
+}
+
 }  // namespace
 
 // Uruchamia wszystkie zestawy; 0 - wszystko przeszło.
@@ -169,6 +180,7 @@ int main() {
         jobSystemTests();
         frameClockTests();
         hdrLuminanceTests();
+        wholeStepsTests();
     } catch (const std::exception& e) {
         std::cerr << "core_utility_tests: BŁĄD - " << e.what() << "\n";
         return 1;

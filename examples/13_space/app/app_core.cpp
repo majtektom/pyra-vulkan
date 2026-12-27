@@ -57,10 +57,7 @@ bool SpaceApp::initialize() {
     air_ = std::make_shared<AtmosphereFeature>();
     r->addFeature(air_);
     gui_ = std::make_shared<GuiMgr>();
-    gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, Color color, float z) {
-        engine_.setTextLabel(s, x, y, scale, color, z);
-    });
-    gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
+    gui_->useEngineText(engine_);
     gui_->setCursorMode(GuiMgr::CursorMode::System);
     r->addFeature(gui_);
     shapes_ = std::make_shared<ShapeOverlay>();

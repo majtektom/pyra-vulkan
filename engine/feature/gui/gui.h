@@ -12,6 +12,7 @@
 
 namespace engine3d {
 
+class Engine;
 class Platform;
 class Renderer;
 struct InputSnapshot;
@@ -21,6 +22,17 @@ using EngineTextDrawFn = std::function<void(const std::string& text, float x, fl
 using TextMeasureFn = std::function<float(const std::string& text, float scale)>;
 
 static constexpr int kTitleBarH = 25;
+
+// Położenie napisów w widgetach. Funkcja rysująca tekst dostaje LINIĘ BAZOWĄ (litery stoją na niej), a widgety mają
+// prostokąty liczone od lewego górnego rogu - przelicza to guiLetterHeight / guiCenteredBaseline.
+// Skale w widgetach są podane dla czcionki o tej wysokości; GuiMgr przelicza je na czcionkę wczytaną przez grę.
+static constexpr float kGuiFontHeight = 28.0f;
+static constexpr float kLetterHeightRatio = 0.7f;   // wysokość wielkiej litery / wysokość czcionki
+
+// Wysokość wielkich liter napisu w widgecie [px].
+constexpr float guiLetterHeight(float scale) { return kGuiFontHeight * kLetterHeightRatio * scale; }
+// Linia bazowa napisu wyśrodkowanego w pionie w polu od top o wysokości height.
+constexpr float guiCenteredBaseline(float top, float height, float scale) { return top + (height + guiLetterHeight(scale)) * 0.5f; }
 
 /**
  * @brief Wspólny motyw GUI - jedno miejsce na kolory i wymiary wszystkich widgetów.
@@ -101,10 +113,12 @@ public:
     const std::string& getName() const override { static std::string name = "GuiMgr"; return name; }
     Stage getStage() const override { return Stage::Overlay; }
 
-    void setTextDrawFn(EngineTextDrawFn textFn) { textFn_ = std::move(textFn); }
-    // Szerokość napisu w pikselach (zwykle Engine::measureText). Bez niej używane jest przybliżenie.
-    void setTextMeasureFn(TextMeasureFn fn) { measureFn_ = std::move(fn); }
+    // Napisy GUI czcionką silnika: rysowanie, pomiar szerokości i wysokość czcionki. Wystarczy w każdej grze.
+    void useEngineText(Engine& engine);
+    // Szerokość napisu w pikselach (bez useEngineText - przybliżenie).
     [[nodiscard]] float measureText(const std::string& text, float scale) const;
+    // Wysokość wielkich liter napisu HUD [px]: górna krawędź liter + letterHeight = linia bazowa dla addOverlayText.
+    [[nodiscard]] float letterHeight(float scale) const { return fontHeight() * kLetterHeightRatio * scale; }
 
     GuiWindow* addWindow(const std::string& name, int x, int y, int w, int h);
     GuiWindow* getWindow(const std::string& name);
@@ -148,7 +162,7 @@ public:
     void addOverlayLine(float x0, float y0, float x1, float y1, float thickness, std::array<float, 4> color, float depth = 0.949f);
     // Pasek postępu / życia: czarne tło + wypełnienie proporcjonalne do frac (0..1).
     void addOverlayBar(float x, float y, float w, float h, float frac, std::array<float, 4> fill, float depth = 0.95f);
-    // Napis HUD (y = linia bazowa tekstu). Wymaga setTextDrawFn.
+    // Napis HUD (y = linia bazowa tekstu). Wymaga useEngineText.
     void addOverlayText(const std::string& text, float x, float y, float scale, std::array<float, 4> color, float depth = 0.93f);
     // Napis wyśrodkowany względem cx.
     void addOverlayTextCentered(const std::string& text, float cx, float y, float scale, std::array<float, 4> color,
@@ -162,6 +176,8 @@ public:
 
 private:
     void drawCursor();
+    // Wysokość wczytanej czcionki; bez niej - ta, dla której podane są skale widgetów.
+    [[nodiscard]] float fontHeight() const;
 
     std::map<std::string, std::unique_ptr<GuiWindow>> windows_;
     std::vector<GuiWindow*> windowOrder_;
@@ -180,6 +196,7 @@ private:
     };
     std::vector<OverlayImage> overlayImages_;
     int mouseX_ = 0, mouseY_ = 0;
+    bool leftWasDown_ = false;   // lewy przycisk w poprzedniej klatce
     bool cursorEnabled_ = true;
     CursorMode cursorMode_ = CursorMode::Custom;
 
@@ -187,6 +204,7 @@ private:
     GuiTheme theme_;
     EngineTextDrawFn textFn_;
     TextMeasureFn measureFn_;
+    std::function<float()> fontHeightFn_;   // pytana co klatkę - gra może wczytać czcionkę po utworzeniu GUI
     float screenW_ = 1024.0f, screenH_ = 768.0f;
     Renderer* renderer_ = nullptr;
 };
@@ -227,6 +245,8 @@ public:
     void removeWidget(GuiWidget* w);
     void render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) const;
     void updateWidgets(int mx, int my, bool leftClicked, bool leftDown, int wheelDelta);
+    // Przeciąganie i zmiana wysokości okna; leftClick - przycisk wciśnięty w tej klatce, leftUp - puszczony.
+    void handleMouse(int mx, int my, bool leftClick, bool leftUp);
     bool isPointInOpenWidget(int gx, int gy) const;
     void closeWidgets();
 
@@ -235,7 +255,6 @@ public:
 
 private:
     friend class GuiMgr;
-    void handleMouse(int mx, int my, bool leftDown, bool leftUp);
 
     std::string name_;
     int x_, y_, w_, h_;

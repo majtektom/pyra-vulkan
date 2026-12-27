@@ -714,7 +714,7 @@ void Renderer::RendererImpl::createCommandBuffers() {
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocInfo.commandBufferCount = kMaxFrames;
     commandBuffers_.resize(kMaxFrames);
-    vkAllocateCommandBuffers(vulkanContext_->device(), &allocInfo, commandBuffers_.data());
+    vk::check(vkAllocateCommandBuffers(vulkanContext_->device(), &allocInfo, commandBuffers_.data()), "vkAllocateCommandBuffers");
 }
 
 

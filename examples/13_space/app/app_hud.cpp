@@ -198,7 +198,7 @@ void SpaceApp::drawFlightHud() {
     // --- Prawa: stopnie i zapas prędkości ---
     const float px = screenW_ - 262 * u;
     float py = 12 * u;
-    panel(px, py, 250 * u, (54 + 46 * static_cast<float>(kStageCount - v.activeStage())) * u);
+    panel(px, py, 250 * u, (61 + 46 * static_cast<float>(kStageCount - v.activeStage())) * u);
     py += 26 * u;
     std::snprintf(b, sizeof(b), "%.0f m/s", v.totalDeltaV());
     text("Zapas zmiany prędkości", px + 12 * u, py, 16.0f, kDim);
@@ -539,7 +539,9 @@ void SpaceApp::drawMessages() {
 void SpaceApp::drawHelp() {
     const float u = ui_;
     const auto& list = controlsList();
-    const float w = 800 * u, h = (58 + 25 * static_cast<float>(list.size())) * u;
+    float longest = 0.0f;   // okno na szerokość najdłuższego opisu
+    for (const ControlHelp& c : list) longest = std::max(longest, textWidth(c.text, 18.0f));
+    const float w = 245 * u + longest, h = (58 + 25 * static_cast<float>(list.size())) * u;
     const float x = (screenW_ - w) * 0.5f, y = std::max(90 * u, (screenH_ - h) * 0.42f);
     shapes_->rect(x, y, w, h, {0.02f, 0.035f, 0.06f, 0.93f});
     shapes_->line(x, y, x + w, y, 2.0f, kCyan);

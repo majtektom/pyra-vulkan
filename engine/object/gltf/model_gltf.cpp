@@ -21,6 +21,8 @@
 #define TINYGLTF_IMPLEMENTATION
 
 #include <cstring>
+#include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include "object/gltf/tiny_gltf.h"
@@ -46,37 +48,100 @@ bool loadGltfImage(tinygltf::Image* image, const int, std::string* err, std::str
     }
 }
 
-// Wskaźnik na dane akcesora glTF. Łańcuch: akcesor (typ, liczba elementów, przesunięcie) -> bufferView (wycinek
-// bufora, krok) -> bufor (bajty pliku). nullptr - złe indeksy w pliku.
-template <typename T>
-const T* accessorData(const tinygltf::Model& model, int accessorIdx) {
-    if (accessorIdx < 0 || accessorIdx >= (int)model.accessors.size()) return nullptr;
+// Dane akcesora glTF po sprawdzeniu zakresów: skąd czytać, co ile bajtów i jakiego typu są liczby.
+struct AccessorView {
+    const uint8_t* data = nullptr;   // nullptr - akcesora nie ma
+    size_t count = 0;                // liczba elementów (np. wierzchołków)
+    size_t stride = 0;               // odstęp między elementami; większy od elementu, gdy atrybuty leżą na przemian
+    int components = 0;              // liczb na element (VEC3 - 3)
+    int componentType = 0;
+    bool normalized = false;         // liczby całkowite znaczą 0..1 (bez znaku) albo -1..1 (ze znakiem)
+};
+
+// Szuka danych akcesora. Łańcuch: akcesor (typ, liczba elementów, przesunięcie) -> bufferView (wycinek bufora, krok)
+// -> bufor (bajty pliku). Indeks -1 = brak atrybutu (pusty wynik); numer spoza pliku albo dane wychodzące poza bufor =
+// uszkodzony plik (wyjątek) - bez tego czytalibyśmy cudzą pamięć.
+AccessorView accessorView(const tinygltf::Model& model, int accessorIdx) {
+    if (accessorIdx < 0) return {};
+    if (accessorIdx >= (int)model.accessors.size()) throw std::runtime_error("glTF: numer akcesora spoza pliku");
     const auto& acc = model.accessors[accessorIdx];
-    if (acc.bufferView < 0 || acc.bufferView >= (int)model.bufferViews.size()) return nullptr;
-    const auto& bv = model.bufferViews[acc.bufferView];
-    if (bv.buffer < 0 || bv.buffer >= (int)model.buffers.size()) return nullptr;
-    const auto& buf = model.buffers[bv.buffer];
-    return reinterpret_cast<const T*>(buf.data.data() + bv.byteOffset + acc.byteOffset);
+    if (acc.bufferView < 0) return {};
+    if (acc.bufferView >= (int)model.bufferViews.size()) throw std::runtime_error("glTF: numer bufferView spoza pliku");
+    const auto& view = model.bufferViews[acc.bufferView];
+    if (view.buffer < 0 || view.buffer >= (int)model.buffers.size()) throw std::runtime_error("glTF: numer bufora spoza pliku");
+    const auto& bytes = model.buffers[view.buffer].data;
+
+    const int componentSize = tinygltf::GetComponentSizeInBytes(static_cast<uint32_t>(acc.componentType));
+    const int components = tinygltf::GetNumComponentsInType(static_cast<uint32_t>(acc.type));
+    const int stride = componentSize > 0 && components > 0 ? acc.ByteStride(view) : 0;
+    if (stride <= 0) throw std::runtime_error("glTF: nieznany typ danych akcesora");
+    AccessorView out{nullptr, acc.count, static_cast<size_t>(stride), components, acc.componentType, acc.normalized};
+    if (acc.count == 0) return out;
+
+    // Odejmowanie zamiast dodawania i mnożenia: ogromne liczby z uszkodzonego pliku nie przepełnią wyniku.
+    const size_t elementSize = static_cast<size_t>(componentSize) * static_cast<size_t>(components);
+    const bool fits = view.byteOffset <= bytes.size() && acc.byteOffset <= bytes.size() - view.byteOffset &&
+                      elementSize <= bytes.size() - view.byteOffset - acc.byteOffset &&
+                      acc.count - 1 <= (bytes.size() - view.byteOffset - acc.byteOffset - elementSize) / out.stride;
+    if (!fits) throw std::runtime_error("glTF: dane akcesora wychodzą poza bufor");
+    out.data = bytes.data() + view.byteOffset + acc.byteOffset;
+    return out;
 }
 
-// Indeksy trójkątów z akcesora - w pliku 8, 16 albo 32-bitowe (z krokiem bufferView), u nas zawsze uint32.
+// Liczba typu T spod adresu, który nie musi być wyrównany (memcpy zamiast rzutowania wskaźnika).
 template <typename T>
-std::vector<uint32_t> readIndices(const tinygltf::Model& model, int accessorIdx) {
-    std::vector<uint32_t> out;
-    if (accessorIdx < 0) return out;
-    const auto& acc = model.accessors[accessorIdx];
-    out.resize(acc.count);
-    const unsigned char* src = accessorData<unsigned char>(model, accessorIdx);
-    if (!src) return out;
-    int stride = acc.ByteStride(model.bufferViews[acc.bufferView]);
-    for (size_t i = 0; i < acc.count; ++i) {
-        if (acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
-            out[i] = *reinterpret_cast<const uint8_t*>(src + i * stride);
-        } else if (acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-            out[i] = *reinterpret_cast<const uint16_t*>(src + i * stride);
-        } else if (acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
-            out[i] = *reinterpret_cast<const uint32_t*>(src + i * stride);
-        }
+T readScalar(const uint8_t* bytes) {
+    T value;
+    std::memcpy(&value, bytes, sizeof(T));
+    return value;
+}
+
+// Jedna liczba akcesora jako float. Znormalizowane liczby całkowite dzielimy przez największą wartość typu
+// (bajt 255 -> 1,0) - tak pliki zapisują kolory, wagi i UV, żeby zajmowały mniej miejsca.
+float readComponent(const AccessorView& view, const uint8_t* bytes) {
+    const auto integer = [&](auto value) {
+        using T = decltype(value);
+        const float number = static_cast<float>(value);
+        return view.normalized ? std::max(number / static_cast<float>(std::numeric_limits<T>::max()), -1.0f) : number;
+    };
+    switch (view.componentType) {
+        case TINYGLTF_COMPONENT_TYPE_FLOAT: return readScalar<float>(bytes);
+        case TINYGLTF_COMPONENT_TYPE_BYTE: return integer(readScalar<int8_t>(bytes));
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: return integer(readScalar<uint8_t>(bytes));
+        case TINYGLTF_COMPONENT_TYPE_SHORT: return integer(readScalar<int16_t>(bytes));
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: return integer(readScalar<uint16_t>(bytes));
+        default: throw std::runtime_error("glTF: nieobsługiwany typ liczb w akcesorze");
+    }
+}
+
+// Akcesor jako ciasno ułożone liczby float, `components` na element (nadmiarowe, np. alfę koloru, pomija).
+// minCount - ile elementów musi mieć (atrybut krótszy niż lista wierzchołków to błąd pliku). Pusty wynik - akcesora nie ma.
+std::vector<float> readFloats(const tinygltf::Model& model, int accessorIdx, int components, size_t minCount = 0) {
+    const AccessorView view = accessorView(model, accessorIdx);
+    if (!view.data) return {};
+    if (view.components < components || view.count < minCount) throw std::runtime_error("glTF: akcesor ma za mało danych");
+    const size_t componentSize = static_cast<size_t>(tinygltf::GetComponentSizeInBytes(static_cast<uint32_t>(view.componentType)));
+    const size_t perElement = static_cast<size_t>(components);
+    std::vector<float> out(view.count * perElement);
+    for (size_t i = 0; i < view.count; ++i) {
+        const uint8_t* element = view.data + i * view.stride;
+        for (size_t c = 0; c < perElement; ++c) out[i * perElement + c] = readComponent(view, element + c * componentSize);
+    }
+    return out;
+}
+
+// Indeksy trójkątów z akcesora - w pliku 8, 16 albo 32-bitowe, u nas zawsze uint32. Każdy musi wskazywać wierzchołek.
+std::vector<uint32_t> readIndices(const tinygltf::Model& model, int accessorIdx, size_t vertexCount) {
+    const AccessorView view = accessorView(model, accessorIdx);
+    if (!view.data) return {};
+    std::vector<uint32_t> out(view.count / 3 * 3);   // tylko pełne trójkąty
+    for (size_t i = 0; i < out.size(); ++i) {
+        const uint8_t* bytes = view.data + i * view.stride;
+        if (view.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) out[i] = *bytes;
+        else if (view.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) out[i] = readScalar<uint16_t>(bytes);
+        else if (view.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) out[i] = readScalar<uint32_t>(bytes);
+        else throw std::runtime_error("glTF: nieobsługiwany typ indeksów");
+        if (out[i] >= vertexCount) throw std::runtime_error("glTF: indeks spoza listy wierzchołków");
     }
     return out;
 }
@@ -145,6 +210,32 @@ int parentOf(const tinygltf::Model& model, int nodeIdx) {
     return -1;
 }
 
+// Sprawdza drzewo węzłów, zanim zaczniemy po nim chodzić: numery dzieci z pliku, jeden rodzic, bez pętli
+// (węzeł będący swoim przodkiem zapętliłby liczenie macierzy).
+void validateNodes(const tinygltf::Model& model) {
+    const int count = (int)model.nodes.size();
+    std::vector<int> parent(count, -1);
+    for (int ni = 0; ni < count; ++ni) {
+        for (int c : model.nodes[ni].children) {
+            if (c < 0 || c >= count) throw std::runtime_error("glTF: numer dziecka węzła spoza pliku");
+            if (parent[c] >= 0) throw std::runtime_error("glTF: węzeł ma dwóch rodziców");
+            parent[c] = ni;
+        }
+    }
+    // Idąc od korzeni w dół, odwiedzimy każdy węzeł - chyba że część z nich tworzy pętlę bez korzenia.
+    std::vector<int> open;
+    for (int ni = 0; ni < count; ++ni)
+        if (parent[ni] < 0) open.push_back(ni);
+    int visited = 0;
+    while (!open.empty()) {
+        const int ni = open.back();
+        open.pop_back();
+        ++visited;
+        open.insert(open.end(), model.nodes[ni].children.begin(), model.nodes[ni].children.end());
+    }
+    if (visited != count) throw std::runtime_error("glTF: węzły tworzą pętlę");
+}
+
 // Macierz świata węzła używana do "wypalenia" siatek statycznych w wierzchołki: obrót, potem przesunięcie,
 // złożone z rodzicami. (Animacja szkieletowa używa osobnych macierzy lokalnych - nodeLocalTransforms.)
 Matrix4 staticNodeWorldMatrix(const tinygltf::Model& model, int nodeIdx) {
@@ -156,11 +247,11 @@ Matrix4 staticNodeWorldMatrix(const tinygltf::Model& model, int nodeIdx) {
     } else {
         // Kolejność jak w glTF: T * R * S. Skala musi być uwzględniona - modele
         // (np. Robot.glb) mają części sztywno przypięte do kości ze skalą węzła.
-        if (!node.rotation.empty()) local = rotationMatrix(node.rotation);
-        if (!node.scale.empty()) {
+        if (node.rotation.size() == 4) local = rotationMatrix(node.rotation);
+        if (node.scale.size() == 3) {
             local = multiply(local, scale((float)node.scale[0], (float)node.scale[1], (float)node.scale[2]));
         }
-        if (!node.translation.empty()) {
+        if (node.translation.size() == 3) {
             local = multiply(translation((float)node.translation[0], (float)node.translation[1], (float)node.translation[2]), local);
         }
     }
@@ -175,9 +266,9 @@ Matrix4 localTRS(const tinygltf::Node& node) {
         for (int i = 0; i < 16; ++i) local.values[i] = (float)node.matrix[i];
         return local;
     }
-    if (!node.rotation.empty()) local = rotationMatrix(node.rotation);
-    if (!node.scale.empty()) local = multiply(local, scale((float)node.scale[0], (float)node.scale[1], (float)node.scale[2]));
-    if (!node.translation.empty()) {
+    if (node.rotation.size() == 4) local = rotationMatrix(node.rotation);
+    if (node.scale.size() == 3) local = multiply(local, scale((float)node.scale[0], (float)node.scale[1], (float)node.scale[2]));
+    if (node.translation.size() == 3) {
         local = multiply(translation((float)node.translation[0], (float)node.translation[1], (float)node.translation[2]), local);
     }
     return local;
@@ -278,40 +369,43 @@ void readPrimitiveMaterial(const tinygltf::Model& model, const tinygltf::Primiti
 // wliczamy przekształcenie węzła od razu w wierzchołki.
 void readPrimitiveVertices(const tinygltf::Model& model, const tinygltf::Primitive& prim, const Matrix4& worldMat,
                            const GltfUvTransform& uvTransform, int vertexCount, MeshData& mesh) {
-    const float* positions = accessorData<float>(model, attributeAccessor(prim, "POSITION"));
-    const float* normals = accessorData<float>(model, attributeAccessor(prim, "NORMAL"));
-    const float* uvs = accessorData<float>(model, attributeAccessor(prim, "TEXCOORD_0"));
-    const float* colors = accessorData<float>(model, attributeAccessor(prim, "COLOR_0"));
+    const auto attribute = [&](const char* name, int components) {
+        return readFloats(model, attributeAccessor(prim, name), components, static_cast<size_t>(vertexCount));
+    };
+    const std::vector<float> positions = attribute("POSITION", 3);
+    const std::vector<float> normals = attribute("NORMAL", 3);
+    const std::vector<float> uvs = attribute("TEXCOORD_0", 2);
+    const std::vector<float> colors = attribute("COLOR_0", 3);   // RGB albo RGBA (alfy wierzchołki silnika nie mają)
     const bool skinned = attributeAccessor(prim, "JOINTS_0") >= 0;
     const auto& w = worldMat.values;
-    const Matrix4 normalMat = removeTranslation(worldMat);
-    const auto& nw = normalMat.values;
+    // Normalne przez macierz dopełnień (iloczyny wektorowe osi): przy nierównej skali węzła zostają prostopadłe do powierzchni.
+    const Vec3 axisX{w[0], w[1], w[2]}, axisY{w[4], w[5], w[6]}, axisZ{w[8], w[9], w[10]};
+    const float handedness = dot(cross(axisX, axisY), axisZ) < 0.0f ? -1.0f : 1.0f;   // odbicie lustrzane odwraca iloczyny
+    const Vec3 normalX = cross(axisY, axisZ) * handedness, normalY = cross(axisZ, axisX) * handedness,
+               normalZ = cross(axisX, axisY) * handedness;
 
     mesh.vertices.resize(vertexCount);
     for (int i = 0; i < vertexCount; ++i) {
         auto& v = mesh.vertices[i];
-        const float px = positions ? positions[i * 3] : 0, py = positions ? positions[i * 3 + 1] : 0,
-                    pz = positions ? positions[i * 3 + 2] : 0;
-        const float nx = normals ? normals[i * 3] : 0, ny = normals ? normals[i * 3 + 1] : 0,
-                    nz = normals ? normals[i * 3 + 2] : 0;
+        const float px = positions[i * 3], py = positions[i * 3 + 1], pz = positions[i * 3 + 2];
+        const Vec3 n = normals.empty() ? Vec3{} : Vec3{normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]};
         if (skinned) {
             v.position = {px, py, pz};
-            v.normal = {nx, ny, nz};
+            v.normal = {n.x, n.y, n.z};
         } else {
             v.position = {px * w[0] + py * w[4] + pz * w[8] + w[12],
                           px * w[1] + py * w[5] + pz * w[9] + w[13],
                           px * w[2] + py * w[6] + pz * w[10] + w[14]};
-            v.normal = {nx * nw[0] + ny * nw[4] + nz * nw[8],
-                        nx * nw[1] + ny * nw[5] + nz * nw[9],
-                        nx * nw[2] + ny * nw[6] + nz * nw[10]};
+            const Vec3 worldNormal = normalize(normalX * n.x + normalY * n.y + normalZ * n.z);
+            v.normal = {worldNormal.x, worldNormal.y, worldNormal.z};
         }
-        v.color = colors ? std::array<float, 3>{colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]}
-                         : std::array<float, 3>{1, 1, 1};
+        v.color = colors.empty() ? std::array<float, 3>{1, 1, 1}
+                                 : std::array<float, 3>{colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]};
         // Tekstury w silniku są przechowywane od góry (SDL/BMP/TGA/DDS), tak jak glTF,
         // więc współrzędne UV z pliku używamy bez odwracania V. Transformacja
         // KHR_texture_transform (scale/offset/rotation) jest wpiekana w UV.
-        float u = uvs ? uvs[i * 2] : 0.0f;
-        float uv = uvs ? uvs[i * 2 + 1] : 0.0f;
+        float u = uvs.empty() ? 0.0f : uvs[i * 2];
+        float uv = uvs.empty() ? 0.0f : uvs[i * 2 + 1];
         u *= uvTransform.scaleU;
         uv *= uvTransform.scaleV;
         if (uvTransform.rotation != 0.0f) {
@@ -326,37 +420,50 @@ void readPrimitiveVertices(const tinygltf::Model& model, const tinygltf::Primiti
     }
 }
 
-// Indeksy 4 kości na wierzchołek (uint8 albo uint16 w pliku) i ich wagi.
-template <typename JointIndex>
-void readJoints(const tinygltf::Model& model, int jointAccessor, const float* weights, int vertexCount, GltfPrimitive& out) {
-    const auto& acc = model.accessors[jointAccessor];
-    const int stride = acc.ByteStride(model.bufferViews[acc.bufferView]);
-    const auto* bytes = accessorData<uint8_t>(model, jointAccessor);
-    if (!bytes || !weights) return;
-    out.joints.resize(vertexCount);
-    out.weights.resize(vertexCount);
-    for (int i = 0; i < vertexCount; ++i) {
-        const auto* joint = reinterpret_cast<const JointIndex*>(bytes + i * stride);
-        for (int j = 0; j < 4; ++j) {
-            out.joints[i][j] = static_cast<uint32_t>(joint[j]);
+// Dane skóry wierzchołków: JOINTS_0 (4 numery kości - bajty albo short) i WEIGHTS_0 (4 wagi: float albo znormalizowane
+// liczby całkowite).
+void readPrimitiveSkinning(const tinygltf::Model& model, const tinygltf::Primitive& prim, int vertexCount, GltfPrimitive& out) {
+    const size_t count = static_cast<size_t>(vertexCount);
+    const std::vector<float> joints = readFloats(model, attributeAccessor(prim, "JOINTS_0"), 4, count);
+    const std::vector<float> weights = readFloats(model, attributeAccessor(prim, "WEIGHTS_0"), 4, count);
+    if (joints.empty() || weights.empty()) return;
+    out.joints.resize(count);
+    out.weights.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t j = 0; j < 4; ++j) {
+            const float joint = joints[i * 4 + j];
+            if (!(joint >= 0.0f && joint <= 255.0f)) throw std::runtime_error("glTF: numer kości spoza zakresu 0-255");
+            out.joints[i][j] = static_cast<uint8_t>(joint);
             out.weights[i][j] = weights[i * 4 + j];
         }
     }
 }
 
-// Dane skóry wierzchołków: JOINTS_0 (4 numery kości - bajty albo short) i WEIGHTS_0 (4 wagi) -> SkinVertex.
-void readPrimitiveSkinning(const tinygltf::Model& model, const tinygltf::Primitive& prim, int vertexCount, GltfPrimitive& out) {
-    const int jointAccessor = attributeAccessor(prim, "JOINTS_0");
-    if (jointAccessor < 0) return;
-    const float* weights = accessorData<float>(model, attributeAccessor(prim, "WEIGHTS_0"));
-    const int type = model.accessors[jointAccessor].componentType;
-    if (type == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
-        readJoints<uint8_t>(model, jointAccessor, weights, vertexCount, out);
-    } else if (type == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-        readJoints<uint16_t>(model, jointAccessor, weights, vertexCount, out);
-    } else {
-        LOG_ERROR("nieobsługiwany typ danych JOINTS_0 (componentType {})", type);
+// Siatka bez normalnych w pliku: płaskie normalne trójkątów, jak każe specyfikacja glTF. Każdy trójkąt dostaje własne
+// wierzchołki, bo wspólny wierzchołek ma tylko jedną normalną. Bez tego siatka byłaby czarna.
+void makeFlatNormals(GltfPrimitive& prim) {
+    MeshData flat;
+    std::vector<std::array<uint8_t, 4>> joints;
+    std::vector<std::array<float, 4>> weights;
+    for (const uint32_t index : prim.mesh.indices) {
+        flat.indices.push_back(static_cast<uint32_t>(flat.vertices.size()));
+        flat.vertices.push_back(prim.mesh.vertices[index]);
+        if (!prim.joints.empty()) {
+            joints.push_back(prim.joints[index]);
+            weights.push_back(prim.weights[index]);
+        }
     }
+    for (size_t t = 0; t + 2 < flat.vertices.size(); t += 3) {
+        const auto corner = [&](size_t k) {
+            const auto& p = flat.vertices[t + k].position;
+            return Vec3{p[0], p[1], p[2]};
+        };
+        const Vec3 n = normalize(cross(corner(1) - corner(0), corner(2) - corner(0)));
+        for (size_t k = 0; k < 3; ++k) flat.vertices[t + k].normal = {n.x, n.y, n.z};
+    }
+    prim.mesh = std::move(flat);
+    prim.joints = std::move(joints);
+    prim.weights = std::move(weights);
 }
 
 // Wszystkie siatki z trójkątów, z każdego węzła, który ma siatkę.
@@ -368,9 +475,9 @@ void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, Gl
 
         for (const auto& prim : model.meshes[node.mesh].primitives) {
             if (prim.mode != TINYGLTF_MODE_TRIANGLES && prim.mode != -1) continue;
-            const int positionAccessor = attributeAccessor(prim, "POSITION");
-            const int vertexCount = positionAccessor >= 0 ? (int)model.accessors[positionAccessor].count : 0;
-            if (vertexCount == 0) continue;
+            const AccessorView positions = accessorView(model, attributeAccessor(prim, "POSITION"));
+            if (!positions.data) continue;
+            const int vertexCount = (int)positions.count;
 
             GltfPrimitive out;
             out.nodeIndex = ni;
@@ -378,11 +485,12 @@ void readPrimitives(const tinygltf::Model& model, const std::string& baseDir, Gl
             readPrimitiveVertices(model, prim, worldMat, out.baseColorUv, vertexCount, out.mesh);
             readPrimitiveSkinning(model, prim, vertexCount, out);
 
-            out.mesh.indices = readIndices<unsigned char>(model, prim.indices);
+            out.mesh.indices = readIndices(model, prim.indices, positions.count);
             if (out.mesh.indices.empty()) {   // siatka bez indeksów: wierzchołki po kolei
-                out.mesh.indices.resize(vertexCount);
-                for (int i = 0; i < vertexCount; ++i) out.mesh.indices[i] = (uint32_t)i;
+                out.mesh.indices.resize(positions.count / 3 * 3);
+                std::iota(out.mesh.indices.begin(), out.mesh.indices.end(), 0u);
             }
+            if (attributeAccessor(prim, "NORMAL") < 0) makeFlatNormals(out);
             result.primitives.push_back(std::move(out));
         }
     }
@@ -405,10 +513,10 @@ void readNodeHierarchy(const tinygltf::Model& model, GltfModel& result) {
         }
         for (int c : node.children) result.nodeParents[c] = ni;
         result.nodeLocalTransforms[ni] = localTRS(node);
-        if (!node.translation.empty()) {
+        if (node.translation.size() == 3) {
             result.nodeTranslations[ni] = {(float)node.translation[0], (float)node.translation[1], (float)node.translation[2]};
         }
-        if (!node.scale.empty()) result.nodeScales[ni] = {(float)node.scale[0], (float)node.scale[1], (float)node.scale[2]};
+        if (node.scale.size() == 3) result.nodeScales[ni] = {(float)node.scale[0], (float)node.scale[1], (float)node.scale[2]};
     }
 
     // Macierze świata: rodzic przed dzieckiem - w każdym przejściu liczymy węzły, których rodzic jest już gotowy.
@@ -433,13 +541,9 @@ void readSkins(const tinygltf::Model& model, GltfModel& result) {
     for (const auto& skin : model.skins) {
         GltfSkin gs;
         gs.joints = skin.joints;
-        if (const float* ibm = accessorData<float>(model, skin.inverseBindMatrices)) {
-            const int count = (int)model.accessors[skin.inverseBindMatrices].count;
-            gs.inverseBindMatrices.resize(count);
-            for (int i = 0; i < count; ++i) {
-                for (int j = 0; j < 16; ++j) gs.inverseBindMatrices[i].values[j] = ibm[i * 16 + j];
-            }
-        }
+        const std::vector<float> matrices = readFloats(model, skin.inverseBindMatrices, 16, skin.joints.size());
+        gs.inverseBindMatrices.resize(matrices.size() / 16);
+        for (size_t i = 0; i < matrices.size(); ++i) gs.inverseBindMatrices[i / 16].values[i % 16] = matrices[i];
         result.skins.push_back(std::move(gs));
     }
 }
@@ -477,25 +581,25 @@ void attachRigidPrimitivesToJoints(GltfModel& result) {
     if (attached > 0) LOG_INFO("glTF: {} sztywnych siatek przypięto do kości", attached);
 }
 
-// Animacje: dla każdego kanału (węzeł + przesunięcie/obrót/skala) czasy klatek kluczowych i wartości.
+// Animacje: dla każdego kanału (węzeł + przesunięcie/obrót/skala) czasy klatek kluczowych, wartości i sposób przejścia
+// między nimi. Kanały innych rodzajów (weights - kształty twarzy) pomijamy, silnik ich nie ma.
 void readAnimations(const tinygltf::Model& model, GltfModel& result) {
     for (const auto& anim : model.animations) {
         GltfAnimation ga;
         ga.name = anim.name;
         for (const auto& ch : anim.channels) {
+            if (ch.target_path != "translation" && ch.target_path != "rotation" && ch.target_path != "scale") continue;
+            if (ch.sampler < 0 || ch.sampler >= (int)anim.samplers.size()) throw std::runtime_error("glTF: numer próbnika animacji spoza pliku");
+            const auto& sampler = anim.samplers[ch.sampler];
             GltfAnimChannel gc;
             gc.nodeIndex = ch.target_node;
             gc.path = ch.target_path;
-            const auto& sampler = anim.samplers[ch.sampler];
-            const float* times = accessorData<float>(model, sampler.input);
-            const float* values = accessorData<float>(model, sampler.output);
-            if (times && values) {
-                const auto& out = model.accessors[sampler.output];
-                const int components = out.type == TINYGLTF_TYPE_VEC3 ? 3 : out.type == TINYGLTF_TYPE_VEC4 ? 4 : 1;
-                gc.times.assign(times, times + model.accessors[sampler.input].count);
-                gc.values.assign(values, values + out.count * components);
-            }
-            ga.channels.push_back(std::move(gc));
+            if (sampler.interpolation == "STEP") gc.interpolation = GltfInterpolation::Step;
+            else if (sampler.interpolation == "CUBICSPLINE") gc.interpolation = GltfInterpolation::CubicSpline;
+            gc.times = readFloats(model, sampler.input, 1);
+            const size_t valuesPerKey = gc.interpolation == GltfInterpolation::CubicSpline ? 3 : 1;
+            gc.values = readFloats(model, sampler.output, gc.path == "rotation" ? 4 : 3, gc.times.size() * valuesPerKey);
+            if (!gc.times.empty() && !gc.values.empty()) ga.channels.push_back(std::move(gc));
         }
         result.animations.push_back(std::move(ga));
     }
@@ -570,6 +674,7 @@ GltfModel loadGltfModel(const std::string& path) {
     const auto slash = path.find_last_of("/\\");
     const std::string baseDir = slash != std::string::npos ? path.substr(0, slash) : std::string{};
 
+    validateNodes(model);
     GltfModel result;
     readPrimitives(model, baseDir, result);
     readNodeHierarchy(model, result);
@@ -579,62 +684,80 @@ GltfModel loadGltfModel(const std::string& path) {
     return result;
 }
 
-// Próbkuje klip w chwili `time`: lokalne T/R/S każdego węzła poruszanego przez klip (interpolacja liniowa
-// między klatkami kluczowymi, rotacja - znormalizowany lerp kwaternionów). Węzły bez kanałów mają animated=false
-// i zachowują swoją macierz z pliku (nodeLocalTransforms).
+// Wartość kanału w chwili `time`: 3 liczby (przesunięcie, skala) albo 4 (kwaternion obrotu). Przed pierwszą i po
+// ostatniej klatce kluczowej trzyma wartość skrajną, więc kanał z jedną klatką to stała.
+static std::array<float, 4> sampleChannel(const GltfAnimChannel& ch, float time) {
+    const size_t components = ch.path == "rotation" ? 4 : 3;
+    const bool cubic = ch.interpolation == GltfInterpolation::CubicSpline;
+    // CUBICSPLINE ma na klatkę trzy wartości: styczną wejściową (0), samą wartość (1) i styczną wyjściową (2).
+    const auto value = [&](size_t key, size_t part, size_t c) {
+        return ch.values[(cubic ? key * 3 + part : key) * components + c];
+    };
+    // Klatka kluczowa k0 przed chwilą `time` i następna k1.
+    const auto next = std::upper_bound(ch.times.begin(), ch.times.end(), time);
+    const size_t k1 = std::min(static_cast<size_t>(next - ch.times.begin()), ch.times.size() - 1);
+    const size_t k0 = next == ch.times.begin() || next == ch.times.end() ? k1 : k1 - 1;
+
+    std::array<float, 4> out{};
+    const float span = ch.times[k1] - ch.times[k0];
+    const float t = span > 0.0f ? (time - ch.times[k0]) / span : 0.0f;
+    if (t <= 0.0f || ch.interpolation == GltfInterpolation::Step) {
+        for (size_t c = 0; c < components; ++c) out[c] = value(k0, 1, c);
+        return out;
+    }
+    if (cubic) {
+        // Krzywa Hermite'a: przechodzi przez obie wartości, a na końcach ma zadane styczne (nachylenia na sekundę).
+        const float t2 = t * t, t3 = t2 * t;
+        for (size_t c = 0; c < components; ++c)
+            out[c] = (2.0f * t3 - 3.0f * t2 + 1.0f) * value(k0, 1, c) + span * (t3 - 2.0f * t2 + t) * value(k0, 2, c) +
+                     (3.0f * t2 - 2.0f * t3) * value(k1, 1, c) + span * (t3 - t2) * value(k1, 0, c);
+        return out;
+    }
+    // Liniowo. Kwaterniony q i -q to ten sam obrót - bierzemy znak dający krótszą drogę.
+    float sign = 1.0f;
+    if (components == 4) {
+        float cosine = 0.0f;
+        for (size_t c = 0; c < 4; ++c) cosine += value(k0, 1, c) * value(k1, 1, c);
+        if (cosine < 0.0f) sign = -1.0f;
+    }
+    for (size_t c = 0; c < components; ++c) out[c] = value(k0, 1, c) * (1.0f - t) + sign * value(k1, 1, c) * t;
+    return out;
+}
+
+// Próbkuje klip w chwili `time`: lokalne T/R/S każdego węzła poruszanego przez klip. Węzły bez kanałów mają
+// animated=false i zachowują swoją macierz z pliku (nodeLocalTransforms).
 void sampleAnimationPose(const GltfModel& model, int animIdx, float time, GltfPose& pose) {
     const int ncount = static_cast<int>(model.nodeTransforms.size());
     pose.assign(ncount, GltfNodePose{});
     if (animIdx < 0 || animIdx >= static_cast<int>(model.animations.size())) return;
-    const auto& anim = model.animations[animIdx];
 
-    for (const auto& ch : anim.channels) {
+    for (const auto& ch : model.animations[animIdx].channels) {
         if (ch.nodeIndex < 0 || ch.nodeIndex >= ncount) continue;
-        int count = (int)ch.times.size();
-        if (count < 2) continue;
-        int stride = ch.path == "rotation" ? 4 : 3;
-        if ((int)ch.values.size() < count * stride) continue;
-
-        int i0 = count - 2;
-        for (int i = 0; i < count - 1; ++i)
-            if (time < ch.times[i+1]) { i0 = i; break; }
-        int i1 = i0 + 1;
-        float range = ch.times[i1] - ch.times[i0];
-        float frac = (range > 0.0001f) ? (time - ch.times[i0]) / range : 0.0f;
-        frac = std::max(0.0f, std::min(1.0f, frac));
-
+        const std::array<float, 4> v = sampleChannel(ch, time);
         auto& l = pose[ch.nodeIndex];
         l.animated = true;
         if (ch.path == "translation") {
             l.hasT = true;
-            l.t = {ch.values[i0*3]+frac*(ch.values[i1*3]-ch.values[i0*3]),
-                   ch.values[i0*3+1]+frac*(ch.values[i1*3+1]-ch.values[i0*3+1]),
-                   ch.values[i0*3+2]+frac*(ch.values[i1*3+2]-ch.values[i0*3+2])};
+            l.t = {v[0], v[1], v[2]};
         } else if (ch.path == "rotation") {
             l.hasR = true;
-            Quaternion q0{ch.values[i0*4], ch.values[i0*4+1], ch.values[i0*4+2], ch.values[i0*4+3]};
-            Quaternion q1{ch.values[i1*4], ch.values[i1*4+1], ch.values[i1*4+2], ch.values[i1*4+3]};
-            q0 = normalize(q0); q1 = normalize(q1);
-            if (q0.x*q1.x+q0.y*q1.y+q0.z*q1.z+q0.w*q1.w < 0) { q1.x=-q1.x; q1.y=-q1.y; q1.z=-q1.z; q1.w=-q1.w; }
-            l.r = normalize({q0.x+frac*(q1.x-q0.x), q0.y+frac*(q1.y-q0.y), q0.z+frac*(q1.z-q0.z), q0.w+frac*(q1.w-q0.w)});
-        } else if (ch.path == "scale") {
+            l.r = normalize(Quaternion{v[0], v[1], v[2], v[3]});   // mieszanie skraca kwaternion
+        } else {
             l.hasS = true;
-            l.s = {ch.values[i0*3]+frac*(ch.values[i1*3]-ch.values[i0*3]),
-                   ch.values[i0*3+1]+frac*(ch.values[i1*3+1]-ch.values[i0*3+1]),
-                   ch.values[i0*3+2]+frac*(ch.values[i1*3+2]-ch.values[i0*3+2])};
+            l.s = {v[0], v[1], v[2]};
         }
     }
 
-    // Węzły animowane: brakujące TRS bierzemy z oryginalnych danych węzła (nie z rozłożonej macierzy!)
+    // Węzły animowane: brakujące T, R i S bierzemy z oryginalnych danych węzła (nie z rozłożonej macierzy!)
     for (int i = 0; i < ncount; ++i) {
         if (!pose[i].animated) continue;
         if (!pose[i].hasT) pose[i].t = model.nodeTranslations[i];
+        if (!pose[i].hasR) pose[i].r = model.nodeRotations[i];
         if (!pose[i].hasS) pose[i].s = model.nodeScales[i];
     }
 }
 
-// Mieszanie dwóch póz tego samego szkieletu: weight = 0 -> a, 1 -> b. Pozycja i skala liniowo, rotacja
-// znormalizowanym lerpem po krótszej drodze. Węzeł animowany tylko w jednej pozie bierzemy z niej.
+// Szuka węzła (kości) po końcówce nazwy, np. "LeftArm" w "mixamorig:LeftArm".
 int findNodeBySuffix(const GltfModel& model, const std::string& suffix) {
     for (size_t i = 0; i < model.nodeNames.size(); ++i) {
         const std::string& n = model.nodeNames[i];
@@ -648,6 +771,8 @@ int findNodeBySuffix(const GltfModel& model, const std::string& suffix) {
     return -1;
 }
 
+// Mieszanie dwóch póz tego samego szkieletu: weight = 0 -> a, 1 -> b. Pozycja i skala liniowo, rotacja
+// znormalizowanym lerpem po krótszej drodze. Węzeł animowany tylko w jednej pozie bierzemy z niej.
 void blendPoses(const GltfPose& a, const GltfPose& b, float weight, GltfPose& out) {
     const size_t n = std::min(a.size(), b.size());
     out.resize(n);

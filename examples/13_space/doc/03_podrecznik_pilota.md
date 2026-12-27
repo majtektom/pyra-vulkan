@@ -594,7 +594,7 @@ Po każdym lądowaniu tabliczka pokazuje **ocenę**:
 | brąz | do 1000 m |
 
 Przyziemienie szybsze niż 3 m/s obniża medal o jeden stopień. Tabliczka podaje też zapas Δv - im więcej zostało, tym lepiej poleciałeś.
-Ćwiczenia lądowania mają cel dodatkowy **"przy bazie (do 250 m)"**, a w menu jest osobne ćwiczenie **"Lądowanie przy bazie"** (na Rdzy)
+Ćwiczenia lądowania mają cel dodatkowy **"baza (do 250 m)"**, a w menu jest osobne ćwiczenie **"Lądowanie przy bazie"** (na Rdzy)
 (start 2,5 km nad terenem, 1,5 km od bazy).
 
 ### Przyrządy

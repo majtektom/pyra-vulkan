@@ -65,6 +65,8 @@ private:
     void setupSkyAndWater();
     void setupInput();
     void setMode(Mode m);
+    void openSettings();
+    void centerWindows();
     void stepSimulation(float dt);
     void loadSettings();
     void saveSettings();

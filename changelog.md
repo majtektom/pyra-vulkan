@@ -8,6 +8,11 @@
   przeskakuje całego nieba (droga chmur sumuje się co klatkę), a zachmurzenie 0 to naprawdę czyste niebo.
 - Silnik, GUI (fix): klik w pozycję rozwiniętej listy nie przesuwa już suwaka leżącego pod listą. Wyspa z zatoką z szumu odbija się w wodzie. Silnik: `spawnTerrain` (`terrain_loader.h`) - encja z terenu
   zbudowanego w programie.
+- Silnik, GUI (fix): napisy trafiają w swoje ramki. `GuiStaticText` ma `x, y` w lewym górnym rogu liter jak pozostałe widgety (wcześniej linia
+  bazowa - etykieta wchodziła na belkę okna), a napisy w oknach mają tę samą wielkość przy każdej czcionce gry (przy 40-48 px wychodziły
+  z przycisków i list). Nowe `GuiMgr::useEngineText(engine)` zamiast dwóch lambd w każdej grze i `letterHeight` do napisów HUD liczonych
+  od górnej krawędzi. Poprawione panele: 11_rpg (cały HUD), 12_physics, 10_settlers (sterowanie w dwóch kolumnach, pomoc), 13_space (pomoc,
+  panel stopni), 14_imperium (ustawienia na środku, komunikaty obok okien, pełna lista braków w gospodarce), 03, 04, 05, 07, 15.
 - Silnik, RT - szybciej bez widocznej zmiany obrazu (RTX 3060 Ti, 1440 x 900, 16_sky_ocean): oświetlenie RT 0,56 -> 0,34 ms
   (rozmycie à-trous: 13 próbek w rombie zamiast 25, geometria w RGBA16F zamiast RGBA32F); odbicia RT 0,12 -> 0,05 ms,
   gdy żadna powierzchnia w kadrze nie potrzebuje promienia (odszumianie przez `vkCmdDispatchIndirect`); TLAS nie jest
@@ -35,6 +40,17 @@
 - Silnik (fix): glTF - materiał `OPAQUE` pomija alfę tekstury, jak każe specyfikacja (`GltfTextureRef::ignoreAlpha`); gobliny były
   przez nią rysowane jak obiekty z dziurami.
 - Silnik (fix): przez płaszcz bohatera 11_rpg nie przebijają już pojedyncze piksele podszewki - zamknięte siatki nie rysują tylnych ścian.
+- Silnik (fix): glTF - kolory, UV, wagi i kości zapisane jako liczby 8/16-bitowe, atrybuty ułożone na przemian (`byteStride`), animacje
+  `STEP` i `CUBICSPLINE`, kanały z jedną klatką kluczową; węzeł z samym przesunięciem zachowuje swój obrót; siatka bez normalnych
+  dostaje płaskie (była czarna), a normalne są poprawne przy nierównej skali węzła. Uszkodzony plik daje błąd wczytania zamiast awarii.
+- Silnik (fix): przeładowanie shaderów w trakcie gry widzi zmiany w `shared/` i w każdym pliku paczki (spis `bundle.txt` z CMake), kompiluje
+  w tle i raz na zapis, a po błędzie kompilacji zostawia działającą wersję.
+- Silnik (fix): teren - mapa wysokości, która nie jest kwadratem, jest odrzucana z opisem w logu (czytała cudzą pamięć); granice kawałków do
+  kaskad cieni obejmują cały kawałek, a nie jego środkową ćwiartkę; `generatePlasma` działa dla każdego rozmiaru; warstwa bez maski w JSON.
+- Silnik (fix): komponent może w `update` dodać komponent do własnej encji; emiter bez cząsteczek nie przesuwa tekstur następnych; zła liczba w
+  pliku `.particle` to `false` z `load`, nie wyjątek; nowy znak dochodzi do atlasu czcionki, zamiast zastąpić poprzednie; powolny ruch myszy nie
+  ginie; okna GUI nie da się złapać, najeżdżając na nie z wciśniętym przyciskiem; DDS z za dużą liczbą mipmap i obrazy o zerowym rozmiarze.
+- Nowe testy: `gltf_tests`, `terrain_tests`, `shader_hot_reload_tests`, `gui_text_tests`.
 - Silnik - nowy ocean: fale FFT (metoda Tessendorfa) sterowane wiatrem.
   - Fale: `OceanWaves` (`object/ocean_waves.cpp`, compute `ocean/ocean_fft.slang`) co klatkę liczy odwrotną FFT widma
     JONSWAP dla 3 kaskad 256 x 256 (fale od setek metrów do kilku cm; łaty obrócone o różne kąty, bez widocznych powtórzeń) - mapy przesunięcia

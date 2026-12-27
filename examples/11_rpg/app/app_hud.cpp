@@ -40,24 +40,25 @@ const std::vector<std::pair<std::string, std::string>>& RpgApp::controlsList() {
     return list;
 }
 
+// Napis HUD: y to górna krawędź liter (jak w prostokątach), silnik chce linii bazowej - różnicą jest wysokość liter.
 void RpgApp::text(const std::string& s, float x, float y, float scale, Color color, float depth) {
-    gui_->addOverlayText(s, x, y, scale, color, depth);
+    gui_->addOverlayText(s, x, y + gui_->letterHeight(scale), scale, color, depth);
 }
 
+// Napis HUD wyśrodkowany w poziomie względem cx; y jak w text().
 void RpgApp::textCentered(const std::string& s, float cx, float y, float scale, Color color) {
-    gui_->addOverlayTextCentered(s, cx, y, scale, color, 0.93f);
+    gui_->addOverlayTextCentered(s, cx, y + gui_->letterHeight(scale), scale, color, 0.93f);
 }
 
 // HUD: zdrowie, mikstury i amulet, cel zadania, podpowiedź interakcji, komunikaty, przyciemnienie pauzy.
 void RpgApp::drawHud() {
     const Hero& h = world_.hero;
     // Życie i ekwipunek (lewy górny róg).
-    // Uwaga: y napisu to górna krawędź liter, prostokąty liczymy od ich górnego rogu.
     gui_->addOverlayRect(16, 16, 300, 92, kPanel, 0.96f);
     text("Zdrowie", 28, 24, 0.5f, kGold);
     gui_->addOverlayRect(28, 54, 276, 18, {0.2f, 0.05f, 0.05f, 0.9f}, 0.95f);
     gui_->addOverlayBar(28, 54, 276, 18, h.hp / h.maxHp, {0.85f, 0.15f, 0.12f, 1.0f}, 0.94f);
-    textCentered(std::to_string(static_cast<int>(std::ceil(h.hp))) + " / " + std::to_string(static_cast<int>(h.maxHp)), 166, 56, 0.4f, kWhite);
+    textCentered(std::to_string(static_cast<int>(std::ceil(h.hp))) + " / " + std::to_string(static_cast<int>(h.maxHp)), 166, 58.5f, 0.4f, kWhite);
     text("Mikstury: " + std::to_string(h.potions) + (h.hasRelic ? "    Amulet doliny" : ""), 28, 82, 0.42f, kGrey);
 
     // Misja (u góry na środku).
@@ -76,7 +77,7 @@ void RpgApp::drawHud() {
     if (!world_.dialogue.active() && world_.canInteract()) {
         const std::string hint = world_.interactHint();
         gui_->addOverlayRect(cx - 160, screenH_ * 0.62f, 320, 32, kPanel, 0.96f);
-        textCentered(hint, cx, screenH_ * 0.62f + 5.0f, 0.46f, kGold);
+        textCentered(hint, cx, screenH_ * 0.62f + 11.0f, 0.46f, kGold);
     }
 
     // Komunikaty (lewa strona, pod paskiem życia).
@@ -203,15 +204,17 @@ void RpgApp::drawFps() {
                                              : (fps >= 30 ? std::array<float, 4>{1.0f, 0.9f, 0.4f, 1.0f}
                                                           : std::array<float, 4>{1.0f, 0.45f, 0.4f, 1.0f});
     gui_->addOverlayRect(screenW_ - 118, 14, 104, 34, kPanel, 0.96f);
-    text("FPS: " + std::to_string(fps), screenW_ - 106, 24, 0.46f, c);
+    text("FPS: " + std::to_string(fps), screenW_ - 106, 26, 0.46f, c);
     // Zegar gry obok licznika klatek (także w menu - świat żyje w tle).
     const std::string clock = world_.clockText() + (world_.isNight() ? "  (noc)" : "");
     gui_->addOverlayRect(screenW_ - 330, 14, 204, 34, kPanel, 0.96f);
-    text(clock, screenW_ - 318, 24, 0.46f, world_.isNight() ? std::array<float, 4>{0.7f, 0.8f, 1.0f, 1.0f} : kGold);
+    text(clock, screenW_ - 318, 26, 0.46f, world_.isNight() ? std::array<float, 4>{0.7f, 0.8f, 1.0f, 1.0f} : kGold);
 }
 
-// Menu główne: tytuł gry nad oknem menu, w tle świat (kamera krąży nad wioską).
+// Menu główne: tytuł gry nad oknem menu, w tle świat (kamera krąży nad wioską). Ustawienia i sterowanie są wyższe
+// od menu - przy nich tytuł znika, żeby nie wystawał spod okna.
 void RpgApp::drawMenuTitle() {
+    if (!menuWindow_->isVisible()) return;
     const float cx = screenW_ * 0.5f;
     const float top = std::max(30.0f, screenH_ * 0.5f - 300.0f);
     gui_->addOverlayRect(cx - 360, top - 30, 720, 120, kPanel, 0.96f);

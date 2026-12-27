@@ -198,9 +198,7 @@ CameraComponent* setupCamera(Engine& engine, Scene* scene) {
 // GuiMgr z tekstem silnika; kursor GUI włącza panel F6 (RenderDebugWindow), inaczej mysz obraca kamerę.
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
-    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
-    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->useEngineText(engine);
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
     return gui;
@@ -246,6 +244,7 @@ int main() {
     CameraComponent* camera = setupCamera(engine, scene);
     auto gui = createGui(engine);
     RenderDebugWindow renderDebug(*gui, engine);
+    renderDebug.window()->setPosition(20, 130);   // pod napisami
     if (env::flag("LM_RENDER_DEBUG").value_or(false)) renderDebug.toggle();
 
     float showTime = 0.0f;

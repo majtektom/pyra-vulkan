@@ -55,7 +55,7 @@ void PhysicsDemo::drawHud() {
         (b.sleeping ? sleeping : awake) += 1;
     }
     const float x = 14.0f;
-    float y = 12.0f;
+    float y = 14.0f + gui_->letterHeight(0.42f);   // linia bazowa pierwszego wiersza
     gui_->addOverlayRect(6.0f, 6.0f, 560.0f, 301.0f, kPanel, 0.96f);
     auto text = [&](const std::string& s, const Color& c = kWhite) {
         gui_->addOverlayText(s, x, y, 0.42f, c);
@@ -134,15 +134,15 @@ void PhysicsDemo::drawHelp() {
         {"R", "scena od nowa"},
         {"H / Esc", "pomoc / wyjście"},
     };
-    const float w = 640.0f, h = 40.0f + 24.0f * static_cast<float>(std::size(kControls));
+    const float w = 690.0f, h = 40.0f + 24.0f * static_cast<float>(std::size(kControls));
     const float x = screenW_ - w - 10.0f, y = 10.0f;
     gui_->addOverlayRect(x, y, w, h, kPanel, 0.96f);
-    float ly = y + 10.0f;
+    float ly = y + 10.0f + gui_->letterHeight(0.45f);   // linia bazowa
     gui_->addOverlayText("Sterowanie", x + 12.0f, ly, 0.45f, kGold);
     ly += 26.0f;
     for (const auto& [key, desc] : kControls) {
         gui_->addOverlayText(key, x + 12.0f, ly, 0.4f, {0.7f, 0.85f, 1.0f, 1.0f});
-        gui_->addOverlayText(desc, x + 150.0f, ly, 0.4f, kWhite);
+        gui_->addOverlayText(desc, x + 200.0f, ly, 0.4f, kWhite);
         ly += 24.0f;
     }
 }

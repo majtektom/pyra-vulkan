@@ -34,9 +34,7 @@ void GuiButton::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, floa
     // Wypełnienie
     r.addRectPx(ax, ay, w_, h_, color_, sw, sh);
 
-    float fontAscent = 28.0f * 0.6f * 0.7f;
-    float baseline = float(ay) + (float(h_) + fontAscent) * 0.5f;
-    textFn(text_, float(ax + 5), baseline, 0.6f, t.text);
+    textFn(text_, float(ax + 5), guiCenteredBaseline(float(ay), float(h_), 0.6f), 0.6f, t.text);
 }
 
 } // namespace engine3d

@@ -484,9 +484,7 @@ void toggleLighting(Engine& e) {
 // panelu (enableCursor przełącza RenderDebugWindow) - inaczej mysz obraca kamerę.
 std::shared_ptr<GuiMgr> createGui(Engine& engine) {
     auto gui = std::make_shared<GuiMgr>();
-    gui->setTextDrawFn([&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color,
-                                 float z) { engine.setTextLabel(text, x, y, scale, color, z); });
-    gui->setTextMeasureFn([&engine](const std::string& text, float scale) { return engine.measureText(text, scale); });
+    gui->useEngineText(engine);
     gui->enableCursor(false);
     engine.getRenderer()->addFeature(gui);
     return gui;
@@ -500,7 +498,7 @@ void drawHud(Engine& e) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
 
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
-                   e.getRenderer()->width() - 190.0f, 35.0f, 1.0f, yellow);
+                   e.getRenderer()->width() - 190.0f, 44.0f, 1.0f, yellow);
     const bool lit = e.getRenderer()->isLightingEnabled();
     e.setTextLabel(std::string("Oświetlenie [L]: ") + (lit ? "WŁĄCZONE" : "WYŁĄCZONE"), 10.0f, 90.0f, 0.7f,
                    lit ? green : red);
@@ -590,6 +588,7 @@ int main() {
     // Panel debugowania renderera (F6) - jedyne okno GUI w tym przykładzie.
     auto gui = createGui(engine);
     RenderDebugWindow renderDebug(*gui, engine);
+    renderDebug.window()->setPosition(20, 135);   // pod napisami
     if (env::flag("FLY_RENDER_DEBUG").value_or(false)) renderDebug.toggle();
 
     // Logika co klatkę.

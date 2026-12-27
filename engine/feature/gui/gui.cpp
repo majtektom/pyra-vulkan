@@ -1,4 +1,5 @@
 #include "feature/gui/gui.h"
+#include "app/engine.h"
 #include "platform/platform.h"
 #include "render/renderer.h"
 #include <algorithm>
@@ -97,10 +98,9 @@ void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW
     mouseX_ = snap.mouseX;
     mouseY_ = snap.mouseY;
     bool leftDown = snap.mouseButtons[0];
-    static bool prevLeft = false;
-    bool leftClick = leftDown && !prevLeft;
-    bool leftUp = !leftDown && prevLeft;
-    prevLeft = leftDown;
+    const bool leftClick = leftDown && !leftWasDown_;
+    const bool leftUp = !leftDown && leftWasDown_;
+    leftWasDown_ = leftDown;
 
     hoveredWindow_ = nullptr;
 
@@ -143,7 +143,7 @@ void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW
 
     // 3. Aktualizuj aktywne okno (dragowanie / zmiana rozmiaru)
     if (activeWindow_ && activeWindow_->isVisible()) {
-        activeWindow_->handleMouse(mouseX_, mouseY_, leftDown, leftUp);
+        activeWindow_->handleMouse(mouseX_, mouseY_, leftClick, leftUp);
     }
 
     // 4. Aktualizuj widgety tylko dla aktywnego lub najechanego okna
@@ -203,6 +203,20 @@ void GuiMgr::addOverlayTextCentered(const std::string& text, float cx, float y, 
     addOverlayText(text, cx - measureText(text, scale) * 0.5f, y, scale, color, depth);
 }
 
+// Podłącza GUI do napisów silnika (Engine::setTextLabel / measureText / fontHeight).
+void GuiMgr::useEngineText(Engine& engine) {
+    textFn_ = [&engine](const std::string& text, float x, float y, float scale, std::array<float, 4> color, float z) {
+        engine.setTextLabel(text, x, y, scale, color, z);
+    };
+    measureFn_ = [&engine](const std::string& text, float scale) { return engine.measureText(text, scale); };
+    fontHeightFn_ = [&engine] { return engine.fontHeight(); };
+}
+
+float GuiMgr::fontHeight() const {
+    const float height = fontHeightFn_ ? fontHeightFn_() : 0.0f;
+    return height > 0.0f ? height : kGuiFontHeight;
+}
+
 // Szerokość napisu w pikselach (funkcja czcionki z gry; bez niej - przybliżenie 22 px na znak).
 float GuiMgr::measureText(const std::string& text, float scale) const {
     if (measureFn_) return measureFn_(text, scale);
@@ -231,9 +245,11 @@ void GuiMgr::renderGui() {
         float windowZ = 0.9f - (float)i / (float)std::max((size_t)1, windowOrder_.size()) * 0.8f;
         guiRenderer_.setDepth(windowZ);
 
-        auto wrappedTextFn = [this](const std::string& text, float x, float y, float scale, std::array<float,4> color) {
+        // Gra może mieć większą czcionkę niż ta, dla której podane są skale widgetów - napisy zostają tej samej wielkości.
+        const float fontScale = kGuiFontHeight / fontHeight();
+        auto wrappedTextFn = [this, fontScale](const std::string& text, float x, float y, float scale, std::array<float,4> color) {
             float textZ = guiRenderer_.getDepth() - 0.002f;
-            this->textFn_(text, x, y, scale, color, textZ);
+            if (this->textFn_) this->textFn_(text, x, y, scale * fontScale, color, textZ);
         };
 
         w->render(guiRenderer_, wrappedTextFn, screenW_, screenH_);
@@ -293,7 +309,7 @@ void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) co
             r.addImageTinted(backgroundImage_, nx, ny, (float(w_) / sw) * 2.0f, (float(h_) / sh) * 2.0f, baseZ,
                              backgroundTint_);
         }
-        textFn(name_, float(x_ + 5), float(y_) - 6.0f, 0.7f, t.titleText);
+        textFn(name_, float(x_ + 5), guiCenteredBaseline(float(y_) - titleH, titleH, 0.7f), 0.7f, t.titleText);
     }
 
     // Draw normal widgets at a slightly closer depth
@@ -317,9 +333,10 @@ void GuiWindow::render(GuiRenderer& r, TextDrawFn textFn, float sw, float sh) co
     r.setDepth(baseZ);
 }
 
-// Przeciąganie okna za pasek tytułu i zmiana rozmiaru za prawy dolny róg.
-void GuiWindow::handleMouse(int mx, int my, bool leftDown, bool leftUp) {
-    if (leftDown && !dragging_ && !resizing_ && chromeVisible_) {
+// Przeciąganie okna za pasek tytułu i zmiana wysokości za dolną krawędź. Zaczyna je tylko wciśnięcie przycisku nad oknem -
+// najechanie z przyciskiem wciśniętym gdzie indziej (np. przy obracaniu kamery) okna nie łapie.
+void GuiWindow::handleMouse(int mx, int my, bool leftClick, bool leftUp) {
+    if (leftClick && chromeVisible_) {
         // Sprawdź pasek tytułu (przeciąganie)
         if (mx >= x_ && mx <= x_ + w_ && my >= y_ - kTitleBarH && my <= y_) {
             dragging_ = true;

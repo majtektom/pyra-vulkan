@@ -1,4 +1,5 @@
 #include "platform/platform.h"
+#include "core/math.h"
 #include "core/logger.h"
 
 #include <SDL3/SDL.h>
@@ -121,8 +122,8 @@ void Platform::processEvents() {
             break;
         case SDL_EVENT_MOUSE_MOTION:
             if (pointerGrabbed_) {
-                input_.mouseDeltaX += static_cast<int>(event.motion.xrel);
-                input_.mouseDeltaY += static_cast<int>(event.motion.yrel);
+                input_.mouseDeltaX += takeWholeSteps(motionRemainderX_, event.motion.xrel);
+                input_.mouseDeltaY += takeWholeSteps(motionRemainderY_, event.motion.yrel);
             }
             input_.mouseX = static_cast<int>(event.motion.x);
             input_.mouseY = static_cast<int>(event.motion.y);
@@ -134,10 +135,7 @@ void Platform::processEvents() {
             float wy = event.wheel.y;
             if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) wy = -wy;
             input_.mouseWheelF += wy;
-            wheelRemainder_ += wy;
-            const int steps = static_cast<int>(wheelRemainder_);
-            input_.mouseWheel += steps;
-            wheelRemainder_ -= static_cast<float>(steps);
+            input_.mouseWheel += takeWholeSteps(wheelRemainder_, wy);
         }
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:

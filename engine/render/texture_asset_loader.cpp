@@ -1,5 +1,6 @@
 #include "core/logger.h"
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cctype>
 #include <cstdint>
@@ -205,6 +206,8 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
         throw std::runtime_error("obsługiwane są tylko 24/32-bitowe TGA (true-color): " + path);
     }
 
+    if (width == 0 || height == 0) throw std::runtime_error("tekstura TGA ma zerowy rozmiar: " + path);
+
     // Pomiń opcjonalne pole ID na początku pliku
     file.seekg(idLength, std::ios::cur);
 
@@ -326,7 +329,9 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
     TextureUploadData texture;
     texture.width = width;
     texture.height = height;
-    texture.mipLevels = std::max(1u, mipMapCount);
+    if (width == 0 || height == 0) throw std::runtime_error("tekstura DDS ma zerowy rozmiar: " + path);
+    // Najwyżej tyle poziomów, ile da się zrobić z tego rozmiaru (ostatni ma 1x1) - Vulkan nie przyjmie więcej.
+    texture.mipLevels = std::clamp(mipMapCount, 1u, static_cast<std::uint32_t>(std::bit_width(std::max(width, height))));
 
     std::size_t blockSize = 0; // Rozmiar pojedynczego skompresowanego bloku pikseli 4x4 (w bajtach)
     char fourCCStr[5] = {};
@@ -534,8 +539,9 @@ void decodeBc4AlphaBlock(const std::uint8_t* block, std::uint8_t out[16][4]) {
     for (uint32_t mip = 0; mip < upload.mipLevels; ++mip) {
         ktx_size_t offset = 0;
         const KTX_error_code offsetResult = ktxTexture_GetImageOffset(baseTexture, mip, 0, 0, &offset);
-        if (offsetResult != KTX_SUCCESS || offset >= texture->dataSize)
-            throw std::runtime_error("nieprawidłowy offset mipmapy w KTX2: " + path);
+        if (offsetResult != KTX_SUCCESS || offset >= texture->dataSize ||
+            ktxTexture_GetImageSize(baseTexture, mip) > texture->dataSize - offset)
+            throw std::runtime_error("dane mipmapy wychodzą poza plik KTX2: " + path);
         VkBufferImageCopy region{};
         region.bufferOffset = offset;
         region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

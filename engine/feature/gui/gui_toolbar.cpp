@@ -77,7 +77,6 @@ void GuiCard::draw(GuiMgr& gui, float anchorX, float bottomY) const {
     }
     if (!warning.empty()) {
         gui.addOverlayText(warning, x + 14.0f, ly, 0.44f, {1.0f, 0.5f, 0.4f, 1.0f}, kCardTextZ);
-        ly += 20.0f;
     }
     if (!footer.empty()) gui.addOverlayText(footer, x + 14.0f, y + h - 10.0f, 0.42f, {0.7f, 0.7f, 0.66f, 1.0f}, kCardTextZ);
 }

@@ -138,6 +138,28 @@ void hugeDdsTest() {
     check(!loadBytes(dds, ".dds", [](const std::string& path) { (void)TextureAssetLoader::load(path); }), "DDS: za duży rozmiar w nagłówku");
 }
 
+// Nagłówek DDS z większą liczbą mipmap, niż ma sens dla rozmiaru (Vulkan jej nie przyjmie), i obrazy bez pikseli.
+void textureHeaderTest() {
+    std::vector<std::uint8_t> dds(128 + 64, 0);
+    const auto put = [&](std::size_t at, std::uint32_t value) { std::memcpy(dds.data() + at, &value, 4); };
+    put(0, 0x20534444);    // "DDS "
+    put(4, 124);
+    put(12, 4);            // wysokość
+    put(16, 4);            // szerokość
+    put(28, 8);            // mipmapy; 4 x 4 ma ich najwyżej 3
+    put(76, 32);
+    put(84, 0x31545844);   // "DXT1"
+    TextureUploadData texture;
+    const auto load = [&](const std::string& path) { texture = TextureAssetLoader::load(path); };
+    check(loadBytes(dds, ".dds", load) && texture.mipLevels == 3 && texture.copyRegions.size() == 3, "DDS: za dużo mipmap w nagłówku");
+    put(16, 0);
+    check(!loadBytes(dds, ".dds", load), "DDS o zerowej szerokości");
+    std::vector<std::uint8_t> tga(18, 0);
+    tga[2] = 2;
+    tga[16] = 24;
+    check(!loadBytes(tga, ".tga", load), "TGA o zerowym rozmiarze");
+}
+
 } // namespace
 
 // Testy wczytywania plików; uruchamiać z katalogu głównego repo (ścieżki assets/).
@@ -147,6 +169,7 @@ int main() {
     singleFrameMd2Test();
     oversizedRlePacketTest();
     hugeDdsTest();
+    textureHeaderTest();
     damagedFileTest("assets/models/3ds/drzewko5.3DS", ".3ds", [](const std::string& path) { (void)load3dsModel(path); });
     damagedFileTest("assets/models/md2/pocisk.md2", ".md2", [](const std::string& path) { (void)loadMd2Model(path); });
     std::printf("asset_loader_tests: błędów %d\n", failures);

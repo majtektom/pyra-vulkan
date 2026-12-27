@@ -525,7 +525,7 @@ void SpaceApp::drawMap() {
         }
         x += slot;
     }
-    if (button(x, y, bw, 30 * u, "Zamknij M")) map_ = false;
+    if (button(x, y, bw, 30 * u, "Zamknij")) map_ = false;
     drawNodeEditor();
     textCentered("przeciąganie myszą / strzałki - obrót     środkowy przycisk - przesuwanie     kółko / PageUp, PageDown - odległość", screenW_ * 0.5f, 62 * u, 15.0f, kDimColor);
     // Kliknięcie (bez przeciągania) na torze dodaje manewr - także na torze zaplanowanym za innymi manewrami.

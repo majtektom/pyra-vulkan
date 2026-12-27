@@ -34,9 +34,7 @@ void GuiCheckBox::draw(GuiRenderer& r, TextDrawFn textFn, int winX, int winY, fl
         r.addRectPx(ax + 4, ay + 4, 10, 10, t.checkMark, sw, sh);
     }
 
-    float fontAscent = 28.0f * 0.6f * 0.7f;
-    float baseline = float(ay) + (float(boxH) + fontAscent) * 0.5f;
-    textFn(text_, float(ax + 22), baseline, 0.6f, t.text);
+    textFn(text_, float(ax + 22), guiCenteredBaseline(float(ay), float(boxH), 0.6f), 0.6f, t.text);
 }
 
 } // namespace engine3d

@@ -66,10 +66,7 @@ bool RpgApp::initialize() {
     engine_.getRenderer()->setAmbientGroundColor(0.5f, 0.46f, 0.36f);
 
     gui_ = std::make_shared<GuiMgr>();
-    gui_->setTextDrawFn([this](const std::string& s, float x, float y, float scale, std::array<float, 4> color, float z) {
-        engine_.setTextLabel(s, x, y, scale, color, z);
-    });
-    gui_->setTextMeasureFn([this](const std::string& s, float scale) { return engine_.measureText(s, scale); });
+    gui_->useEngineText(engine_);
     gui_->enableCursor(false);   // mysz obraca kamerę - kursor niewidoczny
     engine_.getRenderer()->addFeature(gui_);
 

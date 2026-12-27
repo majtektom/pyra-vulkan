@@ -138,3 +138,25 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
     add_test(NAME layers_check COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_layers.py)
 endif()
+
+# Pliki glTF: typy liczb, układ na przemian, animacje, uszkodzone pliki - bez okna i GPU.
+add_executable(gltf_tests gltf_tests.cpp)
+target_link_libraries(gltf_tests PRIVATE engine3d)
+add_test(NAME gltf_tests COMMAND gltf_tests)
+
+# Teren: mapa wysokości z obrazu, granice węzłów, generatory - bez okna i GPU.
+add_executable(terrain_tests terrain_tests.cpp)
+target_link_libraries(terrain_tests PRIVATE engine3d)
+add_test(NAME terrain_tests COMMAND terrain_tests)
+
+# Przeładowanie shaderów: inotify i slangc na plikach tymczasowych - bez okna i GPU.
+add_executable(shader_hot_reload_tests shader_hot_reload_tests.cpp)
+target_link_libraries(shader_hot_reload_tests PRIVATE engine3d)
+add_test(NAME shader_hot_reload_tests COMMAND shader_hot_reload_tests)
+
+# Okna GUI i atlas czcionki - bez okna i GPU.
+if(ENGINE3D_HAS_TTF)
+    add_executable(gui_text_tests gui_text_tests.cpp)
+    target_link_libraries(gui_text_tests PRIVATE engine3d PkgConfig::SDL3_TTF)
+    add_test(NAME gui_text_tests COMMAND gui_text_tests WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()

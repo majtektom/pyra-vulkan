@@ -201,11 +201,11 @@ void setupCamera(Engine& engine, Scene* scene) {
 void drawHud(Engine& e, particles::ParticleSystem& particles) {
     const std::array<float, 4> lightBlue{0.7f, 0.7f, 1.0f, 1.0f};
     e.setTextLabel("FPS: " + std::to_string(static_cast<int>(e.getCurrentFPS())),
-                   e.getRenderer()->width() - 200.0f, 30.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
+                   e.getRenderer()->width() - 200.0f, 44.0f, 1.0f, {1.0f, 1.0f, 0.2f, 1.0f});
     // Liczba żywych cząsteczek każdego emitera.
     for (int i = 0; i < particles.emitterCount(); i++) {
         const std::string info = particles.infoParticles(i);
-        if (!info.empty()) e.setTextLabel(info, 10.0f, 95.0f + i * 25.0f, 0.7f, {0.2f, 1.0f, 0.2f, 1.0f});
+        if (!info.empty()) e.setTextLabel(info, 10.0f, 98.0f + i * 27.0f, 0.5f, {0.2f, 1.0f, 0.2f, 1.0f});
     }
 
     CameraComponent* camera = e.getSceneManager()->activeScene()->activeCamera();
@@ -216,7 +216,7 @@ void drawHud(Engine& e, particles::ParticleSystem& particles) {
     pos << "pos: " << std::fixed << std::setprecision(0) << p.x << " " << p.y << " " << p.z;
     look << "dir: " << std::fixed << std::setprecision(2) << dir.x << " " << dir.y << " " << dir.z;
     e.setTextLabel(pos.str(), 10.0f, 30.0f, 0.7f, lightBlue);
-    e.setTextLabel(look.str(), 10.0f, 55.0f, 0.7f, lightBlue);
+    e.setTextLabel(look.str(), 10.0f, 62.0f, 0.7f, lightBlue);
 }
 
 } // namespace

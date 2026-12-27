@@ -11,6 +11,7 @@
 #include <direct.h>
 #endif
 #include "core/env.h"
+#include "core/logger.h"
 #include "core/math.h"
 #include "core/entity.h"
 #include "render/mesh_manager.h"
@@ -42,7 +43,12 @@ static std::vector<float> loadHeightmap(const std::string& path, int& w, int& h)
 bool Terrain::loadFromImage(const std::string& path, float scaleXZ, float scaleY,
                              float texScale, int maxLodLevels) {
     int w, h;
-    heightmap_ = loadHeightmap(path, w, h);
+    std::vector<float> heights = loadHeightmap(path, w, h);
+    if (w != h || w < 2) {   // drzewo czwórkowe i wszystkie odczyty wysokości zakładają kwadrat hmSize_ x hmSize_
+        LOG_ERROR("Mapa wysokości {} ma {}x{} pikseli - teren potrzebuje kwadratowej", path, w, h);
+        return false;
+    }
+    heightmap_ = std::move(heights);
     hmSize_ = w;
     ++heightmapVersion_;
     sizeX = w; sizeZ = h;
@@ -550,10 +556,8 @@ void Terrain::collectRenderPackets(
         packet.shadowOnly = ni >= visibleEnd;
         // Granice węzła (układ lokalny terenu, jak wierzchołki siatki) - do dopasowania kaskad cieni.
         {
-            const float h = node->sizeXZ * 0.5f;
             packet.hasBounds = true;
-            transformBounds(worldTransform, Vec3{node->cx - h, node->minY, node->cz - h}, Vec3{node->cx + h, node->maxY, node->cz + h},
-                            packet.boundsMin, packet.boundsMax);
+            transformBounds(worldTransform, node->boundsMin(), node->boundsMax(), packet.boundsMin, packet.boundsMax);
         }
         packet.materialHandle = materialHandle;
         packet.material = materialInstance;
@@ -744,10 +748,11 @@ bool Terrain::loadFromJson(const std::string& path) {
             };
 
             TerrainLayer layer;
-            layer.maskPath = baseDir + getObjVal(obj, "mask");
-            layer.texturePath = baseDir + getObjVal(obj, "texture");
-            if (!layer.maskPath.empty() && layer.texturePath != baseDir)
-                layers.push_back(layer);
+            // Warstwa bez maski (podkład) ma pustą ścieżkę, nie sam katalog; bez tekstury nie ma czego rysować.
+            const std::string mask = getObjVal(obj, "mask"), texture = getObjVal(obj, "texture");
+            if (!mask.empty()) layer.maskPath = baseDir + mask;
+            layer.texturePath = baseDir + texture;
+            if (!texture.empty()) layers.push_back(layer);
             objStart = objEnd + 1;
         }
     }

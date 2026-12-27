@@ -183,17 +183,13 @@ void TextOverlayRenderer::buildTexts(uint32_t fi) {
 void TextOverlayRenderer::ensureGlyphs() {
     if (!fontLoaded_ || fontAsset_.path.empty()) return;
 
-    bool needRebuild = false;
-    for (auto cp : wantedCodepoints_) {
-        if (!fontAtlas_.glyphs.count(cp)) { needRebuild = true; break; }
-    }
-    if (!needRebuild) return;
+    const std::vector<uint32_t> codepoints = FontAtlasLoader::codepointsForRebuild(fontAtlas_, wantedCodepoints_);
+    if (codepoints.empty()) return;
 
     // Stary atlas zostaje w kolejce retirementu - zniknie, gdy GPU skończy klatki, które go czytają.
     retireFontResources();
 
-    std::vector<uint32_t> allGlyphs(wantedCodepoints_.begin(), wantedCodepoints_.end());
-    fontAtlas_ = FontAtlasLoader::load(fontAsset_, allGlyphs);
+    fontAtlas_ = FontAtlasLoader::load(fontAsset_, codepoints);
 
     uploadFontAtlas();
 }

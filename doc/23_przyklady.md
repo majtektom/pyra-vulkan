@@ -270,8 +270,7 @@ engine.onUpdate = [&](float dt, Engine& e) {
 
 ```cpp
 auto gui = std::make_shared<GuiMgr>();
-gui->setTextDrawFn(...);
-gui->setTextMeasureFn(...);
+gui->useEngineText(engine);
 engine.getRenderer()->addFeature(gui);
 auto* win = gui->addWindow("Gra", 20, 20, 300, 200);
 ```

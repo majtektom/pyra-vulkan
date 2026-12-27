@@ -51,9 +51,7 @@ bool ImperiumApp::initialize() {
         }
         if (what == "settings") {
             menuWindow_->setVisible(false);
-            settingsWindow_->sync();
-            settingsWindow_->window()->setVisible(true);
-            gui_->setActive(settingsWindow_->window()->name());
+            openSettings();
         }
     }
     if (const auto a = env::number("IMP_AUTOPLAY")) {

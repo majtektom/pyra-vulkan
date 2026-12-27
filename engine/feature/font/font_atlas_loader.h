@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -40,6 +41,10 @@ struct FontAtlasData {
 // Laduje font TTF i rasteryzuje podstawowy zestaw glifow ASCII do jednego atlasu.
 class FontAtlasLoader {
 public:
+    // Znaki do nowego atlasu: wszystkie z obecnego i brakujące z `wanted`. Pusta lista - niczego nie brakuje.
+    // Znak końca linii pomijamy, bo nie ma obrazka.
+    [[nodiscard]] static std::vector<std::uint32_t> codepointsForRebuild(const FontAtlasData& atlas, const std::set<std::uint32_t>& wanted);
+
     // Wczytuje font z dysku i zwraca gotowy atlas wraz z metrykami glifow.
     [[nodiscard]] static FontAtlasData load(const FontAsset& fontAsset, const std::vector<std::uint32_t>& glyphCodepoints);
 };

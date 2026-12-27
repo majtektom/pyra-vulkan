@@ -84,7 +84,7 @@ public:
      */
     struct Node {
         float cx, cz;                    // Współrzędne środka węzła w przestrzeni świata.
-        float sizeXZ;                    // Długość boku kwadratu węzła.
+        float sizeXZ;                    // POŁOWA boku kwadratu węzła: węzeł zajmuje cx ± sizeXZ, cz ± sizeXZ.
         float minY, maxY;                // Minimalna i maksymalna wysokość w węźle (dla frustum culling).
         int lodLevel = 0;                // Aktualny poziom szczegółowości (0 = najwyższy).
         std::unique_ptr<Node> children[4]{}; // Dzieci: [0]=lewy-górny, [1]=prawy-górny, [2]=lewy-dolny, [3]=prawy-dolny.
@@ -97,10 +97,17 @@ public:
         int vertexOffset = 0;            // Offset w globalnym buforze wierzchołków (nieużywane w obecnej wersji).
         int indexOffset = 0;             // Offset w globalnym buforze indeksów (nieużywane w obecnej wersji).
         int indexCount = 0;              // Liczba indeksów dla węzła (nieużywane w obecnej wersji).
+
+        // Pudełko obejmujące cały kawałek terenu (układ lokalny terenu) - do kaskad cieni i odrzucania.
+        [[nodiscard]] Vec3 boundsMin() const { return {cx - sizeXZ, minY, cz - sizeXZ}; }
+        [[nodiscard]] Vec3 boundsMax() const { return {cx + sizeXZ, maxY, cz + sizeXZ}; }
     };
 
     Terrain() : name_("Terrain") {}
     ~Terrain();
+
+    // Korzeń drzewa czwórkowego (nullptr przed wczytaniem terenu).
+    [[nodiscard]] const Node* root() const { return root_.get(); }
 
     // =========================================================================
     // Ładowanie i konfiguracja
@@ -121,7 +128,7 @@ public:
      * @param scaleY Skala wysokości - mnożnik wartości pikseli (domyślnie 2, piksel=255 → wysokość=510).
      * @param texScale Skala teksturowania - ile razy tekstura jest kafelkowana na cały teren (domyślnie 20).
      * @param maxLodLevels Maksymalna liczba poziomów szczegółowości (domyślnie 5).
-     * @return true jeśli załadowano pomyślnie.
+     * @return true jeśli załadowano pomyślnie; false (i teren bez zmian), gdy obraz nie jest kwadratem.
      */
     bool loadFromImage(const std::string& path, float scaleXZ = 10.0f, float scaleY = 2.0f,
                        float texScale = 20.0f, int maxLodLevels = 6);

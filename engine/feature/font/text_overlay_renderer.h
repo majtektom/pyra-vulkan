@@ -51,6 +51,8 @@ public:
     void clearTexts();
     // Szerokość napisu w pikselach (dla glifów jeszcze nie w atlasie - szacunek).
     [[nodiscard]] float measureText(const std::string& text, float scale) const;
+    // Wysokość wczytanej czcionki w pikselach (z loadFont); 0 - brak czcionki.
+    [[nodiscard]] float fontHeight() const { return fontLoaded_ ? static_cast<float>(fontAtlas_.pixelHeight) : 0.0f; }
     void buildTexts(uint32_t frameIndex);
     void recordDrawCommands(VkCommandBuffer commandBuffer, uint32_t frameIndex) const;
 

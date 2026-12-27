@@ -1,5 +1,6 @@
 #include "object/terrain/terrain_heightmap_generator.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include "core/noise.h"
 #include "core/random.h"
@@ -13,6 +14,7 @@ void TerrainHeightmapGenerator::generateFault(
 {
     outSize = size;
     outHeightmap.assign(size * size, 10.0f);
+    if (size < 2) return;   // uskok wymaga dwóch różnych punktów
 
     for (int i = 0; i < iterations; ++i) {
         int dHeight = maxDelta - ((maxDelta - minDelta) * i) / iterations;
@@ -54,6 +56,18 @@ void TerrainHeightmapGenerator::generatePlasma(
     int size, float roughness,
     std::vector<float>& outHeightmap, int& outSize)
 {
+    // Algorytm dzieli kwadrat na pół aż do jednego piksela, więc działa tylko na potęgach dwójki. Inny rozmiar liczymy
+    // na najbliższej większej i wycinamy z niej róg.
+    if (size > 0 && !std::has_single_bit(static_cast<unsigned>(size))) {
+        std::vector<float> full;
+        int fullSize = 0;
+        generatePlasma(static_cast<int>(std::bit_ceil(static_cast<unsigned>(size))), roughness, full, fullSize);
+        outSize = size;
+        outHeightmap.resize(static_cast<size_t>(size) * size);
+        for (int y = 0; y < size; ++y)
+            std::copy_n(full.begin() + static_cast<std::ptrdiff_t>(y) * fullSize, size, outHeightmap.begin() + static_cast<std::ptrdiff_t>(y) * size);
+        return;
+    }
     outSize = size;
     outHeightmap.assign(size * size, 0.0f);
 
