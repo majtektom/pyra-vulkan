@@ -32,21 +32,18 @@ float4 prefilterMain(float4 position : SV_Position) : SV_Target0
     return float4(c * weight, 1.0);
 }
 
-// Rozmycie Gaussa 9 próbkami (5 odległości, symetrycznie) wzdłuż jednej osi. Wagi jak w klasycznym
-// filtrze separowalnym - suma = 1, więc poświata nie zmienia średniej jasności, tylko ją rozlewa.
+// Rozmycie Gaussa (wagi 0,227 / 0,195 / 0,122 / 0,054 / 0,016 na odległościach 0..4) wzdłuż jednej osi, suma wag = 1 - poświata
+// nie zmienia średniej jasności, tylko ją rozlewa. uv leży na styku dwóch tekseli, więc filtr obejmuje 10 tekseli, a karta
+// w jednym odczycie uśrednia dwa sąsiednie z dowolną wagą (filtr liniowy): 5 odczytów w odpowiednio dobranych miejscach
+// daje dokładnie to samo co 9 zwykłych.
 float4 blurMain(float4 position : SV_Position) : SV_Target0
 {
     const float2 uv = (position.xy + 0.5) * float2(push.invSizeX, push.invSizeY);
     const float2 step = float2(push.dirX * push.invSizeX, push.dirY * push.invSizeY);
-    const float3 center = source.SampleLevel(sourceSampler, uv, 0).rgb * 0.2270270270;
-    const float3 a = source.SampleLevel(sourceSampler, uv + step, 0).rgb +
-                     source.SampleLevel(sourceSampler, uv - step, 0).rgb;
-    const float3 b = source.SampleLevel(sourceSampler, uv + step * 2.0, 0).rgb +
-                     source.SampleLevel(sourceSampler, uv - step * 2.0, 0).rgb;
-    const float3 c = source.SampleLevel(sourceSampler, uv + step * 3.0, 0).rgb +
-                     source.SampleLevel(sourceSampler, uv - step * 3.0, 0).rgb;
-    const float3 d = source.SampleLevel(sourceSampler, uv + step * 4.0, 0).rgb +
-                     source.SampleLevel(sourceSampler, uv - step * 4.0, 0).rgb;
-    const float3 sum = center + a * 0.1945945946 + b * 0.1216216216 + c * 0.0540540541 + d * 0.0162162162;
-    return float4(sum, 1.0);
+    const float3 center = source.SampleLevel(sourceSampler, uv, 0).rgb;
+    const float3 a = source.SampleLevel(sourceSampler, uv + step * 1.8571428, 0).rgb +
+                     source.SampleLevel(sourceSampler, uv - step * 1.8571428, 0).rgb;
+    const float3 b = source.SampleLevel(sourceSampler, uv + step * 3.6875, 0).rgb +
+                     source.SampleLevel(sourceSampler, uv - step * 3.6875, 0).rgb;
+    return float4(center * 0.4216216216 + a * 0.2459459459 + b * 0.0432432432, 1.0);
 }

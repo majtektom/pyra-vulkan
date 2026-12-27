@@ -234,8 +234,11 @@ void OceanWaves::generateMipmaps(VkCommandBuffer cmd) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, mipPipeline_);
     for (uint32_t sourceLevel : {0u, 4u}) {
         if (sourceLevel != 0) {
+            // Druga runda tylko czyta poziom 4, ale ten sam shader umie też do niego pisać (w pierwszej) i walidacja nie wie,
+            // którą gałęzią pójdzie - stąd także zapis.
             vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
         const uint32_t push[4] = {sourceLevel, 0, 0, 0};
         vkCmdPushConstants(cmd, mipLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);

@@ -90,7 +90,7 @@ float3 shadeGlass(SurfaceData s, float transmission, float ior, float thickness,
     SurfaceData mirror = s;
     mirror.albedo = float3(0.0, 0.0, 0.0);
     mirror.metallic = 0.0;
-    const float3 reflected = shadeSurface(mirror, globalShadowMap, globalShadowSampler);
+    const float3 reflected = shadeSurfaceGlobalShadows(mirror);
 
     // Tło z kopii sceny ma już mgłę (i mgłę wojny) na całej drodze do kamery - także na odcinku przed szybą - więc
     // mgły nie dokładamy mu drugi raz. Mgła działa jak A * kolor + B (applyAtmosphere), a przez szkło widać tło
@@ -101,7 +101,7 @@ float3 shadeGlass(SurfaceData s, float transmission, float ior, float thickness,
     float3 color = behind * (1.0 - fresnel) + applyAtmosphere(reflected, s.worldPos) - fogOnly * (1.0 - fresnel);
     // Częściowa przepuszczalność: domieszka zwykłej (rozpraszającej) powierzchni - ona dostaje pełną mgłę.
     if (transmission < 1.0)
-        color = lerp(applyAtmosphere(shadeSurface(s, globalShadowMap, globalShadowSampler), s.worldPos), color,
+        color = lerp(applyAtmosphere(shadeSurfaceGlobalShadows(s), s.worldPos), color,
                      transmission);
     return color;
 }

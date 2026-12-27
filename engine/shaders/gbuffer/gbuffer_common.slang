@@ -26,6 +26,7 @@ import shared.material.gbuffer_output;   // GBufferOutput i packGBuffer (wspóln
 import shared.material.material_sampling;   // triplanar, emisja materiału
 import shared.material.material_data;
 import shared.material.surface;
+import shared.object.lod_fade;   // lodFadeHides - płynne przejście poziomów szczegółów
 import shared.material.cutout;   // alfa liści poprawiona o poziom mipmapy
 import shared.frame.bindless;
 
@@ -34,7 +35,7 @@ import shared.frame.bindless;
  * @param frontFace SV_IsFrontFace - czy widzimy przednią stronę trójkąta. Materiał dwustronny (Material::cullMode = Disabled)
  *        rysuje też tylną stronę - wtedy normalną odwracamy, żeby tylna strona była oświetlona jak przednia (spadochron od spodu,
  *        liście, kartka). Przy zwykłym materiale tylne ściany są odrzucane, więc tu zawsze przychodzi przednia.
- * @param cutout czy odrzucać piksele o alfie poniżej progu materiału. false (stała z punktu wejścia) usuwa discard z
+ * @param cutout czy odrzucać piksele o alfie poniżej progu materiału i z przejścia LOD. false (stała z punktu wejścia) usuwa discard z
  *        shadera, a wtedy karta zapisuje głębokość przed nim.
  */
 GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace, bool cutout)
@@ -63,8 +64,14 @@ GBufferOutput shadeGBuffer(VertexOutput input, bool frontFace, bool cutout)
         baseColor = result * float4(input.color, 1.0) * mat.baseColorFactor;
     }
 
-    if (cutout && cutoutAlpha(textures[mat.baseColorTextureSet], globalSampler, uv, baseColor.a) < mat.alphaMaskCutoff)
-        discard;
+    if (cutout)
+    {
+        // Jedno odrzucenie dla obu powodów: przejście LOD i próg alfy (dlaczego nie dwa - shared/object/lod_fade.slang).
+        // Alfa policzona przed warunkiem, bo cutoutAlpha używa pochodnych ekranowych - w `||` liczyłaby ją część pikseli.
+        const float alpha = cutoutAlpha(textures[mat.baseColorTextureSet], globalSampler, uv, baseColor.a);
+        if (lodFadeHides(input.position.xy, input.lodFade) || alpha < mat.alphaMaskCutoff)
+            discard;
+    }
 
     // 2. Powierzchnia: normalna (z mapą normalnych) i parametry PBR - zapis wspólną funkcją packGBuffer.
     SurfaceData surf = surfaceDefaults();

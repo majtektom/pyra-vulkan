@@ -171,7 +171,13 @@ void SunShadowCascades::configure(float reach, float startDistance, float splitL
     splitLambda_ = std::clamp(splitLambda, 0.0f, 1.0f);
 }
 
-void SunShadowCascades::setCount(uint32_t count) { count_ = std::clamp(count, 1u, kShadowCascades); }
+// Inna liczba kaskad = inne macierze i inna mapa cieni. Stare mapy przestają być ważne od razu - po zmianie tam i z powrotem
+// (4 -> 2 -> 4 przed rysowaniem) liczba znów by się zgadzała, a zawartość map już nie.
+void SunShadowCascades::setCount(uint32_t count) {
+    count = std::clamp(count, 1u, kShadowCascades);
+    if (count != count_) skip();
+    count_ = count;
+}
 
 // Wygładzanie: zakres zmienia się skokowo, gdy węzły terenu wchodzą w kadr lub zmieniają LOD - bez niego kaskady
 // (a z nimi ostrość cieni) przeskakiwałyby. Dużą zmianę (teleport kamery, nowa scena) przyjmujemy od razu.
@@ -217,7 +223,7 @@ void SunShadowCascades::beginFrame(const RenderView& view, const std::array<Vec3
         splits_[i] = splitLambda_ * logSplit + (1.0f - splitLambda_) * uniformSplit;
     }
     splits_[count_ - 1] = last;
-    farReused_ = false;
+    reused_.fill(false);
 }
 
 // Punkt na promieniu narożnika z parametrem t ma głębokość nearDepth_ + t * (farDepth_ - nearDepth_); tu odwrotnie.
@@ -227,53 +233,58 @@ float SunShadowCascades::depthToT(float depth) const {
 
 void SunShadowCascades::aim(const Vec3& towardSun) {
     const Vec3 sun = normalize(towardSun);
-    float receiverNear = 0.0f;
+    std::array<float, kShadowCascades> receiverNears{};
     for (uint32_t c = 0; c < count_; ++c) {
         const float sliceNear = depthToT(c == 0 ? splitStart_ : splits_[c - 1]);
         const float sliceFar = depthToT(splits_[c]);
         matrices_[c] = freshMatrices_[c] = cascadeMatrix(corners_, sun, sliceNear, sliceFar);
         // Odbiorcy (shadow_pcf.slang): kaskada 0 - od samej kamery (bliżej niż start też jej używa), dalsze - od miejsca,
         // w którym shader zaczyna mieszać poprzednią z tą.
-        receiverNear = 0.0f;
+        float& receiverNear = receiverNears[c];
         if (c > 0) {
             const float previousNear = c >= 2 ? splits_[c - 2] : 0.0f;
             receiverNear = depthToT(previousNear + (splits_[c - 1] - previousNear) * kBlendStart);
         }
         receivers_[c] = cascadeReceivers(corners_, receiverNear, sliceFar, matrices_[c], sun);
     }
-    tryReuseFar(sun, receiverNear);
+    // Od najdalszej: bliższa sprawdza, czy dalsza jest w tej klatce rysowana (tryReuse).
+    for (uint32_t c = count_; c-- > 0;) tryReuse(c, sun, receiverNears[c]);
 }
 
 void SunShadowCascades::skip() {
-    farReused_ = false;
-    farMap_.valid = false;
+    reused_.fill(false);
+    for (FarMap& map : farMaps_) map.valid = false;
 }
 
 // Daleka kaskada obejmuje duży obszar w małej rozdzielczości: przesunięcie kamery albo słońca o klatkę zmienia w niej
 // mniej niż teksel, a rysowanie (wszystkie dalekie drzewa) to sporo pracy GPU. Mapy używamy ponownie tylko, gdy wszyscy
 // odbiorcy z nowego widoku leżą w obszarze, dla którego ją narysowano - inaczej na jej skraju zabrakłoby cieni.
-void SunShadowCascades::tryReuseFar(const Vec3& towardSun, float receiverNear) {
-    const uint32_t last = count_ - 1;
-    if (farInterval_ <= 1 || count_ < 2) {
-        farMap_.valid = false;
+void SunShadowCascades::tryReuse(uint32_t cascade, const Vec3& towardSun, float receiverNear) {
+    FarMap& map = farMaps_[cascade];
+    if (farInterval_ <= 1 || !canReuse(cascade)) {
+        map.valid = false;
         return;
     }
-    if (farMap_.valid && farMap_.cascadeCount == count_ && farMap_.age + 1 < farInterval_ &&
-        dot(farMap_.towardSun, towardSun) > kMaxSunTurnCos) {
-        const CascadeReceivers now = cascadeReceivers(corners_, receiverNear, depthToT(splits_[last]), farMap_.matrix, towardSun);
+    // Dwie dalekie kaskady rysujemy na zmianę, żeby klatki kosztowały po równo. Gdy obie powstały w tej samej klatce
+    // (start gry, skok kamery), bliższa rysuje się raz wcześniej i odtąd idzie o klatkę obok dalszej.
+    const FarMap* farther = cascade + 1 < count_ ? &farMaps_[cascade + 1] : nullptr;
+    const bool inStep = farther && reused_[cascade + 1] && farther->age == map.age + 1;
+    if (map.valid && map.cascadeCount == count_ && map.age + 1 < farInterval_ && !inStep &&
+        dot(map.towardSun, towardSun) > kMaxSunTurnCos) {
+        const CascadeReceivers now = cascadeReceivers(corners_, receiverNear, depthToT(splits_[cascade]), map.matrix, towardSun);
         bool insideMap = now.count >= 3;
         for (int k = 0; k < 2 * now.count; ++k) insideMap = insideMap && std::abs(now.hull[k]) <= 1.0f - 2.0f * kTexelClip;
         // Nowi odbiorcy mogą sięgać o połowę zapasu głębokości dalej od słońca niż dawni.
-        CascadeReceivers covered = farMap_.receivers;
-        covered.minLightDistance -= 0.5f * depthSlackOf(farMap_.matrix);
+        CascadeReceivers covered = map.receivers;
+        covered.minLightDistance -= 0.5f * depthSlackOf(map.matrix);
         if (insideMap && receiversInside(now, covered, kReuseMargin + 8.0f * kTexelClip)) {
-            matrices_[last] = farMap_.matrix;
-            ++farMap_.age;
-            farReused_ = true;
+            matrices_[cascade] = map.matrix;
+            ++map.age;
+            reused_[cascade] = true;
             return;
         }
     }
-    farMap_ = {true, count_, 0, matrices_[last], receivers_[last], towardSun};
+    map = {true, count_, 0, matrices_[cascade], receivers_[cascade], towardSun};
 }
 
 const CascadeReceivers& SunShadowCascades::receivers(uint32_t cascade) const {
@@ -282,7 +293,7 @@ const CascadeReceivers& SunShadowCascades::receivers(uint32_t cascade) const {
 }
 
 float SunShadowCascades::reuseMargin(uint32_t cascade) const {
-    return cascade + 1 == count_ && farMap_.valid ? kReuseMargin : 0.0f;
+    return farMaps_[cascade].valid ? kReuseMargin : 0.0f;
 }
 
 float SunShadowCascades::reuseDepthSlack(uint32_t cascade) const {

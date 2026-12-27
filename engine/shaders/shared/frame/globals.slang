@@ -73,4 +73,19 @@
     float rtLightingTexelX;              // 1 / szerokość i 1 / wysokość obrazu oświetlenia RT (i odbić RT - ten sam rozmiar)
     float rtLightingTexelY;
     uint rtShadowWindowTextureIndex;     // miękkie cienie RT: półcień świateł piksela po rozmyciu (rt/rt_shadow_blur.slang)
+    // Pudełko wokół wszystkich nieprzezroczystych obiektów w kadrze [świat], z zapasem; nieznane - ogromne. Promień po
+    // obrazie, który z niego wyszedł, w nic już nie trafi. Osobne liczby, nie float3 - tak układa je C++ (GlobalUBO).
+    float sceneMinX;
+    float sceneMinY;
+    float sceneMinZ;
+    float sceneMaxX;
+    float sceneMaxY;
+    float sceneMaxZ;
+    // Numery w sceneLights świateł lokalnych, które mają w tej klatce miejsce 0..3 w atlasie cieni (0xFFFFFFFF - miejsce wolne).
+    uint shadowedLight0;
+    uint shadowedLight1;
+    uint shadowedLight2;
+    uint shadowedLight3;
+    // Te same światła jako kule zasięgu: xyz - środek, w - kwadrat promienia (0 - miejsce wolne). Szybki test, czy w ogóle liczyć cień.
+    float4 shadowedLightSpheres[4];
 };

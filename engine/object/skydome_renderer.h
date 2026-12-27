@@ -15,11 +15,13 @@
 
 namespace engine3d {
 
+namespace vk { class ShaderModule; }
+
 // Układ = blok SkydomePushConstants w engine/shaders/skydome/skydome.slang.
 struct SkydomePushConstants {
     float cameraPosition[4];   // w - ekspozycja
     float time;
-    float domeScale;
+    uint32_t cloudDetail;      // dokładność chmur 0..2 (GraphicsQualityPreset::cloudDetail)
     float cloudCoverage;
     float cloudDrift;          // droga chmur z wiatrem: suma cloudSpeed0 x czas
     float cloudSpeed1;
@@ -36,7 +38,8 @@ struct SkydomePushConstants {
     float cloudParams[4];      // burza 0..1, ilość cirrusów, wysokość warstwy chmur [jednostki], -
     uint32_t captureFace;      // 0 - zwykły widok kamery, 1..6 - ściana mapy otoczenia (IBL) o numerze captureFace - 1
     uint32_t skyLutIndex;      // tablica nieba w textures[] (kSkyLutMissing - brak, shader liczy niebo wprost)
-    uint32_t capturePad[2];
+    uint32_t cloudLatticeIndex;   // tekstury szumu chmur w textures[] (cloud_noise.h)
+    uint32_t cloudCellsIndex;
 };
 // 144 B - ponad dawne minimum Vulkana (128 B); Vulkan 1.4, który silnik wymaga, gwarantuje 256 B.
 static_assert(sizeof(SkydomePushConstants) == 144, "układ musi się zgadzać z blokiem w skydome.slang");
@@ -65,6 +68,8 @@ public:
     void init(Renderer* renderer) override;
     // Przed rysowaniem: pora dnia i słońce tej klatki, potem compute wypełnia tablicę nieba (ENGINE_SKY_LUT=0 - bez niej).
     void preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
+    // Karta bez VRS: niebo (bez gwiazd i tarczy słońca) do obrazu w połowie rozdzielczości, tylko tam, gdzie nie zasłania go geometria.
+    void beforeLighting(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     void render(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) override;
     bool isActive() const override { return enabled_ && ready_; }
     const std::string& getName() const override { return name_; }
@@ -138,11 +143,26 @@ private:
     bool lastWireframe_ = false;
 
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
-    // To samo niebo cieniowane piksel po pikselu - nocą (gwiazdy w bloku 2 x 2 robią się kwadratowe i większe).
-    // VK_NULL_HANDLE, gdy karta nie ma zgrubnego cieniowania - wtedy pipeline_ i tak liczy każdy piksel.
+    VkPipeline pipeline_ = VK_NULL_HANDLE;           // pełnia dnia: bez kodu gwiazd
+    VkPipeline pipelineTwilight_ = VK_NULL_HANDLE;   // jak pipeline_, ale z gwiazdami (słońce nisko)
+    // To samo niebo cieniowane piksel po pikselu - nocą na karcie z VRS (gwiazdy w bloku 2 x 2 robią się kwadratowe i większe).
     VkPipeline pipelineFine_ = VK_NULL_HANDLE;
+    [[nodiscard]] VkPipeline coarsePipeline() const;
     [[nodiscard]] VkPipeline skyPipeline() const;
+    [[nodiscard]] bool starsVisible() const;
+    [[nodiscard]] bool fullDay() const;
+
+    // Niebo w połowie rozdzielczości (zastępuje VRS na karcie, która go nie ma): obraz wspólny dla klatek w locie, potoki
+    // kroku 1 i kroku 2, który rozciąga obraz na ekran i dokłada ostre gwiazdy oraz tarczę słońca (w pełni dnia oba bez kodu gwiazd).
+    VulkanImage halfSkyImage_;
+    VkImageView halfSkyView_ = VK_NULL_HANDLE;
+    VkExtent2D halfSkyExtent_{};
+    uint32_t halfSkyIndex_ = 0, gbufferDepthIndex_ = 0;
+    bool halfSkyActive_ = false;   // w tej klatce niebo idzie przez mały obraz
+    VkPipeline halfPipeline_ = VK_NULL_HANDLE, halfTwilightPipeline_ = VK_NULL_HANDLE, upscalePipeline_ = VK_NULL_HANDLE,
+               upscaleNightPipeline_ = VK_NULL_HANDLE;
+    void createHalfSkyPipelines(VkDevice device, const vk::ShaderModule& vert);
+    void ensureHalfSkyImage();
     VkPipeline cloudsPipeline_ = VK_NULL_HANDLE;   // przebieg 2: chmury przed obiektami (czyta głębokość sceny)
     std::shared_ptr<SkydomeCloudsPass> cloudsPass_;
 
@@ -157,19 +177,27 @@ private:
     VkPipelineLayout skyLutLayout_ = VK_NULL_HANDLE;
     VkPipeline skyLutPipeline_ = VK_NULL_HANDLE;
     void createSkyLut(VkDevice device);
+    // Tekstury szumu chmur (cloud_noise.h): losowe wartości siatki i gładki szum komórkowy. Stałe - liczone raz.
+    VulkanImage cloudLatticeImage_, cloudCellsImage_;
+    VkImageView cloudLatticeView_ = VK_NULL_HANDLE, cloudCellsView_ = VK_NULL_HANDLE;
+    uint32_t cloudLatticeIndex_ = 0, cloudCellsIndex_ = 0;
+    VulkanSampler cloudNoiseSampler_;
+    void createCloudNoise(VkDevice device);
     void destroyDrawPipelines(VkDevice device);
     // Pora dnia i położenie słońca z time_ (render i preRender - wynik zależy tylko od czasu, można wołać dwa razy).
     void updateSun();
     // Wypełnia push constants nieba (kamera, słońce, powietrze, chmury) - wspólne dla rysowania i tablicy nieba.
     SkydomePushConstants makePushConstants(const Vec3& cameraPosition, float time, const SkydomeConfig& config,
-                                           int depthIndex, uint32_t captureFace) const;
+                                           int textureIndex, uint32_t captureFace) const;
 
     friend class SkydomeCloudsPass;
     void renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view);
-    // depthIndex < 0 - przebieg nieba, inaczej przebieg chmur z tą teksturą głębokości.
+    // Czy kamera i wszystko w kadrze leży pod spodem chmur (wtedy żadna chmura nie zasłania obiektu).
+    [[nodiscard]] bool sceneBelowClouds(const Vec3& cameraPosition) const;
+    // textureIndex < 0 - zwykłe niebo, inaczej tekstura, którą czyta shader danego przebiegu (głębokość albo małe niebo).
     // captureFace: 0 - widok kamery, 1..6 - ściana mapy otoczenia.
     void recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time, VkDescriptorSet descriptorSet,
-                            const SkydomeConfig& config, VkPipeline pipeline, int depthIndex, uint32_t captureFace = 0) const;
+                            const SkydomeConfig& config, VkPipeline pipeline, int textureIndex, uint32_t captureFace = 0) const;
 
     [[nodiscard]] float hour() const;
     [[nodiscard]] float cloudCoverage() const;

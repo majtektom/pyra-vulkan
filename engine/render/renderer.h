@@ -12,6 +12,7 @@
 #include "render/render_pass.h"
 #include "render/gpu_profile.h"
 #include "render/shadow_quality.h"
+#include "render/graphics_quality.h"
 #include "render/shadow_cull_volumes.h"
 
 namespace engine3d {
@@ -124,6 +125,15 @@ public:
     // Pomiar wydajności (ENGINE_BENCHMARK, ENGINE_NOVSYNC): bez VSync niezależnie od późniejszych ustawień gry.
     void forceImmediatePresent();
     PresentMode presentMode() const;
+
+    // Jakość grafiki (graphics_quality.h): cały poziom naraz - skala rozdzielczości, cienie, chmury, mgła, gęstość siatek.
+    // Na starcie renderer sam bierze recommendedQuality() - poziom pasujący do karty. ENGINE_QUALITY=low|medium|high wygrywa.
+    void setGraphicsQuality(GraphicsQuality quality);
+    [[nodiscard]] GraphicsQuality graphicsQuality() const;
+    [[nodiscard]] GraphicsQuality recommendedQuality() const;
+    // Te same ustawienia po jednym (własna mieszanka); cieni nie zmienia - do nich jest setShadowQuality.
+    void setQualityPreset(const GraphicsQualityPreset& preset);
+    [[nodiscard]] const GraphicsQualityPreset& qualityPreset() const;
 
     // Kontrola generowania cieni w silniku.
     void setShadowsEnabled(bool enabled);
@@ -242,6 +252,13 @@ public:
     // dawne ENGINE_AO_DEBUG / ENGINE_IBL_DEBUG / ENGINE_HDR_DEBUG to AmbientOcclusion / Reflections / HdrLuminance.
     void setDebugView(RenderDebugView view);
     [[nodiscard]] RenderDebugView debugView() const;
+    // Czy klatka potrzebuje pełnego shadera oświetlenia (podglądy, śledzenie promieni, tryb bez świateł) - potoki materiałów
+    // wybierają wtedy pełny wariant (MaterialSystem::setRareLighting), jak przebieg deferred.
+    [[nodiscard]] bool rareLightingActive() const;
+    // Pudełko (świat) wokół nieprzezroczystych obiektów w kadrze bieżącej klatki, znane od G-Buffera; false - jakiś obiekt
+    // nie ma granic albo kadr jest pusty. Dodatek może dzięki niemu pominąć efekt, który i tak nie dotknie obrazu.
+    // Przezroczystych tu nie ma: nie zapisują głębokości, więc efekty czytające głębokość sceny i tak ich nie widzą.
+    [[nodiscard]] bool visibleSceneBounds(Vec3& outMin, Vec3& outMax) const;
     // Prawdziwe wyjście HDR na ekran/telewizor HDR (swapchain scRGB albo HDR10). Wymaga ekranu z włączonym HDR
     // w systemie; bez tego obraz zostaje SDR i hdrOutputActive() zwraca false. Zmiana odtwarza swapchain.
     // ENGINE_HDR=0|1 wygrywa z grą. setHdrLuminance - jasność szczytowa ekranu i biel papieru (zwykła biel
@@ -312,7 +329,8 @@ public:
     VkDescriptorSetLayout descriptorSetLayout() const;
     VkCommandPool commandPool() const;
     VkQueue graphicsQueue() const;
-    VkExtent2D extent() const;
+    VkExtent2D extent() const;        // obraz ekranu (GUI)
+    VkExtent2D sceneExtent() const;   // obraz sceny - mniejszy od ekranu, gdy skala rozdzielczości < 1
     VkDescriptorSet getTextureDescriptorSet(const std::string& texName, uint32_t frame) const;
     VkBuffer getUniformBuffer(uint32_t frame) const;
     bool getTextureInfo(const std::string& name, VkImageView& outView, VkSampler& outSampler) const;
@@ -322,6 +340,11 @@ public:
     // klatki GPU już nie używa); numer dla danej nazwy jest stały.
     uint32_t bindFeatureImage(const std::string& name, uint32_t frameIndex, VkImageView view, VkSampler sampler,
                               VkImageLayout layout);
+    // Numer tekstury głębokości z G-Buffera (R - odległość w układzie kamery, 0 - tło; G - lakier). Wołać co klatkę
+    // z preRender, czytać od IRenderFeature::beforeLighting (Load albo Gather ze wspólnym samplerem).
+    // kNoGBufferDepth - karta nie filtruje tego formatu, więc Gather nie wolno; dodatek liczy wtedy bez głębokości.
+    static constexpr uint32_t kNoGBufferDepth = 0xFFFFFFFFu;
+    uint32_t bindGBufferDepth(uint32_t frameIndex);
 
 private:
     class RendererImpl;              // Wewnętrzna klasa implementacji niskopoziomowej Vulkana.

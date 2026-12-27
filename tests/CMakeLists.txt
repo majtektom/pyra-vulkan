@@ -91,6 +91,10 @@ add_executable(space_tests space_tests.cpp)
 target_link_libraries(space_tests PRIVATE space_sim)
 add_test(NAME space_tests COMMAND space_tests)
 
+add_executable(graphics_quality_tests graphics_quality_tests.cpp)
+target_link_libraries(graphics_quality_tests PRIVATE engine3d)
+add_test(NAME graphics_quality_tests COMMAND graphics_quality_tests)
+
 add_executable(mesh_lod_tests mesh_lod_tests.cpp)
 target_link_libraries(mesh_lod_tests PRIVATE engine3d)
 add_test(NAME mesh_lod_tests COMMAND mesh_lod_tests)
@@ -117,6 +121,11 @@ add_test(NAME render_scene_tests COMMAND render_scene_tests)
 add_executable(shadow_math_tests shadow_math_tests.cpp)
 target_link_libraries(shadow_math_tests PRIVATE engine3d)
 add_test(NAME shadow_math_tests COMMAND shadow_math_tests)
+
+# Tekstury szumu chmur - bez okna i GPU.
+add_executable(cloud_noise_tests cloud_noise_tests.cpp)
+target_link_libraries(cloud_noise_tests PRIVATE engine3d)
+add_test(NAME cloud_noise_tests COMMAND cloud_noise_tests)
 
 # Wczytywanie plików 3DS, MD2, TGA i DDS: poprawne, ucięte i uszkodzone - bez okna i GPU.
 add_executable(asset_loader_tests asset_loader_tests.cpp)

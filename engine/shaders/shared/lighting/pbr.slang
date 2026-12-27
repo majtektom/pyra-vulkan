@@ -1,41 +1,6 @@
 static const float PI = 3.14159265359;
 
 /**
- * @brief Funkcja rozkładu mikrofasetek Trowbridge-Reitz GGX (Normal Distribution Function - NDF).
- * 
- * Określa stopień wyrównania mikropłaszczyzn (mikrofasetek) powierzchni względem
- * wektora połówkowego (Halfway vector H). Wpływa bezpośrednio na kształt i rozmycie
- * odblasku światła (specular highlight): im gładsza powierzchnia (mniejsza chropowatość),
- * tym bardziej skoncentrowany i jaśniejszy odblask.
- */
-float DistributionGGX(float NdotH, float roughness)
-{
-    float a = roughness * roughness;
-    float a2 = a * a; // Kwadrat chropowatości (zapewnia bardziej naturalne przejścia dla materiałów półmatowych)
-    float NdotH2 = NdotH * NdotH;
-    float nom = a2;
-    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
-    denom = PI * denom * denom;
-    return nom / denom;
-}
-
-/**
- * @brief Geometria Smitha (Geometry Shadowing/Masking Function).
- * 
- * Określa stopień samomaskowania (self-shadowing) mikrofasetek.
- * Wylicza prawdopodobieństwo, że światło odbite od mikrofasetki zostanie zablokowane
- * przez inną sąsiadującą mikrofasetkę na drodze do oka obserwatora (V) lub od światła (L).
- */
-float GeometrySmith(float NdotV, float NdotL, float roughness)
-{
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0; // Współczynnik k dopasowany do światła kierunkowego bezpośredniego (Direct Lighting)
-    float ggx1 = NdotV / (NdotV * (1.0 - k) + k);
-    float ggx2 = NdotL / (NdotL * (1.0 - k) + k);
-    return ggx1 * ggx2;
-}
-
-/**
  * @brief Przybliżenie Fresnela-Schlicka (Fresnel Reflexion Approximation).
  * 
  * Określa stosunek światła odbitego (Specular) do załamanego/wchłoniętego (Diffuse)
@@ -47,7 +12,10 @@ float GeometrySmith(float NdotV, float NdotL, float roughness)
  */
 float3 FresnelSchlick(float cosTheta, float3 F0)
 {
-    return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0), 5.0);
+    // Piąta potęga mnożeniami - pow to w karcie logarytm i potęgowanie.
+    const float x = max(1.0 - cosTheta, 0.0);
+    const float x2 = x * x;
+    return F0 + (1.0 - F0) * (x2 * x2 * x);
 }
 
 /**
@@ -59,29 +27,35 @@ float3 FresnelSchlick(float cosTheta, float3 F0)
 float3 pbrDirectLight(float3 N, float3 V, float3 baseColor, float metallic, float roughness,
                       float NdotV, float3 F0, float3 L, float3 radiance)
 {
-    float3 H = normalize(V + L); // Wektor połówkowy (Halfway vector)
-    float NdotL = max(dot(N, L), 0.0);
-    float NdotH = max(dot(N, H), 0.0);
-    float HdotV = max(dot(H, V), 0.0);
+    const float NdotL = max(dot(N, L), 0.0);
+    // Wektor połówkowy H = (V + L) / |V + L| występuje tylko w iloczynach, więc nie trzeba go budować: V i L są jednostkowe, stąd
+    // |V + L|^2 = 2 + 2 V.L, H.V = (1 + V.L) / |V + L|, N.H = (N.V + N.L) / |V + L|.
+    const float VdotL = dot(V, L);
+    const float invLength = rsqrt(max(2.0 + 2.0 * VdotL, 1e-8));
+    const float HdotV = saturate((1.0 + VdotL) * invLength);
+    const float NdotH = saturate((dot(N, V) + dot(N, L)) * invLength);
 
-    // Wyliczenie trzech czynników fizycznych PBR
-    float D = DistributionGGX(NdotH, roughness);
-    float G = GeometrySmith(NdotV, NdotL, roughness);
-    float3 F = FresnelSchlick(HdotV, F0);
+    // D - rozkład mikrofasetek GGX (Trowbridge-Reitz): ile mikrościanek jest ustawionych jak lustro między V a L. Im gładsza powierzchnia,
+    // tym węższy i jaśniejszy odblask: D = a2 / (pi * d^2).
+    const float a = roughness * roughness;
+    const float a2 = a * a;   // kwadrat chropowatości - bardziej naturalne przejścia dla materiałów półmatowych
+    const float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    // G - zasłanianie się mikrościanek nawzajem (Smith, k dla światła bezpośredniego): iloczyn x / (x (1 - k) + k) dla V i L.
+    const float r = roughness + 1.0;
+    const float k = r * r * 0.125;
+    const float smithV = NdotV * (1.0 - k) + k;
+    const float smithL = NdotL * (1.0 - k) + k;
+    // F - Fresnel: część światła odbita jak w lustrze, reszta wchodzi w materiał.
+    const float3 F = FresnelSchlick(HdotV, F0);
 
-    // Specular Cook-Torrance BRDF: D * G * F / (4 * (N.V) * (N.L))
-    // Dodajemy małe 0.0001 w mianowniku w celu uniknięcia dzielenia przez zero przy kątach prostopadłych
-    float3 specular = (D * G * F) / (4.0 * NdotV * NdotL + 0.0001);
+    // Cook-Torrance: D * G * F / (4 N.V N.L); wszystkie mianowniki razem - jedno dzielenie zamiast czterech.
+    // Małe 0.0001 chroni przed dzieleniem przez zero przy kątach prostopadłych.
+    const float NdotVL = NdotV * NdotL;
+    const float specular = a2 * NdotVL / (PI * d * d * smithV * smithL * (4.0 * NdotVL + 0.0001));
 
-    // kS to współczynnik odbicia zwierciadlanego (równy Fresnelowi)
-    float3 kS = F;
-    
-    // kD to współczynnik rozproszenia dyfuzyjnego (energia nieskopiowana na odbicia).
-    // Metale (metallic = 1.0) nie posiadają składowej dyfuzyjnej (wchłaniają światło załamane).
-    float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-
-    // Suma energii: dyfuzyjna (Lambertian: Color/PI) + zwierciadlana (specular) modulowana przez jasność źródła i kąt padania
-    return (kD * baseColor / PI + specular) * radiance * NdotL;
+    // Energia, która się nie odbiła, rozprasza się w materiale (Lambert: barwa / pi). Metal nie rozprasza - pochłania ją.
+    const float3 diffuse = (1.0 - F) * ((1.0 - metallic) / PI) * baseColor;
+    return (diffuse + F * specular) * radiance * NdotL;
 }
 
 /**

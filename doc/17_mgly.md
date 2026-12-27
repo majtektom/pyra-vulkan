@@ -45,14 +45,14 @@ Do tego służy mgła wolumetryczna.
 ## 2. Mgła wolumetryczna (froxele)
 
 `VolumetricFogRenderer` liczy rozproszenie światła w **froxelach** — małych
-komórkach 3D w przestrzeni kamery (`160 × 90 × 64`), a potem kompozytuje wynik na
+komórkach 3D w przestrzeni kamery (`160 × 90 × 64`; na niższej jakości grafiki `106 × 60` albo `80 × 45`), a potem kompozytuje wynik na
 ekranie.
 
 ```plantuml
 @startuml
 title VolumetricFogRenderer
 start
-:compute shader (fog_volume.comp, po cieniach)\nliczy gęstość i światło w froxelach;
+:compute shader (fog_volume.comp, przed oświetleniem)\nliczy gęstość i światło w froxelach;
 note right
   wysokość nad poziomem morza
   lokalne wolumeny (doliny)
@@ -93,7 +93,7 @@ engine.getRenderer()->addFeature(fog);
 
 ### Promienie słońca (cień w mgle)
 
-Compute mgły biegnie **po przebiegu cieni** (`IRenderFeature::afterShadows`), bo
+Compute mgły biegnie **po cieniach i G-Bufferze, przed oświetleniem** (`IRenderFeature::beforeLighting`), bo
 każdy froxel sprawdza mapę cieni słońca: kaskada wg odległości wzdłuż osi widoku
 (jak `shadow_pcf.slang`), jedna próbka porównująca, punkt przesunięty wewnątrz
 plasterka szumem (bez schodków co plasterek). Rozproszone światło =
@@ -106,6 +106,19 @@ ciemniejszą mgłę. Zestaw 0 compute to dane klatki (`globals.slang`: UBO ze
 `ENGINE_FOG_SHADOWS=0` - jak dawniej (porównania). Rozdzielczość froxeli
 (160 x 90) daje miękkie smugi - ostre promienie przez pojedyncze liście wymagałyby
 gęstszej siatki albo marszu promieni w pełnej rozdzielczości.
+
+Jeden wątek liczy całą kolumnę (jeden promień): idzie od kamery w dal i zapisuje po drodze sumę narastającą. Gdyby każdy
+plasterek liczył sumę od początku, ta sama praca powtarzałaby się średnio 32 razy.
+
+### Tylko do najdalszego widocznego punktu
+
+Mgła za górą i tak jest zasłonięta. Dlatego przed objętością idą dwa małe kroki compute: `mainColumnDepth` bierze z
+G-Buffera najdalszy piksel każdej kolumny, a `mainColumnSpread` największą z tych wartości w sąsiedztwie 3 x 3 (composite
+czyta objętość z filtrem, więc sięga też do sąsiednich kolumn). Kolumna kończy się na tej głębokości; niebo - pełny zasięg.
+
+Liczba plasterków to stała `kFroxelSlices = 64` w shaderze, a nie wynik `GetDimensions` na obrazie 3D: na Intelu Gen9
+(Mesa ANV) zapytanie zwróciło w tym shaderze ponad 2000 plasterków i pętla zawiesiła kartę. Szerokość i wysokość siatki
+shader bierze z obrazu 2D głębokości kolumn.
 
 ### Plastry gęściej przy kamerze
 

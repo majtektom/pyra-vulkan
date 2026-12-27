@@ -100,11 +100,13 @@ void SpaceApp::panel(float x, float y, float w, float h) {
 }
 
 // Przycisk HUD w trybie "immediate": rysuje się co klatkę i zwraca true w klatce kliknięcia. repeat = przytrzymany
-// przycisk powtarza akcję (najpierw pauza 0,35 s, potem co 0,05 s) - wygodne dla "+"/"-" w edytorze zapłonu.
+// przycisk powtarza akcję (najpierw pauza 0,35 s, potem co 0,05 s) - wygodne dla "+"/"-" w edytorze zapłonu. Powtarza tylko
+// guzik, na którym zaczęło się wciśnięcie: kursor, który przeciąga uchwyt manewru nad panel, nie może uruchomić guzika pod sobą.
 bool SpaceApp::button(float x, float y, float w, float h, const std::string& label, bool active, bool repeat) {
     const InputSnapshot& in = engine_.input();
     const float mx = static_cast<float>(in.mouseX), my = static_cast<float>(in.mouseY);
-    const bool hover = mx >= x && mx <= x + w && my >= y && my <= y + h;
+    const auto inside = [&](float px, float py) { return px >= x && px <= x + w && py >= y && py <= y + h; };
+    const bool hover = inside(mx, my);
     if (hover) mouseOverUi_ = true;
     const Color bg = active ? Color{0.02f, 0.18f, 0.30f, 0.94f} : hover ? Color{0.03f, 0.09f, 0.16f, 0.95f} : Color{0.008f, 0.018f, 0.034f, 0.90f};
     shapes_->rect(x, y, w, h, bg);
@@ -116,7 +118,7 @@ bool SpaceApp::button(float x, float y, float w, float h, const std::string& lab
         repeatTimer_ = 0.35f;
         return true;
     }
-    if (repeat && engine_.mouseDown(0) && repeatTimer_ <= 0.0f) {
+    if (repeat && engine_.mouseDown(0) && inside(pressX_, pressY_) && repeatTimer_ <= 0.0f) {
         repeatTimer_ = 0.05f;
         return true;
     }

@@ -15,20 +15,26 @@ namespace engine3d {
 // GUI i tekst rysują do osobnej warstwy (uiImages_, stały format sRGB - potoki nakładek nie zależą od tego, czy
 // ekran jest HDR), którą przebieg końcowy nakłada na scenę z jasnością bieli papieru.
 
-// Obrazy w rozmiarze ekranu, po jednym na klatkę w locie: scena HDR (COLOR_ATTACHMENT - rysowanie, SAMPLED -
-// przebieg końcowy, TRANSFER_SRC - kopia sceny dla oceanu) i warstwa GUI (rysowanie + odczyt).
+// Obrazy po jednym na klatkę w locie: scena HDR w rozmiarze sceny (COLOR_ATTACHMENT - rysowanie, SAMPLED -
+// przebieg końcowy, TRANSFER_SRC - kopia sceny dla oceanu) i warstwa GUI
+// w rozmiarze ekranu (rysowanie + odczyt) z jedną wspólną głębokością.
 void Renderer::RendererImpl::createHdrTargets() {
-    const VkExtent2D ext = swapchain_->extent();
+    const VkExtent2D ext = sceneExtent();
+    const VkExtent2D screen = extent();
     for (uint32_t f = 0; f < kMaxFrames; f++) {
         hdrColorImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kHdrColorFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         hdrColorViews_[f] = hdrColorImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
         hdrColorImages_[f].setName("scena HDR");
-        uiImages_[f] = VulkanImage::create2D(vulkanContext_, ext.width, ext.height, 1, kUiColorFormat,
+        uiImages_[f] = VulkanImage::create2D(vulkanContext_, screen.width, screen.height, 1, kUiColorFormat,
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         uiViews_[f] = uiImages_[f].createView(VK_IMAGE_ASPECT_COLOR_BIT);
         uiImages_[f].setName("warstwa GUI");
     }
+    uiDepthImage_ = VulkanImage::create2D(vulkanContext_, screen.width, screen.height, 1, depthFormat(),
+                                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    uiDepthView_ = uiDepthImage_.createView(VK_IMAGE_ASPECT_DEPTH_BIT);
+    uiDepthImage_.setName("głębokość GUI");
 }
 
 // Zwalnia obrazy sceny i GUI (przed zmianą rozmiaru okna i przy zamknięciu; GPU już nic nie rysuje).
@@ -39,6 +45,8 @@ void Renderer::RendererImpl::destroyHdrTargets() {
         uiImages_[f].reset();
         uiViews_[f] = VK_NULL_HANDLE;
     }
+    uiDepthImage_.reset();
+    uiDepthView_ = VK_NULL_HANDLE;
 }
 
 // Przebieg końcowy (FinalPass) i ustawienia obrazu ze zmiennych środowiskowych: jasność HDR, podgląd danych od startu.
@@ -123,7 +131,8 @@ void Renderer::RendererImpl::recordFinalPass(VkCommandBuffer cmd, uint32_t image
     }
     finalPass_->record({.cmd = cmd,
                         .target = swapchain_->imageView(imageIndex),
-                        .size = swapchain_->extent(),
+                        .size = extent(),
+                        .sceneSize = sceneExtent(),
                         .colorSpace = swapchain_->outputColorSpace(),
                         .scene = hdrColorViews_[currentFrame_],
                         .ui = uiViews_[currentFrame_],

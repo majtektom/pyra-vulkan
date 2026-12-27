@@ -33,6 +33,7 @@ bool GameSettings::load(const std::string& path) {
         s.presentMode = std::clamp(j.value("presentMode", s.presentMode), 0, 2);
         s.fpsLimit = std::clamp(j.value("fpsLimit", s.fpsLimit), 0, 1000);
         s.shadowQuality = std::clamp(j.value("shadowQuality", s.shadowQuality), 0, 3);
+        s.graphicsQuality = std::clamp(j.value("graphicsQuality", s.graphicsQuality), kAutomaticQuality, 2);
         // Migracja: dawny przełącznik "shadows" = false oznaczał brak cieni niezależnie od jakości.
         if (!j.value("shadows", true)) s.shadowQuality = 0;
         s.linearFog = j.value("linearFog", s.linearFog);
@@ -54,7 +55,7 @@ bool GameSettings::save(const std::string& path) const {
         {"musicOn", musicOn},         {"sfxOn", sfxOn},           {"musicVolume", musicVolume},
         {"sfxVolume", sfxVolume},     {"masterVolume", masterVolume}, {"windowW", windowW},
         {"windowH", windowH},         {"fullscreen", fullscreen}, {"presentMode", presentMode},
-        {"fpsLimit", fpsLimit},     {"shadowQuality", shadowQuality},
+        {"fpsLimit", fpsLimit},     {"shadowQuality", shadowQuality}, {"graphicsQuality", graphicsQuality},
         {"linearFog", linearFog},     {"particles", particles},   {"hdr", hdr},
         {"antialiasing", antialiasing},
     };
@@ -84,7 +85,21 @@ void GameSettings::applyPresentMode(Engine& engine) const {
     engine.getRenderer()->setPresentMode(modes[std::clamp(presentMode, 0, 2)]);
 }
 
-void GameSettings::applyDisplay(Engine& engine, bool startup) const {
+void GameSettings::resolveAutomaticQuality(const Engine& engine) {
+    if (graphicsQuality != kAutomaticQuality) return;
+    const GraphicsQuality recommended = engine.getRenderer()->recommendedQuality();
+    graphicsQuality = static_cast<int>(recommended);
+    shadowQuality = std::min(shadowQuality, static_cast<int>(graphicsQualityPreset(recommended).shadows));
+}
+
+void GameSettings::selectGraphicsQuality(int quality) {
+    graphicsQuality = std::clamp(quality, 0, 2);
+    shadowQuality = static_cast<int>(graphicsQualityPreset(static_cast<GraphicsQuality>(graphicsQuality)).shadows);
+}
+
+void GameSettings::applyDisplay(Engine& engine, bool startup) {
+    resolveAutomaticQuality(engine);
+    engine.getRenderer()->setGraphicsQuality(static_cast<GraphicsQuality>(std::clamp(graphicsQuality, 0, 2)));
     engine.getRenderer()->setShadowQuality(static_cast<ShadowQuality>(std::clamp(shadowQuality, 0, 3)));
     engine.setFrameRateLimit(fpsLimit);
     if (!startup || presentMode != 0) applyPresentMode(engine);
@@ -165,6 +180,13 @@ std::string GameSettings::resolutionLabel(int width, int height) {
                std::to_string(width / divisor) + ":" + std::to_string(height / divisor) + ")";
     }
     return std::to_string(width) + " x " + std::to_string(height) + " (" + ratio + ")";
+}
+
+// Nazwy poziomów jakości grafiki do listy wyboru (indeks = graphicsQuality).
+const std::vector<std::string>& GameSettings::graphicsQualityNames() {
+    static const std::vector<std::string> names = {graphicsQualityName(GraphicsQuality::Low), graphicsQualityName(GraphicsQuality::Medium),
+                                                   graphicsQualityName(GraphicsQuality::High)};
+    return names;
 }
 
 // Nazwy presetów cieni do listy wyboru (indeks = shadowQuality).

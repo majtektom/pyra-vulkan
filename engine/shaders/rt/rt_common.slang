@@ -352,11 +352,11 @@ float3 localLightAt(float3 hitPos, float3 hitN, float t, inout uint seed)
     float chosenDist = 0.0;
     for (uint k = 0u; k < lights.count; ++k)
     {
-        const LightData light = sceneLights[hitLightIndex(lights, k)];
+        const uint lightIndex = hitLightIndex(lights, k);
         float3 L;
         float3 radiance;
         uint valid;
-        unpackDirectLight(light, hitPos, L, radiance, valid);
+        unpackDirectLight(lightIndex, hitPos, L, radiance, valid);
         const float3 contribution = radiance * saturate(dot(hitN, L));
         const float w = luminanceOf(contribution);
         if (valid == 0u || w <= 0.0) continue;
@@ -366,7 +366,7 @@ float3 localLightAt(float3 hitPos, float3 hitN, float t, inout uint seed)
             chosenWeight = w;
             chosenLight = contribution;
             chosenL = L;
-            chosenDist = length(light.position.xyz - hitPos);
+            chosenDist = length(sceneLights[lightIndex].position.xyz - hitPos);
         }
     }
     if (chosenWeight <= 0.0) return float3(0.0, 0.0, 0.0);
@@ -384,17 +384,17 @@ float3 allLocalLightsAt(float3 hitPos, float3 hitN, float t)
     uint rays = 0u;
     for (uint k = 0u; k < lights.count; ++k)
     {
-        const LightData light = sceneLights[hitLightIndex(lights, k)];
+        const uint lightIndex = hitLightIndex(lights, k);
         float3 L;
         float3 radiance;
         uint valid;
-        unpackDirectLight(light, hitPos, L, radiance, valid);
+        unpackDirectLight(lightIndex, hitPos, L, radiance, valid);
         float3 contribution = radiance * saturate(dot(hitN, L));
         if (valid == 0u || luminanceOf(contribution) <= 0.001) continue;
         if (rays < kMaxShadowRays)
         {
             ++rays;
-            contribution *= localLightVisible(hitPos, hitN, t, L, length(light.position.xyz - hitPos));
+            contribution *= localLightVisible(hitPos, hitN, t, L, length(sceneLights[lightIndex].position.xyz - hitPos));
         }
         sum += contribution;
     }

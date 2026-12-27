@@ -2,9 +2,11 @@ import shared.lighting.surface_lighting;   // oświetlenie i atmosfera - wspóln
 import shared.material.gbuffer_output;     // decodeClearcoat, gbufferWorldPosition - odczyt celu 3 G-Buffera
 import shared.frame.globals;   // UBO klatki, tablica tekstur bindless i jej sampler (wspólne dla wszystkich shaderów)
 import shared.raytracing.rt_lighting;
+import shared.shadows.sun_shadow;
 import shared.material.surface;
 import shared.frame.bindless;
 import shared.frame.debug_views;
+import shared.frame.shader_variant;
 
 
 // Powiązanie tekstur G-Buffera (Set 1 / space1)
@@ -64,23 +66,31 @@ VertexOutput vertexMain(uint vid : SV_VertexID)
  */
 float4 fragmentMain(VertexOutput input) : SV_Target0
 {
-    // KROK 1: ODCZYT POWIERZCHNI Z G-BUFFERA (zapisanej przez packGBuffer)
-    float4 albedoMetallic = gbufferAlbedo.Sample(gbufferSampler, input.uv);
-    float4 normalRoughness = gbufferNormal.Sample(gbufferSampler, input.uv);
-    float4 occlusionEmissive = gbufferOcclusion.Sample(gbufferSampler, input.uv);
+    // KROK 1: ODCZYT POWIERZCHNI Z G-BUFFERA (zapisanej przez packGBuffer). Najpierw tylko położenie i normalna - wystarczą do
+    // cieni, a materiał nie zajmuje jeszcze rejestrów (shadowsForLighting).
     // Cel 3 czytamy bez filtrowania (Load): średnia głębokości sąsiadów na krawędzi obiektu dałaby punkt w powietrzu.
     const float2 depthClearcoat = gbufferDepthClearcoat.Load(int3(int2(input.position.xy), 0));
 
     // Głębokość 0: w tym pikselu nie ma geometrii (tło / niebo) - nic do oświetlenia.
     if (depthClearcoat.x <= 0.0) discard;
+    float4 normalRoughness = gbufferNormal.SampleLevel(gbufferSampler, input.uv, 0.0);
     // Podgląd overdrawu: cel normalnej trzyma liczbę fragmentów G-Buffera w tym pikselu (gbuffer_output.slang).
-    if (debugView == kDebugOverdraw) return float4(overdrawHeat(normalRoughness.r), 1.0);
+    if (kRareLightingModes && debugView == kDebugOverdraw) return float4(overdrawHeat(normalRoughness.r), 1.0);
 
     SurfaceData s = surfaceDefaults();
+    s.normal = normalize(normalRoughness.rgb * 2.0 - 1.0);   // z [0, 1] z powrotem na [-1, 1]
+    // Pozycja świata z głębokości i promienia przez środek piksela (ten sam punkt, który zapisał packGBuffer).
+    s.worldPos = gbufferWorldPosition((floor(input.position.xy) + 0.5) * float2(screenTexelX, screenTexelY), depthClearcoat.x);
+    s.roughness = normalRoughness.a;
+    PointShadows shadows = noShadows();
+    if (!kRareLightingModes || (rtFlags & kRtShadowsValid) == 0u)
+        shadows = shadowsForLighting(shadowMapArray, shadowSampler, s.worldPos, s.normal, false);
+
+    const float4 albedoMetallic = gbufferAlbedo.SampleLevel(gbufferSampler, input.uv, 0.0);
+    const float4 occlusionEmissive = gbufferOcclusion.SampleLevel(gbufferSampler, input.uv, 0.0);
     s.albedo = albedoMetallic.rgb;
     s.alpha = 1.0;
     s.metallic = albedoMetallic.a;
-    s.roughness = normalRoughness.a;
     s.ao = occlusionEmissive.r;
     // GTAO (ao/gtao.slang): zasłonięcie światła otoczenia przez sąsiednią geometrię - tylko tu, bo potrzebuje
     // G-Buffera całej sceny (obiekty przezroczyste i woda go nie mają). Obraz AO ma połowę rozdzielczości,
@@ -93,14 +103,11 @@ float4 fragmentMain(VertexOutput input) : SV_Target0
         s.ao *= ao;
     }
     s.emissive = occlusionEmissive.gba;
-    s.normal = normalize(normalRoughness.rgb * 2.0 - 1.0);   // z [0, 1] z powrotem na [-1, 1]
-    // Pozycja świata z głębokości i promienia przez środek piksela (ten sam punkt, który zapisał packGBuffer).
-    s.worldPos = gbufferWorldPosition((floor(input.position.xy) + 0.5) * float2(screenTexelX, screenTexelY), depthClearcoat.x);
     decodeClearcoat(depthClearcoat.y, s.clearcoat, s.clearcoatRoughness);
     // Cienie i światło otoczenia ze śledzenia promieni (gdy włączone w panelu F6) - shared/raytracing/rt_lighting.slang.
     readRayTracing(s, uint2(input.position.xy), input.uv);
 
     // KROK 2: OŚWIETLENIE (wszystkie światła, cienie, otoczenie) I ATMOSFERA (mgła, mgła wojny) - wspólne funkcje.
-    float3 color = applyAtmosphere(shadeSurface(s, shadowMapArray, shadowSampler), s.worldPos);
+    float3 color = applyAtmosphere(shadeSurface(s, shadowMapArray, shadowSampler, shadows), s.worldPos);
     return float4(color, 1.0);
 }

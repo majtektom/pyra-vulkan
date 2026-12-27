@@ -29,7 +29,7 @@ struct TonemapPush {
     uint32_t antialiasing;      // 1 - FXAA (shared/post/fxaa.slang)
     uint32_t shadowCascades;    // podgląd map cieni: kaskady słońca w użyciu
     uint32_t shadowLocalLayer;  // podgląd map cieni: warstwa atlasu świateł lokalnych
-    uint32_t pad;
+    uint32_t upscale;           // 1 - scena mniejsza od ekranu (powiększenie z wyostrzeniem)
 };
 static_assert(sizeof(TonemapPush) == 48, "TonemapPush musi odpowiadać blokowi w tonemap.slang");
 
@@ -53,15 +53,15 @@ void FinalPass::create(std::shared_ptr<VulkanContext> context) {
 void FinalPass::setTargetFormat(VkFormat format) {
     if (!context_ || format == targetFormat_) return;
     VkDevice device = context_->device();
-    vk::destroyPipeline(device, pipeline_);
+    vk::destroyPipeline(device, pipeline_, upscalePipeline_, rarePipeline_);
     const vk::ShaderModule vert(device, shaderPath("post/tonemap.vert.spv"));
     const vk::ShaderModule frag(device, shaderPath("post/tonemap.frag.spv"));
-    pipeline_ = vk::GraphicsPipelineBuilder()
-                    .shaders(vert, frag)
-                    .cull(VK_CULL_MODE_NONE)
-                    .depth(false, false)
-                    .colorFormat(format)
-                    .build(device, layout_, "tonemap");
+    vk::GraphicsPipelineBuilder builder;
+    builder.shaders(vert, frag).cull(VK_CULL_MODE_NONE).depth(false, false).colorFormat(format);
+    rarePipeline_ = builder.build(device, layout_, "tonemap: wszystkie tryby");
+    builder.fragmentConstant(vk::kShaderConstantFinalRareModes, false);
+    upscalePipeline_ = builder.fragmentConstant(vk::kShaderConstantFinalUpscale, true).build(device, layout_, "tonemap: powiększanie");
+    pipeline_ = builder.fragmentConstant(vk::kShaderConstantFinalUpscale, false).build(device, layout_, "tonemap");
     targetFormat_ = format;
 }
 
@@ -70,7 +70,7 @@ void FinalPass::destroy() {
     VkDevice device = context_->device();
     linearSampler_.reset();
     nearestSampler_.reset();
-    vk::destroyPipeline(device, pipeline_);
+    vk::destroyPipeline(device, pipeline_, upscalePipeline_, rarePipeline_);
     vk::destroyPipelineLayout(device, layout_);
     vk::destroyDescriptorSetLayout(device, setLayout_);
     targetFormat_ = VK_FORMAT_UNDEFINED;
@@ -105,7 +105,11 @@ void FinalPass::record(const FinalPassInputs& in) const {
     const VkRect2D scissor{{0, 0}, in.size};
     vkCmdSetViewport(in.cmd, 0, 1, &viewport);
     vkCmdSetScissor(in.cmd, 0, 1, &scissor);
-    vkCmdBindPipeline(in.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    const bool upscale = in.sceneSize.width != in.size.width || in.sceneSize.height != in.size.height;
+    // Zwykłe podglądy z F6 to tylko inne wartości w obrazie sceny - pełnego potoku wymagają mapa jasności, mapy cieni i ekran HDR.
+    const bool rare = in.colorSpace != OutputColorSpace::Sdr || in.debugView == RenderDebugView::HdrLuminance ||
+                      in.debugView == RenderDebugView::ShadowMap;
+    vkCmdBindPipeline(in.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, rare ? rarePipeline_ : upscale ? upscalePipeline_ : pipeline_);
     const VkDescriptorImageInfo images[4] = {
         {linearSampler_.handle(), in.scene, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {linearSampler_.handle(), in.ui, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -126,6 +130,7 @@ void FinalPass::record(const FinalPassInputs& in) const {
     push.debugView = in.debugView == RenderDebugView::HdrLuminance ? 1u : in.debugView == RenderDebugView::ShadowMap ? 2u : 0u;
     push.bloomIntensity = raw ? 0.0f : in.bloomStrength;
     push.antialiasing = antialiasing_ && !raw ? 1u : 0u;
+    push.upscale = upscale ? 1u : 0u;
     push.shadowCascades = in.shadowCascades;
     push.shadowLocalLayer = kLocalShadowLayer;
     vkCmdPushConstants(in.cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);

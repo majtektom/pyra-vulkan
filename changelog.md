@@ -1,6 +1,45 @@
 # changelog
 
 ## 1.2
+- Jakość grafiki na słabszym sprzęcie: lista "Jakość grafiki" (Niska / Średnia / Wysoka) w ustawieniach gier i w panelu F6, na starcie dobierana do
+  karty (`render/graphics_quality.h`, `Renderer::setGraphicsQuality`, `ENGINE_QUALITY`, `ENGINE_RENDER_SCALE`). Niższy poziom rysuje scenę w mniejszej
+  rozdzielczości (GUI zostaje ostre), z prostszymi chmurami, rzadszą siatką mgły, słabszymi cieniami i rzadszymi siatkami; Niska jest bez GTAO,
+  bloom i odbić sceny w wodzie. 08_game na demo.map, Intel UHD (Gen9), 892 x 946, klatka: Wysoka 57 ms (18 FPS), Średnia 32 ms (31 FPS), Niska 18 ms (57 FPS).
+- Silnik - szybsza jakość Wysoka na słabszej karcie, bez większej zmiany obrazu (Intel UHD Gen9, 892 x 946, FPS przed -> po):
+  08_game 18 -> 31, 10_settlers 38 -> 51, 11_rpg 22 -> 39, 13_space 38 -> 54, 14_imperium 32 -> 42, 15_lights_materials 27 -> 28, 16_sky_ocean 17 -> 27.
+  - Oświetlenie: kod rzadkich trybów (podglądy F6, RT) w osobnym wariancie shadera, także dla szkła; słońce i lampy czytają cienie osobnymi funkcjami.
+  - Niebo: szum chmur z gotowych tekstur (`object/cloud_noise.*` - wzór chmur jest przez to inny niż dawniej), w dzień połowa rozdzielczości na kartach bez VRS
+    (chmury minimalnie miększe, tarcza słońca ostra); chmury przed terenem nie są rysowane, gdy wszystko w kadrze leży pod nimi.
+  - Mgła wolumetryczna liczona tylko do najdalszego widocznego punktu; atmosfera planet z liczbą kroków zależną od drogi promienia.
+  - Cienie: przedostatnia kaskada słońca też co drugą klatkę, na zmianę z najdalszą.
+  - GTAO czyta małą kopię głębokości, bloom ma 5 odczytów zamiast 9 (ten sam wynik), kafle głębokości bez operacji atomowych,
+    materiały nie czytają tekstur zastępczych 1x1.
+  - Ocean: FFT o podstawie 4 (dwa razy mniej kroków), promień odbicia kończy się na granicy sceny.
+  - Druga tura (ten sam sprzęt, czas klatki GPU przy stałym zegarze 1000 MHz): nocne niebo i zmierzch też w połowie rozdzielczości, a gwiazdy
+    osobno, ostro (samo niebo gwiaździste 26,3 -> 12,4 ms, 11_rpg nocą 27,9 -> 24,6 ms); światło lokalne, które nie dociera do piksela, nie czyta
+    cienia (15_lights_materials 32,6 -> 29,3 ms); niewidoczna woda rysuje do zapytania o widoczność rzadszą siatkę (0,67 -> 0,25 ms);
+    przebieg końcowy ma osobny wariant na podglądy F6 i ekran HDR.
+  - Trzecia tura: shader oświetlenia i shader wody mieszczą się w rejestrach Intela przy 16 pikselach naraz (wcześniej 8), bez zmiany obrazu. Oświetlenie:
+    15_lights_materials 10,6 -> 9,5 ms, 11_rpg nocą 5,7 -> 4,8 ms, 16_sky_ocean 5,0 -> 4,5 ms; tafla oceanu 8,3 -> 7,4 ms. Cienie słońca i lamp są liczone przed pętlą
+    świateł (`shadowsForLighting` / `shadowOfLight` w `shared/shadows/sun_shadow.slang`), składniki światła idą od razu do jednej sumy, wzory GGX mają mniej
+    dzieleń, a zgaszone lampy nie trafiają do klastrów. `unpackDirectLight` bierze numer światła; same lampy - `unpackLocalLight`.
+  - Bez zacięć: drugi wariant potoków materiałów (podglądy F6, RT) kompiluje się w tle - pierwsze włączenie podglądu w 15_lights_materials
+    przy pustej pamięci potoków 2766 -> 25 ms; ustawienia gry przy starcie (jakość, VSync) dają jedną przebudowę obrazów sceny
+    zamiast kilku. Pudełko obiektów w kadrze jest nieznane, a nie odwrócone, gdy żaden obiekt nie podał granic.
+  - Poprawki po audycie: `ENGINE_AO=0`, `ENGINE_BLOOM=0` i `ENGINE_OCEAN_SSR=0` tylko wyłączają (wcześniej zero dawało zarazem pozwolenie mimo Niskiej
+    jakości), a `ENGINE_BLOOM` wygrywa z grą; podgląd map cieni i mapy HDR nie wymusza pełnego shadera oświetlenia; zmiana liczby kaskad unieważnia
+    zapamiętane mapy dalekich kaskad; światła bez `id` zachowują miejsce w atlasie cieni, gdy zgaśnie inna lampa; siatka mgły ma zawsze co najmniej
+    jedną komórkę. Test wzorów FFT oceanu w `ocean_spectrum_tests`.
+  - Walidacja Vulkan: sprawdzanie synchronizacji obejmuje teraz odczyty i zapisy shaderów (warstwa ma to domyślnie wyłączone i nie widziała
+    brakujących barier między przebiegami compute). Fix: przełączenie siatki albo podglądu overdraw gubiło potok dwustronnych postaci.
+  - Nowe dla dodatków: `IRenderFeature::beforeLighting`, `Renderer::bindGBufferDepth`, `Renderer::visibleSceneBounds`. Test `cloud_noise_tests`.
+- 16_sky_ocean (fix): na Niskiej jakości (dobieranej do zintegrowanej karty) znikały odbicia terenu, a na gładkiej wodzie też nieba, mimo wybranego
+  "Z ekranu (SSR)". O odbiciach decyduje teraz lista "Odbicia w wodzie", nie poziom jakości. Nowa lista "Jakość" w panelu (Niska / Średnia / Wysoka).
+- 13_space, mapa (fix): przeciąganie uchwytu manewru nad panelem planowania nie uruchamia już guzików pod kursorem - po 0,4 s guzik `--` sam odejmował
+  prędkość. Przytrzymanie powtarza akcję tylko tego guzika, na którym zaczęło się wciśnięcie.
+- Mgła wolumetryczna bez zmiany obrazu: całkowanie wzdłuż promienia liczone raz zamiast od nowa dla każdego plasterka (Intel UHD: 8,1 -> 5,8 ms).
+- Zawieszenie karty Intel UHD (Gen9) w 08_game przy widoku lasu z bliska ("GPU HANG" w logu jądra, wyjątek `submit timeline`): shader G-Buffera miał dwa `discard` - na początku od przejścia LOD (`applyLodFade`) i drugi od progu alfy. Teraz odrzuca raz: `lodFadeHides` tylko odpowiada, a `shadeGBuffer` łączy to z progiem alfy. Impostory drzew (`shadeImpostor`) miały trzy `discard` po kolei - też jest jeden (`impostorCardHides`). Wzór ditheringu bez zmian. Pomiar na Intelu sprzed impostorów z wyborem prostokąta, najgorszy widok (`GAME08_CAM=-110,120,-110,0,60,0`): przed zmianą zawieszał się każdy przebieg, po zmianie 0 na 12.
+- Uruchamianie bez Vulkan Validation Layers: brak warstwy (albo `VK_EXT_layer_settings`) to tylko ostrzeżenie w logu i wyłączona walidacja, także w Debug - wcześniej program się kończył. CMake odrzuca nieznany `CMAKE_BUILD_TYPE` (literówka "Release~" dawała po cichu build bez optymalizacji i z walidacją). 13_space: większy bufor napisu w edytorze manewrów (błąd `format-truncation` w GCC).
 - Nowy przykład `16_sky_ocean` ("Niebo i ocean"): panel suwaków ze wszystkimi ustawieniami oceanu (wiatr, rozbieg, wysokość,
   regularność i prędkość fal, piana, poziom wody), nieba (pora dnia, zachmurzenie, burza, chmury pierzaste, wielkość, wysokość i prędkość chmur)
   i odbić (lista: samo niebo, SSR, promienie RT), światło otoczenia RT, pochodnie i halogeny na brzegu zatoki skierowane na wodę; dwie niezależne listy gotowych ustawień: 10 mórz (od gładkiej tafli

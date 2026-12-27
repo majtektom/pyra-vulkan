@@ -10,6 +10,7 @@
 #include "render/descriptor_layouts.h"
 #include "core/math.h"
 #include "core/types.h"
+#include "object/cloud_noise.h"
 #include "object/skydome_renderer.h"
 
 namespace engine3d {
@@ -55,10 +56,13 @@ void SkydomeRenderer::init(Renderer* renderer) {
         .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
         .colorFormat(colorFormat)
         .depthFormat(depthFormat);
-    if (vk::fragmentShadingRateEnabled()) pipelineFine_ = skyBuilder.build(device, pipelineLayout_, "skydome_fine");
+    pipelineFine_ = skyBuilder.build(device, pipelineLayout_, "skydome_fine");
     // Niebo w dzień zmienia się łagodnie - jeden kolor na blok 2 x 2 piksele (VRS, ok. 4x mniej pracy). Granica z
     // terenem zostaje ostra, bo test głębokości robi sprzęt dla każdego piksela. ENGINE_VRS=0 - porównanie.
-    pipeline_ = skyBuilder.coarseShading(2, 2).build(device, pipelineLayout_, "skydome");
+    pipelineTwilight_ = skyBuilder.coarseShading(2, 2).build(device, pipelineLayout_, "skydome_twilight");
+    // W pełni dnia gwiazd nie ma - potok bez ich kodu (kNightSky, shared/frame/shader_variant.slang).
+    pipeline_ = skyBuilder.fragmentConstant(vk::kShaderConstantNightSky, false).build(device, pipelineLayout_, "skydome");
+    createHalfSkyPipelines(device, vert);
     // Przebieg 2: chmury przed obiektami - bez testu głębokości (shader sam porównuje odległość chmur z głębokością
     // sceny), mieszanie premultiplied: obraz * (1 - krycie) + światło chmur.
     const vk::ShaderModule cloudsFrag(device, shaderDir_ + "/skydome_clouds.frag.spv");
@@ -71,6 +75,7 @@ void SkydomeRenderer::init(Renderer* renderer) {
         .depthFormat(depthFormat)
         .build(device, pipelineLayout_, "skydome_clouds");
 
+    if (!cloudLatticeImage_.handle()) createCloudNoise(device);
     // Tablica nieba przeżywa przebudowę potoków (tryb siatki) - klatka w trakcie nagrywania już jej użyła.
     if (skyLutPipeline_ == VK_NULL_HANDLE) createSkyLut(device);
 
@@ -80,6 +85,65 @@ void SkydomeRenderer::init(Renderer* renderer) {
         cloudsPass_ = std::make_shared<SkydomeCloudsPass>(weak_from_this());
         renderer_->addFeature(cloudsPass_);
     }
+}
+
+// Potoki nieba w połowie rozdzielczości - tylko gdy karta nie ma VRS (z nim to samo robi sprzęt). Krok 1 rysuje do małego
+// obrazu bez głębokości, krok 2 na scenę z tym samym testem głębokości co zwykłe niebo.
+void SkydomeRenderer::createHalfSkyPipelines(VkDevice device, const vk::ShaderModule& vert) {
+    if (vk::fragmentShadingRateEnabled() || renderer_->isWireframeEnabled()) return;
+    const vk::ShaderModule half(device, shaderDir_ + "/skydome_half.frag.spv");
+    vk::GraphicsPipelineBuilder halfBuilder;
+    halfBuilder.shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
+        .shader(VK_SHADER_STAGE_FRAGMENT_BIT, half, "fragmentHalf")
+        .cull(VK_CULL_MODE_NONE)
+        .depth(false, false)
+        .colorFormat(VK_FORMAT_R16G16B16A16_SFLOAT);
+    halfTwilightPipeline_ = halfBuilder.build(device, pipelineLayout_, "skydome_half_twilight");
+    halfPipeline_ = halfBuilder.fragmentConstant(vk::kShaderConstantNightSky, false).build(device, pipelineLayout_, "skydome_half");
+
+    const vk::ShaderModule upscale(device, shaderDir_ + "/skydome_upscale.frag.spv");
+    vk::GraphicsPipelineBuilder upscaleBuilder;
+    upscaleBuilder.shader(VK_SHADER_STAGE_VERTEX_BIT, vert, "vertexMain")
+        .shader(VK_SHADER_STAGE_FRAGMENT_BIT, upscale, "fragmentUpscale")
+        .cull(VK_CULL_MODE_NONE)
+        .depth(true, false, VK_COMPARE_OP_LESS_OR_EQUAL)
+        .colorFormat(renderer_->colorFormat())
+        .depthFormat(renderer_->depthFormat());
+    upscaleNightPipeline_ = upscaleBuilder.build(device, pipelineLayout_, "skydome_upscale_night");
+    upscalePipeline_ = upscaleBuilder.fragmentConstant(vk::kShaderConstantNightSky, false)
+        .build(device, pipelineLayout_, "skydome_upscale");
+}
+
+// Mały obraz nieba: pół boku sceny (w górę, żeby nieparzysty brzeg też miał swój piksel). Po zmianie rozmiaru okna albo
+// skali rozdzielczości - od nowa.
+void SkydomeRenderer::ensureHalfSkyImage() {
+    const VkExtent2D full = renderer_->sceneExtent();
+    const VkExtent2D half{(full.width + 1) / 2, (full.height + 1) / 2};
+    if (halfSkyView_ != VK_NULL_HANDLE && half.width == halfSkyExtent_.width && half.height == halfSkyExtent_.height) return;
+    if (halfSkyView_ != VK_NULL_HANDLE) renderer_->waitIdle();   // klatki w locie mogą czytać stary obraz
+    halfSkyExtent_ = half;
+    halfSkyImage_ = VulkanImage::create2D(renderer_->context(), half.width, half.height, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    halfSkyImage_.setName("niebo (połowa rozdzielczości)");
+    halfSkyView_ = halfSkyImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
+}
+
+// Szum chmur z CPU do dwóch małych tekstur (hostImageCopy - bez bufora pośredniego). Shader czyta je z tablicy bindless.
+void SkydomeRenderer::createCloudNoise(VkDevice device) {
+    const auto upload = [&](const char* name, uint32_t size, VkFormat format, const void* pixels, VkImageView& view) {
+        VulkanImage image = VulkanImage::create2D(renderer_->context(), size, size, 1, format,
+                                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT);
+        vk::hostTransitionToCopyLayout(device, image.handle());
+        vk::hostCopyToImage(device, image.handle(), pixels, size, size);
+        view = image.createView(VK_IMAGE_ASPECT_COLOR_BIT);
+        image.setName(name);
+        return image;
+    };
+    cloudLatticeImage_ = upload("szum chmur: siatka", kCloudLatticeSize, VK_FORMAT_R8_UNORM, buildCloudLattice().data(), cloudLatticeView_);
+    cloudCellsImage_ = upload("szum chmur: komórki", kCloudCellSize, VK_FORMAT_R16_SFLOAT, buildCloudCells().data(), cloudCellsView_);
+    // Wymaga go deskryptor (obraz + sampler); shader czyta tablicę bindless wspólnym globalSampler (powtarzanie) - do niego
+    // dopasowane są tablice szumu.
+    cloudNoiseSampler_ = VulkanSampler(renderer_->context(), vk::createClampSampler(device, VK_FILTER_LINEAR));
 }
 
 // Tablica nieba: mały obraz RGBA16F (kolor nieba po ekspozycji) i potok compute mainSkyLut z tymi samymi push
@@ -126,6 +190,21 @@ void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const 
     updateSun();
     advanceClouds();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
+    cloudLatticeIndex_ = renderer_->bindFeatureImage("cloud_lattice", frameIndex, cloudLatticeView_, cloudNoiseSampler_.handle(),
+                                                     vk::hostCopyLayout());
+    cloudCellsIndex_ = renderer_->bindFeatureImage("cloud_cells", frameIndex, cloudCellsView_, cloudNoiseSampler_.handle(),
+                                                   vk::hostCopyLayout());
+    // Niebo przez mały obraz (beforeLighting; gwiazdy i tarcza słońca osobno, ostre) - tu, bo set bindless tej klatki GPU już nie używa.
+    halfSkyActive_ = halfPipeline_ != VK_NULL_HANDLE && vk::coarseShadingWanted() && !renderer_->isWireframeEnabled();
+    if (halfSkyActive_) {
+        gbufferDepthIndex_ = renderer_->bindGBufferDepth(frameIndex);
+        halfSkyActive_ = gbufferDepthIndex_ != Renderer::kNoGBufferDepth;
+    }
+    if (halfSkyActive_) {
+        ensureHalfSkyImage();
+        halfSkyIndex_ = renderer_->bindFeatureImage("skydome_half", frameIndex, halfSkyView_, cloudNoiseSampler_.handle(),
+                                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
     if (skyLutPipeline_ == VK_NULL_HANDLE) return;
 
     // Poprzednia klatka mogła jeszcze czytać tablicę (niebo, chmury, mapa otoczenia) - zapis dopiero po tych odczytach.
@@ -160,10 +239,61 @@ void SkydomeRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const 
                                                VK_IMAGE_LAYOUT_GENERAL);
 }
 
+// Krok 1 nieba w połowie rozdzielczości: cały mały obraz, shader sam pomija miejsca zasłonięte przez geometrię.
+void SkydomeRenderer::beforeLighting(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
+    if (!halfSkyActive_ || !ready_) return;
+    vk::imageBarrier(cmd, {.image = halfSkyImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                           .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           // poprzednia klatka czytała obraz w kroku 2
+                           .srcStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, .srcAccess = VK_ACCESS_2_NONE,
+                           .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = halfSkyView_;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;   // trójkąt nadpisuje całość
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    const VkRect2D area{{0, 0}, halfSkyExtent_};
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea = area;
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &info);
+    const VkViewport viewport{0.0f, 0.0f, float(halfSkyExtent_.width), float(halfSkyExtent_.height), 0.0f, 1.0f};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &area);
+    recordDrawCommands(cmd, view.cameraPosition, cloudClock(), renderer_->getTextureDescriptorSet(descName_, frameIndex), config_,
+                       fullDay() ? halfPipeline_ : halfTwilightPipeline_, static_cast<int>(gbufferDepthIndex_));
+    vkCmdEndRendering(cmd);
+    vk::imageBarrier(cmd, {.image = halfSkyImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
+}
+
+// Warstwa chmur to powłoka kuli o środku pod kamerą (cloudLayerHit w skydome.slang, krzywizna 60 x wysokość chmur). Kula jest
+// wypukła: gdy leży w niej i kamera, i obiekt, odcinek między nimi nie przecina powłoki - chmury są w całości dalej niż obiekt,
+// a wtedy cały przebieg nic nie rysuje i szkoda pytać o to każdy piksel (typowy widok z ziemi).
+bool SkydomeRenderer::sceneBelowClouds(const Vec3& cameraPosition) const {
+    Vec3 lo, hi;
+    if (!renderer_->visibleSceneBounds(lo, hi)) return false;
+    // Zapas 5% wysokości: przemieszczenie w shaderze (relief, kołysanie roślin) może wyjść odrobinę poza granice obiektu.
+    const double ceiling = config_.cloudHeight * 0.95;
+    const double curve = config_.cloudHeight * 60.0;
+    const double dx = std::max(std::abs(lo.x - cameraPosition.x), std::abs(hi.x - cameraPosition.x));
+    const double dz = std::max(std::abs(lo.z - cameraPosition.z), std::abs(hi.z - cameraPosition.z));
+    const double top = hi.y + curve;
+    return cameraPosition.y < ceiling && dx * dx + dz * dz + top * top < (curve + ceiling) * (curve + ceiling);
+}
+
 // Chmury przed terenem: ten sam shader nieba w trybie chmur, z głębokością sceny (chmura zakrywa tylko to, co dalej niż ona).
 void SkydomeRenderer::renderClouds(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!enabled_ || !ready_ || cloudsPipeline_ == VK_NULL_HANDLE) return;
     if (renderer_->isCameraUnderwater()) return;   // spod wody chmur przed terenem nie widać (zakrywa je tafla)
+    if (sceneBelowClouds(view.cameraPosition)) return;
     const int depthIndex = static_cast<int>(renderer_->getTextureIndex("ocean_scene_depth"));
     VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
     recordDrawCommands(cmd, view.cameraPosition, cloudClock(), set, config_, cloudsPipeline_, depthIndex);
@@ -180,6 +310,7 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
             renderer_->waitIdle();
             destroyDrawPipelines(renderer_->device());   // bez tablicy nieba - ta klatka już ją nagrała (preRender)
         }
+        halfSkyActive_ = false;   // potoki zniszczone - ta klatka jeszcze zwykłym niebem
         init(renderer_);
     }
 
@@ -189,28 +320,46 @@ void SkydomeRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Ren
     updateSun();
     cameraHeight_ = std::max(0.0f, view.cameraPosition.y) * atmosphere_.metersPerUnit;
     VkDescriptorSet cloudDescSet = renderer_->getTextureDescriptorSet(descName_, frameIndex);
+    if (halfSkyActive_) {
+        recordDrawCommands(cmd, view.cameraPosition, cloudClock(), cloudDescSet, config_,
+                           fullDay() ? upscalePipeline_ : upscaleNightPipeline_, static_cast<int>(halfSkyIndex_));
+        return;
+    }
     recordDrawCommands(cmd, view.cameraPosition, cloudClock(), cloudDescSet, config_, skyPipeline(), -1);
 }
 
-// Potok nieba dla tej klatki: zgrubny, gdy słońce jest nad horyzontem (gwiazd nie widać), nocą i o zmierzchu pełny.
+// Od jakiej wysokości słońca [stopnie] niebo jest wszędzie zbyt jasne na gwiazdy.
+constexpr float kFullDayElevation = 12.0f;
+
+// Czy na niebie widać gwiazdy - wtedy liczy się je piksel po pikselu.
+bool SkydomeRenderer::starsVisible() const { return sunElevationDegrees() < 2.0f && starBrightness_ > 0.0f; }
+
+// Czy niebo jest wszędzie za jasne na gwiazdy (potok bez ich kodu).
+bool SkydomeRenderer::fullDay() const { return sunElevationDegrees() > kFullDayElevation || starBrightness_ <= 0.0f; }
+
+// Potok nieba rysowanego wprost na scenę: w pełni dnia zgrubny bez gwiazd, przy niskim słońcu zgrubny z gwiazdami, a nocą
+// i o zmierzchu dokładny. Wyłącznik w panelu F6 - zawsze dokładny (bez VRS w karcie zgrubny liczy tak samo).
 VkPipeline SkydomeRenderer::skyPipeline() const {
-    const bool starsVisible = sunElevationDegrees() < 2.0f && starBrightness_ > 0.0f;
-    const bool fine = starsVisible || !vk::coarseShadingActive();   // panel debugowania może wyłączyć VRS w locie
-    return fine && pipelineFine_ != VK_NULL_HANDLE ? pipelineFine_ : pipeline_;
+    const bool coarseOff = vk::fragmentShadingRateEnabled() && !vk::coarseShadingActive();
+    return starsVisible() || coarseOff ? pipelineFine_ : coarsePipeline();
 }
+
+// Potok zgrubny: bez kodu gwiazd w pełni dnia, z nimi przy niższym słońcu.
+VkPipeline SkydomeRenderer::coarsePipeline() const { return fullDay() ? pipeline_ : pipelineTwilight_; }
 
 // Jedna ściana mapy otoczenia: to samo niebo (bez przebiegu chmur przed terenem), kierunki pikseli z numeru ściany.
 // Stan pory dnia i wysokość kamery są z ostatniego render() - mapa odświeża się co kilka klatek, więc to wystarcza.
 void SkydomeRenderer::renderEnvironmentFace(VkCommandBuffer cmd, uint32_t frameIndex, const EnvironmentFace& face) {
     if (!enabled_ || !ready_ || !renderer_) return;
     VkDescriptorSet set = renderer_->getTextureDescriptorSet(descName_, frameIndex);
-    recordDrawCommands(cmd, face.cameraPosition, cloudClock(), set, config_, pipeline_, -1,
+    recordDrawCommands(cmd, face.cameraPosition, cloudClock(), set, config_, coarsePipeline(), -1,
                        face.face + 1);
 }
 
 // Niszczy potoki rysowania nieba i chmur (przebudowa po przełączeniu trybu siatki); tablica nieba zostaje.
 void SkydomeRenderer::destroyDrawPipelines(VkDevice device) {
-    vk::destroyPipeline(device, pipeline_, pipelineFine_, cloudsPipeline_);
+    vk::destroyPipeline(device, pipeline_, pipelineTwilight_, pipelineFine_, cloudsPipeline_, halfPipeline_,
+                        halfTwilightPipeline_, upscalePipeline_, upscaleNightPipeline_);
     vk::destroyPipelineLayout(device, pipelineLayout_);
     ready_ = false;
 }
@@ -226,12 +375,18 @@ void SkydomeRenderer::cleanup(VkDevice device) {
     skyLutImage_.reset();
     skyLutSampler_.reset();
     skyLutIndex_ = kSkyLutMissing;
+    cloudLatticeView_ = cloudCellsView_ = VK_NULL_HANDLE;
+    cloudLatticeImage_.reset();
+    cloudCellsImage_.reset();
+    cloudNoiseSampler_.reset();
+    halfSkyView_ = VK_NULL_HANDLE;
+    halfSkyImage_.reset();
     ready_ = false;
 }
 
 void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Vec3& cameraPosition, float time,
                                          VkDescriptorSet cloudDescriptorSet, const SkydomeConfig& config, VkPipeline pipeline,
-                                         int depthIndex, uint32_t captureFace) const {
+                                         int textureIndex, uint32_t captureFace) const {
     if (!ready_ || !enabled_) return;
 
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -239,7 +394,7 @@ void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Ve
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             pipelineLayout_, 0, 1, &cloudDescriptorSet, 0, nullptr);
 
-    const SkydomePushConstants push = makePushConstants(cameraPosition, time, config, depthIndex, captureFace);
+    const SkydomePushConstants push = makePushConstants(cameraPosition, time, config, textureIndex, captureFace);
 
     vkCmdPushConstants(commandBuffer, pipelineLayout_,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -249,9 +404,9 @@ void SkydomeRenderer::recordDrawCommands(VkCommandBuffer commandBuffer, const Ve
 }
 
 // Push constants nieba: kamera (z ekspozycją), czas chmur, słońce, parametry powietrza, chmury, ściana mapy otoczenia
-// i indeks tablicy nieba. depthIndex >= 0 - przebieg chmur przed terenem (tekstura głębokości sceny).
+// i indeks tablicy nieba. textureIndex - tekstura danego przebiegu (chmury: głębokość sceny, krok 1 i 2 małego nieba).
 SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPosition, float time, const SkydomeConfig& config,
-                                                        int depthIndex, uint32_t captureFace) const {
+                                                        int textureIndex, uint32_t captureFace) const {
     const Vec3 sunDir = getSunDirection();
     const SkyAtmosphere& air = atmosphere_;
 
@@ -261,7 +416,7 @@ SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPositi
     push.cameraPosition[2] = cameraPosition.z;
     push.cameraPosition[3] = air.exposure;
     push.time = time;
-    push.domeScale = config.domeScale;
+    push.cloudDetail = renderer_->qualityPreset().cloudDetail;
     push.cloudCoverage = config.cloudCoverage;
     push.cloudCoverage = cloudCoverage();
     push.cloudDrift = cloudDrift_;
@@ -288,9 +443,11 @@ SkydomePushConstants SkydomeRenderer::makePushConstants(const Vec3& cameraPositi
     push.cloudParams[0] = getStorminess();
     push.cloudParams[1] = config.cirrus;
     push.cloudParams[2] = config.cloudHeight;
-    push.cloudParams[3] = static_cast<float>(std::max(depthIndex, 0));   // przebieg chmur: tekstura głębokości sceny
+    push.cloudParams[3] = static_cast<float>(std::max(textureIndex, 0));   // głębokość sceny albo małe niebo
     push.captureFace = captureFace;
     push.skyLutIndex = skyLutIndex_;
+    push.cloudLatticeIndex = cloudLatticeIndex_;
+    push.cloudCellsIndex = cloudCellsIndex_;
     return push;
 }
 

@@ -39,6 +39,7 @@ bool SettlersApp::initialize() {
     materials_ = createGameMaterials(engine_);
     loadSettings();
     if (const auto q = env::integer("SETTLERS_SHADOW_QUALITY")) {
+        settings_.resolveAutomaticQuality(engine_);   // przed wyborem cieni - dobór do karty mógłby je obniżyć
         settings_.shadowQuality = std::clamp(*q, 0, 3);
     }
     setupGui();

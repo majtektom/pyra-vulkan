@@ -69,7 +69,7 @@ void Renderer::RendererImpl::recordRayTracedPasses(VkCommandBuffer cmd, const Re
     RtFrameInputs in;
     in.cmd = cmd;
     in.frame = f;
-    in.screen = swapchain_->extent();
+    in.screen = sceneExtent();
     in.frameSet = descriptorSets_[f];
     in.gbufferNormal = gbufferViews_[1][f];
     in.gbufferDepth = gbufferViews_[3][f];

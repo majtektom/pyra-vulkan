@@ -27,7 +27,7 @@ namespace engine3d {
 
 // Głębokość kafli jednej klatki i parametry kamery, z którą ją narysowano.
 struct HiZFrame {
-    static constexpr uint32_t kTilePixels = 16;   // bok kafla (= rozmiar grupy wątków w depth_tiles.slang)
+    static constexpr uint32_t kTilePixels = 16;   // bok kafla (= kTilePixels w depth_tiles.slang)
 
     const float* tiles = nullptr;   // na kafel 2 liczby: najdalsza i najbliższa głębokość (0 = blisko, 1 = daleko)
     uint32_t tilesX = 0, tilesY = 0;

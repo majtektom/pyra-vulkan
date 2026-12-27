@@ -1,4 +1,5 @@
 #include "render/backend/vulkan_swapchain.h"
+#include "render/graphics_quality.h"
 #include "render/renderer.h"
 #include "core/logger.h"
 #include <stdexcept>
@@ -28,8 +29,9 @@ static VkFormat findDepthFormat(VkPhysicalDevice d) {
 
 // Swapchain = kolejka obrazów wyświetlanych w oknie: renderer rysuje do jednego, a ekran pokazuje inny. Przy błędzie
 // w trakcie tworzenia sprzątamy częściowo utworzone obiekty i przekazujemy wyjątek dalej.
-VulkanSwapchain::VulkanSwapchain(std::shared_ptr<VulkanContext> ctx, uint32_t w, uint32_t h, VkPresentModeKHR mode)
-    : context_(std::move(ctx)), presentMode_(mode) {
+VulkanSwapchain::VulkanSwapchain(std::shared_ptr<VulkanContext> ctx, uint32_t w, uint32_t h, VkPresentModeKHR mode,
+                                 float renderScale)
+    : context_(std::move(ctx)), renderScale_(renderScale), presentMode_(mode) {
     try { recreate(w, h); } catch (...) { cleanup(); throw; }
 }
 
@@ -196,15 +198,17 @@ void VulkanSwapchain::createImageViews() {
     }
 }
 
-// Bufor głębokości dla każdego obrazu swapchaina (SAMPLED - czytają go potem m.in. przebiegi przezroczystości i AO).
+// Bufor głębokości sceny dla każdego obrazu swapchaina, w rozmiarze sceny
+// (SAMPLED - czytają go potem m.in. przebiegi przezroczystości i AO).
 void VulkanSwapchain::createDepthResources() {
     VkPhysicalDevice pd = context_->physicalDevice();
     depthFormat_ = findDepthFormat(pd);
+    sceneExtent_ = {scaledExtent(extent_.width, renderScale_), scaledExtent(extent_.height, renderScale_)};
     size_t n = images_.size();
     depthImages_.resize(n);
     depthImageViews_.resize(n);
     for (size_t i = 0; i < n; ++i) {
-        depthImages_[i] = VulkanImage::create2D(context_, extent_.width, extent_.height, 1, depthFormat_,
+        depthImages_[i] = VulkanImage::create2D(context_, sceneExtent_.width, sceneExtent_.height, 1, depthFormat_,
             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         depthImageViews_[i] = depthImages_[i].createView(VK_IMAGE_ASPECT_DEPTH_BIT);
         depthImages_[i].setName("głębokość ekranu");

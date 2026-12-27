@@ -263,10 +263,10 @@ w `preRender`) kopiuje dane z CPU dopiero po zmianie wersji obrazu.
 
 ### Gotowe okna silnika
 
-* `GameSettingsWindow` - okno "Ustawienia" na `GameSettings` (dźwięk, ekran, cienie, mgła, cząsteczki).
+* `GameSettingsWindow` - okno "Ustawienia" na `GameSettings` (dźwięk, ekran, jakość grafiki, cienie, mgła, cząsteczki).
 * `RenderDebugWindow` (`feature/gui/render_debug_window.h`) - panel debugowania renderera: ptaszki efektów
   (klastry świateł, GTAO, IBL, SH, FXAA, bloom, VRS, cienie, siatka), lista "Podgląd" (dane renderera zamiast
-  obrazu - `Renderer::setDebugView`, opis w 09_render_potoki.md) i żywy raport czasów GPU. Gra woła
+  obrazu - `Renderer::setDebugView`, opis w 09_render_potoki.md), listy jakości i rozdzielczości sceny i żywy raport czasów GPU. Gra woła
   `toggle()` na klawisz (F6 w 08_game, 03_flyaround i 15_lights_materials) i `update(dt)` co klatkę; przy otwartym panelu nie obraca
   kamery myszą (`FlyCamera::update(e, dt, prędkość, !panel.visible())`). Panel sam włącza kursor GUI.
 

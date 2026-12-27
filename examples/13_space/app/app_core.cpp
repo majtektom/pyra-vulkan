@@ -248,6 +248,10 @@ void SpaceApp::update(float dt) {
     gui_->update(engine_.input(), *engine_.getPlatform(), screenW_, screenH_);
     shapes_->begin(screenW_, screenH_);
     mouseClicked_ = engine_.mousePressed(0) && !gui_->isPointerOverGui();
+    if (engine_.mousePressed(0)) {
+        pressX_ = mouseClicked_ ? static_cast<float>(mouse.mouseX) : -1.0f;
+        pressY_ = mouseClicked_ ? static_cast<float>(mouse.mouseY) : -1.0f;
+    }
     mouseOverUi_ = gui_->isPointerOverGui();
     layoutMenus();
 

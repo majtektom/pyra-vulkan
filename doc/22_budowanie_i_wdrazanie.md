@@ -196,6 +196,8 @@ Zawsze z katalogu głównego repo. Najważniejsze zmienne:
 | `ENGINE_VALIDATION=0` | wyłącza walidację nawet w Debug |
 | `ENGINE_SYNC_VALIDATION=1` | walidacja synchronizacji także w Release (Debug ma ją domyślnie) |
 | `ENGINE_SYNC_VALIDATION=0` | wyłącza `validate_sync` (z `ENGINE_VALIDATION=1` zostaje zwykła walidacja) |
+| `ENGINE_QUALITY=low\|medium\|high` | poziom jakości grafiki na jedno uruchomienie (podać przy porównaniach) |
+| `ENGINE_RENDER_SCALE=0.5..1` | sama rozdzielczość sceny względem ekranu |
 | `ENGINE_PROFILE=1` | profil CPU i GPU co 3 s (`[profil] ...`, `[profil GPU] ...`) |
 | `ENGINE_GPU_PROFILE=1` | tylko czasy GPU z timestamp queries (`[profil GPU] ...`) |
 | `ENGINE_GPU_PROFILE=0` | przy `ENGINE_PROFILE=1` zostawia same pomiary CPU |
@@ -243,7 +245,8 @@ ENGINE_VALIDATION=1 ./bin/06_terrain_example 2>&1 | grep -i validation
 
 Po zmianach w rendererze **zawsze** uruchom z walidacją i sprawdź log.
 W Release zwykła walidacja jest wyłączona, bo zjadała ~90% czasu klatki na CPU;
-Debug domyślnie włącza ją razem z `validate_sync`. W Release sprawdzanie
+Debug domyślnie włącza ją razem z `validate_sync` (i `syncval_shader_accesses_heuristic` - bez niego warstwa nie widzi,
+co czytają i zapisują shadery). W Release sprawdzanie
 synchronizacji włączysz przez `ENGINE_SYNC_VALIDATION=1`, a samą zwykłą walidację
 zostawisz przez `ENGINE_VALIDATION=1 ENGINE_SYNC_VALIDATION=0`. Szczegóły i test GPU:
 [24_rozwiazywanie_problemow.md](24_rozwiazywanie_problemow.md).

@@ -62,7 +62,9 @@ void scatterAtmosphere(AtmosphereLayer a, float3 dir, float tScene, float jitter
     float g2 = a.mieG * a.mieG;
     float phaseM = 0.0795775 * (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * a.mieG * cosS), 1.5);
 
-    const int steps = 24;
+    // Na odcinku znacznie krótszym niż skala wysokości powietrze prawie się nie zmienia (statek, pobliski teren) - kilka
+    // próbek daje to samo co komplet. Od dwóch skal wysokości w górę (niebo, dal, planeta z orbity) - pełne 24.
+    const int steps = int(ceil(lerp(5.0, 24.0, saturate((t1 - t0) / (2.0 * a.scaleHeight)))));
     float3 sum = float3(0, 0, 0);
     float depthView = 0.0;
     float prev = t0;

@@ -48,10 +48,12 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         // Z VSync karta czeka na monitor i obniża zegary, więc czasy przebiegów (ENGINE_PROFILE) są zawyżone, a mniej
         // pracy często w ogóle nie skraca ich czasu (karta zwalnia jeszcze bardziej).
         if (env::isSet("ENGINE_NOVSYNC")) forceImmediatePresent();
+        // Poziom jakości pasujący do karty - przed swapchainem, bo od niego zależy rozmiar obrazów sceny.
+        setGraphicsQuality(recommendedQuality());
         swapchain_ = std::make_unique<VulkanSwapchain>(vulkanContext_, platform_->width(), platform_->height(),
                                                        presentMode_ == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                                        presentMode_ == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
-                                                       VK_PRESENT_MODE_FIFO_KHR);
+                                                       VK_PRESENT_MODE_FIFO_KHR, renderScale());
 
         createUniformBuffers();
         createDescriptorResources();
@@ -92,7 +94,7 @@ bool Renderer::RendererImpl::initialize(const std::string& appName, bool enableV
         createGBufferResources();   // razem z obrazami GTAO i RT - zależą od tego samego rozmiaru
         createHdrTargets();
         bloom_->create(vulkanContext_);
-        bloom_->createImages(swapchain_->extent());
+        bloom_->createImages(sceneExtent());
         createSceneColorResources();
         createFinalPass();
         occlusion_->create(vulkanContext_);
@@ -121,7 +123,8 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     // Zminimalizowane okno ma powierzchnię 0x0 — swapchaina nie da się utworzyć ani użyć.
     if (platform_->isMinimized()) return;
 
-    if (platform_->wasResized()) {
+    firstFrameStarted_ = true;
+    if (platform_->wasResized() || rebuildPending_) {
         platform_->clearResizeFlag();
         recreateSwapChain();
     }
@@ -151,6 +154,8 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     updateSceneColorNeeded(scene);
     forwardShadedInView_ = scene.forwardShadedCount() > 0;
     if (shadowsEnabled()) sunCascades_.setVisibleRange(visibleDepthRange(scene.getOpaquePackets(), view));
+    updateSceneBounds(scene);
+    gbufferDepthBound_ = false;
     updateUniformBuffer(view);
     occlusion_->beginFrame(view.cameraPosition);
     Profiler::get().lap("render.przygotowanie");
@@ -165,7 +170,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
     gpuProfiler_->beginFrame(cmd, currentFrame_);
     {
         // "klatka" obejmuje wszystkie przebiegi - bez statystyk (zapytania statystyk nie mogą się zagnieżdżać).
-        const VkExtent2D screen = swapchain_->extent();
+        const VkExtent2D screen = sceneExtent();
         gpuProfiler_->setScreenPixels(static_cast<uint64_t>(screen.width) * screen.height);
         auto frameTiming = gpuProfiler_->scope(cmd, currentFrame_, "klatka", false);
         fogOfWar_->uploadIfChanged(currentFrame_);
@@ -199,8 +204,8 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
             recordEnvironmentCapture(cmd, view);
         }
         {
-            // Obliczenia czytające mapy cieni tej klatki (mgła wolumetryczna) - jeden wpis profilu na wszystkie.
-            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "po cieniach (mgła)");
+            // Obliczenia dodatków czytające mapy cieni tej klatki - jeden wpis profilu na wszystkie.
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "po cieniach");
             for (auto& feature : features_) {
                 if (feature->isActive()) feature->afterShadows(cmd, currentFrame_, view);
             }
@@ -217,6 +222,13 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         }
         recordRayTracedPasses(cmd, view);   // cienie / oświetlenie / odbicia RT (renderer_raytracing.cpp)
         {
+            // Praca dodatków, która potrzebuje G-Buffera tej klatki (mgła wolumetryczna, niebo w połowie rozdzielczości).
+            auto timing = gpuProfiler_->scope(cmd, currentFrame_, "przed oświetleniem (niebo, mgła)");
+            for (auto& feature : features_) {
+                if (feature->isActive()) feature->beforeLighting(cmd, currentFrame_, view);
+            }
+        }
+        {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "oświetlenie");
             recordLightingPass(cmd, scene, view, imageIndex);
         }
@@ -226,7 +238,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         }
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "kafle głębokości");
-            occlusion_->recordTiles(cmd, currentFrame_, swapchain_->depthImageView(imageIndex), swapchain_->extent(), view);
+            occlusion_->recordTiles(cmd, currentFrame_, swapchain_->depthImageView(imageIndex), sceneExtent(), view);
         }
         {
             // Praca dodatków na gotowej kopii sceny (np. odbicia oceanu w połowie rozdzielczości) - jeden wpis profilu.
@@ -247,7 +259,7 @@ void Renderer::RendererImpl::render(RenderScene& scene, const RenderView& view) 
         bool uiDrawn = false;
         {
             auto timing = gpuProfiler_->scope(cmd, currentFrame_, "nakładki");
-            uiDrawn = recordOverlayPass(cmd, view, imageIndex);   // do warstwy GUI, nie na ekran
+            uiDrawn = recordOverlayPass(cmd, view);   // do warstwy GUI, nie na ekran
         }
         {
             // Scena HDR (krzywa / kodowanie HDR) + warstwa GUI -> obraz ekranu (swapchain).
@@ -361,11 +373,10 @@ void Renderer::RendererImpl::setPresentMode(PresentMode mode) {
     if (presentMode_ == mode) return;
     presentMode_ = mode;
     if (swapchain_ && vulkanContext_) {
-        // recreateSwapChain() sam czeka na GPU przed zniszczeniem zasobów.
         swapchain_->setPresentMode(mode == PresentMode::Immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR :
                                    mode == PresentMode::Mailbox ? VK_PRESENT_MODE_MAILBOX_KHR :
                                    VK_PRESENT_MODE_FIFO_KHR);
-        recreateSwapChain();
+        requestSwapChainRebuild();
     }
 }
 
@@ -393,7 +404,8 @@ void Renderer::RendererImpl::setDebugView(RenderDebugView view) {
 void Renderer::RendererImpl::rebuildGBufferPipelines() {
     waitIdle();
     VkDevice device = vulkanContext_->device();
-    vk::destroyPipeline(device, gbufferPipeline_, gbufferOpaquePipeline_, gbufferDoubleSidedPipeline_, gbufferSkinnedPipeline_);
+    vk::destroyPipeline(device, gbufferPipeline_, gbufferOpaquePipeline_, gbufferDoubleSidedPipeline_, gbufferSkinnedPipeline_,
+                        gbufferSkinnedDoubleSidedPipeline_);
     // create*Pipeline() tworzą też nowe layouty — stare trzeba zniszczyć, inaczej wyciekają.
     vk::destroyPipelineLayout(device, gbufferPipelineLayout_, gbufferSkinnedPipelineLayout_);
     createGBufferPipeline();
@@ -423,11 +435,15 @@ void Renderer::RendererImpl::setLights(const std::vector<SceneLight>& lights) {
             break;
         }
         const SceneLight& src = *srcPtr;
+        // Zgaszona lampa (latarnia w dzień) nie zajmuje miejsca w klastrach ani w atlasie cieni.
+        if (src.type != SceneLightType::Directional && src.intensity <= 0.0f) continue;
 
         auto& dst = storedLights_[storedLightCount_];
         storedLightShadows_[storedLightCount_] = src.castShadows;
         storedLightPriority_[storedLightCount_] = src.shadowPriority;
-        storedLightIds_[storedLightCount_] = src.id != 0 ? src.id : storedLightCount_ + 1u;
+        // Zapasowy numer to miejsce na liście gry, nie w tablicy: zgaszenie innej lampy nie zmienia numerów pozostałych
+        // (inaczej ich miejsca w atlasie cieni przechodziłyby na siebie).
+        storedLightIds_[storedLightCount_] = src.id != 0 ? src.id : static_cast<uint64_t>(srcPtr - lights.data()) + 1u;
         dst.position[3] = -1.0f;   // warstwę mapy cieni przydziela assignShadowSlots (co klatkę)
         dst.params[3] = 1.0f;
         dst.position[0] = src.position.x;
@@ -517,7 +533,6 @@ void Renderer::RendererImpl::createUniformBuffers() {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
     }
     instancingEnabled_ = env::flag("ENGINE_INSTANCING").value_or(true);
-    meshDetailPixels_ = static_cast<float>(env::number("ENGINE_MESH_DETAIL").value_or(0.5));
 }
 
 // Miejsce na `count` macierzy w buforze instancji tej klatki; `base` - numer pierwszej (shader czyta
@@ -548,8 +563,8 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.debugView = static_cast<uint32_t>(debugView_);
     // Szkło czyta kopię sceny tylko w klatkach, w których jest robiona (copySceneColor).
     ubo.sceneColorTextureIndex = sceneColorNeeded_ ? ensureBindlessIndex("ocean_scene_color") : 0u;
-    ubo.screenTexelX = 1.0f / static_cast<float>(std::max(1u, swapchain_->extent().width));
-    ubo.screenTexelY = 1.0f / static_cast<float>(std::max(1u, swapchain_->extent().height));
+    ubo.screenTexelX = 1.0f / static_cast<float>(std::max(1u, sceneExtent().width));
+    ubo.screenTexelY = 1.0f / static_cast<float>(std::max(1u, sceneExtent().height));
     // Czas dla animowanych materiałów; shader bierze frac(prędkość * czas), więc duże wartości nie psują UV.
     static const auto start = std::chrono::steady_clock::now();
     ubo.timeSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
@@ -558,6 +573,24 @@ void Renderer::RendererImpl::updateUniformBuffer(const RenderView& view) {
     ubo.ambientStrength = ambientStrength_;
     ubo.lightCount = std::min(storedLightCount_, (uint32_t)kMaxLights);
     assignShadowSlots(view.cameraPosition);
+    // Shader liczy cienie lamp przed pętlą po światłach (shadowsForLighting) - z tej listy wie, których.
+    for (uint32_t slot = 0; slot < kLocalShadowSlots; ++slot) {
+        const LocalShadowSlots::Slot& s = localShadowSlots_.slots()[slot];
+        ubo.shadowedLights[slot] = s.used ? s.lightIndex : UINT32_MAX;
+        if (!s.used) continue;
+        const LightData& light = storedLights_[s.lightIndex];
+        const float reach = light.params[2] * kLightReachFactor;
+        std::copy_n(light.position, 3, ubo.shadowedLightSpheres[slot]);
+        ubo.shadowedLightSpheres[slot][3] = reach * reach;
+    }
+    // Zapas: teselacja terenu i relief w shaderze mogą wyjść odrobinę poza granice z CPU.
+    const Vec3 margin = (sceneBoundsMax_ - sceneBoundsMin_) * 0.02f + Vec3{2.0f, 2.0f, 2.0f};
+    const Vec3 lo = sceneBoundsKnown_ ? sceneBoundsMin_ - margin : Vec3{-1e9f, -1e9f, -1e9f};
+    const Vec3 hi = sceneBoundsKnown_ ? sceneBoundsMax_ + margin : Vec3{1e9f, 1e9f, 1e9f};
+    for (int i = 0; i < 3; ++i) {
+        ubo.sceneBoundsMin[i] = (&lo.x)[i];
+        ubo.sceneBoundsMax[i] = (&hi.x)[i];
+    }
     ubo.directionalShadowCascadeCount = sunCascades_.count();
     ubo.shadowFilterQuality = shadowPcfLevel_;
     ubo.shadowMapSize = static_cast<float>(kShadowMapSize);
@@ -644,6 +677,7 @@ void Renderer::RendererImpl::createDescriptorResources() {
 // Nowy rozmiar okna / tryb prezentacji / wyjście HDR: czekamy na GPU, niszczymy zasoby zależne od rozdzielczości (G-Buffer, obraz
 // HDR, kopia sceny), odtwarzamy swapchain i tworzymy je od nowa w nowym rozmiarze.
 void Renderer::RendererImpl::recreateSwapChain() {
+    rebuildPending_ = false;
     VkDevice device = vulkanContext_->device();
     vkDeviceWaitIdle(device);
     destroySceneColorResources();
@@ -655,10 +689,16 @@ void Renderer::RendererImpl::recreateSwapChain() {
     createPresentSemaphores();
     createGBufferResources();
     createHdrTargets();
-    bloom_->createImages(swapchain_->extent());
+    bloom_->createImages(sceneExtent());
     createSceneColorResources();
     // Włączenie/wyłączenie HDR zmienia format obrazów swapchaina - potok końcowy musi pisać w nowym formacie.
     finalPass_->setTargetFormat(swapchain_->imageFormat());
+}
+
+// Przebudowa po zmianie ustawienia (jakość, VSync) - przed pierwszą klatką odłożona do niej (renderer_impl.h).
+void Renderer::RendererImpl::requestSwapChainRebuild() {
+    if (firstFrameStarted_) recreateSwapChain();
+    else rebuildPending_ = true;
 }
 
 VkCommandBuffer Renderer::RendererImpl::beginSingleTimeCommands() {
@@ -793,6 +833,8 @@ uint32_t Renderer::bindFeatureImage(const std::string& name, uint32_t frameIndex
     impl_->writeBindlessImage(frameIndex, index, view, sampler, layout);
     return index;
 }
+// Głębokość z G-Buffera w tablicy bindless jednej klatki - patrz renderer.h.
+uint32_t Renderer::bindGBufferDepth(uint32_t frameIndex) { return impl_->bindGBufferDepth(frameIndex); }
 void Renderer::setClearColor(float r, float g, float b, float a) { impl_->clearColor_ = {{r,g,b,a}}; }
 void Renderer::setPresentMode(PresentMode mode) { impl_->setPresentMode(mode); }
 void Renderer::forceImmediatePresent() { impl_->forceImmediatePresent(); }

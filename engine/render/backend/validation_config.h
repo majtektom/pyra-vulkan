@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string_view>
 #include <vulkan/vulkan.h>
 
@@ -23,12 +24,16 @@ struct ValidationConfig {
 // Struktury pNext muszą wskazywać na dane żyjące aż do powrotu vkCreateInstance.
 class ValidationLayerSettings {
 public:
-    // Ustawienie warstwy walidacji przekazywane przez łańcuch pNext przy tworzeniu instancji (VK_EXT_layer_settings):
-    // "validate_sync" włącza Synchronization Validation - wykrywanie brakujących barier między poleceniami GPU.
+    // Ustawienia warstwy walidacji przekazywane przez łańcuch pNext przy tworzeniu instancji (VK_EXT_layer_settings):
+    // "validate_sync" włącza Synchronization Validation - wykrywanie brakujących barier między poleceniami GPU,
+    // "syncval_shader_accesses_heuristic" dolicza do niej to, co czytają i zapisują shadery. Warstwa ma to domyślnie
+    // wyłączone, a wtedy nie zauważa brakującej bariery między dwoma przebiegami compute.
     explicit ValidationLayerSettings(bool synchronization) : sync_(synchronization ? VK_TRUE : VK_FALSE) {
-        setting_ = {"VK_LAYER_KHRONOS_validation", "validate_sync", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &sync_};
-        info_.settingCount = 1;
-        info_.pSettings = &setting_;
+        constexpr const char* kLayer = "VK_LAYER_KHRONOS_validation";
+        settings_ = {{{kLayer, "validate_sync", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &sync_},
+                      {kLayer, "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &sync_}}};
+        info_.settingCount = static_cast<uint32_t>(settings_.size());
+        info_.pSettings = settings_.data();
     }
     ValidationLayerSettings(const ValidationLayerSettings&) = delete;
     ValidationLayerSettings& operator=(const ValidationLayerSettings&) = delete;
@@ -36,7 +41,7 @@ public:
 
 private:
     VkBool32 sync_;
-    VkLayerSettingEXT setting_{};
+    std::array<VkLayerSettingEXT, 2> settings_{};
     VkLayerSettingsCreateInfoEXT info_{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
 };
 

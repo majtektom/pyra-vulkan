@@ -67,17 +67,18 @@ void VolumetricFogRenderer::init(Renderer* renderer) {
 
     createVolumeTexture(device);
     createLocalVolumeBuffers();
-    createComputePipeline(device);
+    createComputePipelines(device);
     createCompositePipeline(device);
-    writeDescriptorSets(device);
+    createDescriptorSet(device);
+    writeVolumeDescriptor(device);
 
     ready_ = true;
-    LOG_INFO("Mgła wolumetryczna gotowa (siatka {}x{}x{})", kFroxelX, kFroxelY, kFroxelZ);
+    LOG_INFO("Mgła wolumetryczna gotowa (siatka {}x{}x{})", froxelX_, froxelY_, kFroxelZ);
 }
 
 // Niszczy potoki, układy deskryptorów, obraz froxeli i bufory.
 void VolumetricFogRenderer::cleanup(VkDevice device) {
-    vk::destroyPipeline(device, computePipeline_);
+    vk::destroyPipeline(device, computePipeline_, columnDepthPipeline_, columnSpreadPipeline_);
     vk::destroyPipelineLayout(device, computePipelineLayout_);
     vk::destroyDescriptorSetLayout(device, computeDescriptorSetLayout_);
 
@@ -90,6 +91,8 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
     volumeSampler_.reset();
     volumeImage_.reset();
     volumeImageView_ = VK_NULL_HANDLE;
+    columnDepthImage_.reset();
+    columnDepthView_ = VK_NULL_HANDLE;
     for (auto& buffer : localVolumeBuffers_) buffer.reset();
 
     ready_ = false;
@@ -100,7 +103,10 @@ void VolumetricFogRenderer::cleanup(VkDevice device) {
 void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
     // Musi odpowiadać formatowi storage image w fog_volume.slang (image_format rgba16f).
     const VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
-    volumeImage_ = VulkanImage::create3D(renderer_->context(), kFroxelX, kFroxelY, kFroxelZ, 1, format,
+    const VkExtent2D grid = wantedGrid();
+    froxelX_ = grid.width;
+    froxelY_ = grid.height;
+    volumeImage_ = VulkanImage::create3D(renderer_->context(), froxelX_, froxelY_, kFroxelZ, 1, format,
         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
     volumeImageView_ = volumeImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_3D);
@@ -111,6 +117,11 @@ void VolumetricFogRenderer::createVolumeTexture(VkDevice device) {
     vk::transitionImageLayout(device, renderer_->commandPool(), renderer_->graphicsQueue(), volumeImage_.handle(),
                               format, VK_IMAGE_LAYOUT_UNDEFINED,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
+
+    columnDepthImage_ = VulkanImage::create2D(renderer_->context(), froxelX_ * 2, froxelY_, 1, VK_FORMAT_R32_SFLOAT,
+                                              VK_IMAGE_USAGE_STORAGE_BIT);
+    columnDepthImage_.setName("mgła: zasięg sceny w kolumnach");
+    columnDepthView_ = columnDepthImage_.createView(VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
 // Bufor obłoków na każdą klatkę w locie (zapis z CPU bez czekania na GPU).
@@ -123,9 +134,9 @@ void VolumetricFogRenderer::createLocalVolumeBuffers() {
     }
 }
 
-// Potok compute wypełniający froxele: dla każdej kolumny ekranu idzie plastrami od kamery w głąb, sumuje gęstość
+// Potoki compute: zasięg sceny w kolumnach (dwa małe kroki) i ten wypełniający froxele, który dla każdej kolumny ekranu idzie plastrami od kamery w głąb, sumuje gęstość
 // (pas przy ziemi + obłoki), światło słońca z mapy cieni (promienie) i przepuszczalność exp(-gęstość * droga).
-void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
+void VolumetricFogRenderer::createComputePipelines(VkDevice device) {
     VkDescriptorSetLayoutBinding storageBinding{};
     storageBinding.binding = 0;
     storageBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -138,7 +149,10 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
     volumeBufferBinding.descriptorCount = 1;
     volumeBufferBinding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-    const std::array bindings = {storageBinding, volumeBufferBinding};
+    VkDescriptorSetLayoutBinding columnDepthBinding = storageBinding;
+    columnDepthBinding.binding = 2;
+
+    const std::array bindings = {storageBinding, volumeBufferBinding, columnDepthBinding};
     VkDescriptorSetLayoutCreateInfo storageLayoutInfo{};
     storageLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     storageLayoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
@@ -153,6 +167,8 @@ void VolumetricFogRenderer::createComputePipeline(VkDevice device) {
                                                       VK_SHADER_STAGE_COMPUTE_BIT, "fog_volume");
 
     computePipeline_ = vk::createComputePipeline(device, computePipelineLayout_, shaderDir_ + "/fog_volume.comp.spv");
+    columnDepthPipeline_ = vk::createComputePipeline(device, computePipelineLayout_, shaderDir_ + "/fog_column_depth.comp.spv", "mainColumnDepth");
+    columnSpreadPipeline_ = vk::createComputePipeline(device, computePipelineLayout_, shaderDir_ + "/fog_column_spread.comp.spv", "mainColumnSpread");
 }
 
 // Potok nakładający mgłę: trójkąt na cały ekran, dla piksela czyta froxel na głębokości sceny i miesza
@@ -189,8 +205,8 @@ void VolumetricFogRenderer::createCompositePipeline(VkDevice device) {
         .build(device, compositePipelineLayout_, "fog_composite");
 }
 
-// Set z obrazem froxeli do próbkowania w potoku nakładania (z interpolacją między komórkami).
-void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
+// Set potoku nakładania mgły (jeden obraz do próbkowania).
+void VolumetricFogRenderer::createDescriptorSet(VkDevice device) {
     VkDescriptorPoolSize poolSizes[1] = {};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     poolSizes[0].descriptorCount = 1;
@@ -213,7 +229,10 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     if (vkAllocateDescriptorSets(device, &allocInfo, &compositeDescriptorSet_) != VK_SUCCESS) {
         throw std::runtime_error("nie udało się przydzielić deskryptorów nakładania mgły");
     }
+}
 
+// Wpisuje do setu nakładania obraz froxeli (próbkowany z interpolacją między komórkami).
+void VolumetricFogRenderer::writeVolumeDescriptor(VkDevice device) {
     VkDescriptorImageInfo sampledInfo{};
     sampledInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     sampledInfo.imageView = volumeImageView_;
@@ -224,10 +243,28 @@ void VolumetricFogRenderer::writeDescriptorSets(VkDevice device) {
     vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
 }
 
-// Przed rysowaniem: wysłanie obłoków do bufora tej klatki, jeśli się zmieniły. Same froxele liczy afterShadows
-// (po mapach cieni tej klatki).
+// Rozmiar siatki dla poziomu jakości: najmniej jedna kolumna i jeden wiersz, choćby gra podała ogromny dzielnik.
+VkExtent2D VolumetricFogRenderer::wantedGrid() const {
+    const uint32_t divisor = std::max(renderer_->qualityPreset().fogGridDivisor, 1u);
+    return {std::max(kFroxelBaseX / divisor, 1u), std::max(kFroxelBaseY / divisor, 1u)};
+}
+
+// Po zmianie poziomu jakości siatka mgły ma inny rozmiar - nowy obraz, gdy klatki w locie skończą czytać stary. Czekanie
+// zdarza się tylko przy samej zmianie poziomu, tak jak przy zmianie rozdzielczości sceny.
+void VolumetricFogRenderer::ensureVolumeSize() {
+    const VkExtent2D grid = wantedGrid();
+    if (froxelX_ == grid.width && froxelY_ == grid.height) return;
+    renderer_->waitIdle();
+    createVolumeTexture(renderer_->device());
+    writeVolumeDescriptor(renderer_->device());
+}
+
+// Przed rysowaniem: wysłanie obłoków do bufora tej klatki, jeśli się zmieniły. Same froxele liczy beforeLighting
+// (po mapach cieni i G-Bufferze tej klatki).
 void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
+    ensureVolumeSize();
+    gbufferDepthIndex_ = renderer_->bindGBufferDepth(frameIndex);
 
     // Każda klatka ma własny bufor wolumenów - zapis nie wymaga czekania na GPU.
     if (localVolumesUploaded_[frameIndex] != localVolumesVersion_) {
@@ -249,7 +286,8 @@ void VolumetricFogRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, 
     }
 }
 
-void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
+// Wolumen mgły tej klatki: najpierw zasięg sceny w kolumnach, potem froxele - tylko do tego zasięgu.
+void VolumetricFogRenderer::beforeLighting(VkCommandBuffer cmd, uint32_t frameIndex, const RenderView& view) {
     if (!ready_ || !enabled_) return;
 
     // Wolumen mgły: z odczytu w shaderze (poprzednia klatka) na zapis w compute shaderze.
@@ -259,7 +297,13 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
                            .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                            .mipCount = 1, .layerCount = 1});
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
+    // Zasięg kolumn liczymy od nowa - stara zawartość niepotrzebna.
+    vk::imageBarrier(cmd, {.image = columnDepthImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                           .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                           .srcStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, .srcAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           .dstStage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           .dstAccess = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT});
+
     VkDescriptorSet frameSet = renderer_->getTextureDescriptorSet("", frameIndex);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &frameSet, 0, nullptr);
 
@@ -269,10 +313,12 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
     VkDescriptorBufferInfo localVolumeInfo{};
     localVolumeInfo.buffer = localVolumeBuffers_[frameIndex]->handle();
     localVolumeInfo.range = sizeof(GpuLocalFogVolume) * kMaxLocalVolumes;
-    const VkWriteDescriptorSet computeWrites[2] = {
+    VkDescriptorImageInfo columnInfo{VK_NULL_HANDLE, columnDepthView_, VK_IMAGE_LAYOUT_GENERAL};
+    const VkWriteDescriptorSet computeWrites[3] = {
         vk::imageWrite(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &storageInfo),
-        vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &localVolumeInfo)};
-    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 1, 2, computeWrites);
+        vk::bufferWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &localVolumeInfo),
+        vk::imageWrite(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &columnInfo)};
+    vk::pushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 1, 3, computeWrites);
 
     struct FogPush {
         Matrix4 invViewProj;
@@ -283,7 +329,7 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
         float fogHeightFalloff;
         float seaLevel;
         float fogRadius;
-        float localLights[4];   // x - siła poświaty świateł lokalnych (fogLocalLights w shaderze)
+        float localLights[4];   // x - siła poświaty świateł lokalnych (fogLocalLights w shaderze), y - głębokość G-Buffera
     } push{};
     static_assert(sizeof(FogPush) == 144, "układ = FogPushConstants w fog_volume.slang");
 
@@ -301,11 +347,28 @@ void VolumetricFogRenderer::afterShadows(VkCommandBuffer cmd, uint32_t frameInde
     push.seaLevel = seaLevel_;
     push.fogRadius = fogRadius_;
     push.localLights[0] = localLightGlow_;
+    push.localLights[1] = gbufferDepthIndex_ == Renderer::kNoGBufferDepth ? -1.0f : static_cast<float>(gbufferDepthIndex_);
 
     vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT,
                        0, sizeof(push), &push);
 
-    vkCmdDispatch(cmd, kFroxelX, kFroxelY, 1);
+    // Kolejny krok czyta wynik poprzedniego. Zapis też: krok 2 pisze do drugiej połowy tego samego obrazu, a walidacja
+    // synchronizacji pilnuje całych obrazów.
+    const auto columnsReady = [&] {
+        vk::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    };
+    // Bez głębokości G-Buffera nie ma czego mierzyć - shader froxeli liczy wtedy wszystkie plastry.
+    if (gbufferDepthIndex_ != Renderer::kNoGBufferDepth) {
+        for (VkPipeline pipeline : {columnDepthPipeline_, columnSpreadPipeline_}) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdDispatch(cmd, (froxelX_ + 7) / 8, (froxelY_ + 7) / 8, 1);
+            columnsReady();
+        }
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
+    vkCmdDispatch(cmd, (froxelX_ + 7) / 8, (froxelY_ + 7) / 8, 1);
 
     // Zapisy compute widoczne dla odczytu w shaderze pikseli (nałożenie mgły na obraz).
     vk::imageBarrier(cmd, {.image = volumeImage_.handle(), .oldLayout = VK_IMAGE_LAYOUT_GENERAL,

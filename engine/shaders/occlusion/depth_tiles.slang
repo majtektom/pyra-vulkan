@@ -1,49 +1,41 @@
 // depth_tiles.slang - najdalsza i najbliższa głębokość w kaflach 16 x 16 pikseli (test zasłonięcia na CPU,
-// engine/render/hiz_occlusion.h). Jedna grupa wątków = jeden kafel, jeden wątek = jeden piksel.
+// engine/render/hiz_occlusion.h). Jeden wątek = jeden kafel: 64 odczyty Gather (każdy daje kwadrat 2 x 2 pikseli) i zwykłe
+// min/max w rejestrach. Dawniej jeden wątek = jeden piksel, a wynik grupy zbierały operacje atomowe na pamięci wspólnej -
+// na Intelu Gen9 wątki kafla czekały w nich na siebie.
 
 struct DepthTilesPush
 {
     uint2 screenSize;   // rozmiar obrazu głębokości w pikselach
-    uint tilesX;        // kafli w wierszu
-    uint pad;
+    uint2 tiles;        // liczba kafli w poziomie i w pionie
 };
 [[vk::push_constant]] ConstantBuffer<DepthTilesPush> push;
 
 [[vk::binding(0, 0)]] Texture2D<float> sceneDepth;
+[[vk::binding(0, 0)]] SamplerState depthSampler;
 // Na kafel dwie liczby: [0] najdalsza głębokość, [1] najbliższa. CPU czyta ten bufor bezpośrednio.
 [[vk::binding(1, 0)]] RWStructuredBuffer<float> tileDepth;
 
-// Głębokości są dodatnie, więc ich bity porównane jako liczby całkowite dają ten sam porządek -
-// dzięki temu wystarczą atomowe InterlockedMax/Min na uint.
-groupshared uint gFarthest;
-groupshared uint gNearest;
+static const uint kTilePixels = 16;
 
-[numthreads(16, 16, 1)]
-// Kafel głębokości: grupa wątków (piksele kafla) wylicza wspólnie najbliższą i najdalszą głębokość przez operacje
-// atomowe na pamięci współdzielonej grupy (InterlockedMin/Max na bitach float - dla liczb >= 0 porządek ten sam).
-// CPU sprawdza potem obiekty z tymi kaflami (test zasłonięcia).
-void main(uint3 groupId : SV_GroupID, uint3 pixel : SV_DispatchThreadID, uint index : SV_GroupIndex)
+// Kafel głębokości: najbliższa i najdalsza głębokość jego pikseli. CPU sprawdza potem obiekty z tymi kaflami (test zasłonięcia).
+[numthreads(8, 8, 1)]
+void main(uint3 tile : SV_DispatchThreadID)
 {
-    if (index == 0)
+    if (any(tile.xy >= push.tiles)) return;
+    const float2 texel = 1.0 / float2(push.screenSize);
+    const float2 origin = float2(tile.xy * kTilePixels) + 1.0;   // róg wspólny pikseli (0,0)..(1,1) kafla
+    float farthest = 0.0;
+    float nearest = 1.0;
+    for (uint i = 0; i < 64; ++i)
     {
-        gFarthest = 0;
-        gNearest = asuint(1.0f);
+        // Ostatni rząd kafli wystaje za ekran - sampler zatrzymuje się na brzegowym pikselu, który i tak należy do kafla.
+        const float4 d = sceneDepth.Gather(depthSampler, (origin + float2(i & 7u, i >> 3u) * 2.0) * texel);
+        const float2 hi = max(d.xy, d.zw);
+        const float2 lo = min(d.xy, d.zw);
+        farthest = max(farthest, max(hi.x, hi.y));
+        nearest = min(nearest, min(lo.x, lo.y));
     }
-    GroupMemoryBarrierWithGroupSync();
-
-    // Piksele poza ekranem (ostatni rząd/kolumna kafli) nie wpływają na wynik.
-    if (all(pixel.xy < push.screenSize))
-    {
-        const float d = saturate(sceneDepth.Load(int3(pixel.xy, 0)));
-        InterlockedMax(gFarthest, asuint(d));
-        InterlockedMin(gNearest, asuint(d));
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (index == 0)
-    {
-        const uint tile = groupId.y * push.tilesX + groupId.x;
-        tileDepth[tile * 2 + 0] = asfloat(gFarthest);
-        tileDepth[tile * 2 + 1] = asfloat(gNearest);
-    }
+    const uint index = (tile.y * push.tiles.x + tile.x) * 2;
+    tileDepth[index + 0] = farthest;
+    tileDepth[index + 1] = nearest;
 }

@@ -93,15 +93,15 @@ void Renderer::RendererImpl::beginGBufferRendering(VkCommandBuffer cmd, uint32_t
 
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    info.renderArea = {{0, 0}, swapchain_->extent()};
+    info.renderArea = {{0, 0}, sceneExtent()};
     info.layerCount = 1;
     info.colorAttachmentCount = kGBufferAttachments;
     info.pColorAttachments = colors;
     info.pDepthAttachment = &depth;
     vkCmdBeginRendering(cmd, &info);
 
-    const VkViewport viewport = swapchainViewport();
-    const VkRect2D scissor = swapchainScissor();
+    const VkViewport viewport = sceneViewport();
+    const VkRect2D scissor = sceneScissor();
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 }
@@ -144,7 +144,7 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene, const Re
     // Promienie trafiają w pełne siatki (BVH) - uproszczona powierzchnia na ekranie zasłaniałaby sama siebie.
     const float detailPixels = rtAnyActive() ? 0.0f : meshDetailPixels_;
     const Matrix4 viewProj = multiply(view.projection, view.view);
-    const auto width = static_cast<float>(swapchain_->extent().width), height = static_cast<float>(swapchain_->extent().height);
+    const auto width = static_cast<float>(sceneExtent().width), height = static_cast<float>(sceneExtent().height);
     double triangles = 0.0;
     uint32_t occluded = 0;
     for (const auto& packet : packets) {
@@ -183,6 +183,32 @@ void Renderer::RendererImpl::sortGBufferDraws(const RenderScene& scene, const Re
     gbufferOrder_.clear();
     gbufferOrder_.reserve(gbufferSortKeys_.size());
     for (const SortKey64& k : gbufferSortKeys_) gbufferOrder_.push_back(gbufferUnsorted_[k.index]);
+}
+
+// Wspólne pudełko wszystkich nieprzezroczystych obiektów w kadrze (Renderer::visibleSceneBounds i UBO klatki). Obiekt bez
+// granic albo pusty kadr - pudełko nieznane (nie puste, odwrócone).
+void Renderer::RendererImpl::updateSceneBounds(const RenderScene& scene) {
+    const auto& packets = scene.getOpaquePackets();
+    bool any = false, unbounded = false;
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (const RenderPacket& packet : packets) {
+        if (packet.vertexBuffer == VK_NULL_HANDLE) continue;
+        if (!packet.hasBounds) {
+            unbounded = true;
+            break;
+        }
+        any = true;
+        const Vec3 &a = packet.boundsMin, &b = packet.boundsMax;
+        lo = {std::min(lo.x, a.x), std::min(lo.y, a.y), std::min(lo.z, a.z)};
+        hi = {std::max(hi.x, b.x), std::max(hi.y, b.y), std::max(hi.z, b.z)};
+    }
+    sceneBoundsKnown_ = any && !unbounded;
+    sceneBoundsMin_ = lo;
+    sceneBoundsMax_ = hi;
+}
+
+bool Renderer::visibleSceneBounds(Vec3& outMin, Vec3& outMax) const {
+    return impl_->visibleSceneBounds(outMin, outMax);
 }
 
 // Seria do instancingu: zwykłe (nie animowane, bez własnego potoku materiału) paczki z tym samym potokiem,
@@ -278,6 +304,19 @@ void Renderer::RendererImpl::drawGBufferPacket(VkCommandBuffer cmd, DrawBindCach
     vkCmdDrawIndexed(cmd, draw.range.count, 1, draw.range.first, 0, 0);
 }
 
+// Cel 3 G-Buffera (głębokość + lakier) wpisany do setu bindless jednej klatki - dla dodatków (IRenderFeature::beforeLighting).
+// Woła to kilka dodatków w klatce (niebo, mgła) - deskryptor wpisuje pierwszy, następne dostają gotowy numer.
+uint32_t Renderer::RendererImpl::bindGBufferDepth(uint32_t frameIndex) {
+    if (gbufferDepthBound_) return gbufferDepthIndex_;
+    gbufferDepthBound_ = true;
+    gbufferDepthIndex_ = Renderer::kNoGBufferDepth;
+    if (!gbufferDepthFilterable_) return gbufferDepthIndex_;
+    gbufferDepthIndex_ = ensureBindlessIndex("gbuffer_depth");
+    writeBindlessImage(frameIndex, gbufferDepthIndex_, gbufferViews_[3][frameIndex], gbufferSampler_.handle(),
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return gbufferDepthIndex_;
+}
+
 // Niszczy obrazy G-Buffera (i zależne od rozdzielczości obrazy AO i RT) - przed zmianą rozmiaru okna i przy zamknięciu.
 void Renderer::RendererImpl::cleanupGBuffer() {
     VkDevice device = vulkanContext_->device();
@@ -294,7 +333,7 @@ void Renderer::RendererImpl::cleanupGBuffer() {
     vk::destroyPipelineLayout(device, gbufferPipelineLayout_);
     vk::destroyPipeline(device, gbufferSkinnedPipeline_, gbufferSkinnedDoubleSidedPipeline_, gbufferDoubleSidedPipeline_);
     vk::destroyPipelineLayout(device, gbufferSkinnedPipelineLayout_);
-    vk::destroyPipeline(device, deferredPipeline_);
+    vk::destroyPipeline(device, deferredPipeline_, deferredRarePipeline_);
     vk::destroyPipelineLayout(device, deferredPipelineLayout_);
     vk::destroyDescriptorSetLayout(device, deferredDescriptorSetLayout_);
 }
@@ -303,7 +342,10 @@ void Renderer::RendererImpl::cleanupGBuffer() {
 // R32G32B32A32 - mniejsza precyzja dawała "shadow acne").
 void Renderer::RendererImpl::createGBufferResources() {
     VkDevice device = vulkanContext_->device();
-    VkExtent2D ext = swapchain_->extent();
+    VkFormatProperties depthFormat{};
+    vkGetPhysicalDeviceFormatProperties(vulkanContext_->physicalDevice(), gbufferAttachmentFormat(3), &depthFormat);
+    gbufferDepthFilterable_ = (depthFormat.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+    VkExtent2D ext = sceneExtent();
 
     gbufferSampler_ = VulkanSampler(vulkanContext_, vk::createClampSampler(device, VK_FILTER_NEAREST));   // piksel G-Buffera 1:1, bez mieszania
 
@@ -326,7 +368,7 @@ void Renderer::RendererImpl::createGBufferResources() {
     createGBufferSkinnedPipeline();
     createDeferredPipeline();
     ambientOcclusion_->createImages(ext);
-    rayTracer_->createImages(swapchain_->extent());
+    rayTracer_->createImages(sceneExtent());
 }
 
 // Wspólne ustawienia potoków G-Buffera: 4 cele koloru (formaty z gbufferAttachmentFormat) bez mieszania,

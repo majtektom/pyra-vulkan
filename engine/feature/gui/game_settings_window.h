@@ -81,6 +81,7 @@ private:
     GuiComboBox* comboPresent_ = nullptr;
     GuiComboBox* comboFps_ = nullptr;
     GuiComboBox* comboShadowQuality_ = nullptr;
+    GuiComboBox* comboQuality_ = nullptr;
 };
 
 } // namespace engine3d

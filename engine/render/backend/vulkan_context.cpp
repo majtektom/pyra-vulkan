@@ -294,14 +294,16 @@ void VulkanContext::createInstance(const std::string& appName) {
     std::vector<const char*> extensions(sdlExts, sdlExts + sdlExtCount);
     
     if (validationLayersEnabled_ && !checkValidationLayerSupport()) {
-        if (synchronizationValidationEnabled_)
-            throw std::runtime_error("Synchronization Validation wymaga VK_LAYER_KHRONOS_validation (zainstaluj Vulkan Validation Layers)");
+        // Warstwa to narzędzie deweloperskie, nie wymaganie - bez niej program działa normalnie, tylko bez sprawdzania.
         LOG_WARN("Brak VK_LAYER_KHRONOS_validation — walidacja Vulkan wyłączona");
         validationLayersEnabled_ = false;
+        synchronizationValidationEnabled_ = false;
     }
     const bool layerSettingsAvailable = validationLayersEnabled_ && supportsLayerSettings();
-    if (synchronizationValidationEnabled_ && !layerSettingsAvailable)
-        throw std::runtime_error("Synchronization Validation wymaga VK_EXT_layer_settings (zaktualizuj Vulkan Validation Layers)");
+    if (synchronizationValidationEnabled_ && !layerSettingsAvailable) {
+        LOG_WARN("Warstwa walidacji bez VK_EXT_layer_settings — Synchronization Validation wyłączona");
+        synchronizationValidationEnabled_ = false;
+    }
     if (layerSettingsAvailable) extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
     // Przestrzenie barw HDR swapchaina (scRGB, HDR10) - opcjonalne; bez nich wyjście HDR jest niedostępne.
     {

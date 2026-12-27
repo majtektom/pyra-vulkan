@@ -190,8 +190,7 @@ float3 sampleTerrainLayer(MaterialData mat, uint index, float2 uv)
 GBufferOutput fragmentMain(VertexOutput input)
 {
     const MaterialData mat = material();   // rekord materiału raz (shared/material/material_data.slang)
-    // Domyślny kolor pobierany z głównej tekstury dyfuzyjnej
-    float4 baseColor = textures[mat.baseColorTextureSet].Sample(globalSampler, input.texCoord) * float4(input.color, 1.0) * mat.baseColorFactor;
+    float4 baseColor;
 
     // KROK 1: MIESZANIE WIELU WARSTW TEKSTUR (Texture Splatting)
     if (terrainLayerCount(mat) > 0)
@@ -214,7 +213,12 @@ GBufferOutput fragmentMain(VertexOutput input)
                 blended = lerp(blended, layerColor, maskVal); // Liniowe mieszanie (blendowanie)
             }
         }
-        baseColor.rgb = blended;
+        baseColor = float4(blended, 1.0);   // teren z warstwami jest zawsze pełny - alfa warstw nic nie wycina
+    }
+    else
+    {
+        // Bez warstw: główna tekstura dyfuzyjna.
+        baseColor = sampleOrSolid(mat.baseColorTextureSet, input.texCoord) * float4(input.color, 1.0) * mat.baseColorFactor;
     }
 
     if (baseColor.a < mat.alphaMaskCutoff)
@@ -223,13 +227,13 @@ GBufferOutput fragmentMain(VertexOutput input)
     SurfaceData surf = surfaceDefaults();
     surf.albedo = baseColor.rgb;
     surf.alpha = 1.0;
-    float3 metallicRoughness = textures[mat.physicalDescriptorTextureSet].Sample(globalSampler, input.texCoord).bga;
+    float3 metallicRoughness = sampleOrSolid(mat.physicalDescriptorTextureSet, input.texCoord).bga;
     surf.metallic = metallicRoughness.x * mat.metallicFactor;
     surf.roughness = metallicRoughness.y * mat.roughnessFactor;
-    surf.ao = textures[mat.occlusionTextureSet].Sample(globalSampler, input.texCoord).r;
-    surf.emissive = materialEmission(textures[mat.emissiveTextureSet].Sample(globalSampler, input.texCoord).rgb);
+    surf.ao = sampleOrSolid(mat.occlusionTextureSet, input.texCoord).r;
+    surf.emissive = materialEmission(sampleOrSolid(mat.emissiveTextureSet, input.texCoord).rgb);
     surf.normal = perturbNormal(normalize(input.worldNormal), input.worldPos, input.texCoord,
-                                textures[mat.normalTextureSet].Sample(globalSampler, input.texCoord).xyz, mat.bumpIntensity);
+                                sampleOrSolid(mat.normalTextureSet, input.texCoord).xyz, mat.bumpIntensity);
     surf.worldPos = input.worldPos;
     // Lakier (np. mokry teren po deszczu) i emisja z Material. Transformacji UV teren nie bierze: jego UV to położenie
     // na mapie (maski warstw), a powtarzanie tekstur warstw ustala layerWorldSize (rekord materiału).

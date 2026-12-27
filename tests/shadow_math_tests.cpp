@@ -117,26 +117,45 @@ void farReuseTests() {
     cascades.configure(200.0f, 0.0f, 0.6f);
     cascades.setFarInterval(3);
     frame(cascades, {0, 20, 0}, kSun);
-    check(!cascades.farReused(), "pierwsza klatka rysuje wszystkie kaskady");
-    check(cascades.reuseMargin(3) > 0.0f && cascades.reuseMargin(0) == 0.0f, "zapas tylko dla dalekiej kaskady");
+    check(!cascades.reused(3), "pierwsza klatka rysuje wszystkie kaskady");
+    check(cascades.reuseMargin(3) > 0.0f && cascades.reuseMargin(0) == 0.0f, "zapas tylko dla dalekich kaskad");
     const Matrix4 drawn = cascades.matrix(3);
     frame(cascades, {0.05f, 20, 0}, kSun);
-    check(cascades.farReused() && cascades.matrix(3).values == drawn.values, "mały ruch kamery - mapa z poprzedniej klatki");
+    check(cascades.reused(3) && cascades.matrix(3).values == drawn.values, "mały ruch kamery - mapa z poprzedniej klatki");
     frame(cascades, {0.1f, 20, 0}, kSun);
-    check(cascades.farReused(), "druga klatka z rzędu przy odstępie 3");
+    check(cascades.reused(3), "druga klatka z rzędu przy odstępie 3");
     frame(cascades, {0.15f, 20, 0}, kSun);
-    check(!cascades.farReused(), "po upływie odstępu - rysowanie od nowa");
+    check(!cascades.reused(3), "po upływie odstępu - rysowanie od nowa");
     frame(cascades, {60, 20, 0}, kSun);
-    check(!cascades.farReused(), "duży ruch kamery - rysowanie od nowa");
+    check(!cascades.reused(3), "duży ruch kamery - rysowanie od nowa");
     frame(cascades, {60, 20, 0}, normalize(kSun + Vec3{0.05f, 0, 0}));
-    check(!cascades.farReused(), "obrót słońca - rysowanie od nowa");
+    check(!cascades.reused(3), "obrót słońca - rysowanie od nowa");
     // Klatki bez cieni słońca (noc): mapa nie była rysowana, więc nie wolno jej potem użyć.
     cascades.skip();
     frame(cascades, {60, 20, 0}, normalize(kSun + Vec3{0.05f, 0, 0}));
-    check(!cascades.farReused(), "po przerwie w rysowaniu cieni - od nowa");
+    check(!cascades.reused(3), "po przerwie w rysowaniu cieni - od nowa");
+    // Zmiana liczby kaskad tam i z powrotem między klatkami (gracz przełącza jakość): mapy są już inne, choć liczba ta sama.
+    cascades.setCount(2);
+    cascades.setCount(4);
+    frame(cascades, {60, 20, 0}, normalize(kSun + Vec3{0.05f, 0, 0}));
+    check(!cascades.reused(3), "po zmianie liczby kaskad - od nowa");
     cascades.setFarInterval(1);
     frame(cascades, {60, 20, 0}, normalize(kSun + Vec3{0.05f, 0, 0}));
-    check(!cascades.farReused(), "odstęp 1 - daleka kaskada co klatkę");
+    check(!cascades.reused(3), "odstęp 1 - daleka kaskada co klatkę");
+
+    // Odstęp 2: najdalsza i przedostatnia kaskada na zmianę - w każdej klatce od trzeciej dokładnie jedna z nich zostaje.
+    SunShadowCascades pair;
+    pair.configure(200.0f, 0.0f, 0.6f);
+    pair.setFarInterval(2);
+    bool nearAlwaysDrawn = true, alternate = true, previousFar = false;
+    for (int i = 0; i < 8; ++i) {
+        frame(pair, {0.02f * static_cast<float>(i), 20, 0}, kSun);
+        nearAlwaysDrawn = nearAlwaysDrawn && !pair.reused(0) && !pair.reused(1);
+        if (i >= 2) alternate = alternate && pair.reused(2) != pair.reused(3) && pair.reused(3) != previousFar;
+        previousFar = pair.reused(3);
+    }
+    check(nearAlwaysDrawn, "bliskie kaskady rysowane co klatkę");
+    check(alternate, "dwie dalekie kaskady rysowane na zmianę");
 }
 
 // Światło lokalne o danym id w odległości `distance` od punktu skupienia.

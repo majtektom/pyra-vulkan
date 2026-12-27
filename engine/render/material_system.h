@@ -44,6 +44,8 @@ public:
     void setWireframe(bool enabled);
     // Podgląd overdrawu w potokach materiałów piszących G-Buffer (MaterialCompiler::setOverdrawCount).
     void setOverdrawCount(bool enabled);
+    // Pełny albo odchudzony shader oświetlenia w potokach materiałów (MaterialCompiler::setRareLighting) - co klatkę.
+    void setRareLighting(bool active);
     bool isWireframe() const;
     void setTessellationEnabled(bool enabled);
     bool isTessellationEnabled() const;

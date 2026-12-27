@@ -47,23 +47,25 @@ public:
     // Wszystko, co należy do klasy (zamykanie, GPU bezczynne).
     void destroy();
 
-    // Nagrywa oba przebiegi compute; wołać tylko, gdy active(). Wynik: view(frame), układ GENERAL.
+    // Nagrywa przebiegi compute (mała głębokość, GTAO, rozmycie); wołać tylko, gdy active(). Wynik: view(frame), układ GENERAL.
     void record(const AmbientOcclusionInputs& in);
 
     // Ustawienie gry: promień szukania przeszkód w jednostkach świata (dopasować do skali gry) i siła przyciemnienia;
     // <= 0 - bez zmiany. Zmienne ENGINE_AO* (porównania, strojenie) wygrywają.
     void setSettings(bool enabled, float radius, float strength);
-    [[nodiscard]] bool active() const { return enabled_ && pipeline_ != VK_NULL_HANDLE; }
+    // Pozwolenie z poziomu jakości (graphics_quality.h), osobne od wyboru gry.
+    void setAllowed(bool allowed) { allowed_ = allowed; }
+    [[nodiscard]] bool active() const { return enabled_ && allowed_ && pipeline_ != VK_NULL_HANDLE; }
 
     [[nodiscard]] VkImageView view(uint32_t frame) const { return frames_[frame].resultView; }
     [[nodiscard]] VkSampler sampler() const { return sampler_.handle(); }
     [[nodiscard]] VkExtent2D size() const { return size_; }
 
 private:
-    // Obrazy klatki w locie: surowe (zasłonięcie, odległość) i rozmyty wynik. Stale w układzie GENERAL.
+    // Obrazy klatki w locie: surowe (zasłonięcie, odległość) i rozmyty wynik, przed nimi głębokość w połowie rozdzielczości. Stale w układzie GENERAL.
     struct Frame {
-        VulkanImage raw, result;
-        VkImageView rawView = VK_NULL_HANDLE, resultView = VK_NULL_HANDLE;
+        VulkanImage halfDepth, raw, result;
+        VkImageView halfDepthView = VK_NULL_HANDLE, rawView = VK_NULL_HANDLE, resultView = VK_NULL_HANDLE;
         bool ready = false;   // obraz był już użyty (pierwsza bariera wychodzi z UNDEFINED)
     };
 
@@ -71,12 +73,15 @@ private:
     std::array<Frame, kFramesInFlight> frames_;
     VkExtent2D screen_{};   // rozmiar G-Buffera
     VkExtent2D size_{};     // rozmiar obrazów AO (połowa ekranu)
-    VulkanSampler sampler_;
+    VulkanSampler sampler_;         // odczyt wyniku w deferred (filtr liniowy)
+    VulkanSampler gatherSampler_;   // odczyty w przebiegach GTAO (bez filtra)
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    VkPipeline halfDepthPipeline_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipeline blurPipeline_ = VK_NULL_HANDLE;
 
+    bool allowed_ = true;
     bool enabled_ = true;      // ENGINE_AO=0 wyłącza
     float radius_ = 3.0f;      // jednostki świata, ENGINE_AO_RADIUS
     float strength_ = 1.5f;    // wykładnik (więcej = ciemniej), ENGINE_AO_STRENGTH

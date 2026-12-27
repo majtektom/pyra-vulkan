@@ -30,25 +30,35 @@ float3 starLayer(float3 dir, float cells, float chance, float pixel)
     return s * lerp(float3(1, 1, 1), tint, 0.75);
 }
 
-// Gwiazdy (stars - jasność) i droga mleczna (milky - jasność): pas wokół pochylonego koła wielkiego z ciemnymi smugami pyłu.
-float3 nightSky(float3 dir, float pixel, float stars, float milky)
+// Same gwiazdy (stars - jasność). To punkty wielkości piksela, więc liczy się je zawsze w pełnej rozdzielczości.
+float3 starField(float3 dir, float pixel, float stars)
 {
     float3 c = float3(0.0, 0.0, 0.0);
     c += starLayer(dir, 42.0, 0.10, pixel * 1.25) * 0.9;
     c += starLayer(dir, 110.0, 0.12, pixel * 0.95) * 0.30;
     c += starLayer(dir, 260.0, 0.14, pixel * 0.85) * 0.09;
-    c *= stars;
+    return c * stars;
+}
 
+// Droga mleczna (milky - jasność względem gwiazd): pas wokół pochylonego koła wielkiego z ciemnymi smugami pyłu. Zmienia się
+// łagodnie, więc może trafić do obrazu nieba w połowie rozdzielczości.
+float3 milkyWay(float3 dir, float stars, float milky)
+{
     float3 pole = normalize(float3(0.35, 0.80, -0.48));
     float band = exp(-pow(dot(dir, pole) * 3.4, 2.0));
     // Z dala od pasa droga mleczna jest ciemniejsza niż najmniejszy krok jasności ekranu - szumu 3D (najdroższa część
     // nieba, 10 oktaw) tam nie liczymy.
-    if (band < 0.002) return c;
+    if (band < 0.002) return float3(0.0, 0.0, 0.0);
     float clouds = fbm3(dir * 5.0 + 3.0, 5);
     float dust = smoothstep(0.42, 0.68, fbm3(dir * 8.5 + 11.0, 5));
     float3 color = lerp(float3(0.42, 0.46, 0.62), float3(0.75, 0.62, 0.52), clouds);
-    c += color * band * (0.012 + 0.10 * clouds * clouds) * (1.0 - 0.75 * dust) * milky * stars;
-    return c;
+    return color * band * (0.012 + 0.10 * clouds * clouds) * (1.0 - 0.75 * dust) * milky * stars;
+}
+
+// Całe niebo nocne w jednym przebiegu: gwiazdy i droga mleczna.
+float3 nightSky(float3 dir, float pixel, float stars, float milky)
+{
+    return starField(dir, pixel, stars) + milkyWay(dir, stars, milky);
 }
 
 // Tarcza słońca z miękkim brzegiem i poświatą; angularRadius - promień kątowy tarczy [rad]. Mnożnik barwy po stronie

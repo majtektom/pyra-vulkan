@@ -184,6 +184,11 @@ void OceanRenderer::setReflectionsEnabled(bool enabled) {
     ssrEnabled_ = env::flag("ENGINE_OCEAN_SSR").value_or(enabled);
 }
 
+// Czy liczyć odbicia sceny z ekranu (SSR): wybór gry i poziom jakości grafiki.
+bool OceanRenderer::screenReflections() const {
+    return ssrEnabled_ && (renderer_->qualityPreset().waterReflections || env::flag("ENGINE_OCEAN_SSR").value_or(false));
+}
+
 // Czas fal i przesunięcie wzoru piany z wiatrem. Oba sumują się co klatkę (a nie prędkość x czas gry), bo po zmianie
 // waveSpeed albo kierunku wiatru iloczyn przeskoczyłby razem ze wszystkimi falami i całym wzorem piany.
 void OceanRenderer::advanceAnimation() {
@@ -327,10 +332,10 @@ void OceanRenderer::destroyPipelines() {
                         underwaterAbsorbPipeline_, underwaterScatterPipeline_);
 }
 
-// Obrazy odbić w połowie rozdzielczości ekranu; po zmianie rozmiaru okna tworzone od nowa (po zakończeniu klatek
+// Obrazy odbić w połowie rozdzielczości sceny; po zmianie rozmiaru okna albo jakości tworzone od nowa (po zakończeniu klatek
 // w locie - stare obrazy mogą być jeszcze czytane).
 void OceanRenderer::ensureReflectionTargets() {
-    const VkExtent2D full = renderer_->extent();
+    const VkExtent2D full = renderer_->sceneExtent();
     const VkExtent2D half{std::max(full.width / 2, 1u), std::max(full.height / 2, 1u)};
     if (reflectionView_ != VK_NULL_HANDLE && half.width == reflectionExtent_.width &&
         half.height == reflectionExtent_.height) {
@@ -373,7 +378,7 @@ void OceanRenderer::preRender(VkCommandBuffer cmd, uint32_t frameIndex, const Re
 
     // Spod wody odbić sceny w tafli nie widać (tafla od spodu odbija głębinę) - przebieg odbić odpada.
     reflectionIndex_ = 0xFFFFFFFFu;
-    if (wavesNeeded && (ssrEnabled_ || renderer_->rayTracedReflectionsActive()) && !cameraUnderwater(view.cameraPosition)) {
+    if (wavesNeeded && (screenReflections() || renderer_->rayTracedReflectionsActive()) && !cameraUnderwater(view.cameraPosition)) {
         ensureReflectionTargets();
         reflectionIndex_ = renderer_->bindFeatureImage("ocean_reflection", frameIndex, reflectionView_,
             reflectionSampler_.handle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -427,13 +432,13 @@ void OceanRenderer::afterSceneCopy(VkCommandBuffer cmd, uint32_t frameIndex, con
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &area);
     PushConstants push = makePushConstants(view.cameraPosition, kCoarseHalfCells);
-    if (!ssrEnabled_) push.slopeIndex[3] = 0xFFFFFFFFu;   // bez promienia po obrazie - same odbicia RT
+    if (!screenReflections()) push.slopeIndex[3] = 0xFFFFFFFFu;   // bez promienia po obrazie - same odbicia RT
     const bool rayTraced = reflectionRtPipeline_ != VK_NULL_HANDLE && renderer_->rayTracedReflectionsActive() &&
                            renderer_->bindRayTracingScene(cmd, reflectionRtLayout_, frameIndex);
     const uint32_t count = indexCount_ - coarseFirstIndex_;
     if (rayTraced) {
         drawMesh(cmd, reflectionRtPipeline_, reflectionRtLayout_, frameIndex, push, coarseFirstIndex_, count);
-    } else if (ssrEnabled_) {
+    } else if (screenReflections()) {
         drawMesh(cmd, reflectionPipeline_, pipelineLayout_, frameIndex, push, coarseFirstIndex_, count);
     }
     vkCmdEndRendering(cmd);
@@ -456,7 +461,13 @@ void OceanRenderer::render(VkCommandBuffer cmd, uint32_t frameIndex, const Rende
     // Tafla rysuje się zawsze, także gdy ostatnio nie było jej widać (zasłonięta kosztuje tylko wierzchołki) - inaczej
     // nie byłoby wiadomo, kiedy znowu się pokaże.
     vkCmdBeginQuery(cmd, visibilityPool_, frameIndex, 0);
-    drawMesh(cmd, pipeline_, pipelineLayout_, frameIndex, makePushConstants(view.cameraPosition, kLevelHalfCells), 0, coarseFirstIndex_);
+    // Do samego pytania wystarcza rzadsza siatka (4 x mniej trójkątów); zanim tafla się pokaże, zapytanie zauważy ją tak samo.
+    if (surfaceVisible_ || nearSurface(view.cameraPosition)) {
+        drawMesh(cmd, pipeline_, pipelineLayout_, frameIndex, makePushConstants(view.cameraPosition, kLevelHalfCells), 0, coarseFirstIndex_);
+    } else {
+        drawMesh(cmd, pipeline_, pipelineLayout_, frameIndex, makePushConstants(view.cameraPosition, kCoarseHalfCells), coarseFirstIndex_,
+                 indexCount_ - coarseFirstIndex_);
+    }
     vkCmdEndQuery(cmd, visibilityPool_, frameIndex);
     visibilityAsked_[frameIndex] = true;
 }

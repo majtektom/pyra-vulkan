@@ -226,7 +226,7 @@ Jak to działa (`object/ocean_renderer.cpp`, `object/ocean_waves.cpp`, shadery `
 
 Gdy wody nie widać (za wzgórzem, za plecami), pierwsze dwa kroki odpadają. Mówi o tym sama karta: wokół rysowania tafli jest
 zapytanie o widoczność (occlusion query), a jego wynik znamy po 3 klatkach. Tafla rysuje się więc zawsze - inaczej nie byłoby
-wiadomo, kiedy znowu ją widać.
+wiadomo, kiedy znowu ją widać - ale niewidoczna idzie rzadszą siatką, bo zapytaniu wystarcza jej kształt.
 
 * **Fale FFT (metoda Tessendorfa).** Morze to suma tysięcy fal z widma JONSWAP (wzór z pomiarów na
   Morzu Północnym: fala szczytowa i wysokość wynikają z wiatru i rozbiegu, a `gamma` wyostrza szczyt - fale są
@@ -272,7 +272,7 @@ wiadomo, kiedy znowu ją widać.
   w samą scenę.
 * **Światło**: słońce = pierwsze światło kierunkowe (`sceneLights[0]`, z cieniem z kaskad) - odblask GGX na falach;
   kolor toni oświetla słońce i światło nieba (`ambientLight`), więc nocą woda ciemnieje.
-* **Lampy** (`localLightsOnWater`): światła lokalne z klastra piksela, z zasięgiem, stożkiem i cieniem jak dla reszty
+* **Lampy** (`addLocalLightsOnWater`): światła lokalne z klastra piksela, z zasięgiem, stożkiem i cieniem jak dla reszty
   sceny. Dają odblask na falach (ten sam wzór co słońce - ścieżka światła od reflektora), rozświetlają toń i pianę.
 * **Szerokość odblasku słońca** rośnie z wiatrem: CPU podaje typowe nachylenie fal (`slopeDeviation`), a nachylenia,
   których nie widać w normalnej piksela (z daleka prawie wszystkie), trafiają do chropowatości GGX. Nachylenie ma górną
@@ -292,7 +292,7 @@ wiadomo, kiedy znowu ją widać.
   shader wychodzi przed odczytem map fal. Tafla czyta ten obraz (`push.displacementIndex.w`), a gdzie pewność
   < 1 - niebo z mapy otoczenia (IBL) z ograniczoną jasnością (tarczę słońca daje odblask GGX). `ENGINE_OCEAN_SSR=0`
   wyłącza SSR (samo niebo). Jasność odbitych lamp jest przycięta (`limitedSky`), bo odblask lampy
-  na wodzie liczy osobno `localLightsOnWater`. Promień ma 40 rosnących kroków i sięga ok. 4,6 km - odbijają się też dalekie góry.
+  na wodzie liczy osobno `addLocalLightsOnWater`. Promień ma 40 rosnących kroków i sięga ok. 4,6 km - odbijają się też dalekie góry.
 * **Odbicia RT w wodzie** (`Renderer::setRayTracedReflections`, `ENGINE_RT_REFLECTIONS=1`): SSR zna tylko to, co widać na
   ekranie, więc przy krawędziach kadru odbicie gaśnie, a góry za kadrem nie odbijają się wcale. Oceanu nie ma w G-Bufferze,
   dlatego zwykły przebieg odbić RT go nie obejmuje - promień w BVH śle sam shader pikseli przebiegu odbić

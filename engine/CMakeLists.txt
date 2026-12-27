@@ -66,6 +66,7 @@ add_library(engine3d SHARED
     render/renderer_gbuffer_pass.cpp
     render/renderer_deferred_pass.cpp
     render/renderer_tonemap.cpp
+    render/renderer_quality.cpp
     render/bloom.cpp
     render/final_pass.cpp
     render/ambient_occlusion.cpp
@@ -114,6 +115,7 @@ add_library(engine3d SHARED
     object/skybox_renderer.cpp
     object/sky_sun.cpp
     object/skydome_renderer.cpp
+    object/cloud_noise.cpp
     object/sky_atmosphere.cpp
     object/ocean_renderer.cpp
     object/ocean_spectrum.cpp
@@ -235,6 +237,8 @@ add_shader_bundle(
     skydome
     skydome.vert.slang=skydome.slang@vertexMain
     skydome.frag.slang=skydome.slang@fragmentMain
+    skydome_half.frag.slang=skydome.slang@fragmentHalf
+    skydome_upscale.frag.slang=skydome.slang@fragmentUpscale
     skydome_clouds.frag.slang=skydome.slang@fragmentClouds
     skydome_lut.comp.slang=skydome.slang@mainSkyLut
 )
@@ -326,6 +330,7 @@ add_shader_bundle(
     ao
     gtao.comp.slang=ao/gtao.slang@mainAo
     gtao_blur.comp.slang=ao/gtao.slang@mainBlur
+    gtao_half_depth.comp.slang=ao/gtao.slang@mainHalfDepth
 )
 
 # Śledzenie promieni (ray query, RayTracer - render/ray_tracer*.cpp): cienie, oświetlenie i odbicia RT.
@@ -363,6 +368,8 @@ add_shader_bundle(
 add_shader_bundle(
     fog
     fog_volume.comp.slang=fog/fog_volume.slang@main
+    fog_column_depth.comp.slang=fog/fog_volume.slang@mainColumnDepth
+    fog_column_spread.comp.slang=fog/fog_volume.slang@mainColumnSpread
     fog_composite.vert.slang=fog/fog_composite.slang@vertexMain
     fog_composite.frag.slang=fog/fog_composite.slang@fragmentMain
 )
@@ -412,4 +419,6 @@ target_link_libraries(engine3d
 )
 
 
-add_dependencies(engine3d text_overlay_shaders grid_shaders skybox_shaders default_shaders terrain_shaders particle_shaders sprite_shaders skydome_shaders ocean_shaders shadow_depth_shaders shadow_depth_skinned_shaders gbuffer_shaders deferred_shaders post_shaders gbuffer_skinned_shaders vegetation_shaders fog_shaders)
+# Wszystkie paczki shaderów (cel zbiorczy z ShaderBundles.cmake) - nowa paczka nie wymaga dopisania tutaj, a budowa jednego
+# przykładu nie zostawia starych plików .spv.
+add_dependencies(engine3d compile_shaders)

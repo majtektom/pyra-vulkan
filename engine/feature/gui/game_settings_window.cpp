@@ -122,6 +122,18 @@ GameSettingsWindow::GameSettingsWindow(GuiMgr& gui, Engine& engine, GameSettings
         if (Renderer* r = engine_.getRenderer()) r->setAntialiasing(on);
     });
 
+    // Jakość grafiki (cały poziom: rozdzielczość sceny, cienie, chmury, mgła, siatki) po prawej od rozdzielczości.
+    label(340, comboY[0] - 18, "Jakość grafiki");
+    comboQuality_ = new GuiComboBox(w, "graphics_quality", 340, comboY[0], 160);
+    for (const auto& name : GameSettings::graphicsQualityNames()) comboQuality_->addItem(name);
+    comboQuality_->setOnSelect([this](const std::string&) {
+        settings_.selectGraphicsQuality(comboQuality_->selectedIdx());
+        engine_.getRenderer()->setGraphicsQuality(static_cast<GraphicsQuality>(settings_.graphicsQuality));
+        engine_.getRenderer()->setShadowQuality(static_cast<ShadowQuality>(settings_.shadowQuality));
+        checkShadows_->setChecked(settings_.shadowsEnabled());
+        comboShadowQuality_->setSelected(settings_.shadowQuality);
+    });
+
     comboFps_ = new GuiComboBox(w, "fps", 12, comboY[2], 300);
     for (const char* s : {"Bez limitu", "30 FPS", "60 FPS", "120 FPS", "144 FPS"}) comboFps_->addItem(s);
     comboFps_->setOnSelect([this](const std::string&) {
@@ -218,12 +230,14 @@ void GameSettingsWindow::sync() {
     checkHdr_->setChecked(engine_.getRenderer() && engine_.getRenderer()->hdrOutputActive());
     checkAntialiasing_->setChecked(engine_.getRenderer() ? engine_.getRenderer()->antialiasing() : settings_.antialiasing);
     comboShadowQuality_->setSelected(std::clamp(settings_.shadowQuality, 0, 3));
+    if (engine_.getRenderer()) comboQuality_->setSelected(static_cast<int>(engine_.getRenderer()->graphicsQuality()));
     comboPresent_->setSelected(settings_.presentMode);
     for (int i = 0; i < 5; ++i) {
         if (kFpsLimits[i] == settings_.fpsLimit) comboFps_->setSelected(i);
     }
     // Rozdzielczość: najbliższa z listy względem aktualnego okna.
     Renderer* r = engine_.getRenderer();
+    if (!r) return;
     int best = 0;
     long bestDiff = -1;
     for (size_t i = 0; i < resolutions_.size(); ++i) {

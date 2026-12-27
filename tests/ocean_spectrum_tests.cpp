@@ -1,8 +1,11 @@
 // Testy widma fal oceanu (object/ocean_spectrum.h): stan morza z wiatru, rozkład kierunków, gotowe amplitudy.
 #include "object/ocean_spectrum.h"
 
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdio>
+#include <vector>
 
 using namespace engine3d;
 
@@ -98,6 +101,51 @@ void amplitudes() {
     check(cascadesFit(lengths, sea.peakLength) && !cascadesFit(lengths, sea.peakLength * 8.0f), "dobór łat");
 }
 
+// Odwrotna FFT z ocean_fft.slang przepisana na CPU krok po kroku (inverseFftShared + butterfly4): 256 próbek w czterech krokach
+// radix-4 po odwróceniu kolejności bitów. Zmiana algorytmu w shaderze = zmiana tutaj; test sprawdza wzory, nie sam shader.
+std::vector<std::complex<double>> shaderInverseFft(const std::vector<std::complex<double>>& input) {
+    constexpr unsigned kLog2Size = 8, kSize = 1u << kLog2Size;
+    using Complex = std::complex<double>;
+    std::vector<Complex> line(kSize);
+    for (unsigned i = 0; i < kSize; ++i) {
+        unsigned reversed = 0;
+        for (unsigned bit = 0; bit < kLog2Size; ++bit) reversed |= ((i >> bit) & 1u) << (kLog2Size - 1u - bit);
+        line[reversed] = input[i];
+    }
+    for (unsigned stage = 0; stage < kLog2Size; stage += 2) {
+        for (unsigned thread = 0; thread < kSize / 4; ++thread) {
+            const unsigned quarter = 1u << stage;
+            const unsigned pos = thread & (quarter - 1u);
+            const unsigned i0 = ((thread >> stage) << (stage + 2u)) + pos;
+            const std::array<unsigned, 4> at{i0, i0 + quarter, i0 + 2 * quarter, i0 + 3 * quarter};
+            const Complex w = std::polar(1.0, 2.0 * 3.14159265358979 * pos / (4.0 * quarter));
+            const Complex t1 = line[at[1]] * w * w, t3 = line[at[3]] * w * w;
+            const Complex b0 = line[at[0]] + t1, b1 = line[at[0]] - t1;
+            const Complex b2 = (line[at[2]] + t3) * w, b3 = Complex(0.0, 1.0) * ((line[at[2]] - t3) * w);
+            line[at[0]] = b0 + b2;
+            line[at[1]] = b1 + b3;
+            line[at[2]] = b0 - b2;
+            line[at[3]] = b1 - b3;
+        }
+    }
+    return line;
+}
+
+// Wynik FFT shadera = zwykła suma fal h(k) e^(ikx) (wolna, ale oczywista).
+void inverseFft() {
+    constexpr int n = 256;
+    std::vector<std::complex<double>> input(n);
+    for (int i = 0; i < n; ++i) input[size_t(i)] = {std::sin(i * 12.9898), std::cos(i * 78.233)};
+    const auto fast = shaderInverseFft(input);
+    double worst = 0.0;
+    for (int x = 0; x < n; ++x) {
+        std::complex<double> sum;
+        for (int k = 0; k < n; ++k) sum += input[size_t(k)] * std::polar(1.0, 2.0 * 3.14159265358979 * ((k * x) % n) / n);
+        worst = std::max(worst, std::abs(sum - fast[size_t(x)]));
+    }
+    check(worst < 1e-8, "FFT radix-4 zgodna z sumą fal");
+}
+
 }  // namespace
 
 // Testy widma fal oceanu - bez okna i GPU.
@@ -105,6 +153,7 @@ int main() {
     seaStates();
     spreading();
     amplitudes();
+    inverseFft();
     std::printf("ocean_spectrum_tests: %s (błędów: %d)\n", failures == 0 ? "OK" : "BŁĘDY", failures);
     return failures == 0 ? 0 : 1;
 }

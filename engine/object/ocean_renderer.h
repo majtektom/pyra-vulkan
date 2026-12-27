@@ -59,6 +59,7 @@ private:
     struct PushConstants;
     void createPipelines();
     void destroyPipelines();
+    [[nodiscard]] bool screenReflections() const;
     void ensureReflectionTargets();
     void advanceAnimation();
     void readVisibility(uint32_t frameIndex);

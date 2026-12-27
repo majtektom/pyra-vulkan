@@ -30,6 +30,12 @@ private:
     VkShaderModule module_ = VK_NULL_HANDLE;
 };
 
+// Numery stałych specjalizacji = [[vk::constant_id]] w shared/frame/shader_variant.slang (opis przy nich).
+inline constexpr uint32_t kShaderConstantRareLighting = 0;
+inline constexpr uint32_t kShaderConstantNightSky = 1;
+inline constexpr uint32_t kShaderConstantFinalRareModes = 2;
+inline constexpr uint32_t kShaderConstantFinalUpscale = 3;
+
 /**
  * @brief Tryb mieszania kolorów jednego celu renderowania.
  *
@@ -69,6 +75,9 @@ public:
 
     // Etap shadera (moduł musi żyć do wywołania build()).
     GraphicsPipelineBuilder& shader(VkShaderStageFlagBits stage, VkShaderModule module, const char* entry);
+    // Stała specjalizacji shadera pikseli (kShaderConstant*, shared/frame/shader_variant.slang): sterownik buduje potok od razu
+    // z tą wartością i wyrzuca zbędne gałęzie. Bez wywołania obowiązuje wartość domyślna z shadera.
+    GraphicsPipelineBuilder& fragmentConstant(uint32_t id, bool value);
     // Najczęstsza para: vertex + fragment z punktami wejścia vertexMain / fragmentMain.
     GraphicsPipelineBuilder& shaders(VkShaderModule vert, VkShaderModule frag);
 
@@ -117,6 +126,8 @@ public:
 
 private:
     std::vector<VkPipelineShaderStageCreateInfo> stages_;
+    std::vector<VkSpecializationMapEntry> constantEntries_;
+    std::vector<VkBool32> constantValues_;
     std::vector<VkVertexInputBindingDescription> bindings_;
     std::vector<VkVertexInputAttributeDescription> attributes_;
     VkPipelineInputAssemblyStateCreateInfo inputAssembly_{};
@@ -138,6 +149,9 @@ void setFragmentShadingRateEnabled(bool enabled);
 // (SkydomeRenderer). Same potoki powstają przy starcie - to tylko wybór, którym rysować.
 void setCoarseShadingActive(bool active);
 [[nodiscard]] bool coarseShadingActive();
+// Czy gładkie tło wolno liczyć zgrubnie (ENGINE_VRS, przełącznik w panelu) - bez względu na to, czy karta ma VRS. Bez niego
+// dodatek może policzyć je sam w połowie rozdzielczości (SkydomeRenderer::beforeLighting).
+[[nodiscard]] bool coarseShadingWanted();
 
 /**
  * @brief Układ potoku (pipeline layout): jakie sety deskryptorów i jaki zakres push constants widzi shader.
