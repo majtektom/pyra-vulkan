@@ -590,7 +590,7 @@ float4 fragmentMain(FragmentInput input, float4 fragCoord : SV_Position) : SV_Ta
     const float3 V = toCamera / max(distanceToCamera, 0.0001);
 
     // Kolejność nie jest przypadkowa: składniki koloru trafiają do result od razu po policzeniu, żeby naraz żyło jak najmniej liczb -
-    // tylko wtedy karta zmieści w rejestrach 16 pikseli (doc/09 rozdz. 12b). Najpierw cienie słońca i lamp: potrzebują samego położenia.
+    // tylko wtedy karta zmieści w rejestrach 16 pikseli (doc/2_renderer/14_wydajnosc.md). Najpierw cienie słońca i lamp: potrzebują samego położenia.
     const float3 up = float3(0.0, 1.0, 0.0);
     const PointShadows shadows = shadowsForLighting(globalShadowMap, globalShadowSampler, input.worldPos, up, true);
 

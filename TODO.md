@@ -3,7 +3,7 @@
 Wewnętrzny backlog zadań technicznych. `[ ]` = do zrobienia. Historia
 wykonanych prac jest w [changelog.md](changelog.md), a dokumentacja użytkownika
 w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
-[doc/26_ograniczenia_i_plan.md](doc/26_ograniczenia_i_plan.md)).
+[doc/6_praktyka/04_ograniczenia_i_plan.md](doc/6_praktyka/04_ograniczenia_i_plan.md)).
 
 ---
 
@@ -18,18 +18,15 @@ w [doc/README.md](doc/README.md) (zbiorczo ograniczenia i plan:
   (1024) zgłasza wyjątek, ale zwolnione tekstury nie oddają slotów
   (`renderer_textures.cpp`, `renderer_impl.h`).
 - [x] Ocean nie zapisuje głębi — nad wodą mgła liczyła się do dna/nieba; mgła wolumetryczna kończy teraz promień
-  na powierzchni wody (`fog_composite.hlsl`). Zostaje: obiekty przezroczyste nad wodą rysowane są PRZED oceanem,
+  na powierzchni wody (`fog_composite.slang`). Zostaje: obiekty przezroczyste nad wodą rysowane są PRZED oceanem,
   a ocean (bez mieszania, z kopii sceny sprzed przezroczystych) je zamalowuje - do sprawdzenia przy dymie nad morzem.
 - [x] Skydome to wycinek kuli — niebo jest teraz trójkątem na cały ekran (bez siatki kopuły).
 - [ ] Ścieżki `bin/assets/...` zależą od katalogu roboczego — dodać ścieżkę
   bazową z `SDL_GetBasePath`.
 - [ ] Upload tekstur — jeden command buffer zamiast osobnego submitu na każdą
   teksturę (partia uploadów przez kolejkę transferową).
-- [ ] Ostrzeżenia kompilatora — dodać `-Wall -Wextra` w
-  `cmake/ProjectSettings.cmake`; w Debug opcjonalnie ASan/UBSan.
-- [ ] Shadery HLSL kompiluje `glslangValidator` (gdy brak `dxc`); nie obsługuje
-  części atrybutów `[[vk::...]]`. `dxc` jest opcjonalny — doprecyzować
-  wymagania w komentarzach/CMake.
+- [x] Ostrzeżenia kompilatora (`-Wall -Wextra`) i sanitizery (`-DENGINE3D_SANITIZE=address|thread`).
+- [x] Kompilacja shaderów: wszystkie w Slangu (`slangc`), bez `dxc` i `glslangValidator`.
 
 ### Logika i synchronizacja
 

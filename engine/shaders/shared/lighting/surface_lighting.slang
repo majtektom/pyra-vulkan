@@ -71,7 +71,7 @@ float3 shadeSurface(SurfaceData s, Texture2DArray<float> shadowMap, SamplerCompa
     const float subsurface = saturate(s.subsurface);
 
     // Wszystko, co nie zależy od pojedynczych świateł, dodajemy do jednej sumy PRZED pętlą, a kolejność jest dobrana tak, żeby naraz
-    // żyło jak najmniej liczb: od tego zależy, czy karta zmieści w rejestrach 16 pikseli (pomiar: doc/09 rozdz. 12b).
+    // żyło jak najmniej liczb: od tego zależy, czy karta zmieści w rejestrach 16 pikseli (pomiar: doc/2_renderer/14_wydajnosc.md).
     // Bez obcinania do 1: scena jest w HDR (R16G16B16A16_SFLOAT), jasne miejsca (słońce w metalu, ogień)
     // zachowują jasność do mgły, mieszania przezroczystych i tonemapowania (post/tonemap.slang) - dopiero ono
     // zamienia ją na kolor ekranu. max(0) na końcu - bez ujemnych wartości z przybliżeń BRDF.

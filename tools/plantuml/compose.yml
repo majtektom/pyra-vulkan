@@ -1,0 +1,12 @@
+# Lokalny serwer PlantUML: rysuje diagramy z dokumentacji w podglądzie Markdown (VS Code, rozszerzenie jebbs.plantuml)
+# i przy budowaniu PDF (tools/build_docs.py). Nic nie wychodzi poza ten komputer - port słucha tylko na 127.0.0.1.
+#
+#   docker compose -f tools/plantuml/compose.yml up -d      uruchom (wstaje też sam po restarcie komputera)
+#   docker compose -f tools/plantuml/compose.yml down       wyłącz
+name: engine3d-plantuml
+services:
+  plantuml:
+    image: plantuml/plantuml-server:jetty-v1.2026.10
+    ports:
+      - "127.0.0.1:8765:8080"
+    restart: unless-stopped

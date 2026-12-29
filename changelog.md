@@ -1,6 +1,11 @@
 # changelog
 
 ## 1.2
+- Dokumentacja silnika ułożona od nowa jako kurs: działy `doc/1_podstawy`, `2_renderer`, `3_swiat`, `4_fizyka`, `5_gra`, `6_praktyka` i `osadnicy` zamiast 34 numerowanych plików.
+  Rozdziały o mechanizmach mówią, co daje dana funkcja, jak działa (wzory, diagramy, kod), dlaczego wybrano to rozwiązanie zamiast innych, jakie ma granice i jak je samemu sprawdzić. Nowe osobne
+  rozdziały mają m.in. deferred, światła w klastrach, PBR, cienie, światło otoczenia, HDR, śledzenie promieni, odrzucanie i instancing, poziomy szczegółów, wydajność, animacja i poszczególne części fizyki.
+  `doc/README.md`: spis, ścieżki nauki i tabela wszystkich funkcji; `doc/6_praktyka/01_budowanie.md`: wszystkie zmienne `ENGINE_*`.
+  Cała dokumentacja w jednym PDF: `cmake --build build --target docs` (`tools/build_docs.py`). Diagramy PlantUML rysuje lokalny serwer w Dockerze (`tools/plantuml/compose.yml`), w podglądzie VS Code i w PDF; test `docs_check` pilnuje odnośników.
 - Jakość grafiki na słabszym sprzęcie: lista "Jakość grafiki" (Niska / Średnia / Wysoka) w ustawieniach gier i w panelu F6, na starcie dobierana do
   karty (`render/graphics_quality.h`, `Renderer::setGraphicsQuality`, `ENGINE_QUALITY`, `ENGINE_RENDER_SCALE`). Niższy poziom rysuje scenę w mniejszej
   rozdzielczości (GUI zostaje ostre), z prostszymi chmurami, rzadszą siatką mgły, słabszymi cieniami i rzadszymi siatkami; Niska jest bez GTAO,
@@ -140,7 +145,7 @@
     `windSpeed`, `windDirection`, `windFetch`, `waveHeightScale`, `peakEnhancement`, `waveSpeed`, `waterClarity`,
     `breakingFoam` (domyślnie 0 - piana tylko przy brzegu). W trakcie gry: `OceanRenderer::setConfig`, `setReflectionsEnabled`.
   - Koszt GPU (RTX 3060 Ti): Osadnicy, kamera 700 m - fale 0,11 + odbicia 0,06 + tafla 0,27 = ok. 0,45 ms; pod wodą
-    ok. 0,2 ms. Usunięte nieużywane tekstury `assets/woda`. Opis w doc/21 (rozdz. 4).
+    ok. 0,2 ms. Usunięte nieużywane tekstury `assets/woda`. Opis w `doc/3_swiat/06_ocean.md`.
 - Silnik, poprawione błędy (każdy z testem, jeśli da się go sprawdzić bez okna):
   - Test zasłonięcia mógł ukryć widoczny obiekt, gdy kamera patrzyła prawie w bok (ogniskowa liczona była z jednego
     elementu macierzy, zależnego od obrotu).

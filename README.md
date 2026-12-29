@@ -72,20 +72,19 @@ Plan i opis kodu: `examples/14_imperium/doc/`.
 ## Dokumentacja
 
 **[doc/README.md](doc/README.md)** — dokumentacja modułów, opis API,
-lekcje mechanizmów i algorytmów oraz diagramy PlantUML.
+lekcje mechanizmów i algorytmów oraz diagramy.
+Wersja PDF: `cmake --build build --target docs` → `dist/dokumentacja-engine3d.pdf`.
 
 Najważniejsze punkty wejścia:
 
-* [architektura silnika](doc/01_architektura.md)
-* [Vulkan od podstaw: swapchain, bariery, bindless](doc/27_vulkan_od_podstaw.md)
-* [algorytmy silnika i ich uzasadnienie](doc/29_algorytmy_silnika.md)
-* [pierwsza gra / przewodnik po przykładach](doc/23_przyklady.md)
-* [gra Osadnicy](doc/25_settlers.md)
-* [algorytmy Osadników, w tym pamięć wyników Dijkstry](doc/28_settlers_algorytmy.md)
-* [architektura ekonomii i AI: SOLID i rozszerzanie gry](doc/31_settlers_architektura_ekonomii.md)
-* [audyt dokumentacji i kolejność nauki](doc/30_audyt_dokumentacji.md)
-* [znane ograniczenia i plan](doc/26_ograniczenia_i_plan.md)
-* [rozwiązywanie problemów](doc/24_rozwiazywanie_problemow.md)
+* [podstawy](doc/1_podstawy/01_architektura.md): architektura, [Vulkan od zera](doc/1_podstawy/02_vulkan_od_podstaw.md), scena, zasoby
+* [renderer](doc/2_renderer/02_przebiegi_klatki.md): deferred, klastry świateł, PBR, cienie, śledzenie promieni, HDR, [wydajność](doc/2_renderer/14_wydajnosc.md)
+* [świat](doc/3_swiat/01_teren.md): teren, modele, animacja, niebo, ocean, mgła, cząstki
+* [fizyka](doc/4_fizyka/01_lekcja_ciala_sztywne.md): lekcja od zera, kolizje, solver, tkaniny, kruszenie
+* [gra](doc/5_gra/01_gui.md): GUI, tekst, dźwięk, nawigacja
+* [praktyka](doc/6_praktyka/02_przyklady.md): pierwsza gra, [budowanie](doc/6_praktyka/01_budowanie.md), [rozwiązywanie problemów](doc/6_praktyka/03_rozwiazywanie_problemow.md), [ograniczenia i plan](doc/6_praktyka/04_ograniczenia_i_plan.md)
+* [Osadnicy](doc/osadnicy/01_gra.md): zasady gry, [algorytmy](doc/osadnicy/02_algorytmy.md), [architektura ekonomii i AI](doc/osadnicy/03_architektura_ekonomii.md)
+* [słownik pojęć](doc/slownik.md)
 
 ## Licencja
 

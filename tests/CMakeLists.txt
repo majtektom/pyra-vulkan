@@ -146,6 +146,8 @@ add_test(NAME benchmark_tests COMMAND benchmark_tests)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
     add_test(NAME layers_check COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_layers.py)
+    # Odnośniki między rozdziałami dokumentacji.
+    add_test(NAME docs_check COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/build_docs.py check)
 endif()
 
 # Pliki glTF: typy liczb, układ na przemian, animacje, uszkodzone pliki - bez okna i GPU.

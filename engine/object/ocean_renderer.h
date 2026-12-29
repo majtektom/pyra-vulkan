@@ -17,7 +17,7 @@ namespace engine3d {
 
 class Renderer;
 
-// Ocean (doc/21 rozdz. 4): fale FFT (OceanWaves, liczone w preRender), odbicia sceny w połowie rozdzielczości
+// Ocean (doc/3_swiat/06_ocean.md): fale FFT (OceanWaves, liczone w preRender), odbicia sceny w połowie rozdzielczości
 // (afterSceneCopy) i tafla rysowana po przezroczystych (render) - shader ocean/ocean.slang.
 class OceanRenderer : public IRenderFeature {
 public:

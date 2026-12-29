@@ -15,7 +15,7 @@
  *   ray_tracer.cpp         - tworzenie/niszczenie potoków i obrazów, przełączniki, wspólne parametry przebiegów
  *   ray_tracer_scene.cpp   - BVH sceny co klatkę (BLAS siatek, skinning postaci, TLAS), wycofywanie struktur
  *   ray_tracer_passes.cpp  - przebiegi: cienie (ostre/miękkie), oświetlenie RT, odbicia RT
- * Połączenie z rendererem: renderer_raytracing.cpp. Opis metod: doc/09 rozdz. 12a.
+ * Połączenie z rendererem: renderer_raytracing.cpp. Opis metod: doc/2_renderer/09_sledzenie_promieni.md.
  */
 #include "core/function_ref.h"
 #include "core/math.h"

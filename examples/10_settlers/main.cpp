@@ -33,7 +33,7 @@
  *
  * Include zawsze z katalogiem warstwy: #include "rules/settlers_defs.h".
  *
- * Przepływ jednej klatki (simulate -> present) krok po kroku: doc/32_settlers_przeplyw_klatki.md.
+ * Przepływ jednej klatki (simulate -> present) krok po kroku: doc/osadnicy/04_przeplyw_klatki.md.
  *
  * Elementy silnika użyte w przykładzie:
  *  - RtsCameraController (kamera strategiczna), screenPointToRay / worldToScreen (picking),

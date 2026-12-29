@@ -18,6 +18,12 @@ enable_testing()
 
 add_custom_target(compile_shaders ALL)
 
+# Dokumentacja w PDF: cmake --build build --target docs -> dist/dokumentacja-engine3d.pdf (nie wchodzi do zwykłego budowania).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_custom_target(docs COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/build_docs.py USES_TERMINAL)
+endif()
+
 add_subdirectory(engine)
 add_subdirectory(examples)
 

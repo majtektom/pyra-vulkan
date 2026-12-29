@@ -46,7 +46,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   SDL3_image; OGG zostaje na stb_vorbis, bo SDL3_sound/SDL3_mixer nie ma w pakietach Ubuntu). Nie budować paczki na
   hoście: glibc Fedory jest za nowa dla Ubuntu.
 - Projekt buduje się bez ostrzeżeń (`-Wall -Wextra`). Sanitizery: `-DENGINE3D_SANITIZE=address|thread` w osobnym katalogu budowania
-  (doc/22); `thread` tylko dla testów bez okna.
+  (doc/6_praktyka/01_budowanie.md); `thread` tylko dla testów bez okna.
 - Awaria programu: raport w `crash/<program>_<data>.log` (miejsce awarii plik:linia, stos, ostatnie wpisy logu) -
   zacznij od niego; test raportu: `ENGINE_CRASH_TEST=segv|abort|throw`. `-Werror=format`: argumenty printf muszą
   pasować do formatu (`Ref<T>` -> `.get()`).
@@ -99,7 +99,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   światło otoczenia (`s.ao`). Promień w jednostkach świata - gra ustawia `Renderer::setAmbientOcclusion(true, promień,
   siła)` do swojej skali (08_game 8, domyślnie 3); próbki czytają małą kopię głębokości (`mainHalfDepth`), nie G-Buffer; `ENGINE_AO=0`, `ENGINE_AO_RADIUS/STRENGTH` (wygrywają z grą),
   `ENGINE_AO_DEBUG=1` - samo AO (materiał x GTAO; podgląd panelu F6). Punkty wejścia compute mają nazwy funkcji HLSL (`pName` = "mainAo", nie "main").
-- Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/09 rozdz. 12a): podsystem `RayTracer` (`render/ray_tracer.h` -
+- Śledzenie promieni (ray query, opcjonalne - `rayTracingSupported()`; doc/2_renderer/09_sledzenie_promieni.md): podsystem `RayTracer` (`render/ray_tracer.h` -
   własne potoki, obrazy i BVH; renderer trzyma go jako `unique_ptr` (`renderer_impl.h` tylko go zapowiada), podaje mu `RtFrameInputs`
   i wpisuje wyniki do bindless w `renderer_raytracing.cpp` - numery bindless `rtSlots_` ustala raz `createRayTracing`; poza nimi
   nie dopisywać pól RT do `RendererImpl`): `ray_tracer_scene.cpp` buduje
@@ -118,7 +118,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   to rzadsza siatka CPU - o trafieniu terenu decyduje `acceptCandidate` (`rt_common.slang`, `terrainHeightAt`), w odbiciach `terrainCrossing` (szuka przecięcia z mapą
   wysokości - samo odrzucanie punktów nad terenem zostawia dziury). Dodatek śledzący promienie we własnym shaderze pikseli:
   `Renderer::rayTracingSceneSetLayout` (set 1) + `bindRayTracingScene`.
-- Słabsza karta (Intel Gen9; doc/09 rozdz. 12b): kod rzadkich trybów w shaderach pod stałą specjalizacji (`shared/frame/shader_variant.slang`,
+- Słabsza karta (Intel Gen9; doc/2_renderer/14_wydajnosc.md): kod rzadkich trybów w shaderach pod stałą specjalizacji (`shared/frame/shader_variant.slang`,
   `GraphicsPipelineBuilder::fragmentConstant`), nie pod samym `if` od UBO - inaczej shader liczy 8 zamiast 16 pikseli naraz; nowy rzadki tryb
   oświetlenia = `kRareLightingModes` + `rareLightingActive()` (z podglądów F6 tylko `isSurfaceDebugView`) (materiały: drugi wariant kompiluje się w tle, `MaterialCompiler` - `buildPipeline` czyta tylko kopię `BuildSettings`; nowy shader bez świateł dopisać w `hasLightingVariants`), przebiegu końcowego = `kFinalRareModes` (`FinalPass`). Oświetlenie i woda mieszczą się w 16 pikselach
   dzięki kolejności: cienie PRZED pętlą świateł (`shadowsForLighting` -> `shadowOfLight`, w UBO `shadowedLight*`), składniki światła od razu do jednej sumy - nie czytać map cieni w pętli i po zmianie
@@ -154,7 +154,7 @@ cmake --build build -j11          # cały projekt (silnik, shadery, przykłady)
   mapa `fog.lightGlow`, `ENGINE_FOG_LIGHTS=<siła>|0`; plastry froxeli w odległości t^2 x zasięg (zmiana rozkładu =
   `fog_volume.slang` i `fog_composite.slang` razem). `VK_KHR_robustness2`: `ENGINE_ROBUSTNESS=0|1|2` (domyślnie 1 -
   obrazy i puste deskryptory, 2 - też bufory).
-- Jakość grafiki (`render/graphics_quality.h`, `renderer_quality.cpp`, doc/09): `Renderer::setGraphicsQuality(Low|Medium|High)` ustawia cały
+- Jakość grafiki (`render/graphics_quality.h`, `renderer_quality.cpp`, doc/2_renderer/14_wydajnosc.md): `Renderer::setGraphicsQuality(Low|Medium|High)` ustawia cały
   `GraphicsQualityPreset` (skala rozdzielczości sceny, chmury, siatka mgły, LOD, teselacja terenu, pozwolenie na GTAO/bloom/SSR wody) i cienie;
   własna mieszanka - `setQualityPreset`. Start: `recommendedQuality()` wg karty (zintegrowana - Low). High = pełny obraz, nic nie obcina.
   Zmiana skali/VSync przed pierwszą klatką czeka na nią (`requestSwapChainRebuild` - jedna przebudowa na start), ten sam preset drugi raz nic nie robi.
@@ -225,7 +225,11 @@ Mgła: dwie osobne - odległościowa `Renderer::setFogEnabled` i wolumetryczna z
 najdalszego widocznego punktu kolumny - `IRenderFeature::beforeLighting`, liczba plasterków to stała `kFroxelSlices`, bo `GetDimensions` obrazu 3D zawiesiło Intela Gen9; czytają mapę cieni słońca = promienie słońca, `ENGINE_FOG_SHADOWS=0` wyłącza; pas przy ziemi,
 doliny; stan zostaje po zmianie mapy). 08_game: osobne ptaszki w ustawieniach, `GAME08_NOFOG=1` / `GAME08_NOVFOG=1`.
 
-Dokumentacja architektury: `doc/README.md` … `doc/33_fizyka.md` (lekcja fizyki). Historia zmian: `changelog.md`.
+Dokumentacja (spis i ścieżki nauki: `doc/README.md`): `doc/1_podstawy`, `2_renderer`, `3_swiat`, `4_fizyka`, `5_gra`, `6_praktyka`, `osadnicy`, słownik `doc/slownik.md`. Rozdział o mechanizmie mówi: co daje,
+jak działa, dlaczego tak (z odrzuconymi metodami), jak sprawdzić - nowa funkcja silnika = taki opis w swoim rozdziale i wiersz w tabeli w `doc/README.md`. Tabela wszystkich zmiennych `ENGINE_*`: `doc/6_praktyka/01_budowanie.md`.
+PDF: `cmake --build build --target docs` (`tools/build_docs.py`). Diagramy: bloki ```plantuml w tekście (bez plików SVG), rysuje je lokalny serwer w Dockerze
+(`tools/plantuml/compose.yml`, port 8765, `.vscode/settings.json`). Test `docs_check` sprawdza odnośniki.
+Historia zmian: `changelog.md`.
 Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z kodem) - nowy kod też; brakujące opisy:
 `python3 tools/doc_audit.py <katalog>` (stan 100%).
 
@@ -273,7 +277,7 @@ Każda funkcja ma komentarz "co i po co" (dla uczącej się osoby, sprawdzony z 
   dla przebiegów RT), `layer_brdf.slang` (opalizacja, meszek), `sun_shadow.slang`, `surface_debug.slang` (podglądy F6). Obiekty nieprzezroczyste (też teren - `MaterialCompiler::writesGBuffer`) zapisują
   G-Buffer, oświetlenie liczy raz deferred; przezroczyste i woda wołają te same funkcje. NIE kopiować oświetlenia
   ani cbuffer do shaderów - nowy efekt świetlny dopisuje się w `surface_lighting.slang`.
-- Ocean (`ocean/ocean.slang`, `object/ocean_renderer.cpp`, doc/21 rozdz. 4): fale FFT Tessendorfa (`OceanWaves`,
+- Ocean (`ocean/ocean.slang`, `object/ocean_renderer.cpp`, doc/3_swiat/06_ocean.md): fale FFT Tessendorfa (`OceanWaves`,
   `object/ocean_waves.cpp`, compute `ocean/ocean_fft.slang` + mipmapy `ocean_mips.slang` w `preRender`; 3 kaskady 256 x 256,
   obrazy w GENERAL w bindless `ocean_displacement0..2`/`ocean_slope0..2` - shader wierzchołków czyta bindless, binding 1 ma
   etap VERTEX). Siatka: 9 zagnieżdżonych poziomów wokół kamery (`appendOceanGrid`), węzły w stałych punktach świata i płynne
@@ -430,7 +434,7 @@ Testy UI: scenariusz `app_tests.cpp`, testy symulacji w `tests_economy/military/
 świecie - test sam przygotowuje warunki i sprząta), dostęp do prywatnych części `World` tylko przez `world_test_access.h`
 (nie dopisywać metod `...Public` do `World`).
 Testy bez okna: `cmake --build build --target settlers_economy_tests` i `ctest --test-dir build --output-on-failure`.
-Przewodnik po odpowiedzialnościach: `doc/31_settlers_architektura_ekonomii.md`.
+Przewodnik po odpowiedzialnościach: `doc/osadnicy/03_architektura_ekonomii.md`.
 Panel budowy to `GuiToolbar` z silnika (`app_buildbar.cpp` dostarcza tylko ikony i treść kart).
 Zasada: elementy przydatne innym grom (GUI, ustawienia, szum, matematyka) trafiają do `engine/`, a nie do przykładu.
 Zapis gry (`world_save.cpp`, `app_save.cpp`): nowe pole stanu w Building/Unit/Flag/Road/FactionState = dopisać je

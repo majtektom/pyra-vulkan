@@ -6,6 +6,8 @@
   "C_Cpp.default.compilerPath": "/usr/bin/g++",
   "C_Cpp.default.intelliSenseMode": "linux-gcc-x64",
   "C_Cpp.default.cppStandard": "c++20",
+  "plantuml.render": "PlantUMLServer",
+  "plantuml.server": "http://localhost:8765",
   "clangd.arguments": [
     "--compile-commands-dir=${workspaceFolder}/build"
   ]

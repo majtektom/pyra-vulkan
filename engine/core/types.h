@@ -409,7 +409,7 @@ struct OceanWind {
     float fetchKm = 100.0f;           // rozbieg: droga wiatru nad wodą [km] - 5 jezioro, 100 morze, 500+ otwarty ocean
 };
 
-// Konfiguracja renderingu powierzchni wody (Ocean, object/ocean_renderer.h; opis w doc/21 rozdz. 4).
+// Konfiguracja renderingu powierzchni wody (Ocean, object/ocean_renderer.h; opis w doc/3_swiat/06_ocean.md).
 struct OceanConfig {
     bool enabled = false;
     float waterLevel = -8.0f;      // wysokość spokojnej wody

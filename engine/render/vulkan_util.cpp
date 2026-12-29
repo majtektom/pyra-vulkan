@@ -196,6 +196,7 @@ float requestedAnisotropy(TextureFilter filter) {
 
 }
 
+// Sampler tekstury: tłumaczy filtr i sposób powtarzania z silnika na ustawienia Vulkana (filtrowanie, mipmapy, anizotropia w granicach karty).
 VkSampler createSampler(VkDevice device, VkPhysicalDevice physicalDevice, uint32_t mipLevels, TextureFilter filter, AddressMode addressMode) {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
