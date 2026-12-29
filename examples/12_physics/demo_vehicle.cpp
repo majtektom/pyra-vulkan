@@ -78,6 +78,7 @@ void PhysicsDemo::removeVehicle() {
     for (Entity* e : wheelEntities_) scene_->removeEntity(e);
     wheelEntities_.clear();
     vehicleMode_ = false;
+    applyPadLayout();
     car_ = Vehicle{};
 }
 
@@ -85,6 +86,7 @@ void PhysicsDemo::removeVehicle() {
 void PhysicsDemo::toggleVehicle() {
     if (!physics_.valid(car_.chassis())) return;
     vehicleMode_ = !vehicleMode_;
+    applyPadLayout();
     if (characterMode_) toggleCharacter();
     if (!vehicleMode_) {
         car_.setInput(0.0f, 0.0f, 1.0f, true);   // wysiadając zaciągamy ręczny
@@ -100,10 +102,12 @@ void PhysicsDemo::updateVehicle(float dt) {
         throttle = testThrottle_;
         steer = testSteer_;
     } else {
-        if (engine_.actionDown(FlyCamera::kMoveForward)) throttle += 1.0f;
-        if (engine_.actionDown(FlyCamera::kMoveBackward)) throttle -= 1.0f;
-        if (engine_.actionDown(FlyCamera::kMoveLeft)) steer += 1.0f;
-        if (engine_.actionDown(FlyCamera::kMoveRight)) steer -= 1.0f;
+        // Pad: RT gaz, LT hamulec i wsteczny, lewa gałka skręca (gałka w przód nie daje gazu - przeszkadzałaby w skręcaniu).
+        throttle = in.gamepad.axis(PadAxis::RT) - in.gamepad.axis(PadAxis::LT);
+        if (in.keys[SDL_SCANCODE_W]) throttle += 1.0f;
+        if (in.keys[SDL_SCANCODE_S]) throttle -= 1.0f;
+        throttle = std::clamp(throttle, -1.0f, 1.0f);
+        steer = engine_.actionValue(FlyCamera::kMoveLeft) - engine_.actionValue(FlyCamera::kMoveRight);
     }
     // S przy jeździe do przodu hamuje, a dopiero po zatrzymaniu włącza wsteczny.
     const float speed = car_.forwardSpeed(physics_);

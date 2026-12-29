@@ -171,3 +171,8 @@ if(ENGINE3D_HAS_TTF)
     target_link_libraries(gui_text_tests PRIVATE engine3d PkgConfig::SDL3_TTF)
     add_test(NAME gui_text_tests COMMAND gui_text_tests WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
+
+# Pad: układ przycisków, kursor z gałki, podłączanie w trakcie gry (wirtualny pad SDL, bez okna)
+add_executable(gamepad_tests gamepad_tests.cpp)
+target_link_libraries(gamepad_tests PRIVATE engine3d)
+add_test(NAME gamepad_tests COMMAND gamepad_tests)

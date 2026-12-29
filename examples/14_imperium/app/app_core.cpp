@@ -130,6 +130,41 @@ void ImperiumApp::setupInput() {
     map.bindKey(kActLoad, SDL_SCANCODE_F8);
     map.bindKey(kActRotL, SDL_SCANCODE_Q);
     map.bindKey(kActRotR, SDL_SCANCODE_E);
+    map.bindKey(kActPanUp, SDL_SCANCODE_W);
+    map.bindKey(kActPanUp, SDL_SCANCODE_UP);
+    map.bindKey(kActPanDown, SDL_SCANCODE_S);
+    map.bindKey(kActPanDown, SDL_SCANCODE_DOWN);
+    map.bindKey(kActPanLeft, SDL_SCANCODE_A);
+    map.bindKey(kActPanLeft, SDL_SCANCODE_LEFT);
+    map.bindKey(kActPanRight, SDL_SCANCODE_D);
+    map.bindKey(kActPanRight, SDL_SCANCODE_RIGHT);
+    map.bindKey(kActZoomIn, SDL_SCANCODE_PAGEUP);
+    map.bindKey(kActZoomOut, SDL_SCANCODE_PAGEDOWN);
+
+    // Pad: lewa gałka prowadzi kursor (GamepadLayout), prawa przesuwa kamerę, spusty przybliżają.
+    map.bindPadAxis(kActPanUp, PadAxis::RightY, 1.0f);
+    map.bindPadAxis(kActPanDown, PadAxis::RightY, -1.0f);
+    map.bindPadAxis(kActPanLeft, PadAxis::RightX, -1.0f);
+    map.bindPadAxis(kActPanRight, PadAxis::RightX, 1.0f);
+    map.bindPadAxis(kActZoomIn, PadAxis::RT);
+    map.bindPadAxis(kActZoomOut, PadAxis::LT);
+}
+
+// Układ pada: w grze przyciski gry (lista: kPadControls w app_hud.cpp), w menu i pauzie prawa gałka przewija listy.
+void ImperiumApp::updatePadLayout() {
+    const bool inGame = mode_ == Mode::Game;
+    if (padInGame_ == inGame) return;
+    padInGame_ = inGame;
+    GamepadLayout pad = GamepadLayout::menu();
+    pad.key(PadButton::B, SDL_SCANCODE_ESCAPE);
+    if (inGame) {
+        pad.wheel = GamepadLayout::Stick::None;   // prawa gałka przesuwa kamerę
+        pad.key(PadButton::LB, SDL_SCANCODE_Q).key(PadButton::RB, SDL_SCANCODE_E).key(PadButton::Y, SDL_SCANCODE_T);
+        pad.key(PadButton::Up, SDL_SCANCODE_I).key(PadButton::Down, SDL_SCANCODE_G);
+        pad.key(PadButton::Left, SDL_SCANCODE_LEFTBRACKET).key(PadButton::Right, SDL_SCANCODE_RIGHTBRACKET);
+        pad.key(PadButton::LeftStick, SDL_SCANCODE_F).key(PadButton::RightStick, SDL_SCANCODE_R).key(PadButton::View, SDL_SCANCODE_F1);
+    }
+    engine_.gamepad().setCursorLayout(pad);
 }
 
 // Niebo (pora dnia) i ocean - efekty renderera na cały czas działania programu.
@@ -239,6 +274,7 @@ void ImperiumApp::stepSimulation(float dt) {
 void ImperiumApp::update(float dt, Engine& e) {
     realTime_ += dt;
     if (e.input().mouseDeltaX != 0 || e.input().mouseDeltaY != 0) mouseMoved_ = true;
+    updatePadLayout();
     // Okna GUI dostają wejście pierwsze (przyciski menu, ustawienia), potem gra.
     gui_->update(e.input(), *e.getPlatform(), static_cast<float>(renderer_->width()), static_cast<float>(renderer_->height()));
     handleInput(dt, e);

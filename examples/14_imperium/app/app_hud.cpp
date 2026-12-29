@@ -327,6 +327,7 @@ void ImperiumApp::drawTopBar() {
             if (mb.action == 1) setMode(Mode::Pause);
             else {
                 const bool open = !*mb.flag;
+                padHelp_ = false;
                 showTech_ = showStats_ = showEconomy_ = showHelp_ = false;   // jedno duże okno naraz
                 *mb.flag = open;
             }
@@ -650,6 +651,24 @@ void ImperiumApp::drawMessages() {
 // Pomoc (F1): sterowanie i cel gry.
 void ImperiumApp::drawHelp() {
     if (!showHelp_) return;
+    static constexpr GamepadHelpRow kPadControls[] = {
+        {"lewa gałka", "kursor"},
+        {"prawa gałka", "przesuwanie kamery"},
+        {"A", "wybór, postawienie budynku, kliknięcie w menu"},
+        {"X", "anuluj stawianie"},
+        {"B", "anuluj, zamknij okno, pauza"},
+        {"LB / RB", "obrót kamery"},
+        {"RT / LT", "przybliżenie / oddalenie"},
+        {"Y", "budowa drogi"},
+        {"krzyżak w górę / w dół", "gospodarka / statystyki"},
+        {"krzyżak lewo / prawo", "gra wolniej / szybciej"},
+        {"wciśnięta lewa / prawa", "flaga pod kursorem / technologie"},
+        {"View / Menu", "ta pomoc / pauza"},
+    };
+    if (padHelp_) {
+        drawGamepadHelp(*gui_, kPadControls, static_cast<float>(renderer_->width()), static_cast<float>(renderer_->height()));
+        return;
+    }
     static const char* lines[] = {
         "Sterowanie",
         "WASD / strzałki / krawędź ekranu - przesuwanie, Q/E i środkowy przycisk - obrót, kółko - przybliżenie",
@@ -658,7 +677,7 @@ void ImperiumApp::drawHelp() {
         "Po postawieniu budynku od razu włącza się droga od jego flagi - poprowadź ją do sieci",
         "LPM na budynku - karta budynku, Delete - rozbiórka, P przy farmie - poletka",
         "Menu w prawym górnym rogu: Technologie (R, drzewko), Statystyki (G), Gospodarka (I), Pomoc (F1), Menu",
-        "[ ] - prędkość, P - pauza, F5/F8 - zapis/wczytanie",
+        "[ ] - prędkość, P - pauza, F5/F8 - zapis/wczytanie; pad: przycisk View pokazuje układ pada",
         "Cel Epoki I: Biblioteka, obsadzona Strażnica, 50 Osadników, Obróbka Żelaza i Kamienny Krąg",
         "Domy potrzebują Studni i Targu (żywność, zimą opał); tragarze noszą towary po drogach",
     };

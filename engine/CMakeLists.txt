@@ -57,6 +57,8 @@ add_library(engine3d SHARED
     feature/audio/audio_system.cpp
     feature/audio/stb_vorbis_impl.cpp
     platform/platform.cpp
+    platform/gamepad_device.cpp
+    platform/gamepad_mapper.cpp
     platform/image_loader.cpp
     core/crash_handler.cpp
     render/renderer_core.cpp
@@ -150,6 +152,7 @@ add_library(engine3d SHARED
     feature/gui/render_debug_window.cpp
     feature/gui/debug_lines_overlay.cpp
     feature/gui/shape_overlay.cpp
+    feature/gui/gamepad_help.cpp
     feature/space/space_sky.cpp
     feature/gui/gui_tabs.cpp
     feature/gui/gui_graph.cpp

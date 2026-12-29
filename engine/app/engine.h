@@ -17,6 +17,7 @@
 #include "render/render_pass.h"
 #include "render/mesh_manager.h"
 #include "core/asset_registry.h"
+#include "platform/gamepad_mapper.h"
 #include "platform/input_actions.h"
 #include "core/job_system.h"
 #include "feature/font/text_overlay_renderer.h"
@@ -103,6 +104,12 @@ public:
     const InputSnapshot& input() const { return currentInput_; }
     bool actionDown(std::string_view action) const;
     bool actionPressed(std::string_view action) const;
+    // Siła akcji 0..1: klawisz = 1, gałka albo spust pada = wychylenie (InputActionMap::bindPadAxis).
+    float actionValue(std::string_view action) const;
+    // Układ pada: które przyciski udają które klawisze (GamepadLayout). Wibracje: getPlatform()->rumble(...).
+    GamepadMapper& gamepad() { return gamepadMapper_; }
+    // Pad odłączony w tej klatce (wyjęty kabel, koniec baterii) - gra może włączyć pauzę.
+    bool gamepadLost() const { return previousInput_.gamepad.connected && !currentInput_.gamepad.connected; }
     // Klawisz (SDL_Scancode) wciśnięty w tej klatce - bez akcji, np. Esc w małych przykładach.
     bool keyPressed(int scancode) const;
     // Kończy pętlę run() po bieżącej klatce (np. Esc w grze).
@@ -179,6 +186,8 @@ private:
     InputSnapshot currentInput_{};
     InputSnapshot previousInput_{};
     InputActionMap inputActions_;
+    GamepadMapper gamepadMapper_;
+    void readInput();
     int frameRateLimit_ = 0;
 
     std::shared_ptr<TextOverlayRenderer> textOverlayRenderer_;

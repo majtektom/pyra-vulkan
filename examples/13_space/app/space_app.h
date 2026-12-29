@@ -31,6 +31,7 @@
 #include "app/planet_renderer.h"
 #include "app/engine.h"
 #include "app/game_settings.h"
+#include "feature/gui/gamepad_help.h"
 #include "feature/particle/system.h"
 #include "sim/autopilot.h"
 #include "sim/flight_sim.h"
@@ -264,6 +265,10 @@ private:
     Mode mode_ = Mode::Menu;
     bool map_ = false;
     bool showHelp_ = false, showDebug_ = false, showHud_ = true;
+    bool padHelp_ = false;   // pomoc pokazuje układ pada (View + Menu)
+    enum class PadScreen { None, Windows, Flight, Map };
+    PadScreen padScreen_ = PadScreen::None;   // dla którego ekranu ustawiony jest układ pada
+    void updatePadLayout();
     float ui_ = 1.0f;               // skala interfejsu (wysokość ekranu / 900)
     float screenW_ = 1440.0f, screenH_ = 900.0f;
     float clock_ = 0.0f;

@@ -22,6 +22,8 @@ Legenda:
 | `Platform` | Warstwa nad SDL3 | Okno, zdarzenia, migawka wejścia, pełny ekran, przechwytywanie kursora | `platform/platform.h` |
 | `InputSnapshot` | Zamrożony stan klawiszy i myszy na jedną klatkę | Logika czyta spójny stan przez całą klatkę; `previousInput_` pozwala wykryć „wciśnięto teraz” | `platform/platform.h` |
 | `InputActionMap` | Mapa nazwa akcji → lista scancodów | Gra pyta o intencję (`move.forward`), a nie o konkretny klawisz | `platform/input_actions.h` |
+| `GamepadDevice` / `GamepadState` | Pady podłączone przez SDL3 i ich stan w klatce | USB i Bluetooth, podłączanie w trakcie gry, martwa strefa, wibracje | `platform/gamepad_device.h` |
+| `GamepadLayout` / `GamepadMapper` | Układ pada: przycisk → klawisz albo mysz, gałka → kamera albo kursor | Gra obsługuje pad tym samym kodem co klawiaturę | `platform/gamepad_mapper.h` |
 | `GameSettings` | Ustawienia gracza (dźwięk, okno, VSync, FPS, cienie) | Zapis/odczyt JSON i zastosowanie do `Engine`/`AudioSystem` | `app/game_settings.h` |
 | `JobSystem` | Pula wątków roboczych | `parallelFor` dzieli pracę (ekstrakcja paczek, animacje, cząsteczki); `currentSlot()` daje indeks bufora „na wątek” | `core/job_system.h` |
 | `TimeDelta` | Czas między klatkami w milisekundach (`std::chrono::duration<double, std::milli>`) | Nie zaokrągla się do zera przy >1000 FPS; `Engine::TimeDelta` to alias, a `Component::update`, `Entity::update` i `Scene::updateEntities` przyjmują ten typ | `core/types.h` |

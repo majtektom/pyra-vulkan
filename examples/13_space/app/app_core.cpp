@@ -255,7 +255,9 @@ void SpaceApp::update(float dt) {
     mouseOverUi_ = gui_->isPointerOverGui();
     layoutMenus();
 
-    if (engine_.keyPressed(SDL_SCANCODE_H)) showHelp_ = !showHelp_;
+    updatePadLayout();
+    if (engine_.gamepadLost() && mode_ == Mode::Flight) setMode(Mode::Paused);   // koniec baterii nie rozbija statku
+    if (engine_.keyPressed(SDL_SCANCODE_H)) toggleHelp(showHelp_, padHelp_, engine_.input());
     if (engine_.keyPressed(SDL_SCANCODE_ESCAPE)) {
         if (map_) map_ = false;
         else if (mode_ == Mode::Flight) setMode(Mode::Paused);

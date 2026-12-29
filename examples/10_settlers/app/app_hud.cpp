@@ -585,6 +585,24 @@ void SettlersApp::drawGroupPanel(float px, float py) {
 
 // Pomoc F1: lista sterowania w dwóch kolumnach (z kControls) i zasady gry.
 void SettlersApp::drawHelp() {
+    static constexpr GamepadHelpRow kPadControls[] = {
+        {"lewa gałka", "kursor"},
+        {"prawa gałka", "przesuwanie kamery"},
+        {"A", "wybór, zaznaczanie (przytrzymaj - ramka), postawienie budynku"},
+        {"X", "rozkaz dla wojska, koniec drogi"},
+        {"B", "anuluj, zamknij okno, pauza"},
+        {"LB / RB", "obrót kamery"},
+        {"RT / LT", "przybliżenie / oddalenie"},
+        {"Y", "budowa drogi"},
+        {"krzyżak w górę / w dół", "gospodarka / kamera nad zamek"},
+        {"krzyżak lewo / prawo", "gra wolniej / szybciej"},
+        {"wciśnięta lewa / prawa", "całe wojsko / obrót stawianego budynku"},
+        {"View / Menu", "ta pomoc / pauza"},
+    };
+    if (padHelp_) {
+        drawGamepadHelp(*gui_, kPadControls, screenW_, screenH_);
+        return;
+    }
     // Dwie kolumny sterowania (wspólna lista z oknem "Sterowanie") + zasady gry
     // Poniżej strefy komunikatów (do 6 linii pod górnym paskiem)
     const float w = std::min(screenW_ - 40.0f, 1100.0f), h = 750.0f;   // wysokość mieści kolumnę ROZGRYWKA

@@ -17,6 +17,12 @@ void bindDefaultKeys(InputActionMap& map) {
     map.bindKey(kMoveRight, SDL_SCANCODE_D);
     map.bindKey(kMoveUp, SDL_SCANCODE_SPACE);
     map.bindKey(kMoveDown, SDL_SCANCODE_LCTRL);
+    map.bindPadAxis(kMoveForward, PadAxis::LeftY, 1.0f);
+    map.bindPadAxis(kMoveBackward, PadAxis::LeftY, -1.0f);
+    map.bindPadAxis(kMoveLeft, PadAxis::LeftX, -1.0f);
+    map.bindPadAxis(kMoveRight, PadAxis::LeftX, 1.0f);
+    map.bindPadAxis(kMoveUp, PadAxis::RT);
+    map.bindPadAxis(kMoveDown, PadAxis::LT);
 }
 
 void update(Engine& engine, float deltaTime, float moveSpeed, bool mouseLook) {
@@ -34,12 +40,9 @@ void update(Engine& engine, float deltaTime, float moveSpeed, bool mouseLook) {
     }
 
     const float step = moveSpeed * deltaTime;
-    if (engine.actionDown(kMoveForward)) controller->moveForward(step);
-    if (engine.actionDown(kMoveBackward)) controller->moveForward(-step);
-    if (engine.actionDown(kMoveLeft)) controller->moveRight(-step);
-    if (engine.actionDown(kMoveRight)) controller->moveRight(step);
-    if (engine.actionDown(kMoveUp)) controller->moveUp(step);
-    if (engine.actionDown(kMoveDown)) controller->moveUp(-step);
+    controller->moveForward((engine.actionValue(kMoveForward) - engine.actionValue(kMoveBackward)) * step);
+    controller->moveRight((engine.actionValue(kMoveRight) - engine.actionValue(kMoveLeft)) * step);
+    controller->moveUp((engine.actionValue(kMoveUp) - engine.actionValue(kMoveDown)) * step);
 
     controller->update(deltaTime, *camera);
 }

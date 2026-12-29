@@ -69,6 +69,9 @@ farma — przycisk „Stawiaj poletka” na karcie; LPM na budynku — karta, De
 I — gospodarka (tragarze − / + / auto), G — statystyki (produkcja i zużycie na minutę); te same okna
 otwiera menu w prawym górnym rogu (Technologie - drzewko jak w Civilization, Statystyki, Gospodarka, Pomoc, Menu); [ ] — prędkość, P — pauza, ESC — menu pauzy; F5/F8 — zapis/wczytanie; F1 — pomoc.
 
+Pad (`updatePadLayout`): lewa gałka — kursor, prawa — kamera, `A` / `X` — LPM / PPM, `B` — anuluj, `LB`/`RB` — obrót, `RT`/`LT` — zoom, `Y` — droga;
+przycisk `View` pokazuje całą listę.
+
 ## Tryby testowe
 
 | Zmienna | Działanie |

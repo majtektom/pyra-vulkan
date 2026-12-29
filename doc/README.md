@@ -32,7 +32,7 @@ Szkielet silnika: jak uruchamia się program, gdzie żyją obiekty i co daje Vul
 | [ECS-lite: encje, komponenty, scena i systemy](1_podstawy/04_ecs_scena.md) | encje, komponenty, systemy, ekstrakcja |
 | [Zasoby: uchwyty, siatki, materiały, tekstury, rejestry](1_podstawy/05_zasoby.md) | uchwyty, `MeshManager`, `MeshBuilder` |
 | [Narzędzia core: matematyka, szum, wątki, logi, profil, awarie](1_podstawy/06_narzedzia_core.md) | matematyka, szum, `JobSystem`, logi, profiler |
-| [Platforma: SDL3, okno i wejście](1_podstawy/07_platforma.md) | okno, wejście, akcje |
+| [Platforma: SDL3, okno i wejście](1_podstawy/07_platforma.md) | okno, wejście, akcje, pad |
 | [Kamera, sterowanie i picking](1_podstawy/08_kamera.md) | kamera swobodna i RTS, wskazywanie myszą |
 
 ### 2. Renderer
@@ -235,7 +235,7 @@ Pełna lista zmiennych środowiskowych i trybów testowych: [Budowanie, testy i 
 |---|---|---|
 | `engine/app/` | `Engine`, mapy JSON, ustawienia, benchmark | [1.3](1_podstawy/03_core.md) |
 | `engine/core/` | encje, matematyka, szum, siatki proceduralne, logi | [1.4](1_podstawy/04_ecs_scena.md)–[1.6](1_podstawy/06_narzedzia_core.md) |
-| `engine/platform/`, `camera/` | okno, wejście, obrazy; kamery i wskazywanie | [1.7](1_podstawy/07_platforma.md), [1.8](1_podstawy/08_kamera.md) |
+| `engine/platform/`, `camera/` | okno, klawiatura, mysz, pad, obrazy; kamery i wskazywanie | [1.7](1_podstawy/07_platforma.md), [1.8](1_podstawy/08_kamera.md) |
 | `engine/scene/` | scena, hierarchia, systemy, komórki renderu | [1.4](1_podstawy/04_ecs_scena.md), [2.10](2_renderer/10_odrzucanie_i_instancing.md) |
 | `engine/render/`, `engine/shaders/` | Vulkan, przebiegi, materiały, tekstury | dział 2 |
 | `engine/object/` | teren, modele, niebo, ocean, rośliny | dział 3 |

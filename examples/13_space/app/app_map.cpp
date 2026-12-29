@@ -137,7 +137,7 @@ void SpaceApp::updateMap(float dt) {
     }
     if (!map_) return;
     const InputSnapshot& in = engine_.input();
-    auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0 : 0.0; };
+    auto key = [&](const char* a) { return static_cast<double>(engine_.actionValue(a)); };
     if (dragging_ && engine_.mouseDown(2)) {
         // Przesuwanie: piksel pod kursorem zostaje pod kursorem (w płaszczyźnie środka mapy).
         const double scale = mapDist_ * 2.0 * std::tan(kMapFov * 0.5) / screenH_;

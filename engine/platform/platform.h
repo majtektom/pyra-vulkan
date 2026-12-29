@@ -2,8 +2,12 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "platform/gamepad_device.h"
+#include "platform/gamepad_state.h"
 
 struct SDL_Window;
 struct SDL_Cursor;
@@ -19,6 +23,8 @@ struct InputSnapshot {
     int mouseY = 0;
     int mouseWheel = 0;          // pełne "ząbki" kółka (z akumulacją ułamków)
     float mouseWheelF = 0.0f;    // dokładna wartość (myszy wysokiej rozdzielczości, touchpady)
+    GamepadState gamepad;        // pad (osie zużyte przez układ GamepadLayout są wyzerowane - gamepad_mapper.h)
+    bool padCursor = false;      // mouseX/mouseY prowadzi teraz gałka pada - kursor systemowy stoi gdzie indziej
 };
 
 class Platform {
@@ -44,7 +50,14 @@ public:
     void grabPointer(bool grab);
     // Czy kliknięcie w okno samo łapie kursor (domyślnie tak). GUI z kursorem systemowym wyłącza - kursor zostaje widoczny.
     void setGrabOnClick(bool enabled) { grabOnClick_ = enabled; }
+    // GUI mówi, czy pokazuje kursor - pad działa wtedy układem okien, a nie gry (GamepadMapper).
+    void setGuiCursorVisible(bool visible) { guiCursorVisible_ = visible; }
+    bool guiCursorVisible() const { return guiCursorVisible_; }
+    // Kursor systemowy znika, gdy GUI rysuje własny kursor pada.
+    void showSystemCursor(bool show);
     InputSnapshot pollInput();
+    // Wibracje pada: siła 0..1 (ciężki i lekki silnik), czas w sekundach.
+    void rumble(float heavy, float light, float seconds) { gamepad_->rumble(heavy, light, seconds); }
 
     void setFullscreen(bool fullscreen);
     bool isFullscreen() const;
@@ -69,6 +82,9 @@ private:
     bool applyFullscreenMode(uint32_t width, uint32_t height);
 
     InputSnapshot input_;
+    std::unique_ptr<GamepadDevice> gamepad_;   // żyje między SDL_Init a SDL_Quit
+    bool guiCursorVisible_ = false;
+    bool systemCursorShown_ = true;
     bool pointerGrabbed_ = false;
     bool grabOnClick_ = true;
     float wheelRemainder_ = 0.0f;   // ułamki, które nie dały jeszcze pełnego ząbka / piksela (takeWholeSteps)

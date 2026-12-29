@@ -40,10 +40,12 @@ Platform::Platform(const std::string& title, uint32_t width, uint32_t height)
     }
 
     SDL_ShowWindow(window_);
+    gamepad_ = std::make_unique<GamepadDevice>();
 }
 
 // Sprząta w odwrotnej kolejności: kursor, okno, biblioteki SDL.
 Platform::~Platform() {
+    gamepad_.reset();
     if (invisibleCursor_) {
         SDL_DestroyCursor(invisibleCursor_);
     }
@@ -65,8 +67,10 @@ void Platform::processEvents() {
     input_.mouseWheel = 0;
     input_.mouseWheelF = 0.0f;
 
+    gamepad_->beginFrame();
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        gamepad_->handleEvent(event);
         switch (event.type) {
         case SDL_EVENT_QUIT:
             shouldClose_ = true;
@@ -288,8 +292,18 @@ std::vector<std::array<int, 2>> Platform::fullscreenDisplayModes() const {
     return modes;
 }
 
+// Migawka wejścia na tę klatkę: klawiatura i mysz zebrane w processEvents oraz bieżący stan pada.
 InputSnapshot Platform::pollInput() {
+    input_.gamepad = gamepad_->state();
     return input_;
+}
+
+// Pokazuje albo chowa kursor systemowy; SDL woła tylko przy zmianie.
+void Platform::showSystemCursor(bool show) {
+    if (show == systemCursorShown_) return;
+    systemCursorShown_ = show;
+    if (show) SDL_ShowCursor();
+    else SDL_HideCursor();
 }
 
 }  // namespace engine3d

@@ -62,6 +62,9 @@ Do testów: `ENGINE_HDR=1` (gry bez opcji HDR, np. 03_flyaround, 08_game), jasno
 `ENGINE_HDR_PEAK=<nity>` i `ENGINE_HDR_PAPER_WHITE=<nity>`;
 bloom: `ENGINE_BLOOM=0`, `ENGINE_BLOOM_INTENSITY`, `ENGINE_BLOOM_THRESHOLD`, `ENGINE_BLOOM_KNEE`.
 
+Wszystkie przykłady z kamerą swobodną i gry działają też z padem Xbox, po kablu i bezprzewodowo. Listę przycisków w 10, 11, 12 i 14 pokazuje przycisk View
+(w 13_space View + Menu); opis: [doc/1_podstawy/07_platforma.md](doc/1_podstawy/07_platforma.md).
+
 ## Imperium Przekładni (14_imperium)
 
 Strategia o logistyce przez epoki: drogi i tragarze jak w Osadnikach, domy z potrzebami i targi, łańcuchy

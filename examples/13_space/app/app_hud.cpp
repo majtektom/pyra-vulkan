@@ -79,7 +79,7 @@ const std::vector<ControlHelp>& controlsList() {
         {"Mysz (przeciąganie)", "obrót kamery i mapy; kółko - odległość; środkowy - przesuwa mapę"},
         {"Strzałki, PgUp / PgDn", "to samo klawiaturą: obrót, odległość"},
         {"C", "kamera przy planecie / przypięta do statku"},
-        {"F2 / F3 / H", "ukryj HUD / debuger fizyki / pomoc"},
+        {"F2 / F3 / H", "ukryj HUD / debuger fizyki / pomoc (na padzie View + Menu - układ pada)"},
         {"R / Esc", "nowy lot z wyrzutni / menu"},
     };
     return list;
@@ -539,6 +539,28 @@ void SpaceApp::drawMessages() {
 
 // Okno pomocy (F1) na środku ekranu - tabela z controlsList().
 void SpaceApp::drawHelp() {
+    static constexpr GamepadHelpRow kPadControls[] = {
+        {"lewa gałka", "pochylenie (w przód - dziób w dół) i odchylenie"},
+        {"LB / RB", "obrót statku"},
+        {"RT / LT", "ciąg więcej / mniej"},
+        {"A / B", "zapłon i odrzucenie stopnia / silnik stop"},
+        {"X", "stabilizacja: utrzymuj / wyłącz"},
+        {"krzyżak prawo / lewo", "dziób: zgodnie z lotem / przeciwnie"},
+        {"krzyżak góra / dół", "czas szybciej / wolniej"},
+        {"prawa gałka", "obrót kamery i mapy (View + RB / LB - odległość)"},
+        {"wciśnięta lewa / prawa", "nogi lądownika / kamera przypięta do statku"},
+        {"Y", "mapa: lewa gałka - kursor, A - klik, RT / LT - przybliżenie, B - zamknij"},
+        {"View + A", "autopilot: cała misja"},
+        {"View + X / View + Y", "zaplanuj przelot do celu / autopilot: wykonaj manewry"},
+        {"View + lewo / w dół", "autopilot: start na orbitę / lądowanie"},
+        {"View + w górę / prawo", "zmiana celu / tryb cumowania"},
+        {"View + B", "spadochron"},
+        {"Menu / View + Menu", "pauza / ta pomoc"},
+    };
+    if (padHelp_) {
+        drawGamepadHelp(*gui_, kPadControls, screenW_, screenH_);
+        return;
+    }
     const float u = ui_;
     const auto& list = controlsList();
     float longest = 0.0f;   // okno na szerokość najdłuższego opisu

@@ -26,7 +26,7 @@ Vec3 SpaceApp::shipRenderPosition() const {
 // patrzy zza dyszy. Dochodzi wstrząs (shake_) i pilnowanie, żeby kamera nie weszła pod teren.
 void SpaceApp::updateCamera(float dt) {
     const InputSnapshot& in = engine_.input();
-    auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };
+    auto key = [&](const char* a) { return engine_.actionValue(a); };
     if (mode_ == Mode::Flight && !map_) {
         if (dragging_) {
             camYaw_ -= mouseDX_ * 0.0055f;

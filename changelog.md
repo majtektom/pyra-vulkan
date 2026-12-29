@@ -1,6 +1,10 @@
 # changelog
 
 ## 1.2
+- Obsługa pada Xbox (i innych padów znanych SDL3) po kablu i bezprzewodowo, z podłączaniem w trakcie gry. Lewa gałka steruje płynnie (pół wychyłu = pół prędkości), prawa obraca kamerę,
+  w menu i oknach lewa gałka prowadzi kursor, a `A` klika. Własne układy przycisków mają 08_game, 10_settlers, 11_rpg, 12_physics, 13_space, 14_imperium i 16_sky_ocean; w 10, 11, 12 i 14 listę pokazuje
+  przycisk View, w 13 View + Menu. Pozostałe przykłady z kamerą swobodną działają domyślnym układem. 11_rpg ma wibracje, a odłączenie pada w 08, 11 i 13 włącza pauzę.
+  Silnik: `platform/gamepad_*`, `Engine::gamepad()`, `actionValue`, `gamepadLost`, `InputActionMap::bindPadAxis`, `Platform::rumble`, `drawGamepadHelp`; `ENGINE_GAMEPAD=0` wyłącza. Test `gamepad_tests`.
 - Dokumentacja silnika ułożona od nowa jako kurs: działy `doc/1_podstawy`, `2_renderer`, `3_swiat`, `4_fizyka`, `5_gra`, `6_praktyka` i `osadnicy` zamiast 34 numerowanych plików.
   Rozdziały o mechanizmach mówią, co daje dana funkcja, jak działa (wzory, diagramy, kod), dlaczego wybrano to rozwiązanie zamiast innych, jakie ma granice i jak je samemu sprawdzić. Nowe osobne
   rozdziały mają m.in. deferred, światła w klastrach, PBR, cienie, światło otoczenia, HDR, śledzenie promieni, odrzucanie i instancing, poziomy szczegółów, wydajność, animacja i poszczególne części fizyki.

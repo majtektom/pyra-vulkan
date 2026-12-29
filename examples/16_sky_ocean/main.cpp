@@ -127,6 +127,11 @@ int main() {
     if (!scene) return 1;
     engine.inputActions().clearAll();
     FlyCamera::bindDefaultKeys(engine.inputActions());
+    // Pad: Y pokazuje i chowa panel suwaków. Z panelem lewa gałka prowadzi kursor (A klika), bez niego - lata kamera.
+    GamepadLayout padCursor = GamepadLayout::menu();
+    std::erase_if(padCursor.bindings, [](const GamepadLayout::Binding& b) { return b.mouseButton == 1; });   // X chowałby kursor
+    engine.gamepad().setCursorLayout(padCursor.key(PadButton::Y, SDL_SCANCODE_TAB));
+    engine.gamepad().setGameLayout(GamepadLayout::game().key(PadButton::Y, SDL_SCANCODE_TAB));
     engine.loadFont("assets/fonts/LiberationSerif-Regular.ttf", 40);
     engine.setTessellationEnabled(true);
     engine.getRenderer()->setLightingEnabled(true);   // domyślnie wyłączone - teren miałby jasność tekstury o każdej porze dnia

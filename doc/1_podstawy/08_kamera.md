@@ -135,6 +135,8 @@ engine.onUpdate = [](float dt, Engine& e) {
 };
 ```
 
+Pad działa od razu: lewa gałka — ruch, prawa — obrót, `RT` / `LT` — w górę / w dół ([Pad](07_platforma.md#4-pad-xbox-i-inne)).
+
 `FlyCamera` to cienka warstwa: mapuje akcje `move.*` i woła `CameraController`
 dla aktywnej kamery sceny. Idealna do zwiedzania sceny (przykład `03_flyaround`).
 

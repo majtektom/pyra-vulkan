@@ -25,6 +25,41 @@ namespace rpg {
 
 using namespace engine3d;
 
+// Wirtualny pad SDL: dla gry nie do odróżnienia od prawdziwego, wciśnięcia podaje test.
+struct VirtualPad {
+    SDL_JoystickID id = 0;
+    SDL_Joystick* joystick = nullptr;
+
+    // Podłącza pad; spusty ustawia w spoczynku (oś w SDL startuje w połowie zakresu spustu).
+    void attach() {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Pad testowy";
+        id = SDL_AttachVirtualJoystick(&desc);
+        joystick = SDL_OpenJoystick(id);
+        axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -1.0f);
+        axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -1.0f);
+    }
+    // Wychylenie osi -1..1 i przycisk; gra zobaczy je w następnej klatce.
+    void axis(SDL_GamepadAxis a, float v) { SDL_SetJoystickVirtualAxis(joystick, a, static_cast<Sint16>(v * 32767.0f)); }
+    void button(SDL_GamepadButton b, bool down) { SDL_SetJoystickVirtualButton(joystick, b, down); }
+    // Odłącza pad, jak wyjęcie kabla.
+    void detach() {
+        SDL_CloseJoystick(joystick);
+        SDL_DetachVirtualJoystick(id);
+    }
+};
+
+// Ile padów widzi SDL (razem z wirtualnym).
+int padCount() {
+    int n = 0;
+    SDL_free(SDL_GetGamepads(&n));
+    return n;
+}
+
 namespace {
 // Test UI: wstrzyknięcie naciśnięcia/puszczenia klawisza do kolejki zdarzeń SDL (gra widzi je jak prawdziwe).
 void pushKey(SDL_Scancode sc, bool down) {
@@ -263,6 +298,8 @@ void RpgApp::runUiTest(float dt) {
     const int f = uiFrame_;
     static Vec3 startPos, screenRight;
     static float yawBefore = 0.0f;
+    static VirtualPad pad;
+    static int realPads = 0;
     static std::string gaitClip[3];
     static float gaitSpeed[3] = {};
 
@@ -366,7 +403,58 @@ void RpgApp::runUiTest(float dt) {
         uiCheck("W - chód (walk_loop)", gaitClip[0] == clip::kWalk);
         uiCheck("W + Shift - bieg (jog_fwd_loop)", gaitClip[1] == clip::kJog);
         uiCheck("W + Spacja - sprint (sprint_loop)", gaitClip[2] == clip::kSprint);
+        // Pad (wirtualny, tą samą drogą przez SDL co prawdziwy): gałki, przyciski, pauza i odłączenie w trakcie gry.
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // okno testu nie musi być aktywne
+        pad.attach();
     } else if (f == 226) {
+        uiCheck("podłączony pad jest widoczny w grze", engine_.input().gamepad.connected);
+        world_.hero.pos = world_.heroSpawn;
+        world_.hero.yaw = std::atan2(world_.camp.x - world_.hero.pos.x, world_.camp.z - world_.hero.pos.z);
+        camYaw_ = world_.hero.yaw;
+        pad.axis(SDL_GAMEPAD_AXIS_LEFTY, -0.6f);   // SDL: do przodu to minus
+    } else if (f == 256) {
+        gaitSpeed[0] = world_.hero.speed;
+        uiCheck("pad: lekko wychylona gałka - chód", world_.hero.speed > 1.0f && world_.hero.speed < kHeroJogSpeed * 0.7f);
+        pad.axis(SDL_GAMEPAD_AXIS_LEFTY, -1.0f);
+    } else if (f == 286) {
+        LOG_INFO("[uitest] pad: chód {:.1f}, bieg {:.1f} j./s", gaitSpeed[0], world_.hero.speed);
+        uiCheck("pad: pełny wychył - bieg", world_.hero.speed > gaitSpeed[0] * 1.3f);
+        pad.axis(SDL_GAMEPAD_AXIS_LEFTY, 0.0f);
+        yawBefore = camYaw_;
+        pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 1.0f);
+    } else if (f == 300) {
+        pad.axis(SDL_GAMEPAD_AXIS_RIGHTX, 0.0f);
+        const Vec3 rightBefore = cross(Vec3{std::sin(yawBefore), 0.0f, std::cos(yawBefore)}, Vec3{0.0f, 1.0f, 0.0f});
+        uiCheck("pad: prawa gałka w prawo obraca kamerę w prawo", dot(cameraForward(), rightBefore) > 0.02f);
+    } else if (f == 330) {
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true);
+    } else if (f == 334) {
+        uiCheck("pad: RB zadaje cios", world_.hero.state == ActorState::Attack);
+        pad.button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, false);
+        pad.button(SDL_GAMEPAD_BUTTON_BACK, true);
+    } else if (f == 338) {
+        uiCheck("pad: View pokazuje układ pada", showHelp_ && padHelp_);
+        pad.button(SDL_GAMEPAD_BUTTON_BACK, false);
+        pad.button(SDL_GAMEPAD_BUTTON_START, true);
+    } else if (f == 342) {
+        uiCheck("pad: Menu otwiera pauzę", mode_ == Mode::Paused);
+        pad.button(SDL_GAMEPAD_BUTTON_START, false);
+        yawBefore = static_cast<float>(engine_.input().mouseX);
+        pad.axis(SDL_GAMEPAD_AXIS_LEFTX, 1.0f);
+    } else if (f == 352) {
+        uiCheck("pad: w pauzie gałka prowadzi kursor", engine_.input().padCursor && static_cast<float>(engine_.input().mouseX) > yawBefore);
+        pad.axis(SDL_GAMEPAD_AXIS_LEFTX, 0.0f);
+        pad.button(SDL_GAMEPAD_BUTTON_EAST, true);
+    } else if (f == 356) {
+        uiCheck("pad: B wraca z pauzy do gry", mode_ == Mode::Playing);
+        pad.button(SDL_GAMEPAD_BUTTON_EAST, false);
+    } else if (f == 360) {
+        uiCheck("pad: przytrzymane B nie włącza sprintu po powrocie", !world_.hero.sprinting);
+        realPads = engine_.input().gamepad.connected ? padCount() - 1 : 0;
+        pad.detach();
+    } else if (f == 364) {
+        // Prawdziwy pad podłączony do komputera przejmuje wtedy sterowanie i pauzy nie ma.
+        uiCheck("odłączenie pada w grze włącza pauzę", realPads > 0 || mode_ == Mode::Paused);
         LOG_INFO("[uitest] koniec, błędów: {}", uiErrors_);
         if (!env::flag("RPG_UITEST_KEEP").value_or(false)) requestQuit();
     }

@@ -194,6 +194,9 @@ surowców. Decyzje AI można śledzić w logu `[ai]` (`SETTLERS_AILOG=1`).
 | F1 | pomoc |
 | Esc | pauza |
 
+Padem: lewa gałka prowadzi kursor, prawa przesuwa kamerę, `A` to LPM, `X` — PPM, `B` — anuluj, `LB`/`RB` — obrót, `RT`/`LT` — zoom, `Y` — droga.
+Całą listę pokazuje w grze przycisk `View`.
+
 Budowanie: dolny pasek z ikonami budynków pogrupowanymi tematycznie. Po
 najechaniu pojawia się karta z opisem i kosztem.
 

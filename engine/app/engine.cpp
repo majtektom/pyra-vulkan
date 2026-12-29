@@ -139,7 +139,7 @@ void Engine::run() {
     }
 
     platform->processEvents();
-    currentInput_ = platform->pollInput();
+    readInput();
     previousInput_ = currentInput_;
     platform->grabPointer(true);
     running = true;
@@ -155,7 +155,7 @@ void Engine::run() {
         // 1. Obsługa zdarzeń systemu operacyjnego i wejścia (Input)
         platform->processEvents();
         previousInput_ = currentInput_;
-        currentInput_ = platform->pollInput();
+        readInput();
         if (platform->shouldClose()) break;
         Profiler::get().lap("wejście");
 
@@ -481,6 +481,19 @@ void Engine::setFogColor(float r, float g, float b) {
 
 bool Engine::actionDown(std::string_view action) const {
     return inputActions_.isDown(currentInput_, action);
+}
+
+// Siła akcji 0..1 (klawisz albo wychylenie gałki / spustu).
+float Engine::actionValue(std::string_view action) const {
+    return inputActions_.value(currentInput_, action);
+}
+
+// Migawka wejścia tej klatki: klawiatura i mysz od platformy, a na nie nałożony pad według układu gry.
+void Engine::readInput() {
+    currentInput_ = platform->pollInput();
+    const GamepadState pad = currentInput_.gamepad;
+    gamepadMapper_.apply(currentInput_, pad, platform->guiCursorVisible(), static_cast<float>(clock_.step().count()) * 0.001f,
+                         static_cast<float>(platform->width()), static_cast<float>(platform->height()));
 }
 
 bool Engine::actionPressed(std::string_view action) const {

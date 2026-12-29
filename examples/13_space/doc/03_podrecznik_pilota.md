@@ -26,6 +26,27 @@ Każdy etap: **co robimy**, **co naciskamy**, **dlaczego**. Liczby pochodzą z l
 | `U` / `V` / `B` / `0` / `Y` | rozłączenie / tryb cumowania / prędkość względem stopnia / oś złącza / autopilot cumowania (3.13) |
 | żółte kółko / strzałka "Baza" | lądowisko na powierzchni; wskaźnik hamowania mówi, ile przed / za bazą się zatrzymasz (3.15) |
 
+### Pad
+
+| Pad | Działanie |
+|---|---|
+| lewa gałka | pochylenie (w przód - dziób w dół, jak `W`) i odchylenie; mały wychył obraca wolniej |
+| `LB` / `RB` | obrót wokół osi |
+| `RT` / `LT` | ciąg więcej / mniej |
+| `A` / `B` | zapłon i **odrzucenie stopnia** / silnik stop |
+| `X` | SAS: utrzymuj / wyłącz |
+| krzyżak prawo / lewo | dziób: prograd / retrogr. |
+| krzyżak góra / dół | czas szybciej / wolniej |
+| prawa gałka, `View` + `RB` / `LB` | obrót kamery i mapy, odległość |
+| wciśnięta lewa / prawa gałka | nogi / kamera przypięta do statku |
+| `Y` | mapa: lewa gałka - kursor, `A` - klik, `RT` / `LT` - przybliżenie, `B` - zamknij |
+| `View` + `X` / `Y` / `A` | zaplanuj przelot / wykonaj manewry / cała misja autopilotem |
+| `View` + krzyżak: lewo / dół / góra / prawo | autopilot: start / lądowanie; zmiana celu; tryb cumowania |
+| `View` + `B` | spadochron |
+| `Menu` / `View` + `Menu` | pauza / pomoc pada |
+
+Odłączenie pada w locie (także rozładowana bateria) włącza pauzę. Rzadsze polecenia (kierunki `3`-`9`, rozłączenie, zapis) są tylko na klawiaturze.
+
 ### Guziki SAS nad kulą
 
 Rząd guzików nad kulą to te same tryby co klawisze `T`, `1`-`9`: utrzymaj, prograd, retrogr., normalna, antynormalna, radialnie od / do planety,

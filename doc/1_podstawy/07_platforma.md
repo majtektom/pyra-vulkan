@@ -57,9 +57,11 @@ note right
   MOUSE_BUTTON_* -> mouseButtons[]
   MOUSE_WHEEL -> mouseWheel, mouseWheelF
   FOCUS_LOST -> wyczyść klawisze/mysz
+  GAMEPAD_* -> GamepadDevice
 end note
 :pollInput() -> InputSnapshot;
 :Engine: previousInput_ = currentInput_;
+:GamepadMapper: pad dopisuje klawisze,\nruch myszy albo kursor;
 :Engine: currentInput_ = nowa migawka;
 :actionDown/Pressed czytają migawkę;
 stop
@@ -76,6 +78,8 @@ struct InputSnapshot {
     int mouseX, mouseY;
     int mouseWheel;          // pełne ząbki (z akumulacją)
     float mouseWheelF;       // dokładna wartość
+    GamepadState gamepad;    // pad (rozdział 4)
+    bool padCursor;          // kursor prowadzi teraz gałka, nie mysz
 };
 ```
 
@@ -117,12 +121,88 @@ if (engine.actionPressed("skok"))      { /* ... */ }
 Zaleta: gra pyta o **intencję** (`move.forward`), a nie o klawisz. Można zmienić
 bindingi w ustawieniach bez zmiany kodu logiki.
 
-`InputActionMap` ma tylko trzy rzeczy: `clearAll`, `bindKey`, `isDown`/`wasPressed`.
+Akcja może mieć też oś pada (`bindPadAxis`) i siłę 0..1 (`actionValue`) — o tym niżej.
 Nie ma akcji na mysz — do myszy używaj `mouseDown/Pressed/Released`.
 
 ---
 
-## 4. Okno i tryby wyświetlania
+## 4. Pad (Xbox i inne)
+
+Pad działa w każdej grze na silniku: po kablu USB i bezprzewodowo (Bluetooth, odbiornik Xbox). Można go podłączyć i odłączyć w trakcie gry.
+
+### Jak to działa
+
+| Klocek | Co robi |
+|---|---|
+| `GamepadDevice` (`platform/gamepad_device.*`) | otwiera pady przez SDL3, czyta stan raz na klatkę, wybiera ostatnio dotknięty, wibracje |
+| `GamepadState` (`platform/gamepad_state.h`) | przyciski i osie w jednej klatce; bez pada same zera |
+| `GamepadLayout` (`platform/gamepad_mapper.h`) | układ gry: który przycisk udaje który klawisz, co robią gałki |
+| `GamepadMapper` | dopisuje pad do migawki według układu |
+
+Mapper ma dwa układy i sam wybiera właściwy: układ **gry**, gdy kursor GUI jest schowany, i układ **okien**, gdy go widać.
+
+| | układ gry (`GamepadLayout::game`) | układ okien (`GamepadLayout::menu`) |
+|---|---|---|
+| lewa gałka | ruch (przez `bindPadAxis`) | kursor |
+| prawa gałka | obrót kamery (jak ruch myszy) | kółko myszy |
+| `A` | według gry | lewy przycisk myszy |
+| `X` | według gry | prawy przycisk myszy |
+| `Menu` | Esc | Esc |
+
+```cpp
+// Przyciski udają klawisze, które gra już obsługuje.
+GamepadLayout pad = GamepadLayout::game();
+pad.key(PadButton::A, SDL_SCANCODE_SPACE)
+   .axisMouse(PadAxis::RT, 0)                                    // spust = lewy przycisk myszy
+   .combo(PadButton::View, PadButton::A, SDL_SCANCODE_J);        // View + A
+engine.gamepad().setGameLayout(pad);
+
+// Ruch płynny: gałka daje siłę akcji 0..1, klawisz zawsze 1.
+engine.inputActions().bindPadAxis("move.forward", PadAxis::LeftY, 1.0f);
+const float forward = engine.actionValue("move.forward");
+
+engine.getPlatform()->rumble(0.7f, 0.4f, 0.2f);                  // silnik ciężki, lekki, sekundy
+if (engine.gamepadLost()) pause();                               // wyjęty kabel albo koniec baterii
+```
+
+Listę przycisków na ekranie rysuje `drawGamepadHelp` (`feature/gui/gamepad_help.h`); w grach otwiera ją przycisk `View`.
+
+### Martwa strefa
+
+Puszczona gałka nie wraca dokładnie do zera, więc bez poprawki postać sama by szła. Wychył do 0,18 zerujemy, a resztę rozciągamy do pełnego zakresu:
+
+$$ v' = \frac{v}{|v|} \cdot \frac{|v| - d}{1 - d}, \quad d = 0{,}18 $$
+
+Liczymy długość wektora, a nie każdą oś osobno. Osobno gałka "przyklejałaby się" do kierunków prostych, a ukos byłby szybszy.
+Obrót kamery i kursor mają jeszcze krzywą kwadratową: mały wychył celuje dokładnie, pełny obraca szybko.
+
+### Dlaczego pad udaje klawisze
+
+Drugą drogą byłoby sprawdzanie pada w każdym miejscu gry obok klawisza. Przy kilkudziesięciu skrótach 13_space oznaczałoby to dwa razy więcej
+warunków i ciągłe pomijanie któregoś. Tłumaczenie w jednym miejscu daje obsługę wszystkiego, co gra już umie, razem z oknami GUI. Klawisz jest jednak
+tylko wciśnięty albo nie, dlatego ruch i kamera idą osobno, przez siłę akcji.
+
+Trzy szczegóły, bez których sterowanie przeszkadza:
+
+* **Przycisk trzymany w chwili zmiany układu czeka na puszczenie.** Inaczej `A`, którym kliknięto "Graj", od razu by też skoczyło.
+* **Stuknięcie krótsze niż klatka się liczy.** Stan czytany raz na klatkę by je zgubił, więc wciśnięcia zbieramy też ze zdarzeń.
+* **Oś użyta przez układ jest zerowana w migawce.** Gałka, która prowadzi kursor, nie rusza przy tym postaci.
+
+### Jak podłączyć bezprzewodowo
+
+1. Przytrzymaj mały przycisk parowania z góry pada, aż logo zacznie szybko migać.
+2. W ustawieniach Bluetooth systemu wybierz "Xbox Wireless Controller". Potem wystarczy włączyć pad logo Xbox, bez kabla.
+
+W logu gry widać wtedy `[pad] podłączony: ...` i, jeśli sterownik to podaje, rodzaj połączenia oraz stan baterii.
+
+### Jak sprawdzić
+
+`gamepad_tests` sprawdza układ i całą drogę przez SDL na wirtualnym padzie, bez okna i sprzętu. `RPG_UITEST=1` robi to samo w grze.
+`ENGINE_GAMEPAD=0` wyłącza pady. SDL nie przekazuje pada do okna, które nie jest aktywne; do testów w tle ustaw `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`.
+
+---
+
+## 5. Okno i tryby wyświetlania
 
 ```cpp
 engine.getPlatform()->setFullscreen(true);
@@ -162,7 +242,7 @@ zależnie od stanu (menu vs rozgrywka).
 
 ---
 
-## 5. Zdarzenia a GUI
+## 6. Zdarzenia a GUI
 
 Kolejność w klatce:
 
@@ -175,7 +255,7 @@ Dzięki temu klik w przycisk nie zaznacza jednocześnie jednostki pod spodem.
 
 ---
 
-## 6. Minimalna aplikacja bez `Engine`?
+## 7. Minimalna aplikacja bez `Engine`?
 
 Można użyć `Platform` i `VulkanContext` bez `Engine`, ale tracisz pętlę,
 scenę i menedżery. Do nauki Vulkan to sensowne; do gry używaj `Engine`.
@@ -202,7 +282,7 @@ while (!platform.shouldClose()) {
 
 ---
 
-## 7. Pułapki
+## 8. Pułapki
 
 * **Pozycja myszy przed pierwszym ruchem to (0, 0).** Przewijanie krawędzią
   ekranu włączaj dopiero po pierwszym ruchu myszy (`mouseDeltaX`/`mouseDeltaY` różne od 0).

@@ -105,6 +105,9 @@ void GuiMgr::update(const InputSnapshot& snap, Platform& platform, float screenW
     hoveredWindow_ = nullptr;
 
     platform.setGrabOnClick(!cursorEnabled_ || cursorMode_ == CursorMode::Custom);
+    platform.setGuiCursorVisible(cursorEnabled_);
+    padCursor_ = snap.padCursor;
+    platform.showSystemCursor(!(cursorEnabled_ && padCursor_));
     if (cursorEnabled_)
         platform.grabPointer(cursorMode_ == CursorMode::Custom);
 
@@ -259,9 +262,9 @@ void GuiMgr::renderGui() {
     drawCursor();
 }
 
-// Własny kursor (krzyżyk), gdy gra wybrała CursorMode::Custom.
+// Własny kursor (krzyżyk), gdy gra wybrała CursorMode::Custom albo gdy kursor prowadzi gałka pada.
 void GuiMgr::drawCursor() {
-    if (!cursorEnabled_ || cursorMode_ != CursorMode::Custom) return;
+    if (!cursorEnabled_ || (cursorMode_ != CursorMode::Custom && !padCursor_)) return;
     int mx = mouseX_, my = mouseY_;
     guiRenderer_.addRectPx(mx - 2, my - 2, 5, 5, {1, 1, 1, 1}, screenW_, screenH_);
     guiRenderer_.addRectPx(mx, my - 10, 1, 20, {1, 1, 1, 0.5f}, screenW_, screenH_);

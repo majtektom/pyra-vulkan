@@ -15,15 +15,14 @@ namespace settlers {
 void SettlersApp::updateCameraInput(float dt, Engine& e, const InputSnapshot& in) {
     const float speed = cam_.distance() * 1.3f * dt;
     float right = 0.0f, forward = 0.0f;
-    if (e.actionDown(kActPanLeft)) right -= speed;
-    if (e.actionDown(kActPanRight)) right += speed;
-    if (e.actionDown(kActPanUp)) forward += speed;
-    if (e.actionDown(kActPanDown)) forward -= speed;
+    right += speed * (e.actionValue(kActPanRight) - e.actionValue(kActPanLeft));
+    forward += speed * (e.actionValue(kActPanUp) - e.actionValue(kActPanDown));
 
     // Przewijanie przy krawędzi ekranu - dopiero po pierwszym ruchu myszy
     // (przed nim SDL raportuje pozycję 0,0, co przesuwałoby kamerę od startu).
     if (in.mouseDeltaX != 0 || in.mouseDeltaY != 0) mouseMoved_ = true;
-    if (mouseMoved_ && autoplaySeconds_ <= 0.0f) {
+    // Nie dla kursora z gałki pada: zostawiony przy krawędzi przewijałby bez końca, a kamerę i tak przesuwa prawa gałka.
+    if (mouseMoved_ && !in.padCursor && autoplaySeconds_ <= 0.0f) {
         const float margin = 4.0f;
         if (in.mouseX <= margin) right -= speed;
         if (in.mouseX >= screenW_ - margin - 1) right += speed;
@@ -42,8 +41,8 @@ void SettlersApp::updateCameraInput(float dt, Engine& e, const InputSnapshot& in
         cam_.zoom(in.mouseWheelF);
     }
     // Zoom z klawiatury (+/-, PageUp/PageDown) - przydatne np. na touchpadzie
-    if (e.actionDown(kActZoomIn)) cam_.zoom(4.0f * dt);
-    if (e.actionDown(kActZoomOut)) cam_.zoom(-4.0f * dt);
+    const float zoom = e.actionValue(kActZoomIn) - e.actionValue(kActZoomOut);
+    if (zoom != 0.0f) cam_.zoom(4.0f * zoom * dt);
     if (e.actionPressed(kActHome)) {
         const int castle = world_->factions[kPlayer].castle;
         if (castle >= 0 && world_->buildings[castle].alive) cam_.moveTo(world_->buildings[castle].pos);

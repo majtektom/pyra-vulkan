@@ -16,20 +16,20 @@ Vec3 RpgApp::cameraForward() const { return {std::sin(camYaw_), 0.0f, std::cos(c
 // Ruch względem kamery: W - od kamery w głąb ekranu, D - w prawo na ekranie. Wektor "w prawo" to
 // cross(przód, góra) - ten sam, którego używa widok kamery, więc D zawsze prowadzi w prawo ekranu.
 HeroCommand RpgApp::readHeroCommand(const InputSnapshot& in) {
-    (void)in;
     HeroCommand cmd;
     const Vec3 f = cameraForward();
     const Vec3 r = cross(f, Vec3{0.0f, 1.0f, 0.0f});
-    float ax = 0.0f, az = 0.0f;
-    if (engine_.actionDown("move.forward")) az += 1.0f;
-    if (engine_.actionDown("move.back")) az -= 1.0f;
-    if (engine_.actionDown("move.right")) ax += 1.0f;
-    if (engine_.actionDown("move.left")) ax -= 1.0f;
+    const float az = engine_.actionValue("move.forward") - engine_.actionValue("move.back");
+    const float ax = engine_.actionValue("move.right") - engine_.actionValue("move.left");
     Vec3 dir{f.x * az + r.x * ax, 0.0f, f.z * az + r.z * ax};
     const float len = std::sqrt(dir.x * dir.x + dir.z * dir.z);
-    if (len > 0.01f) dir = dir * (1.0f / len);
+    // Pad: do 3/4 wychylenia gałki chód (im dalej, tym szybszy), dalej bieg. Klawisze dają zawsze pełny wychył,
+    // więc biegu gałką szukamy w stanie pada, a nie w akcjach.
+    const float tilt = std::hypot(in.gamepad.axis(PadAxis::LeftX), in.gamepad.axis(PadAxis::LeftY));
+    constexpr float kRunTilt = 0.75f;
+    if (len > 0.01f) dir = dir * (std::min(1.0f, len / kRunTilt) / len);
     cmd.moveDir = dir;
-    cmd.run = engine_.actionDown("move.run");
+    cmd.run = engine_.actionDown("move.run") || tilt > kRunTilt;
     cmd.sprint = engine_.actionDown("move.sprint");
     cmd.lightAttack = engine_.mousePressed(0) || engine_.actionPressed("act.light");
     cmd.heavyAttack = engine_.mousePressed(1) || engine_.actionPressed("act.heavy");

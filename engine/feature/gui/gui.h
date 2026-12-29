@@ -198,6 +198,7 @@ private:
     int mouseX_ = 0, mouseY_ = 0;
     bool leftWasDown_ = false;   // lewy przycisk w poprzedniej klatce
     bool cursorEnabled_ = true;
+    bool padCursor_ = false;     // kursor prowadzi gałka pada (rysujemy go sami, systemowy stoi w miejscu)
     CursorMode cursorMode_ = CursorMode::Custom;
 
     GuiRenderer guiRenderer_;

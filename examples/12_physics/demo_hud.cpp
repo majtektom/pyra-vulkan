@@ -113,6 +113,22 @@ void PhysicsDemo::drawHud() {
 
 // Okno pomocy z listą klawiszy.
 void PhysicsDemo::drawHelp() {
+    static constexpr GamepadHelpRow kPadControls[] = {
+        {"lewa / prawa gałka", "ruch / kamera"},
+        {"A", "lot w górę, w trybie postaci skok"},
+        {"LB / wciśnięta gałka", "szybciej / lot w dół"},
+        {"RT", "wystrzel kulę (z trzymanym ciałem - rzuć nim)"},
+        {"LT (trzymaj)", "złap ciało, tkaninę albo linę pod celownikiem"},
+        {"RB / X", "pocisk 200 m/s / wybuch w miejscu celownika"},
+        {"krzyżak", "skrzynia (góra), kula (prawo), kapsuła (dół), ragdoll (lewo)"},
+        {"Y / B", "tryb postaci / wsiądź do auta i wysiądź"},
+        {"auto", "RT gaz, LT hamulec i wsteczny, lewa gałka skręt, A hamulec, LB ręczny"},
+        {"View / Menu", "ta pomoc / wyjście"},
+    };
+    if (padHelp_) {
+        drawGamepadHelp(*gui_, kPadControls, screenW_, screenH_);
+        return;
+    }
     static const std::pair<const char*, const char*> kControls[] = {
         {"WASD + mysz", "lot kamerą (Shift - szybciej, spacja / Ctrl - góra / dół)"},
         {"LPM", "wystrzel kulę (z trzymanym ciałem - rzuć nim); czerwony klocek domina startuje łańcuch"},
@@ -132,7 +148,7 @@ void PhysicsDemo::drawHelp() {
         {"F", "pocisk 200 m/s (CCD: strzel nim w cienką stalową ścianę)"},
         {"X", "CCD wł./wył. (bez CCD pocisk przelatuje przez ściankę)"},
         {"R", "scena od nowa"},
-        {"H / Esc", "pomoc / wyjście"},
+        {"H / Esc", "pomoc (na padzie View - układ pada) / wyjście"},
     };
     const float w = 690.0f, h = 40.0f + 24.0f * static_cast<float>(std::size(kControls));
     const float x = screenW_ - w - 10.0f, y = 10.0f;

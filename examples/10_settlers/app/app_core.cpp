@@ -176,6 +176,31 @@ void SettlersApp::setupInput() {
     for (int i = 0; i < kHotkeyBuildings; ++i) {
         map.bindKey("build." + std::to_string(i + 1), numKeys[i]);
     }
+
+    // Pad: lewa gałka prowadzi kursor (GamepadLayout), prawa przesuwa kamerę, spusty przybliżają.
+    map.bindPadAxis(kActPanLeft, PadAxis::RightX, -1.0f);
+    map.bindPadAxis(kActPanRight, PadAxis::RightX, 1.0f);
+    map.bindPadAxis(kActPanUp, PadAxis::RightY, 1.0f);
+    map.bindPadAxis(kActPanDown, PadAxis::RightY, -1.0f);
+    map.bindPadAxis(kActZoomIn, PadAxis::RT);
+    map.bindPadAxis(kActZoomOut, PadAxis::LT);
+}
+
+// Układ pada: w partii przyciski gry (lista: kPadControls w app_hud.cpp), w menu i oknach pauzy prawa gałka przewija listy.
+void SettlersApp::updatePadLayout() {
+    const bool inGame = mode_ == Mode::Game;
+    if (padInGame_ == inGame) return;
+    padInGame_ = inGame;
+    GamepadLayout pad = GamepadLayout::menu();
+    pad.key(PadButton::B, SDL_SCANCODE_ESCAPE);
+    if (inGame) {
+        pad.wheel = GamepadLayout::Stick::None;   // prawa gałka przesuwa kamerę
+        pad.key(PadButton::LB, SDL_SCANCODE_Q).key(PadButton::RB, SDL_SCANCODE_E).key(PadButton::Y, SDL_SCANCODE_T);
+        pad.key(PadButton::Up, SDL_SCANCODE_I).key(PadButton::Down, SDL_SCANCODE_SPACE);
+        pad.key(PadButton::Left, SDL_SCANCODE_LEFTBRACKET).key(PadButton::Right, SDL_SCANCODE_RIGHTBRACKET);
+        pad.key(PadButton::LeftStick, SDL_SCANCODE_TAB).key(PadButton::RightStick, SDL_SCANCODE_R).key(PadButton::View, SDL_SCANCODE_F1);
+    }
+    engine_.gamepad().setCursorLayout(pad);
 }
 
 // Niebo z chmurami i słońcem (SkydomeRenderer) oraz powierzchnia wody (OceanRenderer).
@@ -448,6 +473,8 @@ void SettlersApp::update(float dt, Engine& e) {
     screenW_ = static_cast<float>(renderer_->width());
     screenH_ = static_cast<float>(renderer_->height());
 
+    updatePadLayout();
+
     // 2. Klawisze działające zawsze (pomoc, muzyka, debug) i GUI (kliknięcia w przyciski).
     handleGlobalKeys(e);
     gui_->update(in, *e.getPlatform(), screenW_, screenH_);
@@ -486,7 +513,7 @@ void SettlersApp::update(float dt, Engine& e) {
 // Klawisze działające w każdym trybie: F1 pomoc, M muzyka, F3 tryb debug, F9 zrzut stanu, F5/F8 zapis/wczytanie.
 void SettlersApp::handleGlobalKeys(Engine& e) {
     if (e.actionPressed(kActHelp)) {
-        showHelp_ = !showHelp_;
+        toggleHelp(showHelp_, padHelp_, e.input());
         if (showHelp_) showEconomy_ = false;
     }
     if (e.actionPressed(kActEconomy) && mode_ != Mode::Menu) {

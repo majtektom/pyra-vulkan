@@ -192,6 +192,20 @@ private:
         map.bindKey(kActionToggleCells, SDL_SCANCODE_F4);
         map.bindKey(kActionFreezeCells, SDL_SCANCODE_F5);
         map.bindKey(kActionRenderDebug, SDL_SCANCODE_F6);
+
+        // Pad: lewa gałka - ruch, prawa - kamera, RT / LT - w górę / w dół, Menu - pauza.
+        map.bindPadAxis(kActionMoveForward, PadAxis::LeftY, 1.0f);
+        map.bindPadAxis(kActionMoveBackward, PadAxis::LeftY, -1.0f);
+        map.bindPadAxis(kActionMoveLeft, PadAxis::LeftX, -1.0f);
+        map.bindPadAxis(kActionMoveRight, PadAxis::LeftX, 1.0f);
+        map.bindPadAxis(kActionMoveUp, PadAxis::RT);
+        map.bindPadAxis(kActionMoveDown, PadAxis::LT);
+        // W oknach bez Esc: w menu tej gry Esc kończy program, a na padzie łatwo go nacisnąć niechcący.
+        GamepadLayout menu;
+        menu.cursor = GamepadLayout::Stick::Left;
+        menu.wheel = GamepadLayout::Stick::Right;
+        menu.mouse(PadButton::A, 0);
+        engine_.gamepad().setCursorLayout(menu);
     }
 
     /**
@@ -687,12 +701,9 @@ private:
             }
 
             const float velocity = controller->moveSpeed * dt;
-            if (e.actionDown(kActionMoveForward)) controller->moveForward(velocity);
-            if (e.actionDown(kActionMoveBackward)) controller->moveForward(-velocity);
-            if (e.actionDown(kActionMoveLeft)) controller->moveRight(-velocity);
-            if (e.actionDown(kActionMoveRight)) controller->moveRight(velocity);
-            if (e.actionDown(kActionMoveUp)) controller->moveUp(velocity);
-            if (e.actionDown(kActionMoveDown)) controller->moveUp(-velocity);
+            controller->moveForward((e.actionValue(kActionMoveForward) - e.actionValue(kActionMoveBackward)) * velocity);
+            controller->moveRight((e.actionValue(kActionMoveRight) - e.actionValue(kActionMoveLeft)) * velocity);
+            controller->moveUp((e.actionValue(kActionMoveUp) - e.actionValue(kActionMoveDown)) * velocity);
             controller->update(dt, *gameCamera_);
         }
 
@@ -747,8 +758,8 @@ private:
             ocean_->setTime(worldTime_);
         }
 
-        // ESC wywołuje pauzę w locie gry
-        if (e.actionPressed(kActionMenuBack)) {
+        // ESC wywołuje pauzę w locie gry; tak samo odłączony pad (koniec baterii)
+        if (e.actionPressed(kActionMenuBack) || e.gamepadLost()) {
             showPauseMenu();
         }
     }

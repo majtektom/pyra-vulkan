@@ -124,6 +124,19 @@ void RpgApp::setupInput() {
     map.bindKey("ui.help", SDL_SCANCODE_F1);
     map.bindKey("ui.quit", SDL_SCANCODE_F10);
     map.bindKey("time.speed", SDL_SCANCODE_T);
+
+    // Pad: lewa gałka - ruch płynny (readHeroCommand), prawa - kamera, reszta udaje klawisze (lista: kPadControls).
+    map.bindPadAxis(kActForward, PadAxis::LeftY, 1.0f);
+    map.bindPadAxis(kActBack, PadAxis::LeftY, -1.0f);
+    map.bindPadAxis(kActLeft, PadAxis::LeftX, -1.0f);
+    map.bindPadAxis(kActRight, PadAxis::LeftX, 1.0f);
+    GamepadLayout pad = GamepadLayout::game();
+    pad.key(PadButton::RB, SDL_SCANCODE_J).axisKey(PadAxis::RT, SDL_SCANCODE_K);
+    pad.key(PadButton::A, SDL_SCANCODE_E).key(PadButton::X, SDL_SCANCODE_Q);
+    pad.key(PadButton::B, SDL_SCANCODE_SPACE).key(PadButton::LeftStick, SDL_SCANCODE_SPACE);
+    pad.key(PadButton::Up, SDL_SCANCODE_T).key(PadButton::View, SDL_SCANCODE_F1);
+    engine_.gamepad().setGameLayout(pad);
+    engine_.gamepad().setCursorLayout(GamepadLayout::menu().key(PadButton::B, SDL_SCANCODE_ESCAPE));
 }
 
 // Scena: mapa (niebo, ocean, mgła), teren z warstwami, słońce, kamera; potem świat gry i modele postaci.
@@ -219,7 +232,8 @@ void RpgApp::update(float dt, Engine& e) {
     gui_->update(in, *e.getPlatform(), screenW_, screenH_);   // kliknięcia w okna menu, rozmiar ekranu dla HUD
     layoutMenus();
     handleMenuKeys();
-    if (e.actionPressed("ui.help") && mode_ == Mode::Playing) showHelp_ = !showHelp_;
+    if (e.actionPressed("ui.help") && mode_ == Mode::Playing) toggleHelp(showHelp_, padHelp_, in);
+    if (e.gamepadLost() && mode_ == Mode::Playing) setMode(Mode::Paused);   // koniec baterii w walce nie zabija bohatera
     if (e.actionPressed("ui.quit")) e.requestQuit();
     // T: szybszy upływ doby - żeby zobaczyć wschód i zachód słońca bez czekania 20 minut.
     if (e.actionPressed("time.speed") && mode_ == Mode::Playing) {
@@ -279,10 +293,12 @@ void RpgApp::handleEvents() {
             break;
         case EventKind::Hit:
             if (audio) audio->play3D("hit", ev.pos, 0.9f);
+            engine_.getPlatform()->rumble(0.0f, 0.35f, 0.08f);
             hitSparks({ev.pos.x, ev.pos.y + 5.0f, ev.pos.z});
             floating_.push_back({head, std::to_string(static_cast<int>(ev.amount)), {1.0f, 0.95f, 0.5f, 1.0f}});
             break;
         case EventKind::HeroHurt:
+            engine_.getPlatform()->rumble(0.7f, 0.4f, 0.2f);
             if (audio && ev.amount > 0.0f) audio->play3D("hit", ev.pos, 1.0f);
             floating_.push_back({head, "-" + std::to_string(static_cast<int>(ev.amount)), {1.0f, 0.35f, 0.3f, 1.0f}});
             break;
@@ -310,6 +326,8 @@ void RpgApp::handleEvents() {
             floating_.push_back({{ev.pos.x, ev.pos.y + 6.0f, ev.pos.z}, "lont!", {1.0f, 0.75f, 0.3f, 1.0f}});
             break;
         case EventKind::Explosion:
+            // Im dalej od wybuchu, tym słabsza wibracja; od 80 jednostek żadna.
+            if (const float near = 1.0f - distanceXZ(ev.pos, world_.hero.pos) / 80.0f; near > 0.0f) engine_.getPlatform()->rumble(near, near, 0.5f);
             if (audio) audio->play3D("boom", ev.pos, 1.0f, 0.1f);
             spawnBlast(ev.pos);
             floating_.push_back({{ev.pos.x, ev.pos.y + 12.0f, ev.pos.z}, "BUM!", {1.0f, 0.55f, 0.2f, 1.0f}});

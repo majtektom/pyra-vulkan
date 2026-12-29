@@ -42,6 +42,7 @@ bool PhysicsDemo::initialize() {
     engine_.getRenderer()->setAmbientStrength(0.4f);
     engine_.getRenderer()->setAmbientGroundColor(0.5f, 0.46f, 0.36f);
     FlyCamera::bindDefaultKeys(engine_.inputActions());
+    applyPadLayout();
 
     gui_ = std::make_shared<GuiMgr>();
     gui_->useEngineText(engine_);
@@ -96,6 +97,21 @@ void PhysicsDemo::run() {
     engine_.run();
 }
 
+// Układ pada (lista: kPadControls w demo_hud.cpp). Spusty strzelają i chwytają, a w aucie są gazem i hamulcem - wtedy nie
+// przypisujemy im przycisków myszy i updateVehicle czyta je wprost, z siłą wciśnięcia.
+void PhysicsDemo::applyPadLayout() {
+    GamepadLayout pad = GamepadLayout::game();
+    pad.key(PadButton::A, SDL_SCANCODE_SPACE).key(PadButton::B, SDL_SCANCODE_B).key(PadButton::Y, SDL_SCANCODE_C);
+    pad.key(PadButton::LB, SDL_SCANCODE_LSHIFT).key(PadButton::View, SDL_SCANCODE_H);
+    if (!vehicleMode_) {
+        pad.axisMouse(PadAxis::RT, 0).axisMouse(PadAxis::LT, 1);
+        pad.key(PadButton::X, SDL_SCANCODE_E).key(PadButton::RB, SDL_SCANCODE_F).key(PadButton::LeftStick, SDL_SCANCODE_LCTRL);
+        pad.key(PadButton::Up, SDL_SCANCODE_1).key(PadButton::Right, SDL_SCANCODE_2);
+        pad.key(PadButton::Down, SDL_SCANCODE_3).key(PadButton::Left, SDL_SCANCODE_4);
+    }
+    engine_.gamepad().setGameLayout(pad);
+}
+
 // Ustawia kamerę (i jej kontroler) w punkcie, patrzącą na cel.
 void PhysicsDemo::lookAt(const Vec3& eye, const Vec3& target) {
     camera_->getOwner()->transform().position = eye;
@@ -115,7 +131,7 @@ void PhysicsDemo::update(float dt) {
     if (engine_.keyPressed(SDL_SCANCODE_ESCAPE)) engine_.requestQuit();
     if (engine_.keyPressed(SDL_SCANCODE_F3)) debugMode_ = (debugMode_ + 1) % 4;
     if (engine_.keyPressed(SDL_SCANCODE_V)) hideModels_ = !hideModels_;
-    if (engine_.keyPressed(SDL_SCANCODE_H)) showHelp_ = !showHelp_;
+    if (engine_.keyPressed(SDL_SCANCODE_H)) toggleHelp(showHelp_, padHelp_, in);
     if (engine_.keyPressed(SDL_SCANCODE_P)) paused_ = !paused_;
     if (engine_.keyPressed(SDL_SCANCODE_N)) stepOnce_ = true;
     if (engine_.keyPressed(SDL_SCANCODE_T)) slowMotion_ = !slowMotion_;
@@ -336,12 +352,11 @@ void PhysicsDemo::updateCharacter(float dt) {
     const Vec3 forward{std::sin(characterYaw_), 0.0f, std::cos(characterYaw_)};
     const Vec3 right{forward.z, 0.0f, -forward.x};
     Vec3 move{};
-    if (engine_.actionDown(FlyCamera::kMoveForward)) move = move + forward;
-    if (engine_.actionDown(FlyCamera::kMoveBackward)) move = move - forward;
-    if (engine_.actionDown(FlyCamera::kMoveRight)) move = move - right;
-    if (engine_.actionDown(FlyCamera::kMoveLeft)) move = move + right;
+    move += forward * (engine_.actionValue(FlyCamera::kMoveForward) - engine_.actionValue(FlyCamera::kMoveBackward));
+    move += right * (engine_.actionValue(FlyCamera::kMoveLeft) - engine_.actionValue(FlyCamera::kMoveRight));
     if (test_) move = testWalk_;
-    if (length(move) > 0.01f) move = normalize(move) * (kWalkSpeed * (in.keys[SDL_SCANCODE_LSHIFT] ? 2.0f : 1.0f));
+    // Pół gałki pada = pół prędkości, ale na ukos nie szybciej niż prosto.
+    if (const float len = length(move); len > 0.01f) move = move * (1.0f / std::max(1.0f, len)) * (kWalkSpeed * (in.keys[SDL_SCANCODE_LSHIFT] ? 2.0f : 1.0f));
     if (characterGround_ && engine_.keyPressed(SDL_SCANCODE_SPACE)) characterVy_ = kJumpSpeed;
     characterVy_ -= 9.81f * dt;
     Vec3 displacement{move.x * dt, characterVy_ * dt, move.z * dt};

@@ -19,6 +19,21 @@ const Color kGold{1.0f, 0.88f, 0.55f, 1.0f};
 const Color kPanel{0.04f, 0.035f, 0.03f, 0.82f};
 const Color kGrey{0.8f, 0.8f, 0.8f, 1.0f};
 
+// Układ pada (setupInput w app_core.cpp) - pomoc otwarta przyciskiem View.
+constexpr GamepadHelpRow kPadControls[] = {
+    {"lewa gałka", "chód, mocniej wychylona - bieg"},
+    {"prawa gałka", "obrót kamery"},
+    {"B / wciśnięta lewa gałka", "sprint (przytrzymaj)"},
+    {"RB", "szybki cios"},
+    {"RT", "kopnięcie (odrzuca wrogów i skrzynie)"},
+    {"A", "rozmowa, skrzynia, dalej w rozmowie"},
+    {"X", "mikstura (+50 życia)"},
+    {"krzyżak w górę", "szybszy upływ doby (x1 / x10 / x60)"},
+    {"Menu", "pauza"},
+    {"View", "ta pomoc"},
+    {"w oknach", "lewa gałka - kursor, A - kliknięcie, B - wstecz"},
+};
+
 } // namespace
 
 // Jedna lista sterowania: pomoc F1 w grze i okno "Sterowanie" w menu.
@@ -34,7 +49,7 @@ const std::vector<std::pair<std::string, std::string>>& RpgApp::controlsList() {
         {"Q", "mikstura (+50 życia)"},
         {"T", "szybszy upływ doby (x1 / x10 / x60)"},
         {"Esc", "pauza / menu"},
-        {"F1", "pomoc"},
+        {"F1", "pomoc (na padzie View - układ pada)"},
         {"F10", "wyjście"},
     };
     return list;
@@ -184,6 +199,10 @@ void RpgApp::drawDialogue() {
 
 // Okno pomocy z listą klawiszy.
 void RpgApp::drawHelp() {
+    if (padHelp_) {
+        drawGamepadHelp(*gui_, kPadControls, screenW_, screenH_);
+        return;
+    }
     const auto& controls = controlsList();
     const float w = 560.0f, h = 60.0f + static_cast<float>(controls.size()) * 26.0f;
     const float x = (screenW_ - w) * 0.5f, y = (screenH_ - h) * 0.5f;

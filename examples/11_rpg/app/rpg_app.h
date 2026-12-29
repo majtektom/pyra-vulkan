@@ -28,6 +28,7 @@
 
 #include "app/engine.h"
 #include "app/game_settings.h"
+#include "feature/gui/gamepad_help.h"
 #include "feature/gui/game_settings_window.h"
 #include "feature/particle/system.h"
 #include "object/gltf/gltf_animator.h"
@@ -250,6 +251,7 @@ private:
     // Stan aplikacji
     bool paused_ = false;
     bool showHelp_ = false;
+    bool padHelp_ = false;   // pomoc pokazuje układ pada (otwarta przyciskiem View)
     float screenW_ = 1440.0f, screenH_ = 900.0f;
     std::vector<FloatingText> floating_;
     float bannerTime_ = -100.0f;     // kiedy pokazać napis "Misja ukończona"

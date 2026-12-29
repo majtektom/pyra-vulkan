@@ -17,6 +17,7 @@ class InputActionMap {
 public:
     void clearAll() {
         bindings_.clear();
+        padAxes_.clear();
     }
 
     // Przypisuje klawisz (kod SDL_Scancode) do akcji o nazwie, np. "camera.forward" - jedna akcja może mieć kilka
@@ -32,13 +33,27 @@ public:
         }
     }
 
-    // Czy akcja jest teraz wciśnięta (którykolwiek z jej klawiszy).
-    bool isDown(const InputSnapshot& snapshot, std::string_view action) const {
-        const auto it = bindings_.find(std::string(action));
-        if (it == bindings_.end()) {
-            return false;
+    // Przypisuje do akcji kierunek osi pada: sign +1 to prawo / góra / spust, -1 to lewo / dół.
+    void bindPadAxis(std::string_view action, PadAxis axis, float sign = 1.0f) {
+        auto& axes = padAxes_[std::string(action)];
+        const PadAxisBinding binding{axis, sign};
+        if (std::find(axes.begin(), axes.end(), binding) == axes.end()) axes.push_back(binding);
+    }
+
+    // Siła akcji 0..1: klawisz daje od razu 1, gałka i spust - tyle, ile są wychylone (pół gałki = pół prędkości).
+    float value(const InputSnapshot& snapshot, std::string_view action) const {
+        const std::string name(action);
+        float result = 0.0f;
+        if (const auto keys = bindings_.find(name); keys != bindings_.end() && anyKeyDown(snapshot, keys->second)) result = 1.0f;
+        if (const auto axes = padAxes_.find(name); axes != padAxes_.end()) {
+            for (const PadAxisBinding& b : axes->second) result = std::max(result, snapshot.gamepad.axis(b.axis) * b.sign);
         }
-        return anyKeyDown(snapshot, it->second);
+        return std::min(result, 1.0f);
+    }
+
+    // Czy akcja jest teraz wciśnięta (którykolwiek z jej klawiszy albo oś pada wychylona co najmniej do połowy).
+    bool isDown(const InputSnapshot& snapshot, std::string_view action) const {
+        return value(snapshot, action) >= 0.5f;
     }
 
     bool wasPressed(const InputSnapshot& previous, const InputSnapshot& current, std::string_view action) const {
@@ -55,7 +70,14 @@ private:
         return false;
     }
 
+    struct PadAxisBinding {
+        PadAxis axis;
+        float sign;
+        bool operator==(const PadAxisBinding&) const = default;
+    };
+
     std::unordered_map<InputActionName, std::vector<uint8_t>> bindings_;
+    std::unordered_map<InputActionName, std::vector<PadAxisBinding>> padAxes_;
 };
 
 } // namespace engine3d

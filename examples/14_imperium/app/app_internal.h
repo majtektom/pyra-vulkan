@@ -46,6 +46,12 @@ inline constexpr const char* kActSave = "imp.save";
 inline constexpr const char* kActLoad = "imp.load";
 inline constexpr const char* kActRotL = "imp.rotl";
 inline constexpr const char* kActRotR = "imp.rotr";
+inline constexpr const char* kActPanUp = "imp.panup";
+inline constexpr const char* kActPanDown = "imp.pandown";
+inline constexpr const char* kActPanLeft = "imp.panleft";
+inline constexpr const char* kActPanRight = "imp.panright";
+inline constexpr const char* kActZoomIn = "imp.zoomin";
+inline constexpr const char* kActZoomOut = "imp.zoomout";
 
 // Kolor komunikatu wg rodzaju.
 inline std::array<float, 4> msgColor(MsgKind k) {

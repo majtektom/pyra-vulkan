@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "app/engine.h"
+#include "feature/gui/gamepad_help.h"
 #include "feature/gui/gui.h"
 #include "physics/character_controller.h"
 #include "physics/cloth.h"
@@ -240,6 +241,8 @@ private:
     std::vector<DebugLine> debugLines_;
     int debugDrawn_ = 0;
     bool showHelp_ = true;
+    bool padHelp_ = false;   // pomoc pokazuje układ pada (otwarta przyciskiem View)
+    void applyPadLayout();
     float screenW_ = 1440.0f, screenH_ = 900.0f;
 
     // Test automatyczny

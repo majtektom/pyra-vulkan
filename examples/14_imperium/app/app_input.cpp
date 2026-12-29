@@ -145,11 +145,11 @@ void ImperiumApp::handleInput(float dt, Engine& e) {
 
     // Kamera
     const float panSpeed = cam_.distance() * 1.2f * dt;
-    const bool* k = in.keys;
-    if (k[SDL_SCANCODE_W] || k[SDL_SCANCODE_UP]) cam_.pan(0.0f, panSpeed);
-    if (k[SDL_SCANCODE_S] || k[SDL_SCANCODE_DOWN]) cam_.pan(0.0f, -panSpeed);
-    if (k[SDL_SCANCODE_A] || k[SDL_SCANCODE_LEFT]) cam_.pan(-panSpeed, 0.0f);
-    if (k[SDL_SCANCODE_D] || k[SDL_SCANCODE_RIGHT]) cam_.pan(panSpeed, 0.0f);
+    const float panX = e.actionValue(kActPanRight) - e.actionValue(kActPanLeft);
+    const float panY = e.actionValue(kActPanUp) - e.actionValue(kActPanDown);
+    if (panX != 0.0f || panY != 0.0f) cam_.pan(panX * panSpeed, panY * panSpeed);
+    const float zoom = e.actionValue(kActZoomIn) - e.actionValue(kActZoomOut);
+    if (zoom != 0.0f) cam_.zoom(4.0f * zoom * dt);
     if (e.actionDown(kActRotL)) cam_.rotate(-70.0f * dt);
     if (e.actionDown(kActRotR)) cam_.rotate(70.0f * dt);
     if (in.mouseWheelF != 0.0f && !buildBar_.contains(static_cast<float>(in.mouseX), static_cast<float>(in.mouseY))) cam_.zoom(in.mouseWheelF);
@@ -157,7 +157,7 @@ void ImperiumApp::handleInput(float dt, Engine& e) {
         cam_.rotate(static_cast<float>(in.mouseDeltaX) * 0.3f);
         cam_.tilt(static_cast<float>(-in.mouseDeltaY) * 0.2f);
     }
-    if (mouseMoved_) {
+    if (mouseMoved_ && !in.padCursor) {   // kursor z gałki pada zostawiony przy krawędzi przewijałby bez końca
         const float w = static_cast<float>(renderer_->width()), h = static_cast<float>(renderer_->height());
         const float edge = 6.0f;
         if (in.mouseX < edge) cam_.pan(-panSpeed, 0.0f);
@@ -179,7 +179,7 @@ void ImperiumApp::handleInput(float dt, Engine& e) {
     if (e.actionPressed(kActTech)) showTech_ = !showTech_;
     if (e.keyPressed(SDL_SCANCODE_G)) showStats_ = !showStats_;
     if (e.actionPressed(kActEconomy)) showEconomy_ = !showEconomy_;
-    if (e.actionPressed(kActHelp)) showHelp_ = !showHelp_;
+    if (e.actionPressed(kActHelp)) toggleHelp(showHelp_, padHelp_, in);
     if (e.actionPressed(kActPause)) {
         if (selectedBuilding_ >= 0 && buildingDef(world_.buildings[selectedBuilding_].type).kind == BuildingKind::Farm) {
             cancelModes();

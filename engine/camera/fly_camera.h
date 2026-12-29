@@ -28,7 +28,8 @@ inline constexpr const char* kMoveRight = "move.right";
 inline constexpr const char* kMoveUp = "move.up";
 inline constexpr const char* kMoveDown = "move.down";
 
-// W/S - przód/tył, A/D - boki, spacja - w górę, lewy Ctrl - w dół.
+// W/S - przód/tył, A/D - boki, spacja - w górę, lewy Ctrl - w dół. Pad: lewa gałka - ruch, RT / LT - w górę / w dół
+// (prawa gałka obraca kamerę - domyślny układ GamepadLayout::game).
 void bindDefaultKeys(InputActionMap& map);
 
 // Obrót myszą i ruch akcjami dla aktywnej kamery sceny. Nic nie robi, gdy scena nie ma kamery.

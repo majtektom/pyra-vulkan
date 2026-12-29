@@ -17,6 +17,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@
 #include "camera/rts_camera_controller.h"
 #include "app/engine.h"
 #include "app/game_settings.h"
+#include "feature/gui/gamepad_help.h"
 #include "feature/gui/game_settings_window.h"
 #include "feature/gui/gui.h"
 #include "feature/gui/gui_toolbar.h"
@@ -189,6 +191,9 @@ private:
     };
     std::deque<StatSample> statSamples_;
     bool showHelp_ = false;
+    bool padHelp_ = false;            // pomoc pokazuje układ pada (otwarta przyciskiem View)
+    std::optional<bool> padInGame_;   // dla którego trybu ustawiony jest układ pada
+    void updatePadLayout();
     bool mouseMoved_ = false;
     std::string hint_;                    // komunikat pod kursorem (np. "Za stromo")
     std::vector<std::array<float, 4>> uiRects_;   // prostokąty paneli HUD z poprzedniej klatki (klik nie trafia w świat)

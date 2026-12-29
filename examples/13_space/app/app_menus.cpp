@@ -115,7 +115,7 @@ void SpaceApp::setupMenus() {
         settingsUi_->sync();
         settingsUi_->window()->setVisible(true);
     }, 340);
-    addButton(menuWindow_, "help", right += 40, "Sterowanie", [this]() { showHelp_ = !showHelp_; }, 340);
+    addButton(menuWindow_, "help", right += 40, "Sterowanie", [this]() { showHelp_ = !showHelp_; padHelp_ = false; }, 340);
     addButton(menuWindow_, "quit", right += 48, "Wyjście", [this]() { engine_.requestQuit(); }, 340);
 
     pauseWindow_ = gui_->addWindow("Pauza", 0, 0, 320, 346);

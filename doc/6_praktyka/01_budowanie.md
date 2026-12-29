@@ -244,6 +244,7 @@ Zmienna wygrywa z ustawieniem gry. Tabela pochodzi z przeszukania kodu (`env::` 
 | Obszar | Zmienne |
 |---|---|
 | **Jakość i ekran** | `ENGINE_QUALITY=low\|medium\|high`, `ENGINE_RENDER_SCALE=0.5..1`, `ENGINE_NOVSYNC=1`, `ENGINE_ANISOTROPY=1..16`, `ENGINE_VRS=0` |
+| **Wejście** | `ENGINE_GAMEPAD=0` (bez padów) |
 | **Cienie** | `ENGINE_SHADOW_FAR_INTERVAL=<klatki>`, `ENGINE_SHADOW_RECEIVER_CULL=0` |
 | **Światło otoczenia** | `ENGINE_AO=0`, `ENGINE_AO_RADIUS`, `ENGINE_AO_STRENGTH`, `ENGINE_AMBIENT_SH=0`, `ENGINE_IBL=0`, `ENGINE_IBL_INTENSITY`, `ENGINE_IBL_INTERVAL` |
 | **Światła lokalne** | `ENGINE_LIGHT_CLUSTERS=0` |

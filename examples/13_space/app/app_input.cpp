@@ -37,6 +37,51 @@ void SpaceApp::setupInput() {
     m.bindKey(kCamDown, SDL_SCANCODE_DOWN);
     m.bindKey(kCamIn, SDL_SCANCODE_PAGEUP);
     m.bindKey(kCamOut, SDL_SCANCODE_PAGEDOWN);
+
+    // Pad: lewa gałka jak drążek samolotu (w przód - dziób w dół), spusty - przepustnica, prawa gałka - kamera.
+    m.bindPadAxis(kPitchUp, PadAxis::LeftY, -1.0f);
+    m.bindPadAxis(kPitchDown, PadAxis::LeftY, 1.0f);
+    m.bindPadAxis(kYawLeft, PadAxis::LeftX, -1.0f);
+    m.bindPadAxis(kYawRight, PadAxis::LeftX, 1.0f);
+    m.bindPadAxis(kThrottleUp, PadAxis::RT);
+    m.bindPadAxis(kThrottleDown, PadAxis::LT);
+    m.bindPadAxis(kCamLeft, PadAxis::RightX, -1.0f);
+    m.bindPadAxis(kCamRight, PadAxis::RightX, 1.0f);
+    m.bindPadAxis(kCamUp, PadAxis::RightY, 1.0f);
+    m.bindPadAxis(kCamDown, PadAxis::RightY, -1.0f);
+    updatePadLayout();
+}
+
+// Układ pada zależy od ekranu: okna menu (kursor), lot (gałka steruje statkiem) albo mapa (kursor i loty). Kursor GUI jest w tej
+// grze widoczny zawsze, więc wszystkie trzy podmieniają układ "z kursorem". Lista dla gracza: kPadControls w app_hud.cpp.
+void SpaceApp::updatePadLayout() {
+    const PadScreen screen = mode_ != Mode::Flight ? PadScreen::Windows : (map_ ? PadScreen::Map : PadScreen::Flight);
+    if (screen == padScreen_) return;
+    padScreen_ = screen;
+    if (screen == PadScreen::Windows) {
+        engine_.gamepad().setCursorLayout(GamepadLayout::menu().key(PadButton::B, SDL_SCANCODE_ESCAPE));
+        return;
+    }
+    // Skróty z trzymanym View: polecenia rzadsze niż stery, wspólne dla lotu i mapy.
+    constexpr PadButton V = PadButton::View;
+    GamepadLayout pad;
+    pad.key(PadButton::Menu, SDL_SCANCODE_ESCAPE).key(PadButton::Y, SDL_SCANCODE_M);
+    pad.combo(V, PadButton::A, SDL_SCANCODE_J).combo(V, PadButton::X, SDL_SCANCODE_O).combo(V, PadButton::Y, SDL_SCANCODE_N);
+    pad.combo(V, PadButton::B, SDL_SCANCODE_P).combo(V, PadButton::Up, SDL_SCANCODE_TAB).combo(V, PadButton::Down, SDL_SCANCODE_K);
+    pad.combo(V, PadButton::Left, SDL_SCANCODE_L).combo(V, PadButton::Right, SDL_SCANCODE_V).combo(V, PadButton::Menu, SDL_SCANCODE_H);
+    pad.combo(V, PadButton::LB, SDL_SCANCODE_PAGEDOWN).combo(V, PadButton::RB, SDL_SCANCODE_PAGEUP);
+    pad.key(PadButton::Up, SDL_SCANCODE_PERIOD).key(PadButton::Down, SDL_SCANCODE_COMMA);
+    if (screen == PadScreen::Map) {
+        pad.cursor = GamepadLayout::Stick::Left;
+        pad.mouse(PadButton::A, 0).key(PadButton::B, SDL_SCANCODE_ESCAPE);
+        pad.axisKey(PadAxis::RT, SDL_SCANCODE_PAGEUP).axisKey(PadAxis::LT, SDL_SCANCODE_PAGEDOWN);
+    } else {
+        pad.key(PadButton::A, SDL_SCANCODE_SPACE).key(PadButton::B, SDL_SCANCODE_X).key(PadButton::X, SDL_SCANCODE_T);
+        pad.key(PadButton::LB, SDL_SCANCODE_Q).key(PadButton::RB, SDL_SCANCODE_E);
+        pad.key(PadButton::Left, SDL_SCANCODE_2).key(PadButton::Right, SDL_SCANCODE_1);
+        pad.key(PadButton::LeftStick, SDL_SCANCODE_G).key(PadButton::RightStick, SDL_SCANCODE_C);
+    }
+    engine_.gamepad().setCursorLayout(pad);
 }
 
 // Włącza zadanie autopilota albo je wyłącza, gdy to samo już działa. Przed startem przekazuje ustawienia gracza
@@ -216,7 +261,7 @@ bool SpaceApp::assistPossible() const {
 // Ruch sterem przejmuje kontrolę od autopilota. Dalej: skróty zapłonu, stopni, nóg, spadochronu, mapy i przyspieszenia.
 void SpaceApp::handleFlightInput(float dt) {
     FlightControls& c = sim_.controls;
-    auto key = [&](const char* a) { return engine_.actionDown(a) ? 1.0f : 0.0f; };
+    auto key = [&](const char* a) { return engine_.actionValue(a); };   // z pada też ułamki - łagodny ruch sterem
     c.rotation = {key(kPitchUp) - key(kPitchDown), key(kRollRight) - key(kRollLeft), key(kYawLeft) - key(kYawRight)};
     c.translation = {};
     if (dockingMode_ && !autopilot_.active()) {

@@ -50,6 +50,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -57,6 +58,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "feature/gui/gamepad_help.h"
 #include "feature/gui/game_settings_window.h"
 #include "camera/camera_component.h"
 #include "camera/camera_picking.h"
@@ -213,7 +215,7 @@ inline const ControlLine kControls[] = {
     {"I", "gospodarka: zapasy, magazyny, tragarze"},
     {"F2", "statystyki: ludność, budynki, gospodarka, wojsko i wykresy"},
     {"ESC", "pauza / powrót z okna"},
-    {"F1", "pomoc na ekranie gry"},
+    {"F1", "pomoc na ekranie gry (na padzie View - układ pada)"},
     {"M", "muzyka wł. / wył."},
     {"[  /  ]", "wolniej / szybciej (x1, x2, x4, x8, x16, x24)"},
     {"F5 / F8", "zapis gry / wczytanie (wybór slota)"},
@@ -681,6 +683,9 @@ private:
     Entity* ghost_ = nullptr;                 // półprzezroczysty podgląd budynku
     bool mouseMoved_ = false;                 // przewijanie krawędzią dopiero po ruchu myszy
     bool showHelp_ = false;
+    bool padHelp_ = false;              // pomoc pokazuje układ pada (otwarta przyciskiem View)
+    std::optional<bool> padInGame_;     // dla którego trybu ustawiony jest układ pada
+    void updatePadLayout();
     bool showEconomy_ = false;                // okno gospodarki (I)
     // Przyciski -/+ limitów zapasu w oknie gospodarki (prostokąty z ostatniego rysowania).
     float slowAt_ = 0.0f;   // SETTLERS_SLOWAT: czas gry, od którego autoplay biegnie x1
